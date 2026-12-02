@@ -395,6 +395,8 @@ def render_processed_view(
         before_ai_section()
     render_ai_generation_section(session_state, get_model_display_name)
     render_generated_content(session_state, account_display_dfs, mappings, get_model_display_name)
+    from .review_flow import render_review_workspace
+    render_review_workspace(session_state)
     from .agent_panel import render_agent_panel
     render_agent_panel(session_state)
 # --- end ui/processed.py ---

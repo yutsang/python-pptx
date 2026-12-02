@@ -405,11 +405,11 @@ class reuse_extraction:
         return False
 
 
-def _with_layout(sheet_df, layout):
+def _with_layout(sheet_df, layout, probe=None):
     if sheet_df is None or not layout:
         return sheet_df
     from ..agent.layout import apply_layout
-    return apply_layout(sheet_df, layout)
+    return apply_layout(sheet_df, layout, probe)
 
 
 def extract_normalized_data_from_excel(databook_path, mode="All", entity_name=None, mapping_overrides=None, layout_overrides=None):
@@ -506,17 +506,22 @@ def _extract_normalized_data_from_excel(databook_path, mode="All", entity_name=N
     def _normalize_one(item):
         mapping_key, resolved, mapping_config, statement_type = item
         sheet_name = resolved["sheet_name"]
-        try:
-            normalized = normalize_financial_schedule(
+        def _normalize(frame):
+            return normalize_financial_schedule(
                 workbook_path=databook_path,
                 sheet_name=sheet_name,
                 profile=profiles.get(sheet_name),
                 entity_name=entity_name,
-                # a person's (or the agent's, approved) choice of which column of the tab is the item and which the category:
-                # the label column is rewritten in a copy of the cells, the figures are not touched (agent/layout.py)
-                sheet_df=_with_layout(workbook_frames.get(sheet_name), (layout_overrides or {}).get(sheet_name)),
+                sheet_df=frame,
                 statement_type=statement_type,
             )
+        try:
+            # a person's (or the agent's, approved) reading of the tab: which column is the item and which the category, and/or the heading
+            # rows of its ready-made block as categories. Labels are rewritten in a copy of the cells, the figures are not touched
+            # (agent/layout.py); block_headings first reads the tab as it is to find the block.
+            frame = _with_layout(workbook_frames.get(sheet_name), (layout_overrides or {}).get(sheet_name),
+                                 lambda f: ((_normalize(f) or {}).get("projection_df").attrs or {}).get("presentation_detail_table"))
+            normalized = _normalize(frame)
             return mapping_key, sheet_name, normalized, mapping_config, resolved, None
         except Exception as exc:
             return mapping_key, sheet_name, None, mapping_config, resolved, str(exc)

@@ -63,6 +63,7 @@ SUITES = [
     "test_deck_peek",
     "test_book",
     "test_app_book",
+    "test_review_flow",         # the step-by-step review in the app (data, commentary, deck) with the agent beside each step; real-book, skipped without a workbook
     "test_layout",              # which column of a tab is the item and which the category: describe, propose, apply, take back; real-book parts skip without a workbook
     "test_overview_unit",       # page 1 of a deck says thousands and shows thousands with no Financials sheet; skipped without FDD_FLOW_WORKBOOK or databook.xlsx and the template
     "test_app_flows",           # the real app on a real workbook with a scripted writer; skipped without FDD_FLOW_WORKBOOK or databook.xlsx and the template

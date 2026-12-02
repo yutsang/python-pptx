@@ -634,23 +634,23 @@ class WorkSession:
         from .layout import layout_overrides_of
         return layout_overrides_of(self.source)
 
-    def propose_layout(self, account: str, item_col: str, category_col: str = "") -> Dict[str, Any]:
+    def propose_layout(self, account: str, item_col: str = "", category_col: str = "", block_headings: bool = False) -> Dict[str, Any]:
         """What the labels would be, kept as the account's pending proposal for a person to apply. Applies nothing."""
         from .layout import propose_layout
-        proposal = propose_layout(self.source, account, item_col, category_col)
+        proposal = propose_layout(self.source, account, item_col, category_col, block_headings)
         self.source.proposals[proposal["account"]] = proposal
         return proposal
 
-    def set_layout(self, account: str, item_col: str, category_col: str = "") -> Dict[str, Any]:
+    def set_layout(self, account: str, item_col: str = "", category_col: str = "", block_headings: bool = False) -> Dict[str, Any]:
         """The USER says which column of an account's tab is the item and which the category (the agent only proposes, no tool applies one).
         The workbook is read again with it, the source version changes and every draft is rebound; the account's draft is written again by
         the caller. Only label text moves: the figures and the tab's total are what they were."""
         from .layout import clean_layout, _account_key, _raw_of
         key = _account_key(self.source, account)
         sheet, _raw = _raw_of(self.source, self.source.dfs[key])
-        layout = clean_layout({"item_col": item_col, "category_col": category_col})
+        layout = clean_layout({"item_col": item_col, "category_col": category_col, "block_headings": block_headings})
         if layout is None or not sheet:
-            raise ValueError("name the item column by its letter, e.g. C")
+            raise ValueError("name the item column by its letter, e.g. C, or ask for block_headings")
         overrides = self.layout_overrides
         overrides[sheet] = layout
         self.source.load_params = dict(self.source.load_params or {}, layout_overrides=overrides)

@@ -183,10 +183,98 @@ class ReportView(unittest.TestCase):
         self.assertIsNone(LY.report_view(pd.DataFrame({"x": [1]}), raw))
 
 
+class BlockHeadings(unittest.TestCase):
+    """The tab's ready-made block has heading rows (text, no figure) over its items; the extractor reads the block without them. The reading
+    block_headings puts each heading in front of the items under it."""
+
+    def test_the_labels_under_each_heading_take_it_and_nothing_else_moves(self):
+        raw = pd.DataFrame([[None] * 8 for _ in range(12)], dtype=object)
+        for r, cells in [(2, ["标题", "2023年", "2024年"]), (3, ["甲类", None, None]), (4, ["a", 1, 2]), (5, ["b", 3, 4]), (6, ["乙类", None, None]),
+                         (7, ["c", 5, 6]), (8, ["d", 7, 8]), (9, ["合计", 16, 20])]:
+            for i, v in enumerate(cells):
+                raw.iat[r, 4 + i] = v
+        table = {"header_row": 2, "label_col": 4, "periods": ["2023-12-31", "2024-12-31"]}
+        self.assertEqual(LY.block_heading_labels(raw, table), {4: "甲类-a", 5: "甲类-b", 7: "乙类-c", 8: "乙类-d"})
+        out = LY.apply_layout(raw, {"block_headings": True}, probe=lambda frame: table)
+        self.assertEqual([out.iat[r, 4] for r in range(2, 10)], ["标题", "甲类", "甲类-a", "甲类-b", "乙类", "乙类-c", "乙类-d", "合计"])
+        self.assertEqual(raw.iat[4, 4], "a", "the cells read from the file are not touched")
+        self.assertTrue(raw.drop(columns=[4]).equals(out.drop(columns=[4])))
+        self.assertIs(LY.apply_layout(raw, {"block_headings": True}), raw, "without a probe there is no block to find")
+
+    def test_a_reading_may_be_either_or_both_and_one_that_says_neither_is_nothing(self):
+        self.assertEqual(LY.clean_layout({"block_headings": True}), {"block_headings": True})
+        self.assertEqual(LY.clean_layout({"item_col": "c", "block_headings": 1}), {"item_col": "C", "block_headings": True})
+        self.assertIsNone(LY.clean_layout({"block_headings": False, "category_col": "B"}))
+
+    def test_on_a_real_book_whose_block_is_given_two_headings(self):
+        import tempfile
+        from openpyxl import load_workbook
+        from fdd_utils.pptx.helpers import _group_plan_rows_by_category
+        found = None
+        for path in real_book():
+            try:
+                work = OnARealBook().open(path)
+            except Exception:                                              # noqa: BLE001
+                continue
+            for key, df in work.source.dfs.items():
+                t = df.attrs.get("presentation_detail_table") or {}
+                if len(t.get("rows") or []) >= 4 and t.get("header_row") is not None:
+                    found = (path, key, t)
+                    break
+            if found:
+                break
+        if not found:
+            self.skipTest("no workbook with an account whose tab carries a ready-made block of four rows or more")
+        path, key, t = found
+        sheet = work.source.dfs[key].attrs["source_sheet_name"]
+        wb = load_workbook(path)
+        ws = wb[sheet]
+        top, left, width = int(t["header_row"]) + 2, int(t["label_col"]) + 1, len(t["periods"]) + 1
+        block = []
+        r = top
+        while True:
+            line = [ws.cell(r, left + j).value for j in range(width)]
+            block.append(line)
+            if str(line[0] or "").strip() in ("合计", "总计", "Total", "total") or r > top + 60:
+                break
+            r += 1
+        below = [[ws.cell(top + len(block) + i, left + j).value for j in range(width)] for i in range(2)]      # what sits under the total moves down too
+        if any(ws.cell(top + len(block) + 2 + i, left + j).value is not None for i in range(2) for j in range(width)):
+            self.skipTest("the rows under the block are not free")
+        items, total = block[:-1], block[-1]
+        for i in range(len(block) + 4):
+            for j in range(width):
+                ws.cell(top + i, left + j).value = None
+        seq = [["HEADING A"] + [None] * (width - 1)] + items[:2] + [["HEADING B"] + [None] * (width - 1)] + items[2:] + [total] + below
+        for i, line in enumerate(seq):
+            for j, v in enumerate(line):
+                ws.cell(top + i, left + j).value = v
+        fixture = os.path.join(tempfile.mkdtemp(prefix="block_"), "block.xlsx")
+        wb.save(fixture)
+        work = OnARealBook().open(fixture)
+        rows = lambda: [x["label"] for x in work.source.dfs[key].attrs["presentation_detail_table"]["rows"]]     # noqa: E731
+        sums = lambda: sorted((p, round(sum(float(x["values"].get(p) or 0) for x in work.source.dfs[key].attrs["presentation_detail_table"]["rows"]), 2))
+                              for p in t["periods"])                                                           # noqa: E731
+        was_labels, was_sums = rows(), sums()
+        self.assertFalse(any(x.startswith("HEADING") for x in was_labels), "as read, the headings are dropped on the way")
+        d = LY.describe_account(work.source, key, rows=5)
+        self.assertEqual(d["report_view"]["headings_in_the_source"], 2)
+        self.assertTrue((d["suggestion"] or {}).get("block_headings"))
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            work.set_layout(key, block_headings=True)
+        now = rows()
+        self.assertEqual(len(now), len(was_labels))
+        self.assertEqual([x.split("-", 1)[0] for x in now[:2]], ["HEADING A"] * 2)
+        self.assertTrue(all(x.startswith("HEADING B-") for x in now[2:]))
+        self.assertEqual(sums(), was_sums, "the figures are the figures")
+        plan = _group_plan_rows_by_category([{"kind": "data", "label": x, "values": {}} for x in now])
+        self.assertEqual([e["label"] for e in plan if e["kind"] == "group"], ["HEADING A", "HEADING B"])
+
+
 class Registered(unittest.TestCase):
     def test_the_agent_has_both_tools_and_neither_applies_anything(self):
         from fdd_utils.agent import tools as T
-        self.assertEqual(list(T.TOOLS["propose_layout"].args), ["account", "item_col", "category_col"])
+        self.assertEqual(list(T.TOOLS["propose_layout"].args), ["account", "item_col", "category_col", "block_headings"])
         self.assertIn("applies nothing", T.TOOLS["propose_layout"].help)
         self.assertEqual(T.TOOLS["describe_account"].args["account"]["required"], True)
         self.assertFalse(hasattr(T, "set_layout"), "no tool applies a reading: only a person does, through WorkSession.set_layout")

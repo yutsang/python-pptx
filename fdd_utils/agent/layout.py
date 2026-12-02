@@ -50,17 +50,20 @@ def index_of(letters: str) -> int:
     return n - 1
 
 
-def clean_layout(layout: Any) -> Optional[Dict[str, str]]:
-    """{"item_col": "C", "category_col": "B"} with letters upper-cased; None when it names no item column."""
-    if not isinstance(layout, dict) or not str(layout.get("item_col") or "").strip():
+def clean_layout(layout: Any) -> Optional[Dict[str, Any]]:
+    """{"item_col": "C", "category_col": "B"} (letters upper-cased) and/or {"block_headings": True}; None when it says neither."""
+    if not isinstance(layout, dict):
         return None
-    out = {"item_col": str(layout["item_col"]).strip().upper()}
-    if str(layout.get("category_col") or "").strip():
-        out["category_col"] = str(layout["category_col"]).strip().upper()
-    index_of(out["item_col"])
-    if "category_col" in out:
-        index_of(out["category_col"])
-    return out
+    out: Dict[str, Any] = {}
+    if str(layout.get("item_col") or "").strip():
+        out["item_col"] = str(layout["item_col"]).strip().upper()
+        index_of(out["item_col"])
+        if str(layout.get("category_col") or "").strip():
+            out["category_col"] = str(layout["category_col"]).strip().upper()
+            index_of(out["category_col"])
+    if layout.get("block_headings"):
+        out["block_headings"] = True
+    return out or None
 
 
 def clean_overrides(overrides: Any) -> Dict[str, Dict[str, str]]:
@@ -108,17 +111,55 @@ def labels_for(raw: pd.DataFrame, layout: Dict[str, str]) -> Tuple[Dict[int, str
     return labels, target
 
 
-def apply_layout(raw: pd.DataFrame, layout: Optional[Dict[str, str]]) -> pd.DataFrame:
-    """A copy of the tab's cells with each data row's label written as `category-item` (or the item) into the label column."""
+def block_heading_labels(raw: pd.DataFrame, table: Optional[Dict[str, Any]]) -> Dict[int, str]:
+    """{raw row: label} for the rows of the tab's ready-made block that sit under a heading row (text in the label column, no figure on the
+    row): the label becomes `heading-item`, which the deck's table turns into a heading over its items. The block is the one the extractor
+    found (table: its header row and label column); it ends at its total row."""
+    if raw is None or not table or table.get("header_row") is None or table.get("label_col") is None:
+        return {}
+    header, label_col = int(table["header_row"]), int(table["label_col"])
+    if label_col >= raw.shape[1]:
+        return {}
+    width = min(len(table.get("periods") or []) + 3, 12)
+    labels: Dict[int, str] = {}
+    heading = ""
+    for r in range(header + 1, min(raw.shape[0], header + 151)):
+        text = cell_text(raw.iat[r, label_col])
+        if _TOTAL_LABEL.match(text):
+            break
+        pattern = _pattern(raw, r, label_col, label_col + width)
+        if not text:
+            continue
+        if pattern.startswith("T") and "N" not in pattern:
+            heading = text
+        elif heading and "N" in pattern and not text.startswith(heading):
+            labels[r] = f"{heading}-{text}"
+    return labels
+
+
+def apply_layout(raw: pd.DataFrame, layout: Optional[Dict[str, Any]], probe: Any = None) -> pd.DataFrame:
+    """A copy of the tab's cells with labels rewritten: `category-item` from two columns (item_col, category_col), and under block_headings
+    each row of the ready-made block under the heading above it. `probe(frame)` returns the block the extractor finds in a frame (the
+    caller owns the extractor); block_headings needs it."""
     if raw is None or not layout:
         return raw
-    labels, target = labels_for(raw, layout)
-    if not labels:
-        return raw
-    out = raw.copy()
-    out[out.columns[target]] = out[out.columns[target]].astype(object)
-    for r, text in labels.items():
-        out.iat[r, target] = text
+    out = raw
+    if layout.get("item_col"):
+        labels, target = labels_for(out, layout)
+        if labels:
+            out = out.copy()
+            out[out.columns[target]] = out[out.columns[target]].astype(object)
+            for r, text in labels.items():
+                out.iat[r, target] = text
+    if layout.get("block_headings") and probe is not None:
+        table = probe(out)
+        labels = block_heading_labels(out, table)
+        if labels:
+            label_col = int(table["label_col"])
+            out = out.copy() if out is raw else out
+            out[out.columns[label_col]] = out[out.columns[label_col]].astype(object)
+            for r, text in labels.items():
+                out.iat[r, label_col] = text
     return out
 
 
@@ -298,34 +339,56 @@ def describe_account(session: Any, account: str, *, rows: int = 60, shape: bool 
     out["report_view"] = report_view(df, raw, shape)
     out["columns"] = _column_profile(raw, min(idxs), max(idxs), period_cols, label_idx, shape) if idxs else []
     out["suggestion"] = suggest(out["columns"], label_idx, len(out["repeated_labels"]))
+    if out["report_view"] and out["report_view"]["headings_in_the_source"] and not (out["layout_in_force"] or {}).get("block_headings"):
+        out["suggestion"] = {**(out["suggestion"] or {}), "block_headings": True}
     return out
 
 
-def propose_layout(session: Any, account: str, item_col: str, category_col: str = "") -> Dict[str, Any]:
-    """The labels the account's rows would have with this item (and category) column, next to the ones they have. Applies nothing."""
+def _groups(labels: List[Any]) -> int:
+    seen: Dict[str, int] = {}
+    for x in labels:
+        if x:
+            seen[str(x)] = seen.get(str(x), 0) + 1
+    return sum(1 for n in seen.values() if n > 1)
+
+
+def propose_layout(session: Any, account: str, item_col: str = "", category_col: str = "", block_headings: bool = False) -> Dict[str, Any]:
+    """The labels the account's rows would have with this reading, next to the ones they have. Applies nothing. The reading is an item (and
+    category) column of the schedule, and/or block_headings: the rows of the tab's ready-made block take the heading row above them as their
+    category."""
     key = _account_key(session, account)
     df = session.dfs[key]
     sheet, raw = _raw_of(session, df)
     if raw is None:
         raise ValueError(f"the tab of {key!r} ({sheet!r}) could not be read again")
-    layout = clean_layout({"item_col": item_col, "category_col": category_col})
+    layout = clean_layout({"item_col": item_col, "category_col": category_col, "block_headings": block_headings})
     if layout is None:
-        raise ValueError("name the item column by its letter, e.g. C")
-    labels, target = labels_for(raw, layout)
-    if not labels:
-        raise ValueError(f"column {layout['item_col']} gives no label: it holds no text on the rows that carry figures")
+        raise ValueError("name the item column by its letter, e.g. C, or ask for block_headings")
     before = _frame_rows(df, 0)
     by_row = {r["excel_row"]: r for r in before if r["excel_row"]}
-    pairs = [{"excel_row": r + 1, "was": by_row[r + 1]["label"] if r + 1 in by_row else None, "becomes": text} for r, text in sorted(labels.items())]
+    pairs: List[Dict[str, Any]] = []
+    written: List[str] = []
+    if layout.get("item_col"):
+        labels, target = labels_for(raw, layout)
+        if not labels:
+            raise ValueError(f"column {layout['item_col']} gives no label: it holds no text on the rows that carry figures")
+        pairs += [{"excel_row": r + 1, "was": by_row[r + 1]["label"] if r + 1 in by_row else None, "becomes": text} for r, text in sorted(labels.items())]
+        written.append(letter(target))
+    if layout.get("block_headings"):
+        table = df.attrs.get("presentation_detail_table") or {}
+        labels = block_heading_labels(raw, table)
+        if not labels:
+            raise ValueError("the account has no ready-made block with heading rows (text, no figure) over its items to carry into the labels")
+        lc = int(table["label_col"])
+        pairs += [{"excel_row": r + 1, "was": cell_text(raw.iat[r, lc]), "becomes": text} for r, text in sorted(labels.items())]
+        written.append(letter(lc))
     categories: Dict[str, int] = {}
-    for text in labels.values():
-        head = re.split(r"\s*[-－—]\s*", text, maxsplit=1)
+    for x in pairs:
+        head = re.split(r"\s*[-－—]\s*", x["becomes"], maxsplit=1)
         if len(head) == 2:
             categories[head[0]] = categories.get(head[0], 0) + 1
-    new_labels = list(labels.values())
-    return {"account": key, "sheet": sheet, "layout": layout, "rows_relabelled": len(pairs),
-            "rows_in_account": len(before), "preview": pairs[:14],
+    return {"account": key, "sheet": sheet, "layout": layout, "rows_relabelled": len(pairs), "rows_in_account": len(before), "preview": pairs[:14],
             "headings": sum(1 for n in categories.values() if n >= 2), "categories": len(categories),
-            "repeated_before": len([1 for g in _repeated(before, False)]), "repeated_after": len(new_labels) - len(set(new_labels)),
+            "repeated_before": _groups([x["was"] for x in pairs]), "repeated_after": _groups([x["becomes"] for x in pairs]),
             "figures_changed": False, "total_ties_before": _tie(before),
-            "needs": "a person applies this; the agent only proposes it", "label_column_written": letter(target)}
+            "needs": "a person applies this; the agent only proposes it", "label_column_written": ",".join(written)}

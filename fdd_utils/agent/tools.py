@@ -375,11 +375,11 @@ def describe_account(session: SourceSession, account: str, rows: int = 60, shape
         raise ToolError("BAD_ARGS", str(exc)) from exc
 
 
-def propose_layout(session: SourceSession, account: str, item_col: str, category_col: str = "") -> Dict[str, Any]:
+def propose_layout(session: SourceSession, account: str, item_col: str = "", category_col: str = "", block_headings: bool = False) -> Dict[str, Any]:
     from . import layout as LY
     key = _account(session, account)
     try:
-        proposal = LY.propose_layout(session, key, item_col, category_col or "")
+        proposal = LY.propose_layout(session, key, item_col or "", category_col or "", bool(block_headings))
     except ValueError as exc:
         raise ToolError("BAD_ARGS", str(exc)) from exc
     session.proposals[proposal["account"]] = proposal
@@ -461,12 +461,14 @@ _TOOLS += [
          {"account": {"type": "str", "required": True, "help": ""},
           "rows": {"type": "int", "required": False, "help": "rows to list, default 60, at most 200"},
           "shape": {"type": "bool", "required": False, "help": "true leaves out every text taken from the workbook (headers, labels, examples)"}}, describe_account),
-    Tool("propose_layout", "Propose which column of an account's tab is the ITEM (e.g. the counterparty) and which is the CATEGORY, as column letters from "
-         "describe_account. Returns the labels the rows would have, next to the ones they have, and how many headings the deck would get. It applies nothing: "
-         "the person sees the difference and applies it; figures never change.",
+    Tool("propose_layout", "Propose how an account's tab is read: which column is the ITEM (e.g. the counterparty) and which the CATEGORY, as column letters from "
+         "describe_account; and/or block_headings=true when the tab's ready-made table (report_view) has heading rows over its items, so each item takes the "
+         "heading above it as its category. Returns the labels the rows would have, next to the ones they have, and how many headings the deck would get. "
+         "It applies nothing: the person sees the difference and applies it; figures never change.",
          {"account": {"type": "str", "required": True, "help": ""},
-          "item_col": {"type": "str", "required": True, "help": "column letter of the item, e.g. C"},
-          "category_col": {"type": "str", "required": False, "help": "column letter of the category, e.g. B; leave out for no category"}}, propose_layout),
+          "item_col": {"type": "str", "required": False, "help": "column letter of the item, e.g. C"},
+          "category_col": {"type": "str", "required": False, "help": "column letter of the category, e.g. B; leave out for no category"},
+          "block_headings": {"type": "bool", "required": False, "help": "true: carry the report_view's heading rows into the labels"}}, propose_layout),
     Tool("find_capability", "Look up code that already exists (wrapping, character counts, packing, verification, formatting) by what it does. Returns signature, "
          "what it touches, tests, callers and how many warning/measurement comments it carries. Use it before writing anything new.",
          {"query": {"type": "str", "required": True, "help": "English words, e.g. 'characters per line wrap width'"},
