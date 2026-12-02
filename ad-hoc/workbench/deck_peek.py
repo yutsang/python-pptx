@@ -5,6 +5,7 @@ table, a few of its rows, how large its figures are, and the text boxes that are
     python ad-hoc/workbench/deck_peek.py NAME           the newest deck there whose file name holds NAME
     python ad-hoc/workbench/deck_peek.py deck.pptx       that file
     python ad-hoc/workbench/deck_peek.py NAME --slides 4  the first 4 slides (default 3)
+    python ad-hoc/workbench/deck_peek.py NAME --slides 2 --rows 30 --cols 6   every row and column of a table (default 4 and 4)
 
 Cells are printed as repr, so an empty string, a lone space and a non-breaking space differ. The same lines are written to
 fdd_utils/output/peek_<time>.txt as UTF-8 (a Windows console shows Chinese unreliably); paste from the file when the console garbles it.
@@ -79,7 +80,7 @@ def frame_lines(shape) -> List[str]:
     return out
 
 
-def peek(path: Path, slides: int = 3) -> List[str]:
+def peek(path: Path, slides: int = 3, rows: int = 4, cols: int = 4) -> List[str]:
     from pptx import Presentation
     deck = Presentation(str(path))
     lines = [f"{path.name}   {len(deck.slides)} slides"]
@@ -89,7 +90,7 @@ def peek(path: Path, slides: int = 3) -> List[str]:
         lines.append(f"  slide {number}")
         for shape in shapes_of(slide.shapes):
             if getattr(shape, "has_table", False) and shape.has_table:
-                lines += table_lines(shape.table)
+                lines += table_lines(shape.table, rows, cols)
             elif getattr(shape, "has_text_frame", False) and shape.has_text_frame:
                 lines += frame_lines(shape)
     return lines
@@ -103,12 +104,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("deck", nargs="?", default="", help="a .pptx file, or text in the name of a deck in fdd_utils/output (default: the newest)")
     ap.add_argument("--slides", type=int, default=3, help="how many slides from the first (default 3)")
+    ap.add_argument("--rows", type=int, default=4, help="rows of each table to print (default 4)")
+    ap.add_argument("--cols", type=int, default=4, help="columns of each table to print (default 4)")
     args = ap.parse_args(argv)
     path = find_deck(args.deck)
     if path is None:
         print(f"no deck found for {args.deck!r} in {OUTPUT}")
         return 1
-    lines = peek(path, args.slides)
+    lines = peek(path, args.slides, args.rows, args.cols)
     OUTPUT.mkdir(parents=True, exist_ok=True)
     target = OUTPUT / f"peek_{time.strftime('%Y%m%d_%H%M%S')}.txt"
     target.write_text("\n".join(lines) + "\n", encoding="utf-8")

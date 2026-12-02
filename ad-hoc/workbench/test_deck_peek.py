@@ -64,6 +64,16 @@ class Reading(unittest.TestCase):
         self.assertIn("type 5.66 to 9 pt", text)
         self.assertIn("under 7 pt (5.66): '小字的一段话'", text)
 
+    def test_rows_and_columns_are_as_many_as_asked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "d.pptx"
+            build(path)
+            short = "\n".join(dp.peek(path, rows=1, cols=1))
+            full = "\n".join(dp.peek(path, rows=9, cols=9))
+        self.assertNotIn("'货币资金'", short)
+        self.assertIn("'货币资金' | '214,000,000' | '(3,500)'", full)
+        self.assertIn("'Description' | '2023年12月31日' | '2024年12月31日'", full)
+
     def test_slides_past_the_limit_are_left_out(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "d.pptx"
