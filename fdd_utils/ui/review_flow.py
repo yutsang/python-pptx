@@ -1,45 +1,37 @@
-"""The review workspace: step by step over what the run produced, with the agent beside each step.
+"""The workspace: the workbook's tab on the left, what was read from it on the right, and a chat with the agent under them.
 
-    ② Data        where each account's figures come from and how the rows are grouped; say what is wrong, the agent looks at the tab and
-                  proposes a different reading, you see the labels it would give and apply it
-    ③ Commentary  each account's paragraph with what the verifier refused; say what to change, or let the agent fix a refused sentence
-                  from the verifier's own words; accept what you are satisfied with
-    ④ Deck        the existing export and its delivery decision (the deck is drawn by code that does not change)
+    pick an account  ->  left: the cells of its tab in Excel (the rows read are shaded)    right: the table the deck will draw from them
+    type what is wrong ("the suppliers are missing", "group these", "write this one shorter")
+    the agent looks at the tab with its tools and answers; a different reading of the tab comes as a preview with Apply / Discard,
+    a paragraph it wrote and the verifier accepted comes with "Use this as the comment"
 
-The mapping of tabs to accounts and the drawing of the deck are not touched here. Everything runs on the session the commentary run left
-in session_state (agent_run.WORK_KEY), the same one the Agent workbench below it uses, so a reading applied here is the one the next run
-reads. Nothing is written by a model until a message is sent or a button that says so is pressed.
+Nothing else changes: the mapping of tabs to accounts and the drawing of the deck are the code that was there. The commentary of the whole
+book is written when the person asks for it (Write the comments), not when the file is processed. Everything runs on the session in
+session_state (agent_run.WORK_KEY), so a reading applied here is the one the whole-book run reads.
 """
 from __future__ import annotations
 
+import os
+import re
 from typing import Any, Callable, Dict, List, Optional
 
+import pandas as pd
 import streamlit as st
 
-from .agent_panel import EXPORT_KEY, KEY, _open_work, _show_export, reading_card, reading_text
-
-STAGES = ("data", "comment", "deck")
-LABELS = {"data": "② Data", "comment": "③ Commentary", "deck": "④ Deck"}
+from .agent_panel import EXPORT_KEY, KEY, _open_work, _show_export, reading_text
 
 
-def _go(stage: str) -> None:
-    st.session_state["review_stage"] = stage
+def workspace_on(session_state: Any) -> bool:
+    return bool(session_state.get("workspace_mode", True))
 
 
-def _say(scope: str, role: str, text: str) -> None:
-    st.session_state.setdefault(f"review_chat_{scope}", []).append({"role": role, "text": text})
+def writing_all(session_state: Any) -> bool:
+    """The whole-book run is asked for and has not finished: the page below is busy and typing here would stop it."""
+    return bool(session_state.get("ai_run_requested")) and session_state.get("ai_results") is None and not session_state.get("book_error")
 
 
-def _chat(scope: str, placeholder: str, on_message: Callable[[str], None]) -> None:
-    """The thread of this scope and the box under it. on_message(text) answers (it calls _say) and the page runs again."""
-    for message in st.session_state.get(f"review_chat_{scope}", []):
-        with st.chat_message(message["role"]):
-            st.markdown(message["text"])
-    text = st.chat_input(placeholder, key=f"review_input_{scope}")
-    if text:
-        _say(scope, "user", text)
-        on_message(text)
-        st.rerun()
+def _say(scope: str, role: str, text: str, **extra: Any) -> None:
+    st.session_state.setdefault(f"ws_chat_{scope}", []).append({"role": role, "text": text, **extra})
 
 
 def _turn_text(turn: Any) -> str:
@@ -56,237 +48,217 @@ def _turn_text(turn: Any) -> str:
     return "\n".join(lines) or "I found nothing to change."
 
 
-def _thousands(value: Any) -> Any:
+def _k(value: Any) -> Any:
     try:
-        return None if value is None else round(float(value) / 1000.0, 1)
+        return None if value is None or pd.isna(value) else round(float(value) / 1000.0, 1)
     except (TypeError, ValueError):
         return None
 
 
-def _deck_table(df: Any) -> List[Dict[str, Any]]:
-    """The rows the deck's table is drawn from, in 千元 as the deck shows them: the tab's ready-made block when there is one, else the schedule."""
-    import re
+def _scrape_rows(df: Any) -> List[Dict[str, Any]]:
+    """What was read, as the deck will draw it (千元): the tab's ready-made block when it has one, else the schedule's rows, with the rows
+    that share a category grouped under a heading by the deck's own rule."""
+    from ..pptx.helpers import _group_plan_rows_by_category
     t = df.attrs.get("presentation_detail_table") or {}
+    labels = t.get("period_labels") or {}
     if t.get("rows"):
-        labels = t.get("period_labels") or {}
         periods = list(t.get("periods") or [])
-        rows: List[Dict[str, Any]] = []
+        entries = [{"kind": "data", "label": str(r.get("label")), "values": dict(r.get("values") or {}), "children": r.get("children")} for r in t["rows"]]
+        total = t.get("total_row")
+    else:
+        periods = [c for c in df.columns if re.match(r"^\d{4}-\d{2}-\d{2}$", str(c))]
+        rows = [(str(r[df.columns[0]]), {p: r.get(p) for p in periods}) for _, r in df.iterrows()]
+        total = None
+        entries = [{"kind": "data", "label": a, "values": b} for a, b in rows]
+    if not any(e.get("children") for e in entries):
+        entries = _group_plan_rows_by_category([{k: v for k, v in e.items() if k != "children"} for e in entries])
+    out: List[Dict[str, Any]] = []
+    for e in entries:
+        kind = e.get("kind")
+        head = {"": ("▸ " if kind == "group" else "      " if kind == "grouped" else "") + str(e.get("label"))}
+        out.append({**head, **({} if kind == "group" else {labels.get(p, p): _k((e.get("values") or {}).get(p)) for p in periods})})
+        for child in e.get("children") or []:
+            out.append({"": "      " + str(child.get("label")), **{labels.get(p, p): _k((child.get("values") or {}).get(p)) for p in periods}})
+    if total:
+        out.append({"": str(total.get("label") or "合计"), **{labels.get(p, p): _k((total.get("values") or {}).get(p)) for p in periods}})
+    return out
 
-        def add(entry: Dict[str, Any], indent: str) -> None:
-            rows.append({"": indent + str(entry.get("label")), **{labels.get(p, p): _thousands((entry.get("values") or {}).get(p)) for p in periods}})
-            for child in entry.get("children") or []:
-                add(child, "    ")
 
-        for entry in t["rows"]:
-            add(entry, "")
-        if t.get("total_row"):
-            add(t["total_row"], "")
-        return rows
-    periods = [c for c in df.columns if re.match(r"^\d{4}-\d{2}-\d{2}$", str(c))]
-    return [{"": str(row[df.columns[0]]), **{p: _thousands(row.get(p)) for p in periods}} for _, row in df.iterrows()]
+def _cell(value: Any) -> str:
+    if value is None or (not isinstance(value, str) and pd.isna(value)):
+        return ""
+    if isinstance(value, float):
+        return f"{value:,.2f}".rstrip("0").rstrip(".")
+    if isinstance(value, int) and not isinstance(value, bool):
+        return f"{value:,}"
+    return str(value)
 
 
-# ---------------------------------------------------------------------------------------------------------------------------
-# ② data
-# ---------------------------------------------------------------------------------------------------------------------------
-
-def _stage_data(work: Any, session_state: Any) -> None:
+def _excel_view(work: Any, df: Any, d: Dict[str, Any]) -> Optional[Any]:
+    """The cells of the account's tab as Excel shows them (row numbers, column letters), a window around what was read, the rows of the
+    schedule shaded yellow and the ready-made block the deck draws shaded blue."""
     from ..agent import layout as LY
+    sheet, raw = LY._raw_of(work.source, df)
+    if raw is None or raw.empty:
+        return None
+    rows = [int(x) for x in df.get("__source_row_idx", []) if x is not None and not pd.isna(x)]
+    rv = d.get("report_view")
+    first = min(rows + ([rv["header_row"] - 1] if rv else []) or [0])
+    last = max(rows + ([rv["last_row_read"] - 1] if rv else []) or [0])
+    r0 = max(first - 4, 0)
+    r1 = min(raw.shape[0], max(last + 8, first + 40), first + 160)
+    c1 = min(raw.shape[1], max(16, (LY.index_of(rv["label_col"]) + 8) if rv else 16), 48)
+    view = raw.iloc[r0:r1, :c1].map(_cell)
+    view.index = [r + 1 for r in range(r0, r1)]
+    view.columns = [LY.letter(c) for c in range(c1)]
+    shade = pd.DataFrame("", index=view.index, columns=view.columns)
+    for r in rows:
+        if r0 <= r < r1:
+            shade.loc[r + 1, view.columns[: min(c1, 14)]] = "background-color: rgba(255, 200, 0, 0.22)"
+    if rv:
+        c0 = LY.index_of(rv["label_col"])
+        for r in range(rv["header_row"], min(rv["last_row_read"], r1) + 1):
+            if r0 < r <= r1:
+                shade.loc[r, view.columns[c0: min(c1, c0 + 8)]] = "background-color: rgba(70, 150, 255, 0.25)"
+    return view.style.apply(lambda _: shade, axis=None)
+
+
+# ---------------------------------------------------------------------------------------------------------------------------
+
+def _proposal(work: Any, key: str, session_state: Any) -> None:
+    proposal = work.source.proposals.get(key)
+    if not proposal:
+        return
+    lay = proposal["layout"]
+    with st.container(border=True):
+        st.markdown(f"**The agent proposes:** read the tab with {reading_text(lay)}. {proposal['rows_relabelled']} rows get a new label, "
+                    f"{proposal['headings']} heading(s) in the deck, the figures do not change.")
+        st.dataframe([{"Excel row": x["excel_row"], "now": x["was"], "would be": x["becomes"]} for x in proposal["preview"][:8]],
+                     use_container_width=True, hide_index=True)
+        a, b, _ = st.columns([1, 1, 4])
+        if a.button("Apply", key=f"ws_apply_{key}"):
+            with st.spinner("Reading the tab again…"):
+                result = work.set_layout(key, lay.get("item_col", ""), lay.get("category_col", ""), bool(lay.get("block_headings")))
+            session_state["layout_overrides"] = dict(work.layout_overrides)
+            _say(f"{key}", "assistant", f"Done: {key} is read with {reading_text(lay)}." if result.get("ok") else f"The reading failed: {result.get('error')}")
+            st.rerun()
+        if b.button("Discard", key=f"ws_discard_{key}"):
+            work.source.proposals.pop(key, None)
+            st.rerun()
+
+
+def _comment(work: Any, key: str) -> None:
+    view = next((v for v in work.candidates_view() if v["account"] == key), None)
+    if view is None:
+        st.caption("No comment for this account yet. Ask the agent to write one, or use “Write the comments” above.")
+        return
+    st.markdown(view["text"])
+    v = view["verification"]
+    st.caption(("accepted · " if view["status"] == "accepted" else "") + f"{v['verified']} verified, {v['inference']} inference, "
+               f"{v['failed']} failed, {v['unverified']} unverified" + (f" · {view['invalid_reason']}" if view["invalid_reason"] else ""))
+    candidate = work.source.candidates.get(key)
+    for verdict in (candidate.outcome.get("verdicts") if candidate else None) or []:
+        if verdict.get("verdict") in ("failed", "unverified"):
+            finding = next((f for f in verdict.get("findings") or [] if f.get("severity") in ("failed", "review")), {})
+            st.warning(f"Refused: {verdict.get('text')}  \n{finding.get('message') or verdict.get('verdict')}")
+
+
+def render_workspace(session_state: Any, factory: Optional[Callable[[Any], Any]] = None) -> None:
+    from ..agent import layout as LY
+    if not session_state.get("temp_path") or not os.path.exists(str(session_state.get("temp_path"))):
+        return
+    if writing_all(session_state):
+        st.info("Writing the comments of every account… the workspace opens when it is done (typing now would stop the run).")
+        return
+    work = session_state.get(KEY)
+    if work is None:
+        if session_state.get("workspace_error"):
+            st.error(session_state["workspace_error"])
+            if st.button("Try again", key="ws_retry"):
+                session_state.pop("workspace_error", None)
+                st.rerun()
+            return
+        try:
+            with st.spinner("Reading the workbook for the agent…"):
+                session_state[KEY] = work = (factory or _open_work)(session_state)
+        except Exception as exc:                                            # noqa: BLE001
+            session_state["workspace_error"] = f"{type(exc).__name__}: {exc}"
+            st.rerun()
+            return
     accounts = [k for k in work.source.contracts if k in work.source.dfs]
     if not accounts:
-        st.info("This workbook gave no account to review.")
+        st.info("The agent found no account to work on in this workbook.")
         return
-    in_force = {sheet for sheet in work.layout_overrides}
 
-    def label(k: str) -> str:
-        sheet = str(work.source.dfs[k].attrs.get("source_sheet_name") or "")
-        return k + ("  ⚑ proposal waiting" if k in work.source.proposals else "  ✎ read your way" if sheet in in_force else "")
+    top, write_all, deck = st.columns([5, 2, 2])
+    key = top.selectbox("Account", accounts, key="ws_account", label_visibility="collapsed",
+                        format_func=lambda k: k + ("   ⚑ proposal waiting" if k in work.source.proposals else ""))
+    if write_all.button("Write the comments", key="ws_write_all", help="The agent writes every account (a paid run)"):
+        session_state["ai_run_requested"] = True
+        session_state["ai_results"] = None
+        st.rerun()
+    if deck.button("Make the deck", key="ws_deck", disabled=not work.candidates_view()):
+        with st.spinner("Writing the deck and checking the slides…"):
+            session_state[EXPORT_KEY] = work.export()
+        st.rerun()
+    _show_export(session_state.get(EXPORT_KEY))
 
-    key = st.selectbox("Account", accounts, key="review_account", format_func=label)
+    df = work.source.dfs[key]
     try:
         d = LY.describe_account(work.source, key, rows=200)
     except Exception as exc:                                                # noqa: BLE001
         st.warning(f"{type(exc).__name__}: {exc}")
         return
     tie = d.get("tie") or {}
-    st.caption(f"Read from sheet {d['sheet']!r}, {d['rows_read']} rows · "
-               + ("the rows add up to the tab's total" if tie.get("ties") else
-                  f"the rows differ from the tab's total by {tie.get('difference'):,}" if tie.get("checked") else "no total row to check against")
-               + (f" · read with {reading_text(d['layout_in_force'])}" if d.get("layout_in_force") else ""))
-    first, second, third = st.tabs(["The table the deck draws (千元)", "Rows of the schedule (yuan)", "Columns of the tab"])
-    with first:
-        rows = _deck_table(work.source.dfs[key])
-        st.dataframe(rows, use_container_width=True, hide_index=True) if rows else st.caption("Nothing to draw for this account.")
+    left, right = st.columns(2)
+    with left:
+        st.markdown(f"**Excel tab** `{d['sheet']}`")
+        view = _excel_view(work, df, d)
+        if view is not None:
+            st.dataframe(view, use_container_width=True, height=340)
+            st.caption("Yellow: the rows read as the schedule" + (" · blue: the ready-made table the deck draws" if d.get("report_view") else ""))
+    with right:
+        st.markdown("**Read from it** (千元, as the deck will draw it)")
+        rows = _scrape_rows(df)
+        if rows:
+            st.dataframe(rows, use_container_width=True, height=340, hide_index=True)
+        st.caption(("the rows add up to the tab's total" if tie.get("ties") else f"the rows differ from the tab's total by {tie.get('difference'):,}"
+                    if tie.get("checked") else "no total row to check against")
+                   + (f" · read with {reading_text(d['layout_in_force'])}" if d.get("layout_in_force") else ""))
+        if d["repeated_labels"]:
+            st.caption(f"⚠ {len(d['repeated_labels'])} label(s) stand on several rows: the deck cannot tell them apart")
         rv = d.get("report_view")
-        if rv:
-            st.caption(f"Drawn from a block of the tab: label column {rv['label_col']}, rows {rv['header_row']} to {rv['last_row_read']}, "
-                       f"{rv['headings_in_the_source']} heading row(s) in the source block.")
-    with second:
-        st.dataframe([{"Excel row": r["excel_row"], "label as read": r["label"], "latest figure": r["latest"]} for r in d["rows"]],
-                     use_container_width=True, hide_index=True)
-    with third:
-        st.dataframe([{"column": c["col"], "header": c["header"], "role": c["role"], "text rows": c["text_rows"], "figure rows": c["number_rows"],
-                       "different texts": c["distinct_text"], "examples": ", ".join(c.get("examples") or [])}
-                      for c in d.get("columns") or [] if c["text_rows"] or c["number_rows"]], use_container_width=True, hide_index=True)
-    if d["repeated_labels"]:
-        st.warning(f"{len(d['repeated_labels'])} label(s) stand on several rows, e.g. {d['repeated_labels'][0]['label']!r} on "
-                   f"{d['repeated_labels'][0]['times']} rows: the deck cannot tell them apart.")
-    if rv and rv["headings_in_the_source"] and not (d.get("layout_in_force") or {}).get("block_headings"):
-        st.warning(f"The source block has {rv['headings_in_the_source']} heading row(s) over its items that the deck does not show.")
+        if rv and rv["headings_in_the_source"] and not (d.get("layout_in_force") or {}).get("block_headings"):
+            st.caption(f"⚠ the tab's table has {rv['headings_in_the_source']} heading row(s) the deck does not show")
+        if d.get("layout_in_force") and st.button("Undo the new reading of this tab", key=f"ws_undo_{key}"):
+            work.clear_layout(key)
+            session_state["layout_overrides"] = dict(work.layout_overrides)
+            st.rerun()
+    with st.expander("Comment", expanded=work.source.candidates.get(key) is not None):
+        _comment(work, key)
 
-    def on_message(text: str) -> None:
+    thread = st.session_state.get(f"ws_chat_{key}", [])
+    for n, message in enumerate(thread):
+        with st.chat_message(message["role"]):
+            st.markdown(message["text"])
+            if message.get("can_use") and n == len(thread) - 1:
+                if st.button("Use this as the comment", key=f"ws_use_{key}_{n}"):
+                    turn = work.report("", key)
+                    thread[n]["can_use"] = False
+                    _say(key, "assistant", "It is now the comment of this account." if getattr(turn, "ok", True) else "I could not put it in.")
+                    if work.first_generation_accounts():
+                        from ..agent import book as B
+                        session_state["ai_results"] = B.results_for_deck(work)
+                        session_state["pptx_ready"] = False
+                    st.rerun()
+    _proposal(work, key, session_state)
+    text = st.chat_input("Tell the agent what is wrong with this account, or what to write", key="ws_input")
+    if text:
+        _say(key, "user", text)
         try:
             with st.spinner("The agent is looking at the tab…"):
                 turn = work.ask(f"[{key}] {text}")
-            _say(f"data_{key}", "assistant", _turn_text(turn))
+            _say(key, "assistant", _turn_text(turn), can_use=bool(turn.ok and turn.text))
         except Exception as exc:                                            # noqa: BLE001
-            _say(f"data_{key}", "assistant", f"I could not run: {type(exc).__name__}: {exc}")
-
-    st.markdown("**Tell the agent what is wrong with this account's data**")
-    _chat(f"data_{key}", "e.g. the suppliers are missing / group these under their category / why is this row here?", on_message)
-    reading_card(work, key, session_state, d, prefix="review_layout")
-    st.button("The data is right → ③ Commentary", key="review_to_comment", on_click=_go, args=("comment",))
-
-
-# ---------------------------------------------------------------------------------------------------------------------------
-# ③ commentary
-# ---------------------------------------------------------------------------------------------------------------------------
-
-def _refused(work: Any, key: str) -> List[Dict[str, str]]:
-    candidate = work.source.candidates.get(key)
-    out = []
-    for v in (candidate.outcome.get("verdicts") if candidate else None) or []:
-        if v.get("verdict") in ("failed", "unverified"):
-            finding = next((f for f in v.get("findings") or [] if f.get("severity") in ("failed", "review")), {})
-            out.append({"text": str(v.get("text") or ""), "why": str(finding.get("message") or v.get("verdict")), "code": str(finding.get("code") or "")})
-    return out
-
-
-def _sync_results(work: Any, session_state: Any) -> None:
-    """What the commentary tabs and the deck button read follows the session after an edit."""
-    from ..agent import book as B
-    if work.first_generation_accounts():
-        session_state["ai_results"] = B.results_for_deck(work)
-        session_state["pptx_ready"] = False
-
-
-def _stage_comment(work: Any, session_state: Any) -> None:
-    views = {v["account"]: v for v in work.candidates_view()}
-    accounts = [k for k in work.source.contracts if k in work.source.dfs]
-    if not accounts:
-        return
-
-    def label(k: str) -> str:
-        v = views.get(k)
-        if v is None:
-            return k + "  – no draft"
-        refused = bool(_refused(work, k)) and v["status"] != "accepted"
-        return k + ("  ✔ accepted" if v["status"] == "accepted" and not refused else "  ⚠ refused sentences" if refused
-                    else "  ✎ draft" if v["status"] == "validated" else "  ✗ no longer stands" if v["status"] == "invalid" else "  ✗ failed checks")
-
-    key = st.selectbox("Account", accounts, key="review_comment_account", format_func=label)
-    view = views.get(key)
-    if view is None:
-        st.info("No paragraph yet for this account.")
-        if st.button(f"Write {key}", key=f"review_write_{key}"):
-            with st.spinner("Writing…"):
-                work.draft_entity([key])
-            _sync_results(work, session_state)
-            st.rerun()
-    else:
-        if view["invalid_reason"]:
-            st.error(view["invalid_reason"] + ". Write it again from the data as it is now.")
-        st.markdown(view["text"])
-        v = view["verification"]
-        st.caption(f"{v['verified']} verified, {v['inference']} inference, {v['failed']} failed, {v['unverified']} unverified")
-        for item in view["unresolved"]:
-            st.warning("Open: " + item)
-        refused = _refused(work, key)
-        for n, r in enumerate(refused):
-            with st.container(border=True):
-                st.markdown(f"**Refused:** {r['text']}")
-                st.caption(r["why"])
-
-                def fix(r=r) -> None:
-                    try:
-                        with st.spinner("The agent is correcting the sentence…"):
-                            turn = work.edit(f"Correct this sentence so the verifier accepts it, changing nothing else. Sentence: {r['text']} "
-                                             f"Verifier: {r['why']}", key)
-                        _say(f"comment_{key}", "assistant", _turn_text(turn))
-                        _sync_results(work, session_state)
-                    except Exception as exc:                                # noqa: BLE001
-                        _say(f"comment_{key}", "assistant", f"I could not run: {type(exc).__name__}: {exc}")
-
-                if st.button("Let the agent correct this sentence from the verifier's words", key=f"review_fix_{key}_{n}"):
-                    fix()
-                    st.rerun()
-        a, b, c = st.columns(3)
-        if view["status"] == "validated" and a.button("Accept this paragraph", key=f"review_accept_{key}"):
-            work.accept(key)
-            _sync_results(work, session_state)
-            st.rerun()
-        if view["status"] == "accepted" and a.button("Take back acceptance", key=f"review_unaccept_{key}"):
-            work.unaccept(key)
-            st.rerun()
-        if b.button("Write it again from the data", key=f"review_again_{key}"):
-            with st.spinner("Writing…"):
-                work.draft_entity([key])
-            _sync_results(work, session_state)
-            st.rerun()
-
-    def on_message(text: str) -> None:
-        try:
-            with st.spinner("The agent is rewriting the paragraph…"):
-                turn = work.edit(text, key)
-            _say(f"comment_{key}", "assistant", _turn_text(turn))
-            _sync_results(work, session_state)
-        except Exception as exc:                                            # noqa: BLE001
-            _say(f"comment_{key}", "assistant", f"I could not run: {type(exc).__name__}: {exc}")
-
-    st.markdown("**Tell the agent what to change in this paragraph**")
-    _chat(f"comment_{key}", "e.g. shorter / name the three largest suppliers / drop the sentence about ageing", on_message)
-    st.button("The commentary is right → ④ Deck", key="review_to_deck", on_click=_go, args=("deck",))
-
-
-# ---------------------------------------------------------------------------------------------------------------------------
-# ④ deck
-# ---------------------------------------------------------------------------------------------------------------------------
-
-def _stage_deck(work: Any, session_state: Any) -> None:
-    views = work.candidates_view()
-    accepted = [v for v in views if v["status"] == "accepted"]
-    marked = [v["account"] for v in views if v["status"] != "accepted" and _refused(work, v["account"])]
-    st.markdown(f"{len(accepted)} paragraph(s) accepted" + (f" · {len(marked)} with sentences the verifier refused ({', '.join(marked[:6])}), "
-                                                            "which go into the deck marked and hold its delivery" if marked else ""))
-    st.caption("The deck is drawn by the same code as before; this step only writes it from what you accepted.")
-    if st.button("Write the deck", key="review_export", disabled=not (accepted or work.first_generation_accounts())):
-        with st.spinner("Writing the deck and checking the slides…"):
-            session_state[EXPORT_KEY] = work.export()
+            _say(key, "assistant", f"I could not run: {type(exc).__name__}: {exc}")
         st.rerun()
-    _show_export(session_state.get(EXPORT_KEY))
-
-
-# ---------------------------------------------------------------------------------------------------------------------------
-
-def render_review_workspace(session_state: Any, factory: Optional[Callable[[Any], Any]] = None) -> None:
-    import os
-    if not session_state.get("temp_path") or not os.path.exists(str(session_state.get("temp_path"))):
-        return
-    st.markdown("### Review step by step")
-    work = session_state.get(KEY)
-    if work is None:
-        st.caption("Look at what was read from the workbook, and tell the agent what to change, before and after the commentary is written. "
-                   "Opening it reads the workbook and asks no model anything.")
-        if st.button("Open the review", key="review_open"):
-            with st.spinner("Reading the workbook…"):
-                try:
-                    session_state[KEY] = (factory or _open_work)(session_state)
-                except Exception as exc:                                    # noqa: BLE001
-                    st.error(f"{type(exc).__name__}: {exc}")
-                    return
-            st.rerun()
-        return
-    st.session_state.setdefault("review_stage", "data")
-    st.radio("Step", STAGES, key="review_stage", horizontal=True, format_func=lambda s: LABELS[s])
-    stage = st.session_state["review_stage"]
-    (_stage_data if stage == "data" else _stage_comment if stage == "comment" else _stage_deck)(work, session_state)

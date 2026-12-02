@@ -47,6 +47,7 @@ DEFAULT_SESSION_STATE = {
     "rollup_temp_path": None,
     "rollup_sheet": None,
     "prev_entity_dropdown": "",
+    "ai_run_requested": False,              # the workspace writes the whole book when asked, not when the file is processed
     "mapping_overrides": {},
     "layout_overrides": {},                 # {sheet: {"item_col": "C", "category_col": "B"}}: which column of a tab is the item and which the category
     "account_comments": {},
@@ -77,6 +78,7 @@ RESET_SESSION_KEYS = [
     "project_name",
     "pptx_ready",
     "mapping_overrides",
+    "ai_run_requested",
     "layout_overrides",
     "account_comments",
     "rollup_temp_path",

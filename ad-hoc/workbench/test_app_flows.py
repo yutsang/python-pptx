@@ -79,6 +79,11 @@ class Flows(unittest.TestCase):
         at.text_input[0].set_value("HN").run()
         next(b for b in at.button if "Process Data" in b.label).click().run()
         self.assertFalse(at.exception, [e.value[:300] for e in at.exception])
+        # the workspace: processing the file writes no commentary; the tab, what was read and the chat are on the page until it is asked for
+        self.assertIsNone(at.session_state["ai_results"], "no paid run starts by itself")
+        self.assertEqual(len(at.chat_input), 1)
+        at.button(key="ws_write_all").click().run()
+        self.assertFalse(at.exception, [e.value[:300] for e in at.exception])
         state = at.session_state
         written = [k for k in (state["ai_results"] or {}) if not str(k).startswith("__")]
         self.assertTrue(written, "the commentary the run wrote is filed where the tabs read it")

@@ -34,7 +34,7 @@ def page(mappings):
     from fdd_utils.ui import ai_panel
     st.session_state.setdefault("dfs", {"loaded": object()})
     for key, value in (("ai_results", None), ("language", "Chn"), ("model_type", "dashscope"), ("model_name", "m"), ("account_comments", {}),
-                       ("pptx_ready", False), ("temp_path", "wb.xlsx")):
+                       ("pptx_ready", False), ("temp_path", "wb.xlsx"), ("ai_run_requested", True)):      # True: the person asked (the workspace's button)
         st.session_state.setdefault(key, value)
     ai_panel.render_ai_generation_section(st.session_state, lambda model: model)
     ai_panel.render_generated_content(st.session_state, {}, mappings, lambda model: model)
@@ -59,6 +59,18 @@ class Run(unittest.TestCase):
 
     def app(self):
         return AppTest.from_function(page, kwargs={"mappings": self.mappings}, default_timeout=30)
+
+    def test_nothing_is_written_until_the_person_asks_for_it(self):
+        with mock.patch.object(agent_run, "run_for_state", side_effect=self.scripted_run):
+            at = self.app()
+            at.session_state["ai_run_requested"] = False
+            at.run()
+            self.assertFalse(at.exception, at.exception)
+            self.assertEqual(self.runs, [], "processing a file starts no paid run: the workspace asks for it")
+            self.assertIsNone(at.session_state["ai_results"])
+            at.session_state["ai_run_requested"] = True
+            at.run()
+            self.assertEqual(len(self.runs), 1)
 
     def test_the_first_load_writes_the_book_once_and_a_click_on_the_page_does_not_write_it_again(self):
         with mock.patch.object(agent_run, "run_for_state", side_effect=self.scripted_run):

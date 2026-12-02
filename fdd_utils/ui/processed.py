@@ -275,6 +275,9 @@ def render_processed_view(
     before_ai_section: Optional[Callable[[], None]] = None,
     show_download_button: bool = True,
 ) -> None:
+    from .review_flow import render_workspace, workspace_on
+    if workspace_on(session_state):
+        render_workspace(session_state)
     mappings = effective_mappings_from_session(session_state)
     account_display_dfs = session_state.get("display_dfs") or session_state.dfs
     resolution = session_state.get("resolution") or {}
@@ -395,8 +398,7 @@ def render_processed_view(
         before_ai_section()
     render_ai_generation_section(session_state, get_model_display_name)
     render_generated_content(session_state, account_display_dfs, mappings, get_model_display_name)
-    from .review_flow import render_review_workspace
-    render_review_workspace(session_state)
-    from .agent_panel import render_agent_panel
-    render_agent_panel(session_state)
+    if not workspace_on(session_state):
+        from .agent_panel import render_agent_panel
+        render_agent_panel(session_state)
 # --- end ui/processed.py ---

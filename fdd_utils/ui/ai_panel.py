@@ -333,12 +333,20 @@ def _eta(started: float, done: int, total: int) -> str:
     return f"{int(left // 60)}m {int(left % 60)}s"
 
 
+def _is_demo_file(session_state: Any) -> bool:
+    demo_filename = str(_demo_settings().get("filename") or "").strip()
+    return bool(demo_filename and str(session_state.get("uploaded_filename") or "").strip() == demo_filename)
+
+
 def render_ai_generation_section(session_state: Any, get_model_display_name) -> None:
     # Auto-trigger: write the commentary automatically when data is loaded but there is none yet.
     # No button needed; the Redo button in the export header starts it again.
     from .pptx_export import generate_pptx_presentation
     if not (session_state.get("dfs") is not None and session_state.get("ai_results") is None):
         return
+    from .review_flow import workspace_on
+    if workspace_on(session_state) and not session_state.get("ai_run_requested") and not _is_demo_file(session_state):
+        return                                     # the workspace: the agent writes when asked (Write the comments, or in the chat), not when the file is processed
     if session_state.get("book_error"):
         # a run that failed is not started again by the next click on the page: every attempt is paid for
         st.error(f"❌ The last run did not produce commentary: {session_state.book_error}")
