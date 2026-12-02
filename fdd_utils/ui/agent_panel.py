@@ -142,6 +142,10 @@ def _show_layout(work: Any, session_state: Any) -> None:
                  use_container_width=True, hide_index=True)
     if d["rows_not_shown"]:
         st.caption(f"{d['rows_not_shown']} more rows not shown")
+    rv = d.get("report_view")
+    if rv:
+        st.caption(f"The deck's table for this account is drawn from a block of the tab (label column {rv['label_col']}, rows {rv['header_row']} to "
+                   f"{rv['last_row_read']}): {rv['rows_in_deck']} rows in the deck, {rv['headings_in_the_source']} heading row(s) in the source block.")
     if d["repeated_labels"]:
         st.warning(f"{len(d['repeated_labels'])} label(s) stand on several rows, e.g. {d['repeated_labels'][0]['label']!r} on "
                    f"{d['repeated_labels'][0]['times']} rows: the deck cannot tell them apart.")

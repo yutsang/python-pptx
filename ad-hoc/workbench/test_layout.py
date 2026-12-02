@@ -148,6 +148,41 @@ class Describing(unittest.TestCase):
             LY.propose_layout(self.session, "不存在", "C", "B")
 
 
+class ReportView(unittest.TestCase):
+    """The ready-made block of a tab that the deck's table is drawn from: where it is, and which of its rows are headings."""
+
+    def block(self):
+        raw = pd.DataFrame([[None] * 8 for _ in range(12)], dtype=object)
+        rows = [(2, ["示意性调整后应付账款", "2023年", "2024年", None]), (3, ["甲公司", 10, 20, None]), (4, ["乙公司", 5, 6, None]),
+                (5, ["其他应付", None, None, None]), (6, ["甲公司", 1, 2, None]), (7, ["丙公司", 3, 4, None]), (8, ["合计", 19, 32, None]), (9, ["不属于表", 1, 1, None])]
+        for r, cells in rows:
+            for i, v in enumerate(cells):
+                raw.iat[r, 4 + i] = v
+        df = pd.DataFrame({"x": [1]})
+        df.attrs["presentation_detail_table"] = {"header_row": 2, "label_col": 4, "periods": ["2023-12-31", "2024-12-31"], "tie_status": "ties",
+                                                 "title": "示意性调整后应付账款", "rows": [{"label": "甲公司"}] * 4}
+        return df, raw
+
+    def test_headings_and_runs_are_found_between_the_header_and_the_total(self):
+        df, raw = self.block()
+        v = LY.report_view(df, raw)
+        self.assertEqual((v["header_row"], v["label_col"], v["last_row_read"], v["headings_in_the_source"]), (3, "E", 9, 1))
+        self.assertEqual([(r["rows"], r["pattern"], bool(r.get("heading"))) for r in v["runs"]],
+                         [([3, 3], "TTT..", False), ([4, 5], "TNN..", False), ([6, 6], "T....", True), ([7, 9], "TNN..", False)])
+        self.assertEqual(v["runs"][2]["text"], "其他应付")
+
+    def test_shape_mode_names_no_title_and_no_heading(self):
+        df, raw = self.block()
+        text = json.dumps(LY.report_view(df, raw, shape=True), ensure_ascii=False)
+        for word in ("其他应付", "示意性", "甲公司"):
+            self.assertNotIn(word, text)
+        self.assertIn("heading 1", text)
+
+    def test_an_account_without_such_a_block_has_none(self):
+        df, raw = self.block()
+        self.assertIsNone(LY.report_view(pd.DataFrame({"x": [1]}), raw))
+
+
 class Registered(unittest.TestCase):
     def test_the_agent_has_both_tools_and_neither_applies_anything(self):
         from fdd_utils.agent import tools as T

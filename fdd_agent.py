@@ -524,6 +524,16 @@ def cmd_describe(args) -> int:
                   + ("" if args.shape else f"  header {c['header']!r}  e.g. {c.get('examples')}"))
     for r in data["repeated_labels"]:
         print(f"  label {r['label']!r} stands on {r['times']} rows: {r['excel_rows']}")
+    rv = data.get("report_view")
+    if rv:
+        print(f"the table the deck draws is a block of the tab: header row {rv['header_row']}, label column {rv['label_col']}, {rv['rows_in_deck']} rows in the deck, "
+              f"{rv['headings_in_the_source']} heading row(s) in the source, last row read {rv['last_row_read']}, ties: {rv['ties']}"
+              + ("" if args.shape else f"  title {rv['title']!r}"))
+        for run in rv["runs"]:
+            where = f"row {run['rows'][0]}" if run["rows"][0] == run["rows"][1] else f"rows {run['rows'][0]}-{run['rows'][1]}"
+            print(f"    {where:<14} {run['pattern']:<14} " + (f"HEADING {run.get('text')!r}" if run.get("heading") else f"x{run['n']}"))
+    else:
+        print("the deck draws no ready-made block of the tab for this account (see 'rows read' above)")
     print(f"suggestion: {data['suggestion'] or 'none'}")
     return 0
 

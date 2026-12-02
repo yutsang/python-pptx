@@ -204,6 +204,50 @@ def _repeated(rows: List[Dict[str, Any]], shape: bool) -> List[Dict[str, Any]]:
     return [{"label": f"#{i + 1}" if shape else k[:40], "times": len(v), "excel_rows": v[:12]} for i, (k, v) in enumerate(groups[:10])]
 
 
+def _pattern(raw: pd.DataFrame, r: int, c0: int, c1: int) -> str:
+    """One character per cell: N a figure, T text, . blank."""
+    out = ""
+    for c in range(c0, c1):
+        v = raw.iat[r, c] if c < raw.shape[1] else None
+        out += "N" if (not isinstance(v, str) and coerce_numeric(v) is not None) else "T" if cell_text(v) else "."
+    return out
+
+
+def report_view(df: pd.DataFrame, raw: Optional[pd.DataFrame], shape: bool = False) -> Optional[Dict[str, Any]]:
+    """The table the deck draws for an account when its tab carries one ready-made (a block titled 示意性调整后…, often far to the right
+    of the schedule): where it is, how many rows the deck got from it, and what its rows look like cell kind by cell kind, runs of alike
+    rows folded into one line and every row that holds text and no figure (a block heading) on its own. This is where a category over
+    its counterparties would be, and whether it was dropped on the way to the deck is what the heading rows say."""
+    t = df.attrs.get("presentation_detail_table") or {}
+    if raw is None or not t or t.get("header_row") is None or t.get("label_col") is None:
+        return None
+    header, label_col = int(t["header_row"]), int(t["label_col"])
+    width = min(len(t.get("periods") or []) + 3, 12)
+    stop = min(raw.shape[0] - 1, header + 150)
+    end = stop
+    for r in range(header + 1, stop + 1):
+        if _TOTAL_LABEL.match(cell_text(raw.iat[r, label_col]) if label_col < raw.shape[1] else ""):
+            end = r
+            break
+    runs: List[Dict[str, Any]] = []
+    for r in range(header, end + 1):
+        pattern = _pattern(raw, r, label_col, label_col + width)
+        text = cell_text(raw.iat[r, label_col]) if label_col < raw.shape[1] else ""
+        heading = pattern.startswith("T") and "N" not in pattern and r > header
+        last = runs[-1] if runs else None
+        if last and not heading and not last.get("heading") and last["pattern"] == pattern:
+            last["rows"][1] = r + 1
+            last["n"] += 1
+            continue
+        entry: Dict[str, Any] = {"rows": [r + 1, r + 1], "pattern": pattern, "n": 1}
+        if heading:
+            entry.update(heading=True, text=f"heading {len([x for x in runs if x.get('heading')]) + 1}" if shape else text[:40])
+        runs.append(entry)
+    return {"title": "" if shape else str(t.get("title") or "")[:60], "header_row": header + 1, "label_col": letter(label_col),
+            "rows_in_deck": len(t.get("rows") or []), "ties": t.get("tie_status"), "last_row_read": end + 1,
+            "headings_in_the_source": sum(1 for x in runs if x.get("heading")), "runs": runs}
+
+
 def _account_key(session: Any, account: str) -> str:
     key = session.resolve_account(str(account or ""))
     if key is None:
@@ -243,6 +287,7 @@ def describe_account(session: Any, account: str, *, rows: int = 60, shape: bool 
     out["tie"] = _tie(frame)
     out["figures_in"] = "yuan as read (the tab's own unit multiplied through)"
     if raw is None:
+        out["report_view"] = None
         out["columns"] = []
         out["suggestion"] = None
         out["note"] = "the tab's cells could not be read again"
@@ -250,6 +295,7 @@ def describe_account(session: Any, account: str, *, rows: int = 60, shape: bool 
     idxs = [int(r["excel_row"]) - 1 for r in frame if r["excel_row"]]
     label_idx = label_column(raw)
     period_cols = {c.get("col_idx") for c in (df.attrs.get("normalized_columns") or []) if c.get("col_idx") is not None}
+    out["report_view"] = report_view(df, raw, shape)
     out["columns"] = _column_profile(raw, min(idxs), max(idxs), period_cols, label_idx, shape) if idxs else []
     out["suggestion"] = suggest(out["columns"], label_idx, len(out["repeated_labels"]))
     return out
