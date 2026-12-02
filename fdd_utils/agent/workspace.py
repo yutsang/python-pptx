@@ -179,7 +179,8 @@ class WorkSession:
     @classmethod
     def open(cls, workbook: str = "", *, session_path: Optional[str] = None, resume: bool = True, entity: str = "",
              sheet: Optional[str] = None, financials_from: Optional[str] = None, financials_sheet: Optional[str] = None,
-             base_run: Optional[str] = None, mapping_overrides: Optional[Dict[str, str]] = None, **kwargs: Any) -> "WorkSession":
+             base_run: Optional[str] = None, mapping_overrides: Optional[Dict[str, str]] = None,
+             layout_overrides: Optional[Dict[str, Dict[str, str]]] = None, **kwargs: Any) -> "WorkSession":
         """Start a session on a workbook, or pick one up from its file. Resuming reads the sources again; a
         session saved against other bytes than the workbook now holds says so in `opening_notice`."""
         saved = None
@@ -192,13 +193,14 @@ class WorkSession:
         if workbook:
             params["workbook"] = workbook
         for key, value in (("entity", entity), ("sheet", sheet), ("financials_from", financials_from),
-                           ("financials_sheet", financials_sheet), ("base_run", base_run), ("mapping_overrides", mapping_overrides)):
+                           ("financials_sheet", financials_sheet), ("base_run", base_run), ("mapping_overrides", mapping_overrides),
+                           ("layout_overrides", layout_overrides)):
             if value:
                 params[key] = value
         if not params.get("workbook"):
             raise ValueError("give a workbook (or a session file that names one)")
         source = SourceSession.load(**{k: params.get(k) for k in ("workbook", "entity", "sheet", "financials_from", "financials_sheet", "base_run",
-                                                                  "mapping_overrides")
+                                                                  "mapping_overrides", "layout_overrides")
                                        if k == "workbook" or params.get(k) is not None})
         model = (saved or {}).get("model") or {}
         # "" lets agent.models.primary decide (a hard-coded "local" here used to override the configured first model)
@@ -626,6 +628,43 @@ class WorkSession:
         removed = overrides.pop(str(account), None)
         self.source.load_params = dict(self.source.load_params or {}, mapping_overrides=overrides)
         return self._reload("mapping_override_cleared", {"account": account, "was": removed, "by": "user"})
+
+    @property
+    def layout_overrides(self) -> Dict[str, Dict[str, str]]:
+        from .layout import layout_overrides_of
+        return layout_overrides_of(self.source)
+
+    def propose_layout(self, account: str, item_col: str, category_col: str = "") -> Dict[str, Any]:
+        """What the labels would be, kept as the account's pending proposal for a person to apply. Applies nothing."""
+        from .layout import propose_layout
+        proposal = propose_layout(self.source, account, item_col, category_col)
+        self.source.proposals[proposal["account"]] = proposal
+        return proposal
+
+    def set_layout(self, account: str, item_col: str, category_col: str = "") -> Dict[str, Any]:
+        """The USER says which column of an account's tab is the item and which the category (the agent only proposes, no tool applies one).
+        The workbook is read again with it, the source version changes and every draft is rebound; the account's draft is written again by
+        the caller. Only label text moves: the figures and the tab's total are what they were."""
+        from .layout import clean_layout, _account_key, _raw_of
+        key = _account_key(self.source, account)
+        sheet, _raw = _raw_of(self.source, self.source.dfs[key])
+        layout = clean_layout({"item_col": item_col, "category_col": category_col})
+        if layout is None or not sheet:
+            raise ValueError("name the item column by its letter, e.g. C")
+        overrides = self.layout_overrides
+        overrides[sheet] = layout
+        self.source.load_params = dict(self.source.load_params or {}, layout_overrides=overrides)
+        self.source.proposals.pop(key, None)
+        return self._reload("layout_override", {"account": key, "sheet": sheet, "layout": layout, "by": "user"})
+
+    def clear_layout(self, account: str) -> Dict[str, Any]:
+        from .layout import _account_key, _raw_of
+        key = _account_key(self.source, account)
+        sheet, _raw = _raw_of(self.source, self.source.dfs[key])
+        overrides = self.layout_overrides
+        removed = overrides.pop(sheet, None)
+        self.source.load_params = dict(self.source.load_params or {}, layout_overrides=overrides)
+        return self._reload("layout_override_cleared", {"account": key, "sheet": sheet, "was": removed, "by": "user"})
 
     def _reload(self, why: str, detail: Dict[str, Any]) -> Dict[str, Any]:
         result = self.refresh()

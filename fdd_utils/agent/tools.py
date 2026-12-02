@@ -366,6 +366,26 @@ def code_overview(session: SourceSession, package: str = "") -> Dict[str, Any]:
     return codemap.get_map().overview(str(package or ""))
 
 
+def describe_account(session: SourceSession, account: str, rows: int = 60, shape: bool = False) -> Dict[str, Any]:
+    from . import layout as LY
+    key = _account(session, account)
+    try:
+        return LY.describe_account(session, key, rows=max(1, min(int(rows or 60), 200)), shape=bool(shape))
+    except ValueError as exc:
+        raise ToolError("BAD_ARGS", str(exc)) from exc
+
+
+def propose_layout(session: SourceSession, account: str, item_col: str, category_col: str = "") -> Dict[str, Any]:
+    from . import layout as LY
+    key = _account(session, account)
+    try:
+        proposal = LY.propose_layout(session, key, item_col, category_col or "")
+    except ValueError as exc:
+        raise ToolError("BAD_ARGS", str(exc)) from exc
+    session.proposals[proposal["account"]] = proposal
+    return proposal
+
+
 _TOOLS: List[Tool] = [
     Tool("inspect_sources", "What was read: source version, statement source, which accounts are in scope and why not, hidden sheets, staleness.",
          {}, inspect_sources, reads_evidence=False),
@@ -435,6 +455,18 @@ _TOOLS += [
     Tool("explain_mapping", "Why an account was read from its tab: the resolver's score and alias, the Financials comparison, the other candidates, "
          "whether the choice was ambiguous, and any manual override. Changes nothing; only the user changes a mapping.",
          {"account": {"type": "str", "required": True, "help": ""}}, I.explain_mapping),
+    Tool("describe_account", "How an account's tab was read and what is in it: its columns (letter, header, how many rows of text and of figures, how many "
+         "different texts), the rows as read with their Excel row and latest figure, labels that repeat on several rows, whether the rows add up to the tab's "
+         "total, and a suggested item/category column when the label column repeats and another text column does not. Changes nothing.",
+         {"account": {"type": "str", "required": True, "help": ""},
+          "rows": {"type": "int", "required": False, "help": "rows to list, default 60, at most 200"},
+          "shape": {"type": "bool", "required": False, "help": "true leaves out every text taken from the workbook (headers, labels, examples)"}}, describe_account),
+    Tool("propose_layout", "Propose which column of an account's tab is the ITEM (e.g. the counterparty) and which is the CATEGORY, as column letters from "
+         "describe_account. Returns the labels the rows would have, next to the ones they have, and how many headings the deck would get. It applies nothing: "
+         "the person sees the difference and applies it; figures never change.",
+         {"account": {"type": "str", "required": True, "help": ""},
+          "item_col": {"type": "str", "required": True, "help": "column letter of the item, e.g. C"},
+          "category_col": {"type": "str", "required": False, "help": "column letter of the category, e.g. B; leave out for no category"}}, propose_layout),
     Tool("find_capability", "Look up code that already exists (wrapping, character counts, packing, verification, formatting) by what it does. Returns signature, "
          "what it touches, tests, callers and how many warning/measurement comments it carries. Use it before writing anything new.",
          {"query": {"type": "str", "required": True, "help": "English words, e.g. 'characters per line wrap width'"},

@@ -19,6 +19,7 @@ def batch_extract_entity_data(
     financials_sheet: Optional[str] = None,
     mapping_overrides: Optional[Dict[str, str]] = None,
     language: Optional[str] = None,
+    layout_overrides: Optional[Dict[str, Dict[str, str]]] = None,
 ) -> Dict[str, Any]:
     """Phase 1 of the batch entity pipeline (process + reconcile -- fast).
 
@@ -58,6 +59,7 @@ def batch_extract_entity_data(
             mapping_overrides=mapping_overrides,
             financials_from=financials_from,
             financials_sheet=financials_sheet,
+            layout_overrides=layout_overrides,
         )
     except Exception as exc:
         result["status"] = "failed"

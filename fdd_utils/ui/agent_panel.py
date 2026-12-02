@@ -108,6 +108,92 @@ def _show_candidates(work: Any, can_export: bool) -> None:
                 st.rerun()
 
 
+def _show_layout(work: Any, session_state: Any) -> None:
+    """Where an account's figures come from, how its rows are grouped, and the one decision a person can change here: which column of
+    the tab is the item and which the category. The agent may propose one (the propose_layout tool); only a click here applies it."""
+    from ..agent import layout as LY
+    accounts = [k for k in work.source.contracts if k in work.source.dfs]
+    if not accounts:
+        return
+    st.markdown("##### Where the figures come from and how the rows are grouped")
+    pending = [k for k in accounts if k in work.source.proposals]
+    if pending:
+        st.info("The agent proposed a different reading of: " + ", ".join(pending) + ". Choose the account below to see it.")
+    if st.session_state.get("agent_layout_account") not in accounts:
+        st.session_state["agent_layout_account"] = pending[0] if pending else accounts[0]
+    key = st.selectbox("Account", accounts, key="agent_layout_account")
+    try:
+        d = LY.describe_account(work.source, key, rows=14)
+    except Exception as exc:                                              # noqa: BLE001
+        st.warning(f"{type(exc).__name__}: {exc}")
+        return
+    tie = d.get("tie") or {}
+    st.caption(f"Sheet {d['sheet']!r} · {d['rows_read']} rows read · figures in yuan as read · "
+               + ("the rows add up to the tab's total" if tie.get("ties") else
+                  f"the rows differ from the tab's total by {tie.get('difference'):,}" if tie.get("checked") else "no total row to check against")
+               + (f" · reading in force: item {d['layout_in_force']['item_col']}"
+                  + (f", category {d['layout_in_force']['category_col']}" if d["layout_in_force"].get("category_col") else "") if d.get("layout_in_force") else ""))
+    if d.get("columns"):
+        st.dataframe([{"column": c["col"], "header": c["header"], "role": c["role"], "text rows": c["text_rows"], "figure rows": c["number_rows"],
+                       "different texts": c["distinct_text"], "examples": ", ".join(c.get("examples") or [])} for c in d["columns"]
+                      if c["text_rows"] or c["number_rows"]], use_container_width=True, hide_index=True)
+    st.dataframe([{"Excel row": r["excel_row"], "label as read": r["label"], "latest figure": r["latest"]} for r in d["rows"]],
+                 use_container_width=True, hide_index=True)
+    if d["rows_not_shown"]:
+        st.caption(f"{d['rows_not_shown']} more rows not shown")
+    if d["repeated_labels"]:
+        st.warning(f"{len(d['repeated_labels'])} label(s) stand on several rows, e.g. {d['repeated_labels'][0]['label']!r} on "
+                   f"{d['repeated_labels'][0]['times']} rows: the deck cannot tell them apart.")
+    proposal = work.source.proposals.get(key)
+    suggestion = d.get("suggestion")
+    if not proposal and suggestion:
+        st.caption(f"A column other than the label column mostly holds a different text on every row: item {suggestion['item_col']}, "
+                   f"category {suggestion['category_col']}.")
+        if st.button("Preview that reading", key=f"agent_layout_preview_{key}"):
+            work.propose_layout(key, suggestion["item_col"], suggestion["category_col"])
+            st.rerun()
+    cols = st.columns(3)
+    item = cols[0].text_input("Item column (letter)", key=f"agent_layout_item_{key}", value=(proposal or {}).get("layout", {}).get("item_col", ""))
+    cat = cols[1].text_input("Category column (letter, optional)", key=f"agent_layout_cat_{key}", value=(proposal or {}).get("layout", {}).get("category_col", ""))
+    if cols[2].button("Preview", key=f"agent_layout_try_{key}", disabled=not item.strip()):
+        try:
+            work.propose_layout(key, item, cat)
+        except ValueError as exc:
+            st.error(str(exc))
+        else:
+            st.rerun()
+    if proposal:
+        lay = proposal["layout"]
+        st.markdown(f"**Proposed:** item column {lay['item_col']}" + (f", category column {lay['category_col']}" if lay.get("category_col") else "")
+                    + f" · {proposal['rows_relabelled']} of {proposal['rows_in_account']} rows get a new label · {proposal['headings']} heading(s) in the deck"
+                    f" · labels that repeat: {proposal['repeated_before']} before, {proposal['repeated_after']} after · the figures do not change")
+        st.dataframe([{"Excel row": x["excel_row"], "now": x["was"], "would be": x["becomes"]} for x in proposal["preview"]],
+                     use_container_width=True, hide_index=True)
+        a, b = st.columns(2)
+        if a.button("Apply this reading", key=f"agent_layout_apply_{key}"):
+            with st.spinner("Reading the workbook again…"):
+                result = work.set_layout(key, lay["item_col"], lay.get("category_col", ""))
+            session_state["agent_layout_notice"] = (f"{key} is read with item {lay['item_col']}"
+                                                    + (f" and category {lay['category_col']}" if lay.get("category_col") else "")
+                                                    + (". Write the account again to put the new labels into its commentary." if result.get("ok")
+                                                       else f". The reading failed: {result.get('error')}"))
+            st.rerun()
+        if b.button("Discard", key=f"agent_layout_discard_{key}"):
+            work.source.proposals.pop(key, None)
+            st.rerun()
+    if d.get("layout_in_force"):
+        if st.button("Take this reading back", key=f"agent_layout_clear_{key}"):
+            work.clear_layout(key)
+            st.rerun()
+    if session_state.get("agent_layout_notice"):
+        st.success(session_state["agent_layout_notice"])
+        if st.button(f"Write {key} again", key=f"agent_layout_redraft_{key}"):
+            with st.spinner("Writing…"):
+                work.draft_entity([key])
+            session_state.pop("agent_layout_notice", None)
+            st.rerun()
+
+
 def _show_export(result: Optional[Dict[str, Any]]) -> None:
     if not result:
         return
@@ -184,6 +270,7 @@ def render_agent_panel(session_state: Any, factory: Optional[Callable[[Any], Any
         if c.button("Save session to a local file", key="agent_save"):
             st.caption("Saved to " + work.save())
         _show_turn(session_state.get(TURN_KEY))
+        _show_layout(work, session_state)
         st.markdown("##### Drafts")
         _show_candidates(work, bool(work.source.base_results))
         accepted = [v for v in work.candidates_view() if v["status"] == "accepted"]

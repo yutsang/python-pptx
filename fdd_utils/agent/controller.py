@@ -519,6 +519,9 @@ def system_prompt(mode: str, session: SourceSession, language: str, remembered: 
         "4. If evidence is missing, say so in 'unresolved'; do not fill the gap. Ask the user only if sources are ambiguous or conflict.\n"
         f"5. Write the text of claims in {answer_lang}. Amounts as 万元 or 亿元 with one decimal unless the figure is small.\n"
     )
+    rules += ("LAYOUT: if the user says rows are grouped wrongly, a counterparty or a category is missing, or one label stands on several rows, call\n"
+              "describe_account, then propose_layout with the column letters it shows. You only PROPOSE: the person applies it in the panel and no\n"
+              "figure changes. Say in 'unresolved', in one line, what you propose and why; never write that it was applied.\n")
     if mode == "edit":
         rules += ("EDIT MODE: you are given an account and an instruction. Read its evidence, write claims for the paragraph, call\n"
                   "validate_candidate until it is ok, then finish with done (export=true calls export_candidate first).\n")

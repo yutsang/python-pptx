@@ -103,6 +103,7 @@ ad-hoc/workbench/test_evidence_contract.py
 ad-hoc/workbench/test_extract_private_settings.py
 ad-hoc/workbench/test_import_audit.py
 ad-hoc/workbench/test_issue_cases.py
+ad-hoc/workbench/test_layout.py
 ad-hoc/workbench/test_overview_unit.py
 ad-hoc/workbench/test_public_config.py
 ad-hoc/workbench/test_reconciliation_selection.py
@@ -139,6 +140,7 @@ fdd_utils/agent/flag.py
 fdd_utils/agent/investigate.py
 fdd_utils/agent/issues.py
 fdd_utils/agent/knowledge.py
+fdd_utils/agent/layout.py
 fdd_utils/agent/lengths.py
 fdd_utils/agent/overview.py
 fdd_utils/agent/probe.py

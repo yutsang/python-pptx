@@ -26,6 +26,7 @@ def process_workbook_data(
     debug: bool = False,
     financials_from: str | None = None,
     financials_sheet: str | None = None,
+    layout_overrides: Dict[str, Dict[str, str]] | None = None,
 ) -> Dict[str, Any]:
     process_started = time.perf_counter()
     normalized_results, normalized_workbook_list, _, language, resolution = extract_normalized_data_from_excel(
@@ -33,6 +34,7 @@ def process_workbook_data(
         entity_name=entity_name,
         mode="All",
         mapping_overrides=mapping_overrides or None,
+        layout_overrides=layout_overrides or None,
     )
     timings: Dict[str, float] = dict((resolution or {}).get("timings") or {})
     _step = [time.perf_counter()]

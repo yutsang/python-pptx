@@ -391,6 +391,8 @@ class SourceSession:
         self.load_params: Dict[str, Any] = {}
         #: the semantic snapshot of the sources before the last refresh (None: no earlier reading)
         self.baseline: Optional[Dict[str, Dict[str, Any]]] = None
+        #: layouts the agent proposed and nobody applied yet, {account: propose_layout's answer}; a person applies one (WorkSession.set_layout)
+        self.proposals: Dict[str, Dict[str, Any]] = {}
 
     # -- loading -----------------------------------------------------------------
 
@@ -398,6 +400,7 @@ class SourceSession:
     def load(
         cls, workbook: str, *, entity: str = "", sheet: Optional[str] = None, financials_from: Optional[str] = None,
         financials_sheet: Optional[str] = None, base_run: Optional[str] = None, mapping_overrides: Optional[Dict[str, str]] = None,
+        layout_overrides: Optional[Dict[str, Dict[str, str]]] = None,
     ) -> "SourceSession":
         """Read the workbook (and Financials), settle which accounts are in scope,
         and build every account's contract. Deterministic; no model call."""
@@ -407,10 +410,12 @@ class SourceSession:
         fin_sheet = financials_sheet if financials_from else (sheet or find_financials_sheet(workbook))
         refuse_hidden(financials_from or workbook, fin_sheet)   # raises HiddenSheetError
         overrides = {str(k): str(v) for k, v in (mapping_overrides or {}).items() if k and v}
+        from .layout import clean_overrides
+        layouts = clean_overrides(layout_overrides)             # {sheet: {"item_col": "C", "category_col": "B"}}: a person's reading of a tab's columns
         extracted = batch_extract_entity_data(
             temp_path=workbook, entity_name=entity or "", selected_sheet=(None if financials_from else fin_sheet),
             financials_from=financials_from, financials_sheet=(financials_sheet if financials_from else None),
-            mapping_overrides=overrides or None)
+            mapping_overrides=overrides or None, layout_overrides=layouts or None)
         if extracted.get("status") != "ok":
             raise RuntimeError(extracted.get("error") or "the workbook could not be read")
         internal = extracted["_internal"]
@@ -421,7 +426,8 @@ class SourceSession:
             financials_sheet=financials_sheet or fin_sheet, language=str(state.get("language") or ""),
             model_type="", model_name=None, accounts=list(dfs))
         binding = ec.SourceBinding.from_identity(identity, statement_source=str(bs_is.get("statement_source") or ""))
-        binding.mapping = _sha16(sorted(overrides.items())) if overrides else ""
+        binding.mapping = _sha16(sorted(overrides.items()) + ([("layout", sorted((s, sorted(v.items())) for s, v in layouts.items()))] if layouts else [])) \
+            if (overrides or layouts) else ""
         digest = (state.get("resolution") or {}).get("workbook_digest")
         fin: Dict[str, Dict[str, float]] = {}
         for statement in ("balance_sheet", "income_statement"):
@@ -456,7 +462,8 @@ class SourceSession:
             base_summaries=base_summaries, financials_by_key=fin, base_run_check=base_check,
             reconciliation=internal.get("reconciliation"), resolution=internal.get("resolution"))
         session.load_params = {"workbook": workbook, "entity": entity, "sheet": sheet, "financials_from": financials_from,
-                               "financials_sheet": financials_sheet, "base_run": base_run, "mapping_overrides": overrides}
+                               "financials_sheet": financials_sheet, "base_run": base_run, "mapping_overrides": overrides,
+                               "layout_overrides": layouts}
         return session
 
     def snapshot(self) -> Dict[str, Dict[str, Any]]:

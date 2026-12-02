@@ -1,0 +1,280 @@
+"""agent/layout.py: reading which column of a tab is the item and which the category, what describe_account says, and what applying one does.
+
+    python ad-hoc/workbench/test_layout.py
+
+Most of it runs on small frames built here. The last class opens a real workbook and applies a reading end to end (the version moves, the
+labels carry the counterparty, the figures and the checks stay, taking the reading back restores everything); it is skipped when there is
+no workbook with an account that has two readable text columns: name one in FDD_LAYOUT_WORKBOOK, or leave a databook in the repo folder.
+"""
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import pandas as pd
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(HERE))
+
+from fdd_utils.agent import layout as LY  # noqa: E402
+
+
+def raw_tab() -> pd.DataFrame:
+    """A tab as pandas reads it with header=None: the category in B, the counterparty in C, the figures from D."""
+    return pd.DataFrame([
+        ["返回", None, None, None, None],
+        [None, "应付账款", None, None, None],
+        ["分类", "人民币千元", "供应商", "2023年12月31日", "2024年12月31日"],
+        [None, "设计费", "甲设计院", 10, 20],
+        [None, "设计费", "乙设计院", 5, 5],
+        [None, "工程款", "丙建设", 100, 120],
+        [None, None, "丁建设", 40, 50],                     # a category written once over its block is blank below it
+        [None, "工程款", "甲设计院", 1, 2],
+        [None, "合计", None, 156, 197],
+    ], dtype=object)
+
+
+class Letters(unittest.TestCase):
+    def test_columns_are_letters_both_ways(self):
+        self.assertEqual([LY.letter(i) for i in (0, 2, 25, 26, 27)], ["A", "C", "Z", "AA", "AB"])
+        self.assertEqual([LY.index_of(x) for x in ("A", "c", "Z", "AA", "AB")], [0, 2, 25, 26, 27])
+        for bad in ("", "1", "C1", "-"):
+            with self.assertRaises(ValueError):
+                LY.index_of(bad)
+
+    def test_a_reading_is_cleaned_and_one_without_an_item_is_nothing(self):
+        self.assertEqual(LY.clean_layout({"item_col": " c ", "category_col": "b"}), {"item_col": "C", "category_col": "B"})
+        self.assertEqual(LY.clean_layout({"item_col": "C", "category_col": ""}), {"item_col": "C"})
+        self.assertIsNone(LY.clean_layout({"category_col": "B"}))
+        self.assertIsNone(LY.clean_layout(None))
+        self.assertEqual(LY.clean_overrides({"应付账款": {"item_col": "c"}, "x": {}, "": {"item_col": "A"}}), {"应付账款": {"item_col": "C"}})
+
+
+class Relabelling(unittest.TestCase):
+    def test_category_and_item_become_one_label_on_the_rows_that_carry_figures(self):
+        labels, target = LY.labels_for(raw_tab(), {"item_col": "C", "category_col": "B"})
+        self.assertEqual(target, 1)
+        self.assertEqual(labels, {3: "设计费-甲设计院", 4: "设计费-乙设计院", 5: "工程款-丙建设", 6: "工程款-丁建设", 7: "工程款-甲设计院"})
+
+    def test_the_header_and_the_total_keep_what_they_say_and_the_copy_is_the_only_thing_changed(self):
+        raw = raw_tab()
+        out = LY.apply_layout(raw, {"item_col": "C", "category_col": "B"})
+        self.assertEqual(raw.iat[3, 1], "设计费")                              # the cells the extractor cached are not touched
+        self.assertEqual(out.iat[3, 1], "设计费-甲设计院")
+        self.assertEqual((out.iat[2, 1], out.iat[8, 1]), ("人民币千元", "合计"))
+        self.assertTrue(raw.drop(columns=[1]).equals(out.drop(columns=[1])), "only the label column moves")
+        self.assertIs(LY.apply_layout(raw, None), raw)
+
+    def test_an_item_alone_is_the_label_and_a_number_is_not_an_item(self):
+        labels, _ = LY.labels_for(raw_tab(), {"item_col": "C"})
+        self.assertEqual(labels[3], "甲设计院")
+        raw = raw_tab()
+        raw.iat[3, 2] = 12345
+        self.assertNotIn(3, LY.labels_for(raw, {"item_col": "C", "category_col": "B"})[0])
+
+    def test_the_decks_own_rule_turns_those_labels_into_headings(self):
+        from fdd_utils.pptx.helpers import _group_plan_rows_by_category
+        labels, _ = LY.labels_for(raw_tab(), {"item_col": "C", "category_col": "B"})
+        plan = _group_plan_rows_by_category([{"kind": "data", "label": t, "values": {}} for t in labels.values()])
+        self.assertEqual([e["kind"] for e in plan], ["group", "grouped", "grouped", "group", "grouped", "grouped", "grouped"])
+        self.assertEqual([e["label"] for e in plan if e["kind"] == "group"], ["设计费", "工程款"])
+
+
+class Stub:
+    """Enough of a SourceSession for describe_account and propose_layout."""
+    def __init__(self):
+        self.dfs = {"应付账款": pd.DataFrame({"应付账款": ["设计费", "设计费", "工程款", "工程款", "工程款", "合计"], "__source_row_idx": [3, 4, 5, 6, 7, 8],
+                                              "2023-12-31": [10.0, 5.0, 100.0, 40.0, 1.0, 156.0], "2024-12-31": [20.0, 5.0, 120.0, 50.0, 2.0, 197.0]})}
+        self.dfs["应付账款"].attrs.update(source_sheet_name="应付账款")
+        self.contracts = {"应付账款": object()}
+        self.load_params = {}
+        self.resolution = {"resolved": {"AP": {"sheet_name": "应付账款", "resolution_method": "alias", "score": 90, "matched_alias": "应付账款"}}}
+        self.workbook_path = "unused.xlsx"
+        self.proposals = {}
+
+    def resolve_account(self, name):
+        return name if name in self.dfs else None
+
+
+class Describing(unittest.TestCase):
+    def setUp(self):
+        patch = mock.patch.object(LY, "_raw_of", lambda session, df: ("应付账款", raw_tab()))
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.session = Stub()
+
+    def test_it_names_the_label_column_the_text_column_the_repeats_and_the_suggestion(self):
+        d = LY.describe_account(self.session, "应付账款")
+        roles = {c["col"]: c["role"] for c in d["columns"]}
+        self.assertEqual((roles["B"], roles["C"], roles["D"]), ("label (read by the extractor)", "text", "figures"))
+        self.assertEqual([(r["label"], r["times"]) for r in d["repeated_labels"]], [("工程款", 3), ("设计费", 2)])
+        self.assertEqual(d["suggestion"], {"item_col": "C", "category_col": "B"})
+        self.assertTrue(d["tie"]["ties"])
+        self.assertEqual(d["mapping"]["method"], "alias")
+
+    def test_shape_mode_names_nothing_from_the_workbook(self):
+        text = json.dumps(LY.describe_account(self.session, "应付账款", shape=True), ensure_ascii=False)
+        for word in ("设计费", "工程款", "甲设计院", "供应商", "人民币千元"):
+            self.assertNotIn(word, text)
+        self.assertEqual(json.loads(text)["suggestion"], {"item_col": "C", "category_col": "B"})
+
+    def test_a_label_column_that_does_not_repeat_gets_no_suggestion(self):
+        raw = raw_tab()
+        for r, name in zip(range(3, 8), "ABCDE"):
+            raw.iat[r, 1] = f"项目{name}"
+        self.session.dfs["应付账款"]["应付账款"] = ["项目A", "项目B", "项目C", "项目D", "项目E", "合计"]
+        with mock.patch.object(LY, "_raw_of", lambda session, df: ("应付账款", raw)):
+            self.assertIsNone(LY.describe_account(self.session, "应付账款")["suggestion"])
+
+    def test_a_proposal_shows_the_labels_and_changes_no_figure(self):
+        p = LY.propose_layout(self.session, "应付账款", "c", "b")
+        self.assertEqual((p["rows_relabelled"], p["headings"], p["categories"]), (5, 2, 2))
+        self.assertEqual((p["repeated_before"], p["repeated_after"]), (2, 0))
+        self.assertFalse(p["figures_changed"])
+        self.assertEqual(p["preview"][0], {"excel_row": 4, "was": "设计费", "becomes": "设计费-甲设计院"})
+
+    def test_a_proposal_that_gives_no_label_or_names_no_account_is_refused(self):
+        with self.assertRaises(ValueError):
+            LY.propose_layout(self.session, "应付账款", "D", "B")                 # D holds figures, not text
+        with self.assertRaises(ValueError):
+            LY.propose_layout(self.session, "不存在", "C", "B")
+
+
+class Registered(unittest.TestCase):
+    def test_the_agent_has_both_tools_and_neither_applies_anything(self):
+        from fdd_utils.agent import tools as T
+        self.assertEqual(list(T.TOOLS["propose_layout"].args), ["account", "item_col", "category_col"])
+        self.assertIn("applies nothing", T.TOOLS["propose_layout"].help)
+        self.assertEqual(T.TOOLS["describe_account"].args["account"]["required"], True)
+        self.assertFalse(hasattr(T, "set_layout"), "no tool applies a reading: only a person does, through WorkSession.set_layout")
+
+
+def real_book():
+    for path in [os.environ.get("FDD_LAYOUT_WORKBOOK")] + sorted(str(p) for p in ROOT.glob("*.xlsx")):
+        if path and os.path.exists(path):
+            yield path
+
+
+_FOUND = {}
+
+
+def find_reading():
+    """(workbook, account, suggested reading) of the first workbook with an account whose label column repeats beside a text column that
+    does not; None when there is none. Looked for once."""
+    if "x" not in _FOUND:
+        _FOUND["x"] = None
+        for path in real_book():
+            try:
+                work = OnARealBook().open(path)
+            except Exception:                                              # noqa: BLE001 -- a workbook in the folder that is not a databook
+                continue
+            for key in work.source.contracts:
+                if key in work.source.dfs:
+                    suggestion = LY.describe_account(work.source, key, rows=3)["suggestion"]
+                    if suggestion:
+                        _FOUND["x"] = (path, key, suggestion)
+                        break
+            if _FOUND["x"]:
+                break
+    return _FOUND["x"]
+
+
+class OnARealBook(unittest.TestCase):
+    def open(self, path):
+        import entity_trial
+        from fdd_utils.agent import book as B
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            return B.open_book(path, model=entity_trial.ScriptedWriter("flash"), model_name="scripted-flash")
+
+    def test_applying_a_reading_moves_the_labels_and_nothing_else_and_taking_it_back_restores_them(self):
+        found = find_reading()
+        if not found:
+            self.skipTest("no workbook with an account whose label column repeats beside a text column that does not")
+        path, key, s = found
+        work = self.open(path)
+        contract = work.source.contracts[key]
+        figures = lambda c: sorted((f["period"], round(float(f["value"]), 2)) for f in c.facts if f.get("role") == "component")     # noqa: E731
+        checks = lambda c: sorted((x["period"], x["kind"], x["status"]) for x in c.checks)                                          # noqa: E731
+        version, labels, before_figures, before_checks = work.source.source_version, [str(x) for x in work.source.dfs[key].iloc[:, 0]], figures(contract), checks(contract)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            proposal = work.propose_layout(key, s["item_col"], s["category_col"])
+            self.assertEqual(work.layout_overrides, {}, "a proposal applies nothing")
+            work.set_layout(key, s["item_col"], s["category_col"])
+        self.assertNotEqual(work.source.source_version, version)
+        self.assertEqual(list(work.layout_overrides.values()), [s])
+        self.assertNotIn(key, work.source.proposals)
+        after = work.source.contracts[key]
+        self.assertEqual(figures(after), before_figures, "the figures are the figures")
+        self.assertEqual(checks(after), before_checks, "and so are the checks")
+        self.assertLess(len(proposal["preview"]) and proposal["repeated_after"], max(proposal["repeated_before"], 1))
+        self.assertTrue(any("-" in str(f.get("line")) for f in after.facts if f.get("role") == "component"), "the lines now carry the item")
+        self.assertIn("layout_overrides", json.dumps(work.source.load_params))
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            work.clear_layout(key)
+        self.assertEqual(work.source.source_version, version)
+        self.assertEqual([str(x) for x in work.source.dfs[key].iloc[:, 0]], labels)
+
+
+class ThroughTheTools(unittest.TestCase):
+    def test_the_agent_looks_and_proposes_through_its_tools_and_nothing_is_applied(self):
+        from fdd_utils.agent import tools as T
+        found = find_reading()
+        if not found:
+            self.skipTest("no workbook with an account whose label column repeats beside a text column that does not")
+        path, key, _ = found
+        work = OnARealBook().open(path)
+        look = T.call_tool(work.source, "describe_account", {"account": key, "rows": 5, "shape": True})
+        self.assertTrue(look.ok, look.error)
+        s = look.data["suggestion"]
+        proposed = T.call_tool(work.source, "propose_layout", {"account": key, "item_col": s["item_col"], "category_col": s["category_col"]})
+        self.assertTrue(proposed.ok, proposed.error)
+        self.assertIn(key, work.source.proposals)
+        self.assertEqual(work.layout_overrides, {}, "a tool proposes; a person applies")
+        bad = T.call_tool(work.source, "propose_layout", {"account": key, "item_col": "1"})
+        self.assertFalse(bad.ok)
+        self.assertEqual(bad.error["code"], "BAD_ARGS")
+        self.assertFalse(T.call_tool(work.source, "describe_account", {"account": "no such account"}).ok)
+
+
+class InThePanel(unittest.TestCase):
+    """The agent workbench: pick the account, preview the reading the page suggests, apply it, take it back. No model is called."""
+
+    def test_preview_apply_and_take_back_through_the_page(self):
+        from streamlit.testing.v1 import AppTest
+        from test_agent_panel import app
+        found = find_reading()
+        if not found:
+            self.skipTest("no workbook with an account whose label column repeats beside a text column that does not")
+        path, key, _ = found
+        work = OnARealBook().open(path)
+        at = AppTest.from_function(app, kwargs={"work": work, "path": path}, default_timeout=60).run()
+        at.button(key="agent_start").click().run()
+        self.assertFalse(at.exception, at.exception)
+        at.selectbox(key="agent_layout_account").select(key).run()
+        self.assertTrue(any("stand on several rows" in w.value for w in at.warning), "the page says the repeated labels cannot be told apart")
+        calls = getattr(work.model, "calls", 0)
+        at.button(key=f"agent_layout_preview_{key}").click().run()
+        self.assertFalse(at.exception, at.exception)
+        self.assertIn(key, work.source.proposals)
+        self.assertEqual(work.layout_overrides, {}, "previewing applies nothing")
+        at.button(key=f"agent_layout_apply_{key}").click().run()
+        self.assertFalse(at.exception, at.exception)
+        self.assertEqual(len(work.layout_overrides), 1)
+        self.assertNotIn(key, work.source.proposals)
+        self.assertTrue(any("Write the account again" in x.value or "read with item" in x.value for x in at.success), [x.value for x in at.success])
+        self.assertEqual(getattr(work.model, "calls", 0), calls, "reading a tab differently is not a model call")
+        at.button(key=f"agent_layout_clear_{key}").click().run()
+        self.assertFalse(at.exception, at.exception)
+        self.assertEqual(work.layout_overrides, {})
+
+
+if __name__ == "__main__":
+    unittest.main()

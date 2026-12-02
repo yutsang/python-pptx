@@ -405,7 +405,14 @@ class reuse_extraction:
         return False
 
 
-def extract_normalized_data_from_excel(databook_path, mode="All", entity_name=None, mapping_overrides=None):
+def _with_layout(sheet_df, layout):
+    if sheet_df is None or not layout:
+        return sheet_df
+    from ..agent.layout import apply_layout
+    return apply_layout(sheet_df, layout)
+
+
+def extract_normalized_data_from_excel(databook_path, mode="All", entity_name=None, mapping_overrides=None, layout_overrides=None):
     """
     Build integrity-aware normalized schedule payloads for the workbook.
 
@@ -414,25 +421,25 @@ def extract_normalized_data_from_excel(databook_path, mode="All", entity_name=No
     """
     cache = getattr(_EXTRACTION_REUSE, "cache", None)
     if cache is None:
-        return _extract_normalized_data_from_excel(databook_path, mode, entity_name, mapping_overrides)
+        return _extract_normalized_data_from_excel(databook_path, mode, entity_name, mapping_overrides, layout_overrides)
     import copy
     try:
         key = (os.path.abspath(str(databook_path)), os.path.getmtime(databook_path), mode,
-               entity_name or "", repr(sorted((mapping_overrides or {}).items())))
+               entity_name or "", repr(sorted((mapping_overrides or {}).items())), repr(sorted((layout_overrides or {}).items())))
     except OSError:
-        return _extract_normalized_data_from_excel(databook_path, mode, entity_name, mapping_overrides)
+        return _extract_normalized_data_from_excel(databook_path, mode, entity_name, mapping_overrides, layout_overrides)
     if key in cache:
         result = copy.deepcopy(cache[key])
         timings = (result[4] or {}).get("timings") if isinstance(result[4], dict) else None
         if isinstance(timings, dict):
             result[4]["timings"] = {"reused_extraction": 0.0}
         return result
-    result = _extract_normalized_data_from_excel(databook_path, mode, entity_name, mapping_overrides)
+    result = _extract_normalized_data_from_excel(databook_path, mode, entity_name, mapping_overrides, layout_overrides)
     cache[key] = copy.deepcopy(result)
     return result
 
 
-def _extract_normalized_data_from_excel(databook_path, mode="All", entity_name=None, mapping_overrides=None):
+def _extract_normalized_data_from_excel(databook_path, mode="All", entity_name=None, mapping_overrides=None, layout_overrides=None):
     overall_started = time.perf_counter()
     profiles_started = time.perf_counter()
     # Read first, on its own clock: pandas parsing every sheet (a 科目余额表 of
@@ -505,7 +512,9 @@ def _extract_normalized_data_from_excel(databook_path, mode="All", entity_name=N
                 sheet_name=sheet_name,
                 profile=profiles.get(sheet_name),
                 entity_name=entity_name,
-                sheet_df=workbook_frames.get(sheet_name),
+                # a person's (or the agent's, approved) choice of which column of the tab is the item and which the category:
+                # the label column is rewritten in a copy of the cells, the figures are not touched (agent/layout.py)
+                sheet_df=_with_layout(workbook_frames.get(sheet_name), (layout_overrides or {}).get(sheet_name)),
                 statement_type=statement_type,
             )
             return mapping_key, sheet_name, normalized, mapping_config, resolved, None

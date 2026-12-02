@@ -3,6 +3,7 @@
 
     python fdd_agent.py book <databook> [--model P --model-name ID] [--limit N] [--session FILE] [--out DECK]   the whole databook   (model)
     python fdd_agent.py summary <databook>                        numerical summary, every figure traced     (free)
+    python fdd_agent.py describe <databook> --account KEY [--shape] [--propose C,B]   where an account's figures come from, how its rows are grouped (free)
     python fdd_agent.py ask <databook> "question"                 investigate and answer, sources + states   (model)
     python fdd_agent.py edit <databook> --account KEY "instruction" [--export] [--out DECK]                  (model)
     python fdd_agent.py diff <databook> --baseline-deck DECK      what the sources changed since that deck   (free)
@@ -491,6 +492,42 @@ def cmd_summary(args) -> int:
     return 0 if result.ok else 2
 
 
+def cmd_describe(args) -> int:
+    """Where an account's figures come from and how its rows are grouped; --propose C,B shows the labels a reading would give. Free."""
+    from fdd_utils.agent import layout as LY
+    session = _session(args)
+    if not args.account:
+        print("accounts: " + ", ".join(session.contracts))
+        print("name one with --account")
+        return 0
+    if args.propose:
+        item, _, cat = args.propose.partition(",")
+        data = LY.propose_layout(session, args.account, item.strip(), cat.strip())
+    else:
+        data = LY.describe_account(session, args.account, rows=args.rows, shape=args.shape)
+    if args.json:
+        print(json.dumps(data, ensure_ascii=False, indent=2, default=str))
+        return 0
+    if args.propose:
+        print(f"{data['account']}: item column {data['layout']['item_col']}, category column {data['layout'].get('category_col') or '-'}: "
+              f"{data['rows_relabelled']} of {data['rows_in_account']} rows get a new label, {data['headings']} heading(s) in the deck, "
+              f"labels that repeat {data['repeated_before']} -> {data['repeated_after']}; the figures do not change")
+        for x in data["preview"]:
+            print(f"  row {x['excel_row']:>4}  {x['was']!s:<28} -> {x['becomes']}")
+        return 0
+    print(f"{data['account']}  sheet {data['sheet']!r}  {data['rows_read']} rows read  reading in force: {data['layout_in_force'] or 'none'}")
+    tie = data["tie"]
+    print("rows vs the tab's total: " + (f"differ by {tie['difference']:,}" if tie.get("checked") and not tie.get("ties") else "add up" if tie.get("checked") else "no total row"))
+    for c in data["columns"]:
+        if c["text_rows"] or c["number_rows"]:
+            print(f"  col {c['col']:<3} {c['role'] or '':<30} text rows {c['text_rows']:>4}  figure rows {c['number_rows']:>4}  different texts {c['distinct_text']:>4}"
+                  + ("" if args.shape else f"  header {c['header']!r}  e.g. {c.get('examples')}"))
+    for r in data["repeated_labels"]:
+        print(f"  label {r['label']!r} stands on {r['times']} rows: {r['excel_rows']}")
+    print(f"suggestion: {data['suggestion'] or 'none'}")
+    return 0
+
+
 def cmd_ask(args) -> int:
     if getattr(args, "session", None):
         return cmd_ask_session(args)
@@ -627,6 +664,10 @@ def main(argv=None) -> int:
                                                                    "to ask, edit and export from it afterwards")
     b.set_defaults(fn=cmd_book)
     s = sub.add_parser("summary"); common(s); s.set_defaults(fn=cmd_summary)
+    ds = sub.add_parser("describe"); common(ds); ds.add_argument("--account", default=None); ds.add_argument("--rows", type=int, default=40)
+    ds.add_argument("--shape", action="store_true", help="leave out every text taken from the workbook (headers, labels), so the output names no counterparty")
+    ds.add_argument("--propose", default=None, metavar="ITEM[,CATEGORY]", help="the labels with this item (and category) column, e.g. C,B; applies nothing")
+    ds.set_defaults(fn=cmd_describe)
     a = sub.add_parser("ask"); common(a); model_args(a); a.add_argument("question"); session_arg(a); a.set_defaults(fn=cmd_ask)
     e = sub.add_parser("edit"); common(e); model_args(e); e.add_argument("instruction")
     e.add_argument("--account", default=None, help="required without --session; with one, the account of the last answer")
