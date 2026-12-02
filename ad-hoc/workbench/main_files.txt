@@ -1,11 +1,6 @@
 # every file git tracks, written by `stale_files.py --write` before a push; compared with a folder by `stale_files.py`
 .gitignore
 README.md
-ad-hoc/bridge/compare_bridge_manual_vs_computed.py
-ad-hoc/bridge/inspect_ab_tab_monthly_series.py
-ad-hoc/bridge/inspect_bridge_chart_output.py
-ad-hoc/bridge/inspect_bridge_format.py
-ad-hoc/bridge/verify_bridge_numbers.py
 ad-hoc/contracts/contract_template_schema.py
 ad-hoc/contracts/contract_vision.py
 ad-hoc/contracts/extract_contract_clauses.py
@@ -68,6 +63,7 @@ ad-hoc/workbench/inventory_sources.py
 ad-hoc/workbench/issue_cases.py
 ad-hoc/workbench/list_archived_runs.py
 ad-hoc/workbench/main_files.txt
+ad-hoc/workbench/main_hashes.txt
 ad-hoc/workbench/migration_checks.py
 ad-hoc/workbench/period_audit.py
 ad-hoc/workbench/portfolio_trial.py
@@ -160,18 +156,13 @@ fdd_utils/ai/evidence_contract.py
 fdd_utils/ai/facts.py
 fdd_utils/ai/response_cache.py
 fdd_utils/ai/validator.py
-fdd_utils/bridge_chart_prototype.py
 fdd_utils/config.example.yml
 fdd_utils/delivery.py
 fdd_utils/demo_results.json
-fdd_utils/extract_bridge_from_raw.py
 fdd_utils/financial_common.py
 fdd_utils/financial_display_format.py
 fdd_utils/font_metrics/arial_eng.json
 fdd_utils/font_metrics/msyh_chi.json
-fdd_utils/generate_bridge_waterfall_batch.py
-fdd_utils/inspect_ab_tabs_structure.py
-fdd_utils/inspect_bridge_source.py
 fdd_utils/keyword_registry.py
 fdd_utils/mappings.yml
 fdd_utils/pptx/__init__.py

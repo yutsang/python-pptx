@@ -67,5 +67,33 @@ class Manifest(unittest.TestCase):
         self.assertEqual(sorted(listed - set(tracked)), [], "in main_files.txt but not tracked: run `python ad-hoc/workbench/stale_files.py --write`")
 
 
+class Content(unittest.TestCase):
+    """A file with main's name and not main's content: an older copy laid over, or an edit made in the folder."""
+
+    def test_line_endings_do_not_count_and_an_edit_does(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "a.py").write_bytes(b"x = 1\ny = 2\n")
+            (root / "b.py").write_bytes(b"x = 1\r\ny = 2\r\n")
+            self.assertEqual(sf.digest(root / "a.py"), sf.digest(root / "b.py"))
+            hashes = {"a.py": sf.digest(root / "a.py"), "b.py": sf.digest(root / "b.py"), "gone.py": "0" * 16}
+            self.assertEqual(sf.changed(root, hashes), [])
+            (root / "b.py").write_bytes(b"x = 1\ny = 3\n")
+            self.assertEqual(sf.changed(root, hashes), ["b.py"])                    # a file main has but this folder does not is 'missing', not 'different'
+
+    def test_the_hash_list_is_read_back_as_written_and_only_code_is_in_it(self):
+        text = "# comment\n" + "\n".join(f"{'ab' * 8}  {p}" for p in ("fdd_utils/a.py", "fdd_utils/b.yml"))
+        self.assertEqual(sf.hash_manifest(text), {"fdd_utils/a.py": "ab" * 8, "fdd_utils/b.yml": "ab" * 8})
+        self.assertEqual(sf.hashed(["a.py", "b.yml", "c.pptx", "d.txt", "e.md"]), ["a.py", "b.yml"])
+
+    def test_main_hashes_txt_is_what_git_tracks_now(self):
+        tracked = sf.git_files(sf.ROOT)
+        if not tracked or not (sf.ROOT / ".git").exists():
+            self.skipTest("no git checkout here")
+        listed = sf.hash_manifest(sf.HASHES.read_text(encoding="utf-8"))
+        self.assertEqual(sorted(set(sf.hashed(tracked)) - set(listed)), [], "tracked but not in main_hashes.txt: run `python ad-hoc/workbench/stale_files.py --write`")
+        self.assertEqual(sf.changed(sf.ROOT, listed), [], "a tracked file changed since main_hashes.txt was written: run `python ad-hoc/workbench/stale_files.py --write` before the push")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -24,6 +24,7 @@ from typing import Iterable, List, Optional, Set, Tuple
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 MANIFEST = HERE / "main_files.txt"
+HASHES = HERE / "main_hashes.txt"                      # the content of every .py/.yml main has, so a file that is here but is an older copy shows too
 #: folders that hold a person's own material, output or scratch, not code of main
 SKIP_DIRS = {".venv", "__pycache__", ".git", "node_modules", "output", "for_test", "databooks", "pptx_previews", "logs", "docs", "site-packages"}
 #: local, git-ignored files that belong in the folder
@@ -93,6 +94,30 @@ def restore(root: Path, aside: Path, prefixes: Iterable[str] = ()) -> Tuple[List
     return back, kept
 
 
+def digest(path: Path) -> str:
+    """The content of a file as main has it: line endings do not count (a copy through Windows turns \\n into \\r\\n)."""
+    import hashlib
+    return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()[:16]
+
+
+def hashed(files: Iterable[str]) -> List[str]:
+    return [f for f in files if f.endswith((".py", ".yml", ".yaml"))]
+
+
+def hash_manifest(text: str) -> Dict[str, str]:
+    out: Dict[str, str] = {}
+    for line in text.splitlines():
+        if line.strip() and not line.startswith("#"):
+            value, _, rel = line.partition("  ")
+            out[rel.strip()] = value.strip()
+    return out
+
+
+def changed(root: Path, hashes: Dict[str, str]) -> List[str]:
+    """Files of main that are in this folder with other content than main's (an older copy, or an edit made here)."""
+    return sorted(rel for rel, value in hashes.items() if (root / rel).is_file() and digest(root / rel) != value)
+
+
 def git_files(root: Path) -> Optional[List[str]]:
     try:
         out = subprocess.run(["git", "-C", str(root), "ls-files"], capture_output=True, text=True, encoding="utf-8", check=True).stdout
@@ -127,7 +152,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 2
         MANIFEST.write_text("# every file git tracks, written by `stale_files.py --write` before a push; compared with a folder by `stale_files.py`\n"
                             + "\n".join(files) + "\n", encoding="utf-8")
-        print(f"wrote {MANIFEST.relative_to(ROOT).as_posix()}: {len(files)} files")
+        mine = hashed(files)
+        HASHES.write_text("# the content of every .py/.yml file git tracks (line endings left out), written by `stale_files.py --write` before a push\n"
+                          + "\n".join(f"{digest(ROOT / f)}  {f}" for f in mine if (ROOT / f).is_file()) + "\n", encoding="utf-8")
+        print(f"wrote {MANIFEST.relative_to(ROOT).as_posix()}: {len(files)} files, and {HASHES.name}: {len(mine)} contents")
         return 0
     manifest = manifest_paths(MANIFEST.read_text(encoding="utf-8"))
     extra, missing = compare(ROOT, manifest)
@@ -137,6 +165,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(f"    {rel}")
     print(f"IN MAIN, NOT HERE: {len(missing)} file(s)")
     for rel in missing:
+        print(f"    {rel}")
+    differ = changed(ROOT, hash_manifest(HASHES.read_text(encoding="utf-8"))) if HASHES.exists() else []
+    print(f"DIFFERENT FROM MAIN: {len(differ)} file(s) here are not the version main has (an older copy laid over, or an edit made in this folder)")
+    for rel in differ:
         print(f"    {rel}")
     if args.move and extra:
         dest = ROOT.parent / f"{ROOT.name}_not_in_main_{time.strftime('%Y%m%d')}"

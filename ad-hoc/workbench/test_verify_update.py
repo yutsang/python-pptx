@@ -76,13 +76,16 @@ class Styles(unittest.TestCase):
 
 class Folder(unittest.TestCase):
     def test_a_clean_and_complete_folder_passes_and_either_kind_of_difference_fails(self):
-        with mock.patch("stale_files.compare", return_value=([], [])):
+        with mock.patch("stale_files.compare", return_value=([], [])), mock.patch("stale_files.changed", return_value=[]):
             self.assertEqual(vu.folder_verdict()[0], True)
-        with mock.patch("stale_files.compare", return_value=(["old.py"], ["new.py"])):
+        with mock.patch("stale_files.compare", return_value=(["old.py"], ["new.py"])), mock.patch("stale_files.changed", return_value=["same_name.py"]):
             ok, lines = vu.folder_verdict()
         self.assertFalse(ok)
         self.assertIn("    not in main: old.py", lines)
         self.assertIn("    missing here: new.py", lines)
+        self.assertIn("    not main's version: same_name.py", lines)
+        with mock.patch("stale_files.compare", return_value=([], [])), mock.patch("stale_files.changed", return_value=["same_name.py"]):
+            self.assertFalse(vu.folder_verdict()[0], "a file that is here with another content than main's fails the folder")
 
 
 class Running(unittest.TestCase):

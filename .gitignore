@@ -11,6 +11,7 @@ final_report*
 FDD.Draft Report.For AI solution purpose Only.pptx
 *.txt
 !ad-hoc/workbench/main_files.txt
+!ad-hoc/workbench/main_hashes.txt
 
 # old backups
 archive/

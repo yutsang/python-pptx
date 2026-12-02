@@ -6,8 +6,9 @@
     python ad-hoc/workbench/verify_update.py --styles --no-gate     only: does processing.read_cell_styles (on or off) change what any book gives
 
 What each step is:
-    FOLDER  stale_files.py: .py/.yml files here that main does not have, and files of main that are not here (a copy laid over an
-            older folder keeps what main deleted, and a partial copy lacks what it did not carry)
+    FOLDER  stale_files.py: .py/.yml files here that main does not have, files of main that are not here, and files that are here with
+            other content than main's (a copy laid over an older folder keeps what main deleted, and a partial copy lacks what it did not
+            carry, or leaves an older version of a file whose name is the same)
     GATE    migration_checks.py: the whole offline test gate
     STYLES  baseline_snapshot.py twice on the same code, once with the cell-style pass off and once on (the environment variable is set for
             those two commands only, nothing is left set in your window): contracts, the verdict on every generated sentence and the
@@ -107,11 +108,12 @@ def folder_verdict() -> Tuple[bool, List[str]]:
     import stale_files as sf
     manifest = sf.manifest_paths(sf.MANIFEST.read_text(encoding="utf-8"))
     extra, missing = sf.compare(ROOT, manifest)
-    lines = [f"NOT IN MAIN: {len(extra)}   IN MAIN, NOT HERE: {len(missing)}"]
-    lines += [f"    not in main: {p}" for p in extra[:15]] + [f"    missing here: {p}" for p in missing[:15]]
-    if len(extra) > 15 or len(missing) > 15:
+    differ = sf.changed(ROOT, sf.hash_manifest(sf.HASHES.read_text(encoding="utf-8"))) if sf.HASHES.exists() else []
+    lines = [f"NOT IN MAIN: {len(extra)}   IN MAIN, NOT HERE: {len(missing)}   DIFFERENT FROM MAIN: {len(differ)}"]
+    lines += [f"    not in main: {p}" for p in extra[:15]] + [f"    missing here: {p}" for p in missing[:15]] + [f"    not main's version: {p}" for p in differ[:15]]
+    if len(extra) > 15 or len(missing) > 15 or len(differ) > 15:
         lines.append("    ... (python ad-hoc/workbench/stale_files.py lists all)")
-    return not extra and not missing, lines
+    return not extra and not missing and not differ, lines
 
 
 def fingerprints() -> str:

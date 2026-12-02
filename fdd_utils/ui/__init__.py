@@ -21,13 +21,7 @@ from .ai_panel import (  # noqa: F401
     _result_has_pipeline_content,
     _run_demo_ai,
 )
-from .pptx_export import (  # noqa: F401
-    generate_pptx_presentation,
-    render_bridge_lab,
-    render_bridge_lab_toggle,
-    _bridge_lab_render_preview_chart,
-    _bridge_lab_show_block,
-)
+from .pptx_export import generate_pptx_presentation  # noqa: F401
 from .processed import (  # noqa: F401
     filter_reconciliation_display_rows,
     reconciliation_warning_row_count,
