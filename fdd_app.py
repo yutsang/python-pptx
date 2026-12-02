@@ -1100,6 +1100,7 @@ else:
                         entity_name=entity_name,
                         selected_sheet=selected_sheet,
                         mapping_overrides=st.session_state.get("mapping_overrides") or None,
+                        layout_overrides=st.session_state.get("layout_overrides") or None,
                         debug=debug_mode,
                         financials_from=st.session_state.get("rollup_temp_path"),
                         financials_sheet=st.session_state.get("rollup_sheet"),

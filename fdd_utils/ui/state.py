@@ -48,6 +48,7 @@ DEFAULT_SESSION_STATE = {
     "rollup_sheet": None,
     "prev_entity_dropdown": "",
     "mapping_overrides": {},
+    "layout_overrides": {},                 # {sheet: {"item_col": "C", "category_col": "B"}}: which column of a tab is the item and which the category
     "account_comments": {},
     "upload_cache_cleanup_removed": 0,
 }
@@ -76,6 +77,7 @@ RESET_SESSION_KEYS = [
     "project_name",
     "pptx_ready",
     "mapping_overrides",
+    "layout_overrides",
     "account_comments",
     "rollup_temp_path",
     "rollup_sheet",

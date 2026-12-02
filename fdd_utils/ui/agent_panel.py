@@ -32,6 +32,7 @@ def _open_work(session_state: Any):
         sheet=None if rollup else session_state.get("selected_sheet"), financials_from=rollup,
         financials_sheet=session_state.get("rollup_sheet") if rollup else None,
         mapping_overrides=dict(session_state.get("mapping_overrides") or {}) or None,
+        layout_overrides=dict(session_state.get("layout_overrides") or {}) or None,
         model_type=session_state.get("model_type", "local"), model_name=session_state.get("model_name"),
         language=session_state.get("language") or "")
 
@@ -173,6 +174,7 @@ def _show_layout(work: Any, session_state: Any) -> None:
         if a.button("Apply this reading", key=f"agent_layout_apply_{key}"):
             with st.spinner("Reading the workbook again…"):
                 result = work.set_layout(key, lay["item_col"], lay.get("category_col", ""))
+            session_state["layout_overrides"] = dict(work.layout_overrides)          # the next whole-book run in this tab reads the tab the same way
             session_state["agent_layout_notice"] = (f"{key} is read with item {lay['item_col']}"
                                                     + (f" and category {lay['category_col']}" if lay.get("category_col") else "")
                                                     + (". Write the account again to put the new labels into its commentary." if result.get("ok")
@@ -184,6 +186,7 @@ def _show_layout(work: Any, session_state: Any) -> None:
     if d.get("layout_in_force"):
         if st.button("Take this reading back", key=f"agent_layout_clear_{key}"):
             work.clear_layout(key)
+            session_state["layout_overrides"] = dict(work.layout_overrides)
             st.rerun()
     if session_state.get("agent_layout_notice"):
         st.success(session_state["agent_layout_notice"])

@@ -268,12 +268,14 @@ class InThePanel(unittest.TestCase):
         at.button(key=f"agent_layout_apply_{key}").click().run()
         self.assertFalse(at.exception, at.exception)
         self.assertEqual(len(work.layout_overrides), 1)
+        self.assertEqual(at.session_state["layout_overrides"], work.layout_overrides, "the app keeps it, so the next whole-book run in this tab reads the tab the same way")
         self.assertNotIn(key, work.source.proposals)
         self.assertTrue(any("Write the account again" in x.value or "read with item" in x.value for x in at.success), [x.value for x in at.success])
         self.assertEqual(getattr(work.model, "calls", 0), calls, "reading a tab differently is not a model call")
         at.button(key=f"agent_layout_clear_{key}").click().run()
         self.assertFalse(at.exception, at.exception)
         self.assertEqual(work.layout_overrides, {})
+        self.assertEqual(at.session_state["layout_overrides"], {})
 
 
 if __name__ == "__main__":

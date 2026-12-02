@@ -55,6 +55,7 @@ def run_for_state(session_state: Any, *, progress_callback: Optional[Callable[..
         sheet=None if rollup else session_state.get("selected_sheet"), financials_from=rollup,
         financials_sheet=session_state.get("rollup_sheet") if rollup else None,
         mapping_overrides=dict(session_state.get("mapping_overrides") or {}) or None,
+        layout_overrides=dict(session_state.get("layout_overrides") or {}) or None,
         model_type=session_state.get("model_type", "local"), model_name=session_state.get("model_name"),
         language=session_state.get("language") or "")
     remarks = {key: text for key, text in (session_state.get("account_comments") or {}).items() if str(text or "").strip()}
