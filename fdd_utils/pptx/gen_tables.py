@@ -2099,28 +2099,38 @@ class _TablesMixin:
             # cell fell back to the frame's column name ("Description") and
             # every figure stayed in raw yuan instead of 千元.
             unit_source_path = financials_path or excel_path
-            try:
-                excel_df = pd.read_excel(unit_source_path, sheet_name=sheet_name, header=None, nrows=20)
-                blob = ' '.join(
-                    excel_df.fillna('').astype(str).agg(' '.join, axis=1).tolist()
-                )
-                if '人民币百万' in blob:
-                    currency_unit = '人民币百万'
-                elif "CNY'M" in blob or 'CNY million' in blob or 'CNY mn' in blob.lower():
-                    currency_unit = "CNY'M"
-                elif '人民币千元' in blob:
-                    currency_unit = '人民币千元'
-                elif "CNY'000" in blob or "CNY 000" in blob:
-                    currency_unit = "CNY'000"
-            except Exception as exc:
-                # Loud, not silent. This failing means the table renders with
-                # the wrong header AND the wrong scale, and the only previous
-                # trace was the deck looking odd.
-                logger.warning(
-                    "Currency-unit detection failed on %s / sheet %r (%s) -- the table "
-                    "will keep the frame's own column name in its corner cell and will "
-                    "NOT be rescaled to 千元.", unit_source_path, sheet_name, exc,
-                )
+            if not sheet_name:
+                # No sheet to read a unit from: the statements were synthesized from the schedule tabs (no Financials sheet), and
+                # read_excel(sheet_name=None) returns a dict of every sheet, so the read below threw "'dict' object has no attribute
+                # 'fillna'" and the table kept the frame's column name ("Description") in its corner and its figures in yuan, while
+                # every detail table on the next pages says 人民币千元 and shows 千元 (a real roll-up entity deck, 2026-12-02: the
+                # first page showed every figure a thousand times the detail tables on the second). The values here are actual yuan whatever unit the schedule tabs
+                # declared (the extractor multiplies a 千元 tab by 1000), and the deck's tables are always in 千元 (_table_unit_label),
+                # so the overview takes the same unit and is divided by 1000 below like one read from a Financials sheet.
+                currency_unit = _table_unit_label(False)                      # CNY'000; made 人民币千元 below for a Chinese report
+            else:
+                try:
+                    excel_df = pd.read_excel(unit_source_path, sheet_name=sheet_name, header=None, nrows=20)
+                    blob = ' '.join(
+                        excel_df.fillna('').astype(str).agg(' '.join, axis=1).tolist()
+                    )
+                    if '人民币百万' in blob:
+                        currency_unit = '人民币百万'
+                    elif "CNY'M" in blob or 'CNY million' in blob or 'CNY mn' in blob.lower():
+                        currency_unit = "CNY'M"
+                    elif '人民币千元' in blob:
+                        currency_unit = '人民币千元'
+                    elif "CNY'000" in blob or "CNY 000" in blob:
+                        currency_unit = "CNY'000"
+                except Exception as exc:
+                    # Loud, not silent. This failing means the table renders with
+                    # the wrong header AND the wrong scale, and the only previous
+                    # trace was the deck looking odd.
+                    logger.warning(
+                        "Currency-unit detection failed on %s / sheet %r (%s) -- the table "
+                        "will keep the frame's own column name in its corner cell and will "
+                        "NOT be rescaled to 千元.", unit_source_path, sheet_name, exc,
+                    )
 
             # An English-labelled source databook (e.g. reference workbook) will only
             # ever have "CNY'000"/"CNY'M" markers to detect, even when the

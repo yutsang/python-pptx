@@ -63,6 +63,7 @@ SUITES = [
     "test_deck_peek",
     "test_book",
     "test_app_book",
+    "test_overview_unit",       # page 1 of a deck says thousands and shows thousands with no Financials sheet; skipped without FDD_FLOW_WORKBOOK or databook.xlsx and the template
     "test_app_flows",           # the real app on a real workbook with a scripted writer; skipped without FDD_FLOW_WORKBOOK or databook.xlsx and the template
     "test_score_review",
     "test_agent_panel",
