@@ -43,6 +43,37 @@ class Reading(unittest.TestCase):
         self.assertEqual(shown, [" Some book.xlsx ...", "==== RESULT ====", "2 DIFFERENCE LINE(S)", "  A.xlsx: CONTRACTS differ in 1 of 24", "    k: was 1  now 2"])
 
 
+class Styles(unittest.TestCase):
+    def test_identical_passes_and_says_how_many_books_were_read(self):
+        lines = ["BASELINE check styles-off", "snapshot code a (t)  now a", "IDENTICAL",
+                 "  A.xlsx   contracts  24 d79b31aa  sentences  1502 b4aa4210  paid sessions  0/   0 44136fa3  no deck taken",
+                 "  B.xlsx   contracts  26 18f055a3  sentences  1430 4cd2c90f  paid sessions  0/   0 44136fa3  no deck taken",
+                 "  C.xlsx   not in the comparison: ValueError: no"]
+        ok, text = vu.styles_verdict(lines)
+        self.assertTrue(ok)
+        self.assertIn("2 books", text)
+
+    def test_differences_fail_and_the_lines_that_name_them_are_shown(self):
+        lines = ["snapshot code a (t)  now a", "2 DIFFERENCE LINE(S)", "  A.xlsx: CONTRACTS differ in 1 of 24", "    k: was 1  now 2"]
+        ok, text = vu.styles_verdict(lines)
+        self.assertFalse(ok)
+        self.assertIn("2 DIFFERENCE LINE(S)", text)
+        self.assertFalse(vu.styles_verdict(["nothing came out"])[0])
+        shown = [l for l in ["  Some book.xlsx ...", "IDENTICAL", "2 DIFFERENCE LINE(S)", "  A.xlsx: CONTRACTS differ in 1 of 24", "    k: was 1  now 2",
+                             "  A.xlsx   contracts  24 d79b31aa  sentences  1502 b4aa4210  no deck taken", "tqdm 50%"] if vu.show_styles(l)]
+        self.assertEqual(shown, ["  Some book.xlsx ...", "IDENTICAL", "2 DIFFERENCE LINE(S)", "  A.xlsx: CONTRACTS differ in 1 of 24", "    k: was 1  now 2"])
+
+    def test_the_variable_is_set_for_the_command_alone(self):
+        import os
+        before = os.environ.get("FDD_READ_CELL_STYLES")
+        log = io.StringIO()
+        with mock.patch("sys.stdout", io.StringIO()):
+            _, lines = vu.run_and_show([sys.executable, "-c", "import os; print('v=' + os.environ.get('FDD_READ_CELL_STYLES', 'unset'))"], HERE,
+                                       lambda l: False, log, {"FDD_READ_CELL_STYLES": "0"})
+        self.assertEqual(lines, ["v=0"])
+        self.assertEqual(os.environ.get("FDD_READ_CELL_STYLES"), before)                  # this process's own environment is untouched
+
+
 class Folder(unittest.TestCase):
     def test_a_clean_and_complete_folder_passes_and_either_kind_of_difference_fails(self):
         with mock.patch("stale_files.compare", return_value=([], [])):

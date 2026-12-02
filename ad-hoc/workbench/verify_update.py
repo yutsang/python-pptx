@@ -3,11 +3,15 @@
     python ad-hoc/workbench/verify_update.py                       the folder is complete and clean, and the gate is green (about 3 minutes)
     python ad-hoc/workbench/verify_update.py --since ship-20261120  and what the agent path does is what it did at that tag (5 to 15 minutes more)
     python ad-hoc/workbench/verify_update.py --since TAG --deck     and the scripted whole deck of every book, slide by slide (hours)
+    python ad-hoc/workbench/verify_update.py --styles --no-gate     only: does processing.read_cell_styles (on or off) change what any book gives
 
 What each step is:
     FOLDER  stale_files.py: .py/.yml files here that main does not have, and files of main that are not here (a copy laid over an
             older folder keeps what main deleted, and a partial copy lacks what it did not carry)
     GATE    migration_checks.py: the whole offline test gate
+    STYLES  baseline_snapshot.py twice on the same code, once with the cell-style pass off and once on (the environment variable is set for
+            those two commands only, nothing is left set in your window): contracts, the verdict on every generated sentence and the
+            saved sessions of every book, and what differs is named by book and account
     SINCE   slim_compare.py: the code of tag TAG is built next to this folder, both snapshot the databooks, and the two are compared
             (contracts, the verdict on every generated sentence, the saved paid sessions; with --deck also the decks). A change that was
             meant to alter what the verifier says shows up here as differences; say so when you paste it back.
@@ -28,10 +32,12 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 
 
-def run_and_show(cmd: List[str], cwd: Path, show: Callable[[str], bool], log) -> Tuple[int, List[str]]:
-    """Run cmd, write every line to `log`, print the lines `show` accepts as they come, and return (exit code, all lines)."""
+def run_and_show(cmd: List[str], cwd: Path, show: Callable[[str], bool], log, env_extra: Optional[Dict[str, str]] = None) -> Tuple[int, List[str]]:
+    """Run cmd, write every line to `log`, print the lines `show` accepts as they come, and return (exit code, all lines).
+    `env_extra` is set for this command alone."""
     import os
     env = dict(os.environ)
+    env.update(env_extra or {})
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
     proc = subprocess.Popen(cmd, cwd=str(cwd), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
@@ -62,6 +68,26 @@ def show_compare(line: str) -> bool:
         return True
     return line.startswith(("code that took", "books compared", "IDENTICAL", "NOT A COMPARISON", "no verdict", "PROBLEM")) or (
         line.startswith("  ") and ("differ" in line or " was " in line))
+
+
+def show_styles(line: str) -> bool:
+    """A book being read (`  name ...`), the verdict, and the lines that say what differs."""
+    if line.startswith("  ") and line.rstrip().endswith("...") and "contracts" not in line:
+        return True
+    return line.startswith(("IDENTICAL", "snapshot code", "no snapshot")) or " DIFFERENCE LINE" in line or (
+        line.startswith("  ") and ("differ" in line or " was " in line or "ERROR" in line))
+
+
+def styles_verdict(lines: List[str]) -> Tuple[bool, str]:
+    """The cell-style comparison from the lines of `baseline_snapshot.py check` (it prints IDENTICAL, or the count of difference lines
+    and then the lines, and the per-book table only when there is no difference)."""
+    books = sum(1 for l in lines if " contracts " in l and " sentences " in l)
+    if any(l.startswith("IDENTICAL") for l in lines):
+        return True, f"the cell-style pass on or off changes nothing on the {books} books read (contracts, sentence verdicts, saved sessions)"
+    head = next((l.strip() for l in lines if " DIFFERENCE LINE" in l), "")
+    if head:
+        return False, head + ": the lines below name the book and the account"
+    return False, "no verdict: the comparison did not finish (see the log)"
 
 
 def gate_verdict(lines: List[str]) -> Tuple[bool, str]:
@@ -108,6 +134,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--deck", action="store_true", help="with --since: the scripted whole deck of every book too (hours)")
     ap.add_argument("--dir", default="", help="with --since: the folder of databooks (default: databooks if it exists)")
     ap.add_argument("--old", default="", help="with --since: where the old code is built (default: next to this folder)")
+    ap.add_argument("--styles", action="store_true", help="also: does processing.read_cell_styles (on or off) change what any book gives")
+    ap.add_argument("--no-gate", action="store_true", help="leave out the gate (about 3 minutes), for a run that is only the comparison")
     args = ap.parse_args(argv)
     sys.path.insert(0, str(ROOT))
     out = ROOT / "fdd_utils" / "output"
@@ -120,25 +148,39 @@ def main(argv: Optional[List[str]] = None) -> int:
         ok, lines = folder_verdict()
         print("\n".join(lines))
         results["FOLDER"] = (ok, lines[0])
-        print("\n=== 2  GATE: the offline tests (about 3 minutes)", flush=True)
-        code, lines = run_and_show([sys.executable, str(HERE / "migration_checks.py")], ROOT, show_gate, log)
-        results["GATE"] = gate_verdict(lines)
+        if not args.no_gate:
+            print("\n=== 2  GATE: the offline tests (about 3 minutes)", flush=True)
+            code, lines = run_and_show([sys.executable, str(HERE / "migration_checks.py")], ROOT, show_gate, log)
+            results["GATE"] = gate_verdict(lines)
+        if args.styles:
+            books = Path(args.dir).resolve() if args.dir else ((ROOT / "databooks") if (ROOT / "databooks").exists() else ROOT)
+            snap = [sys.executable, str(HERE / "baseline_snapshot.py")]
+            flags = ["--no-deck", "--dir", str(books)]
+            print("\n=== 3  STYLES: every book read with the cell-style pass off, then on", flush=True)
+            code, lines = run_and_show(snap + ["save", "styles-off"] + flags, ROOT, show_styles, log, {"FDD_READ_CELL_STYLES": "0"})
+            if code != 0:
+                results["STYLES"] = (False, "the snapshot with the pass off did not finish (see the log)")
+            else:
+                code, lines = run_and_show(snap + ["check", "styles-off"] + flags, ROOT, show_styles, log, {"FDD_READ_CELL_STYLES": "1"})
+                results["STYLES"] = styles_verdict(lines)
         if args.since:
             slim = [sys.executable, str(HERE / "slim_compare.py")]
-            print(f"\n=== 3  SINCE {args.since}: the old code is built next to this folder", flush=True)
+            print(f"\n=== 4  SINCE {args.since}: the old code is built next to this folder", flush=True)
             code, lines = run_and_show(slim + ["prepare", "--tag", args.since, "--again"] + (["--old", args.old] if args.old else []), ROOT,
                                        lambda l: l.startswith(("OLD TREE", "  files of tag", "PROBLEM", "OK.", "the download", "put the zip")), log)
             if code != 0:
                 problem = next((l for l in lines if l.startswith(("PROBLEM", "the download", "put the zip"))), "see the log")
                 results["SINCE"] = (False, f"the old code of {args.since} could not be built: {problem}")
             else:
-                print(f"=== 3  SINCE {args.since}: both sides read the databooks (a book per line)", flush=True)
+                print(f"=== 4  SINCE {args.since}: both sides read the databooks (a book per line)", flush=True)
                 flags = (["--deck"] if args.deck else []) + (["--dir", args.dir] if args.dir else []) + (["--old", args.old] if args.old else [])
                 code, lines = run_and_show(slim + ["run"] + flags, ROOT, show_compare, log)
                 results["SINCE"] = compare_verdict(lines)
         print(f"\n==== VERIFY UPDATE RESULT   {fingerprints()}")
         for name, (ok, text) in results.items():
             print(f"{name:7s} {'PASS' if ok else 'FAIL'}   {text}")
+        if args.styles and results.get("STYLES", (False, ""))[0]:
+            print("to turn the pass on: python ad-hoc\\workbench\\config_report.py --set processing.read_cell_styles=true")
         if not args.since:
             print("SINCE   not run (add --since TAG to compare with an earlier version)")
         else:
