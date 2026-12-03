@@ -277,7 +277,12 @@ def render_processed_view(
 ) -> None:
     from .review_flow import render_workspace, workspace_on
     if workspace_on(session_state):
+        # the page of a single file is the workspace and nothing else: the tabs, the chat, one OK per step; the run's progress (or its error)
+        # shows under the line that says the comments are being written. The mapping overrides, the reconciliation tables, the debug log and the
+        # old workbench are what workspace_mode False brings back.
         render_workspace(session_state)
+        render_ai_generation_section(session_state, get_model_display_name)
+        return
     mappings = effective_mappings_from_session(session_state)
     account_display_dfs = session_state.get("display_dfs") or session_state.dfs
     resolution = session_state.get("resolution") or {}
@@ -398,7 +403,6 @@ def render_processed_view(
         before_ai_section()
     render_ai_generation_section(session_state, get_model_display_name)
     render_generated_content(session_state, account_display_dfs, mappings, get_model_display_name)
-    if not workspace_on(session_state):
-        from .agent_panel import render_agent_panel
-        render_agent_panel(session_state)
+    from .agent_panel import render_agent_panel
+    render_agent_panel(session_state)
 # --- end ui/processed.py ---

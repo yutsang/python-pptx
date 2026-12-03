@@ -81,8 +81,8 @@ class Flows(unittest.TestCase):
         self.assertFalse(at.exception, [e.value[:300] for e in at.exception])
         # the workspace: processing the file writes no commentary; the tab, what was read and the chat are on the page until it is asked for
         self.assertIsNone(at.session_state["ai_results"], "no paid run starts by itself")
-        self.assertEqual(len(at.chat_input), 1)
-        at.button(key="ws_write_all").click().run()
+        self.assertGreaterEqual(len(at.chat_input), 1, "a chat in each account's tab")
+        at.button(key="ws_ok").click().run()
         self.assertFalse(at.exception, [e.value[:300] for e in at.exception])
         state = at.session_state
         written = [k for k in (state["ai_results"] or {}) if not str(k).startswith("__")]
@@ -90,7 +90,9 @@ class Flows(unittest.TestCase):
         self.assertTrue(state["pptx_ready"] and len(state["pptx_download_data"]) > 10_000, "the deck is ready as bytes")
         self.assertEqual(type(state["agent_work"]).__name__, "WorkSession")
         self.assertIn(state["delivery_decision"]["status"], ("ready", "review", "blocked"))
-        self.assertTrue(any("BS" == t.label for t in at.tabs), [t.label for t in at.tabs][:5])
+        self.assertEqual([t.label for t in at.tabs], [k for k in state["agent_work"].source.contracts if k in state["agent_work"].source.dfs],
+                         "step 3: the same tabs, one per account")
+        self.assertEqual(at.button(key="ws_ok").label, "OK, make the deck")
         if state["delivery_decision"]["status"] != "ready":
             self.assertTrue(any("DELIVERY" in e.value or "REVIEW" in e.value for e in list(at.error) + list(at.warning)),
                             "a deck that is not ready says so on the page")

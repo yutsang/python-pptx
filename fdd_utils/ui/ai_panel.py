@@ -345,8 +345,8 @@ def render_ai_generation_section(session_state: Any, get_model_display_name) -> 
     if not (session_state.get("dfs") is not None and session_state.get("ai_results") is None):
         return
     from .review_flow import workspace_on
-    if workspace_on(session_state) and not session_state.get("ai_run_requested") and not _is_demo_file(session_state):
-        return                                     # the workspace: the agent writes when asked (Write the comments, or in the chat), not when the file is processed
+    if workspace_on(session_state) and not session_state.get("ai_run_requested"):
+        return                                     # the workspace: the agent writes when the person says OK in step 2, not when the file is processed (the demo and a batch keep their page)
     if session_state.get("book_error"):
         # a run that failed is not started again by the next click on the page: every attempt is paid for
         st.error(f"❌ The last run did not produce commentary: {session_state.book_error}")

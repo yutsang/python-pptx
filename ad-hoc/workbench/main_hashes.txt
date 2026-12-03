@@ -60,7 +60,7 @@ d20edb2c1780b325  ad-hoc/workbench/import_audit.py
 b7fde54d09cefd40  ad-hoc/workbench/inventory_sources.py
 b872160382bdaa63  ad-hoc/workbench/issue_cases.py
 0203ba2118b73dae  ad-hoc/workbench/list_archived_runs.py
-8bd1bfa7583379e5  ad-hoc/workbench/migration_checks.py
+ef92bae9491d9115  ad-hoc/workbench/migration_checks.py
 766dc1581f9b8411  ad-hoc/workbench/period_audit.py
 d549e3d09860d9cc  ad-hoc/workbench/portfolio_trial.py
 6a9956095e360595  ad-hoc/workbench/probe_unresolved_reasons.py
@@ -78,7 +78,7 @@ c9f2972e3ebb9499  ad-hoc/workbench/test_agent_research.py
 e7a70a286ee8c29d  ad-hoc/workbench/test_agent_tools.py
 aba25b925695cf20  ad-hoc/workbench/test_agent_workflow.py
 1b5d292f1db5d11b  ad-hoc/workbench/test_app_book.py
-54a11af6c6fddab9  ad-hoc/workbench/test_app_flows.py
+438d05e810de2fd2  ad-hoc/workbench/test_app_flows.py
 93c8a12adde24845  ad-hoc/workbench/test_baseline_pack.py
 cda039ee17153432  ad-hoc/workbench/test_baseline_snapshot.py
 3408c80a1eff9f43  ad-hoc/workbench/test_book.py
@@ -99,7 +99,7 @@ d34e1d085fb1f4f0  ad-hoc/workbench/test_import_audit.py
 4e2494cfea341188  ad-hoc/workbench/test_overview_unit.py
 0e86b830e607f0f6  ad-hoc/workbench/test_public_config.py
 712447a40bae3483  ad-hoc/workbench/test_reconciliation_selection.py
-eb0bb2f6f16e4490  ad-hoc/workbench/test_review_flow.py
+6d3387747fca40a7  ad-hoc/workbench/test_review_flow.py
 4489b115889d06fe  ad-hoc/workbench/test_routing.py
 10b7e3e3bd651f8c  ad-hoc/workbench/test_score_review.py
 490e3b77327daf78  ad-hoc/workbench/test_sheet_visibility.py
@@ -176,10 +176,10 @@ a5b44950958ba1f2  fdd_utils/run_identity.py
 dca9057cb84bc7b0  fdd_utils/ui/__init__.py
 018c35f2d852e363  fdd_utils/ui/agent_panel.py
 9ebbe9e6c9424afc  fdd_utils/ui/agent_run.py
-54fb011daeed01bf  fdd_utils/ui/ai_panel.py
+ed987abb1411d8fd  fdd_utils/ui/ai_panel.py
 545d82729ecad702  fdd_utils/ui/pptx_export.py
-06d70da8cf9b10b9  fdd_utils/ui/processed.py
-432c2ff3d4c8cf4a  fdd_utils/ui/review_flow.py
+347ebf8b391306a6  fdd_utils/ui/processed.py
+b53aed0a2f307ba7  fdd_utils/ui/review_flow.py
 fe31e7b4c0360e94  fdd_utils/ui/sidebar.py
 be945b056bac80a4  fdd_utils/ui/state.py
 90d13b3706384d43  fdd_utils/ui/views.py

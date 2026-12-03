@@ -1,12 +1,12 @@
-"""The workspace: the workbook's tab on the left, what was read from it on the right, and a chat with the agent under them.
+"""The workspace: every account of the workbook as a tab, the tab's cells on the left, what was read from them on the right, a chat under them.
 
-    pick an account  ->  left: the cells of its tab in Excel (the rows read are shaded)    right: the table the deck will draw from them
-    type what is wrong ("the suppliers are missing", "group these", "write this one shorter")
-    the agent looks at the tab with its tools and answers; a different reading of the tab comes as a preview with Apply / Discard,
-    a paragraph it wrote and the verifier accepted comes with "Use this as the comment"
+    step 2, data      one tab per account: left the cells of the workbook's tab as Excel shows them, right what was read (the table the deck
+                      draws), under them a chat with the agent. Tell it what is wrong. One OK for the whole list writes the comments.
+    step 3, comments  the same tabs: left the comment, right the table, a chat under them. Tell the agent what to change. One OK writes the deck.
 
-Nothing else changes: the mapping of tabs to accounts and the drawing of the deck are the code that was there. The commentary of the whole
-book is written when the person asks for it (Write the comments), not when the file is processed. Everything runs on the session in
+The only other controls are the Apply under a different reading of a tab the agent proposed (a person applies it, the agent never does) and
+the Undo of one that was applied. The mapping of tabs to accounts and the drawing of the deck are the code that was there. The commentary of
+the whole book is written when the person says OK in step 2, not when the file is processed. Everything runs on the session in
 session_state (agent_run.WORK_KEY), so a reading applied here is the one the whole-book run reads.
 """
 from __future__ import annotations
@@ -22,7 +22,11 @@ from .agent_panel import EXPORT_KEY, KEY, _open_work, _show_export, reading_text
 
 
 def workspace_on(session_state: Any) -> bool:
-    return bool(session_state.get("workspace_mode", True))
+    """The workspace is the page of a single file. A batch of entities and the replayed demo keep the page they had."""
+    if not session_state.get("workspace_mode", True) or session_state.get("batch_entity_order"):
+        return False
+    from .ai_panel import _is_demo_file
+    return not _is_demo_file(session_state)
 
 
 def writing_all(session_state: Any) -> bool:
@@ -30,8 +34,13 @@ def writing_all(session_state: Any) -> bool:
     return bool(session_state.get("ai_run_requested")) and session_state.get("ai_results") is None and not session_state.get("book_error")
 
 
-def _say(scope: str, role: str, text: str, **extra: Any) -> None:
-    st.session_state.setdefault(f"ws_chat_{scope}", []).append({"role": role, "text": text, **extra})
+def stage(session_state: Any) -> str:
+    """'data' until the comments exist, then 'comments'."""
+    return "comments" if session_state.get("ai_results") else "data"
+
+
+def _say(scope: str, role: str, text: str) -> None:
+    st.session_state.setdefault(f"ws_chat_{scope}", []).append({"role": role, "text": text})
 
 
 def _turn_text(turn: Any) -> str:
@@ -126,6 +135,7 @@ def _excel_view(work: Any, df: Any, d: Dict[str, Any]) -> Optional[Any]:
 # ---------------------------------------------------------------------------------------------------------------------------
 
 def _proposal(work: Any, key: str, session_state: Any) -> None:
+    """A different reading of the tab the agent proposed. Typing something else in the chat leaves it unapplied; Apply is the person's."""
     proposal = work.source.proposals.get(key)
     if not proposal:
         return
@@ -135,27 +145,23 @@ def _proposal(work: Any, key: str, session_state: Any) -> None:
                     f"{proposal['headings']} heading(s) in the deck, the figures do not change.")
         st.dataframe([{"Excel row": x["excel_row"], "now": x["was"], "would be": x["becomes"]} for x in proposal["preview"][:8]],
                      use_container_width=True, hide_index=True)
-        a, b, _ = st.columns([1, 1, 4])
-        if a.button("Apply", key=f"ws_apply_{key}"):
+        if st.button("Apply", key=f"ws_apply_{key}"):
             with st.spinner("Reading the tab again…"):
                 result = work.set_layout(key, lay.get("item_col", ""), lay.get("category_col", ""), bool(lay.get("block_headings")))
             session_state["layout_overrides"] = dict(work.layout_overrides)
-            _say(f"{key}", "assistant", f"Done: {key} is read with {reading_text(lay)}." if result.get("ok") else f"The reading failed: {result.get('error')}")
-            st.rerun()
-        if b.button("Discard", key=f"ws_discard_{key}"):
-            work.source.proposals.pop(key, None)
+            _say(key, "assistant", f"Done: {key} is read with {reading_text(lay)}." if result.get("ok") else f"The reading failed: {result.get('error')}")
             st.rerun()
 
 
 def _comment(work: Any, key: str) -> None:
     view = next((v for v in work.candidates_view() if v["account"] == key), None)
     if view is None:
-        st.caption("No comment for this account yet. Ask the agent to write one, or use “Write the comments” above.")
+        st.caption("No comment was written for this account. Tell the agent what to write.")
         return
     st.markdown(view["text"])
     v = view["verification"]
-    st.caption(("accepted · " if view["status"] == "accepted" else "") + f"{v['verified']} verified, {v['inference']} inference, "
-               f"{v['failed']} failed, {v['unverified']} unverified" + (f" · {view['invalid_reason']}" if view["invalid_reason"] else ""))
+    st.caption(f"{v['verified']} verified, {v['inference']} inference, {v['failed']} failed, {v['unverified']} unverified"
+               + (f" · {view['invalid_reason']}" if view["invalid_reason"] else ""))
     candidate = work.source.candidates.get(key)
     for verdict in (candidate.outcome.get("verdicts") if candidate else None) or []:
         if verdict.get("verdict") in ("failed", "unverified"):
@@ -163,8 +169,97 @@ def _comment(work: Any, key: str) -> None:
             st.warning(f"Refused: {verdict.get('text')}  \n{finding.get('message') or verdict.get('verdict')}")
 
 
-def render_workspace(session_state: Any, factory: Optional[Callable[[Any], Any]] = None) -> None:
+def _scrape(df: Any, caption: str = "") -> None:
+    rows = _scrape_rows(df)
+    if rows:
+        st.dataframe(rows, use_container_width=True, height=340, hide_index=True)
+    if caption:
+        st.caption(caption)
+
+
+def _digest(work: Any, key: str) -> Any:
+    candidate = work.source.candidates.get(key)
+    return (candidate.claims_digest, bool(candidate.accepted)) if candidate else None
+
+
+def _reply(work: Any, key: str, text: str, comments: bool) -> str:
+    """What the agent answers. In step 2 anything typed is a question about the tab (a different reading comes back as a proposal). In step 3
+    it is an instruction for the comment, unless it ends with a question mark: the agent rewrites the paragraph from the evidence it has, the
+    verifier checks it, and only a paragraph that passes replaces the comment."""
+    if not comments or text.strip().endswith(("?", "？")):
+        return _turn_text(work.ask(f"[{key}] {text}"))
+    before = _digest(work, key)
+    turn = work.edit(text, key, accept=True)
+    after = _digest(work, key)
+    if after is not None and after != before and after[1]:
+        return "Changed. The comment on the left is the new one." + "".join(f"\n- {u}" for u in turn.unresolved)
+    return _turn_text(turn) + "\n\nThe comment stays as it was."
+
+
+def _chat(work: Any, key: str, session_state: Any, comments: bool) -> None:
+    for message in st.session_state.get(f"ws_chat_{key}", []):
+        with st.chat_message(message["role"]):
+            st.markdown(message["text"])
+    _proposal(work, key, session_state)
+    text = st.chat_input("Tell the agent what to change in this comment" if comments else "Tell the agent what is wrong with this tab", key=f"ws_input_{key}")
+    if not text:
+        return
+    _say(key, "user", text)
+    try:
+        with st.spinner("The agent is working on it…" if comments else "The agent is looking at the tab…"):
+            _say(key, "assistant", _reply(work, key, text, comments))
+        if comments:
+            session_state["pptx_ready"] = False
+    except Exception as exc:                                                # noqa: BLE001
+        _say(key, "assistant", f"I could not run: {type(exc).__name__}: {exc}")
+    st.rerun()
+
+
+def _data_tab(work: Any, key: str, session_state: Any) -> None:
     from ..agent import layout as LY
+    df = work.source.dfs[key]
+    try:
+        d = LY.describe_account(work.source, key, rows=200)
+    except Exception as exc:                                                # noqa: BLE001
+        st.warning(f"{type(exc).__name__}: {exc}")
+        return
+    tie = d.get("tie") or {}
+    left, right = st.columns(2)
+    with left:
+        st.markdown(f"**Excel tab** `{d['sheet']}`")
+        view = _excel_view(work, df, d)
+        if view is not None:
+            st.dataframe(view, use_container_width=True, height=340)
+            st.caption("Yellow: the rows read as the schedule" + (" · blue: the ready-made table the deck draws" if d.get("report_view") else ""))
+    with right:
+        st.markdown("**Read from it** (千元, as the deck will draw it)")
+        _scrape(df, ("the rows add up to the tab's total" if tie.get("ties") else f"the rows differ from the tab's total by {tie.get('difference'):,}"
+                     if tie.get("checked") else "no total row to check against")
+                + (f" · read with {reading_text(d['layout_in_force'])}" if d.get("layout_in_force") else ""))
+        if d["repeated_labels"]:
+            st.caption(f"⚠ {len(d['repeated_labels'])} label(s) stand on several rows: the deck cannot tell them apart")
+        rv = d.get("report_view")
+        if rv and rv["headings_in_the_source"] and not (d.get("layout_in_force") or {}).get("block_headings"):
+            st.caption(f"⚠ the tab's table has {rv['headings_in_the_source']} heading row(s) the deck does not show")
+        if d.get("layout_in_force") and st.button("Undo the new reading of this tab", key=f"ws_undo_{key}"):
+            work.clear_layout(key)
+            session_state["layout_overrides"] = dict(work.layout_overrides)
+            st.rerun()
+    _chat(work, key, session_state, comments=False)
+
+
+def _comment_tab(work: Any, key: str, session_state: Any) -> None:
+    left, right = st.columns(2)
+    with left:
+        st.markdown("**Comment**")
+        _comment(work, key)
+    with right:
+        st.markdown("**Read from the tab** (千元)")
+        _scrape(work.source.dfs[key])
+    _chat(work, key, session_state, comments=True)
+
+
+def render_workspace(session_state: Any, factory: Optional[Callable[[Any], Any]] = None) -> None:
     if not session_state.get("temp_path") or not os.path.exists(str(session_state.get("temp_path"))):
         return
     if writing_all(session_state):
@@ -190,75 +285,27 @@ def render_workspace(session_state: Any, factory: Optional[Callable[[Any], Any]]
         st.info("The agent found no account to work on in this workbook.")
         return
 
-    top, write_all, deck = st.columns([5, 2, 2])
-    key = top.selectbox("Account", accounts, key="ws_account", label_visibility="collapsed",
-                        format_func=lambda k: k + ("   ⚑ proposal waiting" if k in work.source.proposals else ""))
-    if write_all.button("Write the comments", key="ws_write_all", help="The agent writes every account (a paid run)"):
-        session_state["ai_run_requested"] = True
-        session_state["ai_results"] = None
+    comments = stage(session_state) == "comments"
+    words, ok = st.columns([5, 2])
+    words.markdown("**Step 3 · Comments.** Left the comment, right the table it rests on. Tell the agent what to change in a tab; OK when every comment is right."
+                   if comments else
+                   "**Step 2 · Data.** Left the workbook's tab as Excel shows it, right what was read from it. Tell the agent what is wrong in a tab; "
+                   "OK when every tab is right (it then writes every comment, which is a paid run).")
+    if ok.button("OK, make the deck" if comments else "OK, write the comments", type="primary", key="ws_ok", use_container_width=True):
+        if comments:
+            with st.spinner("Writing the deck and checking the slides…"):
+                session_state[EXPORT_KEY] = work.export()
+        else:
+            session_state["ai_run_requested"] = True
+            session_state["ai_results"] = None
         st.rerun()
-    if deck.button("Make the deck", key="ws_deck", disabled=not work.candidates_view()):
-        with st.spinner("Writing the deck and checking the slides…"):
-            session_state[EXPORT_KEY] = work.export()
-        st.rerun()
-    _show_export(session_state.get(EXPORT_KEY))
+    if comments:
+        decision = session_state.get("delivery_decision")
+        if decision and decision.get("status") != "ready" and not session_state.get(EXPORT_KEY):     # what the run found, until a deck made now replaces it
+            from ..delivery import DeliveryDecision, banner
+            (st.error if decision.get("status") == "blocked" else st.warning)(banner(DeliveryDecision.from_dict(decision), limit=3).replace("\n", "\n\n"))
+        _show_export(session_state.get(EXPORT_KEY))
 
-    df = work.source.dfs[key]
-    try:
-        d = LY.describe_account(work.source, key, rows=200)
-    except Exception as exc:                                                # noqa: BLE001
-        st.warning(f"{type(exc).__name__}: {exc}")
-        return
-    tie = d.get("tie") or {}
-    left, right = st.columns(2)
-    with left:
-        st.markdown(f"**Excel tab** `{d['sheet']}`")
-        view = _excel_view(work, df, d)
-        if view is not None:
-            st.dataframe(view, use_container_width=True, height=340)
-            st.caption("Yellow: the rows read as the schedule" + (" · blue: the ready-made table the deck draws" if d.get("report_view") else ""))
-    with right:
-        st.markdown("**Read from it** (千元, as the deck will draw it)")
-        rows = _scrape_rows(df)
-        if rows:
-            st.dataframe(rows, use_container_width=True, height=340, hide_index=True)
-        st.caption(("the rows add up to the tab's total" if tie.get("ties") else f"the rows differ from the tab's total by {tie.get('difference'):,}"
-                    if tie.get("checked") else "no total row to check against")
-                   + (f" · read with {reading_text(d['layout_in_force'])}" if d.get("layout_in_force") else ""))
-        if d["repeated_labels"]:
-            st.caption(f"⚠ {len(d['repeated_labels'])} label(s) stand on several rows: the deck cannot tell them apart")
-        rv = d.get("report_view")
-        if rv and rv["headings_in_the_source"] and not (d.get("layout_in_force") or {}).get("block_headings"):
-            st.caption(f"⚠ the tab's table has {rv['headings_in_the_source']} heading row(s) the deck does not show")
-        if d.get("layout_in_force") and st.button("Undo the new reading of this tab", key=f"ws_undo_{key}"):
-            work.clear_layout(key)
-            session_state["layout_overrides"] = dict(work.layout_overrides)
-            st.rerun()
-    with st.expander("Comment", expanded=work.source.candidates.get(key) is not None):
-        _comment(work, key)
-
-    thread = st.session_state.get(f"ws_chat_{key}", [])
-    for n, message in enumerate(thread):
-        with st.chat_message(message["role"]):
-            st.markdown(message["text"])
-            if message.get("can_use") and n == len(thread) - 1:
-                if st.button("Use this as the comment", key=f"ws_use_{key}_{n}"):
-                    turn = work.report("", key)
-                    thread[n]["can_use"] = False
-                    _say(key, "assistant", "It is now the comment of this account." if getattr(turn, "ok", True) else "I could not put it in.")
-                    if work.first_generation_accounts():
-                        from ..agent import book as B
-                        session_state["ai_results"] = B.results_for_deck(work)
-                        session_state["pptx_ready"] = False
-                    st.rerun()
-    _proposal(work, key, session_state)
-    text = st.chat_input("Tell the agent what is wrong with this account, or what to write", key="ws_input")
-    if text:
-        _say(key, "user", text)
-        try:
-            with st.spinner("The agent is looking at the tab…"):
-                turn = work.ask(f"[{key}] {text}")
-            _say(key, "assistant", _turn_text(turn), can_use=bool(turn.ok and turn.text))
-        except Exception as exc:                                            # noqa: BLE001
-            _say(key, "assistant", f"I could not run: {type(exc).__name__}: {exc}")
-        st.rerun()
+    for key, tab in zip(accounts, st.tabs(accounts)):
+        with tab:
+            (_comment_tab if comments else _data_tab)(work, key, session_state)

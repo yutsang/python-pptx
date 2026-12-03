@@ -1,4 +1,5 @@
-"""The workspace (ui/review_flow.py): the tab on the left, what was read on the right, a chat with the agent under them. No provider is called.
+"""The workspace (ui/review_flow.py): one tab per account, the workbook's tab on the left, what was read on the right, a chat with the agent
+under them, and one OK per step (data, then comments). No provider is called.
 
     python ad-hoc/workbench/test_review_flow.py
 
@@ -70,6 +71,16 @@ class Rows(unittest.TestCase):
     def test_cells_read_like_excel_shows_them(self):
         self.assertEqual([RF._cell(v) for v in (None, float("nan"), 1234.5, 3.0, 12, "text")], ["", "", "1,234.5", "3", "12", "text"])
 
+    def test_the_workspace_is_the_page_of_a_single_file_and_a_batch_and_the_demo_keep_theirs(self):
+        self.assertTrue(RF.workspace_on({}))
+        self.assertFalse(RF.workspace_on({"workspace_mode": False}))
+        self.assertFalse(RF.workspace_on({"batch_entity_order": ["a", "b"]}))
+
+    def test_the_step_is_the_data_until_there_are_comments(self):
+        self.assertEqual(RF.stage({}), "data")
+        self.assertEqual(RF.stage({"ai_run_requested": True, "ai_results": None}), "data")
+        self.assertEqual(RF.stage({"ai_results": {"a": {}}}), "comments")
+
     def test_the_run_of_the_whole_book_locks_the_workspace_and_a_finished_one_does_not(self):
         self.assertTrue(RF.writing_all({"ai_run_requested": True, "ai_results": None}))
         self.assertFalse(RF.writing_all({"ai_run_requested": True, "ai_results": {"a": {}}}))
@@ -86,18 +97,22 @@ class Page(unittest.TestCase):
         cls.path, cls.key, cls.suggestion = found
         cls.work = TL.OnARealBook().open(cls.path)
 
-    def run_app(self, work):
-        return AppTest.from_function(app, kwargs={"work": work, "path": self.path}, default_timeout=90).run()
+    def run_app(self, work, **state):
+        at = AppTest.from_function(app, kwargs={"work": work, "path": self.path}, default_timeout=120)
+        for name, value in state.items():
+            at.session_state[name] = value
+        return at.run()
 
-    def test_the_tab_the_read_result_and_the_chat_are_on_the_page_and_nothing_asks_a_model(self):
+    def test_every_account_is_a_tab_with_its_own_chat_and_the_only_button_is_ok_and_nothing_asks_a_model(self):
         calls = getattr(self.work.model, "calls", 0)
         at = self.run_app(self.work)
         self.assertFalse(at.exception, at.exception)
-        self.assertEqual(len(at.chat_input), 1)
-        self.assertGreaterEqual(len(at.dataframe), 2, "the tab on the left, what was read on the right")
-        self.assertEqual(len(at.expander), 1, "the comment, folded")
+        accounts = [k for k in self.work.source.contracts if k in self.work.source.dfs]
+        self.assertEqual([t.label for t in at.tabs], accounts)
+        self.assertEqual(len(at.chat_input), len(accounts), "a chat in each tab")
+        self.assertEqual([b.key for b in at.button], ["ws_ok"], "no other button until the agent proposes something or a reading is in force")
+        self.assertEqual(len(at.selectbox) + len(at.radio) + len(at.expander), 0, "no selector, no steps, no folded part: one page")
         self.assertEqual(getattr(self.work.model, "calls", 0), calls)
-        self.assertEqual(len(at.radio), 0, "no steps, no tabs: one page")
 
     def test_the_excel_side_shades_the_rows_that_were_read(self):
         from fdd_utils.agent import layout as LY
@@ -112,14 +127,13 @@ class Page(unittest.TestCase):
     def test_the_agent_looks_proposes_and_a_click_applies_it_and_another_takes_it_back(self):
         agent = W.WorkSession(self.work.source, model=reading_policy(self.key), budget=C.Budget(max_steps=8))
         at = self.run_app(agent)
-        at.selectbox(key="ws_account").select(self.key).run()
-        at.chat_input[0].set_value("the counterparties are missing, group them").run()
+        at.chat_input(key=f"ws_input_{self.key}").set_value("the counterparties are missing, group them").run()
         self.assertFalse(at.exception, at.exception)
         self.assertEqual(agent.layout_overrides, {}, "the agent proposes; nothing is applied")
         self.assertIn(self.key, agent.source.proposals)
         thread = at.session_state[f"ws_chat_{self.key}"]
         self.assertEqual([m["role"] for m in thread], ["user", "assistant"])
-        self.assertFalse(thread[1].get("can_use"), "a proposal is not a comment")
+        self.assertEqual(sorted(b.key for b in at.button), sorted(["ws_ok", f"ws_apply_{self.key}"]), "Apply appears with the proposal, there is no Discard")
         at.button(key=f"ws_apply_{self.key}").click().run()
         self.assertFalse(at.exception, at.exception)
         self.assertEqual(len(agent.layout_overrides), 1)
@@ -128,12 +142,78 @@ class Page(unittest.TestCase):
         at.button(key=f"ws_undo_{self.key}").click().run()
         self.assertEqual(agent.layout_overrides, {})
 
-    def test_write_the_comments_asks_for_the_whole_book_and_the_page_waits_for_it(self):
+    def test_ok_in_step_two_asks_for_the_whole_book_and_the_page_waits_for_it(self):
         at = self.run_app(self.work)
-        at.button(key="ws_write_all").click().run()
+        at.button(key="ws_ok").click().run()
         self.assertTrue(at.session_state["ai_run_requested"])
         self.assertTrue(any("Writing the comments" in i.value for i in at.info), [i.value for i in at.info])
         self.assertEqual(len(at.chat_input), 0, "typing now would stop the run")
+        self.assertEqual(len(at.tabs), 0)
+
+
+TEMPLATE = HERE.parents[1] / "fdd_utils" / "template.pptx"
+
+
+@unittest.skipUnless(TEMPLATE.exists(), "needs fdd_utils/template.pptx to write the deck")
+class Comments(unittest.TestCase):
+    """Step 3, on a book the scripted writer wrote."""
+    @classmethod
+    def setUpClass(cls):
+        found = TL.find_reading()
+        if not found:
+            raise unittest.SkipTest("no workbook with an account whose tab the agent could read differently")
+        import shutil
+        import tempfile
+        import entity_trial
+        cls.path = found[0]
+        cls.tmp = tempfile.mkdtemp(prefix="review_comments_")
+        copy = Path(cls.tmp) / "book.xlsx"
+        shutil.copyfile(cls.path, copy)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            cls.work = B.open_book(str(copy), model=entity_trial.ScriptedWriter("flash"), model_name="scripted-flash")
+            cls.result = B.run_book(cls.work, issues_dir=None, out_path=str(Path(cls.tmp) / "book.pptx"))
+        cls.key = next(iter(cls.work.source.candidates))
+
+    @classmethod
+    def tearDownClass(cls):
+        import shutil
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def run_app(self):
+        at = AppTest.from_function(app, kwargs={"work": self.work, "path": str(Path(self.tmp) / "book.xlsx")}, default_timeout=120)
+        at.session_state["ai_results"] = B.results_for_deck(self.work)
+        return at.run()
+
+    def test_the_tabs_show_the_comment_beside_the_table_and_the_only_button_is_ok(self):
+        at = self.run_app()
+        self.assertFalse(at.exception, at.exception)
+        self.assertEqual([b.key for b in at.button], ["ws_ok"])
+        self.assertEqual(at.button(key="ws_ok").label, "OK, make the deck")
+        self.assertGreaterEqual(len(at.markdown), 1)
+        self.assertTrue(any("Step 3" in m.value for m in at.markdown))
+
+    def test_ok_in_step_three_writes_the_deck_and_offers_it(self):
+        at = self.run_app()
+        at.button(key="ws_ok").click().run()
+        self.assertFalse(at.exception, at.exception)
+        export = at.session_state["agent_last_export"]
+        self.assertTrue(export.get("ok"), export)
+        self.assertTrue(any("Deck written" in s.value for s in at.success), [s.value for s in at.success])
+
+    def test_a_statement_in_a_tab_is_an_edit_that_is_accepted_when_it_passes_and_a_question_is_asked(self):
+        from unittest import mock
+        at = self.run_app()
+        turn = type("T", (), {"text": "", "unresolved": [], "question": "", "report": {}, "ok": True, "stop_reason": ""})()
+        with mock.patch.object(self.work, "edit", return_value=turn) as edit, mock.patch.object(self.work, "ask", return_value=turn) as ask:
+            at.chat_input(key=f"ws_input_{self.key}").set_value("make it shorter").run()
+            self.assertFalse(at.exception, at.exception)
+            edit.assert_called_once_with("make it shorter", self.key, accept=True)
+            ask.assert_not_called()
+            at.chat_input(key=f"ws_input_{self.key}").set_value("why is the balance this high?").run()
+            ask.assert_called_once()
+            self.assertEqual(edit.call_count, 1)
+        said = [m["text"] for m in at.session_state[f"ws_chat_{self.key}"] if m["role"] == "assistant"]
+        self.assertIn("The comment stays as it was.", said[0], "an edit that changed nothing says so")
 
 
 if __name__ == "__main__":
