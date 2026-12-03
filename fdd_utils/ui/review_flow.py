@@ -4,10 +4,12 @@
                       draws), under them a chat with the agent. Tell it what is wrong. One OK for the whole list writes the comments.
     step 3, comments  the same tabs: left the comment, right the table, a chat under them. Tell the agent what to change. One OK writes the deck.
 
-The only other controls are the Apply under a different reading of a tab the agent proposed (a person applies it, the agent never does) and
-the Undo of one that was applied. The mapping of tabs to accounts and the drawing of the deck are the code that was there. The commentary of
-the whole book is written when the person says OK in step 2, not when the file is processed. Everything runs on the session in
-session_state (agent_run.WORK_KEY), so a reading applied here is the one the whole-book run reads.
+The only other controls are the Apply under a different reading of a tab the agent proposed (or typing yes: a person takes it, the agent never
+does, and no model is asked) and the Undo of one that was applied. A proposed reading is read ahead on another thread while the agent is still
+talking (SourceSession.prepare_reading), so applying it takes no time. Step 2 shows no language and no processing time (bare_page). The mapping
+of tabs to accounts and the drawing of the deck are the code that was there. The commentary of the whole book is written when the person says
+OK in step 2, not when the file is processed. Everything runs on the session in session_state (agent_run.WORK_KEY), so a reading applied here
+is the one the whole-book run reads.
 """
 from __future__ import annotations
 
@@ -111,6 +113,9 @@ def _excel_view(work: Any, df: Any, d: Dict[str, Any]) -> Optional[Any]:
     if raw is None or raw.empty:
         return None
     rows = [int(x) for x in df.get("__source_row_idx", []) if x is not None and not pd.isna(x)]
+    lay = d.get("layout_in_force") or {}
+    if lay.get("item_col"):                 # rows a reading gave a new label move into the deck's detail table and leave the schedule: they were read all the same
+        rows = sorted(set(rows) | set(LY.labels_for(raw, lay)[0]))
     rv = d.get("report_view")
     first = min(rows + ([rv["header_row"] - 1] if rv else []) or [0])
     last = max(rows + ([rv["last_row_read"] - 1] if rv else []) or [0])
@@ -134,22 +139,56 @@ def _excel_view(work: Any, df: Any, d: Dict[str, Any]) -> Optional[Any]:
 
 # ---------------------------------------------------------------------------------------------------------------------------
 
+TABLE_HEIGHT = 360          # both sides of a tab are this tall, so they sit on one line
+
+#: what a person types to take what the agent proposed: no model is asked, the reading the agent prepared is applied
+_YES = {"yes", "y", "yep", "yeah", "ok", "okay", "sure", "apply", "applyit", "doit", "go", "goahead", "好", "好的", "好啊", "可以", "行", "是", "是的",
+        "係", "对", "對", "确定", "確定", "应用", "應用", "套用", "照做", "就这样", "就這樣"}
+
+
+def is_yes(text: str) -> bool:
+    return re.sub(r"[\s.!！。,，~～]+", "", str(text).strip().lower()) in _YES
+
+
+def _box(height: int) -> Any:
+    """A scrolling box of a fixed height; a Streamlit old enough to have no such container gets a plain one."""
+    try:
+        return st.container(height=height, border=True)
+    except TypeError:
+        return st.container()
+
+
+def apply_proposal(work: Any, key: str, session_state: Any) -> bool:
+    """Read the tab with what the agent proposed. The workbook was already read that way while the agent was talking (SourceSession.
+    prepare_reading), so this takes no model call and, when that finished, no waiting."""
+    proposal = work.source.proposals.get(key)
+    if not proposal:
+        return False
+    lay = proposal["layout"]
+    try:
+        with st.spinner("Applying…"):
+            result = work.set_layout(key, lay.get("item_col", ""), lay.get("category_col", ""), bool(lay.get("block_headings")))
+    except Exception as exc:                                                # noqa: BLE001
+        _say(key, "assistant", f"The reading failed: {type(exc).__name__}: {exc}")
+        return False
+    session_state["layout_overrides"] = dict(work.layout_overrides)
+    _say(key, "assistant", f"Done. This tab is read with {reading_text(lay)}." if result.get("ok") else f"The reading failed: {result.get('error')}")
+    return True
+
+
 def _proposal(work: Any, key: str, session_state: Any) -> None:
-    """A different reading of the tab the agent proposed. Typing something else in the chat leaves it unapplied; Apply is the person's."""
+    """The reading the agent proposed, as one more message of the chat. Apply (or typing yes) is the person's; typing something else leaves it."""
     proposal = work.source.proposals.get(key)
     if not proposal:
         return
     lay = proposal["layout"]
-    with st.container(border=True):
-        st.markdown(f"**The agent proposes:** read the tab with {reading_text(lay)}. {proposal['rows_relabelled']} rows get a new label, "
-                    f"{proposal['headings']} heading(s) in the deck, the figures do not change.")
-        st.dataframe([{"Excel row": x["excel_row"], "now": x["was"], "would be": x["becomes"]} for x in proposal["preview"][:8]],
-                     use_container_width=True, hide_index=True)
+    with st.chat_message("assistant"):
+        st.markdown(f"Read this tab with {reading_text(lay)}: {proposal['rows_relabelled']} rows get a new label, "
+                    f"{proposal['headings']} heading(s) in the deck, the figures stay.")
+        preview = [{"row": x["excel_row"], "now": x["was"], "would be": x["becomes"]} for x in proposal["preview"][:5]]
+        st.dataframe(preview, use_container_width=True, hide_index=True, height=38 + 35 * len(preview))
         if st.button("Apply", key=f"ws_apply_{key}"):
-            with st.spinner("Reading the tab again…"):
-                result = work.set_layout(key, lay.get("item_col", ""), lay.get("category_col", ""), bool(lay.get("block_headings")))
-            session_state["layout_overrides"] = dict(work.layout_overrides)
-            _say(key, "assistant", f"Done: {key} is read with {reading_text(lay)}." if result.get("ok") else f"The reading failed: {result.get('error')}")
+            apply_proposal(work, key, session_state)
             st.rerun()
 
 
@@ -169,12 +208,15 @@ def _comment(work: Any, key: str) -> None:
             st.warning(f"Refused: {verdict.get('text')}  \n{finding.get('message') or verdict.get('verdict')}")
 
 
-def _scrape(df: Any, caption: str = "") -> None:
+def _scrape(df: Any) -> None:
     rows = _scrape_rows(df)
     if rows:
-        st.dataframe(rows, use_container_width=True, height=340, hide_index=True)
-    if caption:
-        st.caption(caption)
+        try:                                # the label column wide enough to read a counterparty's name (column_config: Streamlit 1.23 on)
+            config = {"": st.column_config.TextColumn("", width="medium")}
+        except AttributeError:
+            config = None
+        shown = pd.DataFrame(rows).style.format(lambda v: f"{v:,.1f}".rstrip("0").rstrip(".") if isinstance(v, (int, float)) else v, na_rep=" ")   # a heading row has no figure: blank, not None
+        st.dataframe(shown, use_container_width=True, height=TABLE_HEIGHT, hide_index=True, **({"column_config": config} if config else {}))
 
 
 def _digest(work: Any, key: str) -> Any:
@@ -197,14 +239,23 @@ def _reply(work: Any, key: str, text: str, comments: bool) -> str:
 
 
 def _chat(work: Any, key: str, session_state: Any, comments: bool) -> None:
+    """A chat room: the messages, the agent's proposal as the last of them, one line to type in."""
     for message in st.session_state.get(f"ws_chat_{key}", []):
         with st.chat_message(message["role"]):
             st.markdown(message["text"])
-    _proposal(work, key, session_state)
-    text = st.chat_input("Tell the agent what to change in this comment" if comments else "Tell the agent what is wrong with this tab", key=f"ws_input_{key}")
+    waiting = not comments and key in work.source.proposals
+    if waiting:
+        _proposal(work, key, session_state)
+    text = st.chat_input("Tell the agent what to change in this comment" if comments
+                         else "yes to apply this reading, or say what else is wrong" if waiting else "Tell the agent what is wrong with this tab",
+                         key=f"ws_input_{key}")
     if not text:
         return
     _say(key, "user", text)
+    if waiting and is_yes(text):
+        apply_proposal(work, key, session_state)
+        st.rerun()
+        return
     try:
         with st.spinner("The agent is working on it…" if comments else "The agent is looking at the tab…"):
             _say(key, "assistant", _reply(work, key, text, comments))
@@ -224,39 +275,45 @@ def _data_tab(work: Any, key: str, session_state: Any) -> None:
         st.warning(f"{type(exc).__name__}: {exc}")
         return
     tie = d.get("tie") or {}
+    rv = d.get("report_view")
+    # only the good news: the check adds every row, so a schedule that carries its own subtotal rows "differs" (6 of 26 tabs of one book, 长期借款
+    # by exactly its total) although what the deck draws is right
+    notes = ["✓ adds up" if tie.get("ties") else ""]
+    if d["repeated_labels"]:
+        notes.append(f"⚠ {len(d['repeated_labels'])} label(s) on several rows")
+    if rv and rv["headings_in_the_source"] and not (d.get("layout_in_force") or {}).get("block_headings"):
+        notes.append(f"⚠ {rv['headings_in_the_source']} heading row(s) not shown")
     left, right = st.columns(2)
     with left:
-        st.markdown(f"**Excel tab** `{d['sheet']}`")
+        st.caption(f"Excel · {d['sheet']} · 🟨 read" + (" · 🟦 table" if rv else ""))
         view = _excel_view(work, df, d)
         if view is not None:
-            st.dataframe(view, use_container_width=True, height=340)
-            st.caption("Yellow: the rows read as the schedule" + (" · blue: the ready-made table the deck draws" if d.get("report_view") else ""))
+            st.dataframe(view, use_container_width=True, height=TABLE_HEIGHT)
     with right:
-        st.markdown("**Read from it** (千元, as the deck will draw it)")
-        _scrape(df, ("the rows add up to the tab's total" if tie.get("ties") else f"the rows differ from the tab's total by {tie.get('difference'):,}"
-                     if tie.get("checked") else "no total row to check against")
-                + (f" · read with {reading_text(d['layout_in_force'])}" if d.get("layout_in_force") else ""))
-        if d["repeated_labels"]:
-            st.caption(f"⚠ {len(d['repeated_labels'])} label(s) stand on several rows: the deck cannot tell them apart")
-        rv = d.get("report_view")
-        if rv and rv["headings_in_the_source"] and not (d.get("layout_in_force") or {}).get("block_headings"):
-            st.caption(f"⚠ the tab's table has {rv['headings_in_the_source']} heading row(s) the deck does not show")
-        if d.get("layout_in_force") and st.button("Undo the new reading of this tab", key=f"ws_undo_{key}"):
-            work.clear_layout(key)
-            session_state["layout_overrides"] = dict(work.layout_overrides)
-            st.rerun()
+        st.caption(" · ".join(["Read (千元)"] + [n for n in notes if n]))
+        _scrape(df)
+    if d.get("layout_in_force") and st.button("Undo the new reading of this tab", key=f"ws_undo_{key}"):
+        work.clear_layout(key)
+        session_state["layout_overrides"] = dict(work.layout_overrides)
+        st.rerun()
     _chat(work, key, session_state, comments=False)
 
 
 def _comment_tab(work: Any, key: str, session_state: Any) -> None:
     left, right = st.columns(2)
     with left:
-        st.markdown("**Comment**")
-        _comment(work, key)
+        st.caption("Comment")
+        with _box(TABLE_HEIGHT):
+            _comment(work, key)
     with right:
-        st.markdown("**Read from the tab** (千元)")
+        st.caption("Read (千元)")
         _scrape(work.source.dfs[key])
     _chat(work, key, session_state, comments=True)
+
+
+def bare_page(session_state: Any) -> bool:
+    """Step 2 of the workspace: the page shows the tabs and the one OK, nothing about the language or how long processing took."""
+    return workspace_on(session_state) and stage(session_state) == "data"
 
 
 def render_workspace(session_state: Any, factory: Optional[Callable[[Any], Any]] = None) -> None:
@@ -280,6 +337,7 @@ def render_workspace(session_state: Any, factory: Optional[Callable[[Any], Any]]
             session_state["workspace_error"] = f"{type(exc).__name__}: {exc}"
             st.rerun()
             return
+    work.source.prefetch_readings = True                    # a person is waiting here: a proposed reading is read ahead (SourceSession.prepare_reading)
     accounts = [k for k in work.source.contracts if k in work.source.dfs]
     if not accounts:
         st.info("The agent found no account to work on in this workbook.")
@@ -287,11 +345,9 @@ def render_workspace(session_state: Any, factory: Optional[Callable[[Any], Any]]
 
     comments = stage(session_state) == "comments"
     words, ok = st.columns([5, 2])
-    words.markdown("**Step 3 · Comments.** Left the comment, right the table it rests on. Tell the agent what to change in a tab; OK when every comment is right."
-                   if comments else
-                   "**Step 2 · Data.** Left the workbook's tab as Excel shows it, right what was read from it. Tell the agent what is wrong in a tab; "
-                   "OK when every tab is right (it then writes every comment, which is a paid run).")
-    if ok.button("OK, make the deck" if comments else "OK, write the comments", type="primary", key="ws_ok", use_container_width=True):
+    words.markdown("**Step 3 · Comments**" if comments else "**Step 2 · Data**")
+    if ok.button("OK, make the deck" if comments else "OK, write the comments", type="primary", key="ws_ok", use_container_width=True,
+                 help="Writes the deck and checks the slides." if comments else "Writes the comment of every account (a paid run)."):
         if comments:
             with st.spinner("Writing the deck and checking the slides…"):
                 session_state[EXPORT_KEY] = work.export()

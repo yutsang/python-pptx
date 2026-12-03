@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import re
+import threading
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
@@ -393,6 +394,11 @@ class SourceSession:
         self.baseline: Optional[Dict[str, Dict[str, Any]]] = None
         #: layouts the agent proposed and nobody applied yet, {account: propose_layout's answer}; a person applies one (WorkSession.set_layout)
         self.proposals: Dict[str, Dict[str, Any]] = {}
+        #: True where a person is waiting on the answer (the app): a proposed reading is then read in the background while the agent is still
+        #: talking, so that applying it takes no time. Off by default: a script or a test that proposes does not want a second reading of the book.
+        self.prefetch_readings: bool = False
+        #: {account: {"key", "thread", "fresh", "error"}}: the workbook read again with that account's proposed reading (prepare_reading)
+        self._prepared: Dict[str, Dict[str, Any]] = {}
 
     # -- loading -----------------------------------------------------------------
 
@@ -483,7 +489,10 @@ class SourceSession:
         if not self.load_params:
             raise RuntimeError("this session was not loaded from a workbook; there is nothing to read again")
         before = self.snapshot()
-        fresh = SourceSession.load(**self.load_params)
+        fresh = self._prepared_for(self.load_params)        # the same reading, already made in the background when a person applied what was proposed
+        if fresh is None:
+            fresh = SourceSession.load(**self.load_params)
+        self._prepared.clear()
         for name in ("binding", "dfs", "contracts", "selection", "bs_is_results", "mappings", "language", "digest",
                      "reconciliation", "resolution", "financials_by_key", "base_run_check", "load_params"):
             setattr(self, name, getattr(fresh, name))
@@ -494,6 +503,63 @@ class SourceSession:
         self.overview = {}                                  # written from the old reading; the next export splices until it is rewritten
         self.baseline = before
         return before
+
+    # -- a proposed reading, read ahead ---------------------------------------------------------
+
+    def params_with_layout(self, sheet: str, layout: Dict[str, Any]) -> Dict[str, Any]:
+        """What load() would be called with if this tab were read with this layout (the others as they are)."""
+        from .layout import layout_overrides_of
+        overrides = layout_overrides_of(self)
+        overrides[sheet] = layout
+        return dict(self.load_params or {}, layout_overrides=overrides)
+
+    @staticmethod
+    def _params_key(params: Dict[str, Any]) -> str:
+        """The parameters of a reading and the state of the file they read: a workbook saved since is a different reading."""
+        try:
+            stat = os.stat(str(params.get("workbook") or ""))
+            stamp: Any = (stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            stamp = None
+        return json.dumps([params, stamp], sort_keys=True, default=str)
+
+    def prepare_reading(self, account: str, layout: Dict[str, Any], sheet: str) -> bool:
+        """Read the workbook again with a proposed layout, on another thread, and keep the result for the moment a person applies it. Nothing
+        on this session changes: refresh() takes the result only when the reading it is about to make is exactly this one, and reads the
+        workbook itself otherwise. Returns True when a reading was started."""
+        if not self.prefetch_readings or not self.load_params or not sheet:
+            return False
+        params = self.params_with_layout(sheet, layout)
+        key = self._params_key(params)
+        held = self._prepared.get(account)
+        if held and held["key"] == key:
+            return False
+        entry: Dict[str, Any] = {"key": key, "fresh": None, "error": None}
+
+        def read() -> None:
+            try:
+                entry["fresh"] = SourceSession.load(**params)
+            except Exception as exc:                                        # noqa: BLE001  (apply reads the book itself and shows this one)
+                entry["error"] = exc
+        entry["thread"] = threading.Thread(target=read, name=f"reading-{account}", daemon=True)
+        self._prepared[account] = entry
+        entry["thread"].start()
+        return True
+
+    def prepare_pending(self) -> None:
+        """Read ahead every proposal still waiting, against the reading the session has now (after one was applied, the others changed)."""
+        for account, proposal in list(self.proposals.items()):
+            if account in self.dfs:
+                self.prepare_reading(account, proposal.get("layout") or {}, str(proposal.get("sheet") or ""))
+
+    def _prepared_for(self, params: Dict[str, Any]) -> Optional["SourceSession"]:
+        key = self._params_key(params)
+        for entry in list(self._prepared.values()):
+            if entry["key"] == key:
+                entry["thread"].join()                          # a reading that is still going is waited for, which is less than starting another
+                if entry["error"] is None and entry["fresh"] is not None:
+                    return entry["fresh"]
+        return None
 
     # -- state -----------------------------------------------------------------------
 

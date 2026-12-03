@@ -82,6 +82,8 @@ class Flows(unittest.TestCase):
         # the workspace: processing the file writes no commentary; the tab, what was read and the chat are on the page until it is asked for
         self.assertIsNone(at.session_state["ai_results"], "no paid run starts by itself")
         self.assertGreaterEqual(len(at.chat_input), 1, "a chat in each account's tab")
+        self.assertEqual([r.label for r in at.radio if "Language" in str(r.label)], [], "step 2 shows the tabs and the one OK, not the language")
+        self.assertFalse(any("Process Data took" in c.value for c in at.caption), "nor how long processing took")
         at.button(key="ws_ok").click().run()
         self.assertFalse(at.exception, [e.value[:300] for e in at.exception])
         state = at.session_state
@@ -93,6 +95,7 @@ class Flows(unittest.TestCase):
         self.assertEqual([t.label for t in at.tabs], [k for k in state["agent_work"].source.contracts if k in state["agent_work"].source.dfs],
                          "step 3: the same tabs, one per account")
         self.assertEqual(at.button(key="ws_ok").label, "OK, make the deck")
+        self.assertTrue([r for r in at.radio if "Language" in str(r.label)], "step 3 has the language back (the deck is written in it)")
         if state["delivery_decision"]["status"] != "ready":
             self.assertTrue(any("DELIVERY" in e.value or "REVIEW" in e.value for e in list(at.error) + list(at.warning)),
                             "a deck that is not ready says so on the page")

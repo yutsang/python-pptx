@@ -124,6 +124,24 @@ class Page(unittest.TestCase):
         first = int(next(r for r in df["__source_row_idx"] if r == r)) + 1
         self.assertIn(f">{first}</th>", html, "the window of the tab includes the first row that was read")
 
+    def test_the_rows_a_reading_gave_a_new_label_are_shaded_once_it_is_applied(self):
+        """They leave the schedule for the deck's detail table (the first apply of a real book: rows 6 to 9 of a tab were read and not yellow)."""
+        from fdd_utils.agent import layout as LY
+        s = self.suggestion
+        if not s.get("item_col"):
+            self.skipTest("the suggested reading is block headings only")
+        self.addCleanup(lambda: self.work.layout_overrides and self.work.clear_layout(self.key))
+        self.work.set_layout(self.key, s["item_col"], s.get("category_col", ""), bool(s.get("block_headings")))
+        df = self.work.source.dfs[self.key]
+        d = LY.describe_account(self.work.source, self.key, rows=5)
+        view = RF._excel_view(self.work, df, d)
+        view._compute()
+        shaded = {view.data.index[r] for r, _ in view.ctx}
+        _sheet, raw = LY._raw_of(self.work.source, df)
+        relabelled = {r + 1 for r in LY.labels_for(raw, d["layout_in_force"])[0]} & set(view.data.index)
+        self.assertTrue(relabelled)
+        self.assertTrue(relabelled <= shaded, sorted(relabelled - shaded))
+
     def test_the_agent_looks_proposes_and_a_click_applies_it_and_another_takes_it_back(self):
         agent = W.WorkSession(self.work.source, model=reading_policy(self.key), budget=C.Budget(max_steps=8))
         at = self.run_app(agent)
@@ -141,6 +159,39 @@ class Page(unittest.TestCase):
         self.assertNotIn(self.key, agent.source.proposals)
         at.button(key=f"ws_undo_{self.key}").click().run()
         self.assertEqual(agent.layout_overrides, {})
+
+    def test_yes_in_the_chat_applies_what_was_proposed_and_asks_no_model(self):
+        agent = W.WorkSession(self.work.source, model=reading_policy(self.key), budget=C.Budget(max_steps=8))
+        self.addCleanup(lambda: (agent.layout_overrides and agent.clear_layout(self.key), agent.source.proposals.clear()))
+        at = self.run_app(agent)
+        box = f"ws_input_{self.key}"
+        at.chat_input(key=box).set_value("the counterparties are missing, group them").run()
+        self.assertIn(self.key, agent.source.proposals)
+        asked = agent.model.calls
+        self.assertGreater(asked, 0)
+        at.chat_input(key=box).set_value("Yes!").run()
+        self.assertFalse(at.exception, at.exception)
+        self.assertEqual(agent.model.calls, asked, "yes is taken by the page, the agent is not asked")
+        self.assertEqual(len(agent.layout_overrides), 1)
+        self.assertNotIn(self.key, agent.source.proposals)
+        said = [m["text"] for m in at.session_state[f"ws_chat_{self.key}"] if m["role"] == "assistant"]
+        self.assertTrue(said[-1].startswith("Done."), said)
+        self.assertEqual([b.key for b in at.button], sorted(["ws_ok", f"ws_undo_{self.key}"], key=lambda k: k != "ws_ok"), "Undo is there, Apply is gone")
+
+    def test_yes_with_nothing_proposed_goes_to_the_agent_like_any_other_line(self):
+        agent = W.WorkSession(self.work.source, model=reading_policy(self.key), budget=C.Budget(max_steps=8))
+        self.addCleanup(lambda: (agent.layout_overrides and agent.clear_layout(self.key), agent.source.proposals.clear()))
+        at = self.run_app(agent)
+        at.chat_input(key=f"ws_input_{self.key}").set_value("yes").run()
+        self.assertFalse(at.exception, at.exception)
+        self.assertGreater(agent.model.calls, 0)
+        self.assertEqual(agent.layout_overrides, {})
+
+    def test_the_language_and_the_timings_are_not_on_the_page_of_step_two_and_come_back_in_step_three(self):
+        self.assertTrue(RF.bare_page({}))
+        self.assertFalse(RF.bare_page({"ai_results": {"a": {}}}))
+        self.assertFalse(RF.bare_page({"workspace_mode": False}))
+        self.assertFalse(RF.bare_page({"batch_entity_order": ["a"]}))
 
     def test_ok_in_step_two_asks_for_the_whole_book_and_the_page_waits_for_it(self):
         at = self.run_app(self.work)

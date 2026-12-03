@@ -383,6 +383,7 @@ def propose_layout(session: SourceSession, account: str, item_col: str = "", cat
     except ValueError as exc:
         raise ToolError("BAD_ARGS", str(exc)) from exc
     session.proposals[proposal["account"]] = proposal
+    session.prepare_reading(proposal["account"], proposal["layout"], proposal["sheet"])     # read ahead while the agent is still talking
     return proposal
 
 

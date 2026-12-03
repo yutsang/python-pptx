@@ -639,6 +639,7 @@ class WorkSession:
         from .layout import propose_layout
         proposal = propose_layout(self.source, account, item_col, category_col, block_headings)
         self.source.proposals[proposal["account"]] = proposal
+        self.source.prepare_reading(proposal["account"], proposal["layout"], proposal["sheet"])
         return proposal
 
     def set_layout(self, account: str, item_col: str = "", category_col: str = "", block_headings: bool = False) -> Dict[str, Any]:
@@ -651,9 +652,7 @@ class WorkSession:
         layout = clean_layout({"item_col": item_col, "category_col": category_col, "block_headings": block_headings})
         if layout is None or not sheet:
             raise ValueError("name the item column by its letter, e.g. C, or ask for block_headings")
-        overrides = self.layout_overrides
-        overrides[sheet] = layout
-        self.source.load_params = dict(self.source.load_params or {}, layout_overrides=overrides)
+        self.source.load_params = self.source.params_with_layout(sheet, layout)
         self.source.proposals.pop(key, None)
         return self._reload("layout_override", {"account": key, "sheet": sheet, "layout": layout, "by": "user"})
 
@@ -670,6 +669,7 @@ class WorkSession:
         result = self.refresh()
         self.events.append({"at": _now(), "type": why, **detail, "ok": bool(result.get("ok")), "source_version": self.source.source_version})
         self._autosave()
+        self.source.prepare_pending()                           # the proposals still waiting are read ahead against the reading there is now
         return result
 
     def first_generation_accounts(self) -> List[str]:

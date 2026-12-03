@@ -317,6 +317,39 @@ class OnARealBook(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             return B.open_book(path, model=entity_trial.ScriptedWriter("flash"), model_name="scripted-flash")
 
+    def test_a_proposal_read_ahead_is_what_applying_it_gives_and_the_book_is_not_read_again(self):
+        found = find_reading()
+        if not found:
+            self.skipTest("no workbook with an account whose label column repeats beside a text column that does not")
+        from unittest import mock
+        from fdd_utils.agent.session import SourceSession
+        path, key, s = found
+        work = self.open(path)
+        self.assertFalse(work.source.prepare_reading(key, {"item_col": s["item_col"]}, "x"), "nothing is read ahead until a person is waiting")
+        work.source.prefetch_readings = True
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            work.propose_layout(key, s["item_col"], s["category_col"])
+        ahead = work.source._prepared[key]
+        ahead["thread"].join()
+        self.assertIsNone(ahead["error"])
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            with mock.patch.object(SourceSession, "load", side_effect=AssertionError("the book was read again")):
+                result = work.set_layout(key, s["item_col"], s["category_col"])
+        self.assertTrue(result["ok"], result)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            plain = SourceSession.load(**work.source.load_params)
+        self.assertEqual(work.source.source_version, plain.source_version, "the same reading as the plain one")
+        self.assertEqual([str(x) for x in work.source.dfs[key].iloc[:, 0]], [str(x) for x in plain.dfs[key].iloc[:, 0]])
+        self.assertEqual(work.source._prepared, {}, "what was read ahead is used once")
+        # a reading that is not the one proposed is read the plain way
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            work.clear_layout(key)
+            work.propose_layout(key, s["item_col"], s["category_col"])
+            work.source._prepared[key]["thread"].join()
+            with mock.patch.object(SourceSession, "load", side_effect=SourceSession.load) as load:
+                work.set_layout(key, s["item_col"], "")
+        self.assertEqual(load.call_count, 1)
+
     def test_applying_a_reading_moves_the_labels_and_nothing_else_and_taking_it_back_restores_them(self):
         found = find_reading()
         if not found:

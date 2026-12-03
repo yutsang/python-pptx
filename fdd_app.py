@@ -1124,12 +1124,16 @@ else:
         # once dfs exists) — but detected_language only gets a real value
         # DURING processing, so the "Detected: ..." reminder could never
         # actually be seen without also showing the selector here.
-        lang_col, _spacer_col = st.columns([1, 2])
-        with lang_col:
-            render_language_selector(st.session_state)
+        # (not in step 2 of the workspace: the page there is the tabs and one OK; the language is the detected one)
+        from fdd_utils.ui.review_flow import bare_page
+        _bare = bare_page(st.session_state)
+        if not _bare:
+            lang_col, _spacer_col = st.columns([1, 2])
+            with lang_col:
+                render_language_selector(st.session_state)
         # Where the Process Data wait went, stage by stage (flow.py timings),
         # so "it got slower" can be answered with a number.
-        _timings = st.session_state.get("timings") or {}
+        _timings = {} if _bare else (st.session_state.get("timings") or {})
         if _timings:
             st.caption(f"Process Data took {_timings.get('total', 0):.0f}s — " + " · ".join(
                 f"{k} {v:.0f}s" for k, v in _timings.items() if k != "total" and v >= 0.5))
