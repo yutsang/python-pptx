@@ -283,6 +283,11 @@ def render_processed_view(
         # workspace_mode False brings back.
         if session_state.get("ai_results") is None and not session_state.get("book_error"):
             session_state["ai_run_requested"] = True
+        elif session_state.get("ai_results") is None:
+            from .ai_panel import render_book_error
+            render_book_error(session_state)                 # the run failed: why, and Try again, over the tabs (which show what was read) and not under them
+            render_workspace(session_state)
+            return
         render_workspace(session_state)
         render_ai_generation_section(session_state, get_model_display_name)
         return

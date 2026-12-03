@@ -105,6 +105,28 @@ class Flows(unittest.TestCase):
         at.run()
         self.assertEqual(state["agent_work"].model_calls, calls, "a click on the page writes nothing again")
 
+    def test_a_run_that_fails_is_shown_over_the_tabs_with_try_again_and_a_click_does_not_pay_for_it_twice(self):
+        calls = []
+
+        def boom(session_state, *, progress_callback=None):
+            calls.append(1)
+            raise ValueError("the model refused (test)")
+        at = self.app([Upload("databook.xlsx", self.data)], run_for_state=boom)
+        at.run()
+        at.text_input[0].set_value("HN").run()
+        next(b for b in at.button if "Process Data" in b.label).click().run()
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(any("did not produce commentary" in e.value and "refused (test)" in e.value for e in at.error), [e.value for e in at.error])
+        self.assertTrue(any("ValueError" in c.value for c in at.code), "the traceback is there to be pasted")
+        self.assertFalse(any("Writing the comments" in i.value for i in at.info), "the line that says it is writing is not left over the error")
+        self.assertGreaterEqual(len(at.tabs), 1, "the tabs show what was read")
+        self.assertEqual(len(at.chat_input), 0, "and there is no agent before there are comments")
+        self.assertFalse(any(str(c.value).startswith("Excel ·") for c in at.caption), "what was read is not compared with the workbook's tab here")
+        at.run()
+        self.assertEqual(len(calls), 1, "a click on the page does not start it again")
+        at.button(key="book_retry").click().run()
+        self.assertEqual(len(calls), 2, "Try again does")
+
     def test_batch_two_entities_go_through_extraction_the_agent_the_zip_and_the_combined_deck(self):
         from fdd_utils.ui import agent_run
         import fdd_utils.ui as ui

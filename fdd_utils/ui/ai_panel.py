@@ -338,6 +338,17 @@ def _is_demo_file(session_state: Any) -> bool:
     return bool(demo_filename and str(session_state.get("uploaded_filename") or "").strip() == demo_filename)
 
 
+def render_book_error(session_state: Any) -> None:
+    """Why the last whole-book run gave nothing (with the traceback when it raised), and the one button that starts it again."""
+    st.error(f"❌ The last run did not produce commentary: {session_state.book_error}")
+    if session_state.get("book_error_trace"):
+        st.code(session_state.book_error_trace)
+    if st.button("Try again", key="book_retry"):
+        session_state.book_error = None
+        session_state.book_error_trace = None
+        st.rerun()
+
+
 def render_ai_generation_section(session_state: Any, get_model_display_name) -> None:
     # Auto-trigger: write the commentary automatically when data is loaded but there is none yet.
     # No button needed; the Redo button in the export header starts it again.
@@ -349,10 +360,7 @@ def render_ai_generation_section(session_state: Any, get_model_display_name) -> 
         return                                     # the workspace starts a run only when the run is marked as asked for: processed.py marks it as soon as the file is processed (the demo and a batch keep their page)
     if session_state.get("book_error"):
         # a run that failed is not started again by the next click on the page: every attempt is paid for
-        st.error(f"❌ The last run did not produce commentary: {session_state.book_error}")
-        if st.button("Try again", key="book_retry"):
-            session_state.book_error = None
-            st.rerun()
+        render_book_error(session_state)
         return
 
     session_state.pptx_ready = False
@@ -414,8 +422,8 @@ def render_ai_generation_section(session_state: Any, get_model_display_name) -> 
                 raise
             progress_placeholder.empty()
             session_state.book_error = f"{type(exc).__name__}: {exc}"
-            status_placeholder.error(f"❌ Error: {exc}")
-            st.code(traceback.format_exc())
+            session_state.book_error_trace = traceback.format_exc()
+            st.rerun()                                  # the page again, with the error where the person looks (the workspace puts it over the tabs)
 
 
 def render_generated_content(session_state: Any, account_display_dfs, mappings: Dict[str, Any], get_model_display_name) -> None:

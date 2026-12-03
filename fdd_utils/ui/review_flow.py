@@ -1,13 +1,19 @@
 """The workspace of a single file. Processing the file starts the comments of every account by itself (a paid run, the page shows its progress);
-when it is done the page is one review: every account is a tab with its comment above the workbook's tab (the rows and columns that were read
-shaded) and what was read from it, the agent's chat on the right across accounts, and one button, Make the deck, that writes the deck from what
-is accepted at that moment.
+when it is done the page is one review, a tab per account and one button, Make the deck, that writes the deck from what is accepted at that moment.
+A tab is four panes:
 
-    in a tab   the comment (a statement to the chat is an edit of it, and replaces it only when the verifier passes it), then, where Python found
-               something in the tab (describe_account's suggestion: a label column that repeats beside a text column that does not, heading rows
-               the deck drops), a card with the reading it would use and an Apply; then the workbook's tab and what was read.
-    chat       one for the page, across accounts. A statement is an edit of that account's comment, a sentence ending in a question mark, or one
-               about the workbook's tab, is a question to the agent, and a reading the agent proposes comes back as a card in the chat. yes applies it.
+    top left      the workbook's own tab, the rows and columns that were read shaded
+    bottom left   what was read from it, as the deck will draw it (千元)
+    top right     the comment (a statement to the chat is an edit of it, and replaces it only when the verifier passes it)
+    bottom right  the chat with the agent, one for the page, across accounts. A statement is an edit of that account's comment, a sentence ending
+                  in a question mark, or one about the workbook's tab, is a question, and a reading the agent proposes comes back as a card in
+                  the chat. yes applies it.
+
+Where Python found something in the tab (describe_account's suggestion: a label column that repeats beside a text column that does not, heading
+rows the deck drops) a card with the reading it would use and an Apply goes across the top of the tab. Where this Streamlit does not say which
+tab is open every tab is drawn, so the chat cannot be in each of them: the chat is then a column of its own and a tab is stacked (the comment,
+the card, the workbook's tab, what was read). If the run fails the tabs show what was read and nothing else, as the page always has, no
+comparison with the workbook's tab, and the run's own error has its Try again.
 
 Apply on a card (or typing yes) is the person's, the agent never applies a reading. A proposed reading is read ahead on another thread
 (SourceSession.prepare_reading) while the person is looking, so applying it takes no time and no model call. Applying one moves labels only: the
@@ -15,7 +21,7 @@ figures and checks stay, a draft is checked again against the new reading, and o
 moved, so the rebinding had withdrawn the acceptance). The chat knows which tab is open where this Streamlit says so (st.tabs on_change; tabs
 that are not open are then not drawn) and a sentence that names one account is about that one. The page shows no language, no "detected" line and
 no processing time (bare_page): the language is chosen before the file is processed. While the run writes, the page is busy and typing would
-stop it. If the run fails the tabs show the data only and the run's own error has its Try again. The model a question goes to is the sidebar's
+stop it. The model a question goes to is the sidebar's
 choice now. The mapping of tabs to accounts and the drawing of the deck are the code that was there. Everything runs on the session in
 session_state (agent_run.WORK_KEY), so a reading applied here is the one the whole-book run reads.
 """
@@ -165,11 +171,12 @@ def _excel_view(work: Any, df: Any, d: Dict[str, Any]) -> Optional[Any]:
 
 # ---------------------------------------------------------------------------------------------------------------------------
 
-TABLE_HEIGHT = 260          # the workbook's tab and what was read, one above the other, are this tall each, with the comment above them and the chat beside
-WIDE_HEIGHT = 340           # and when the run failed and the tabs are the whole page
-COMMENT_HEIGHT = 220        # the box of the comment
-CHAT_HEIGHT = 540           # the box of messages beside them: with the line to type in it ends where the two tables end
-PANES = [5, 3]              # the accounts' tabs, the chat
+TABLE_HEIGHT = 260          # the workbook's tab (top left) and what was read (bottom left) are this tall each
+WIDE_HEIGHT = 340           # what was read, when the run failed and the tabs are the whole page
+COMMENT_HEIGHT = 220        # the comment (top right) ...
+GRID_CHAT_HEIGHT = 200      # ... and the box of messages under it (bottom right): with the line to type in, the right side ends where the left one does
+CHAT_HEIGHT = 540           # the box of messages when the chat is a column of its own (a Streamlit that does not say which tab is open)
+PANES = [5, 3]              # left (the workbook's tab over what was read), right (the comment over the chat)
 
 #: what a person types to take what the agent proposed: no model is asked, the reading the agent prepared is applied
 _YES = {"yes", "y", "yep", "yeah", "ok", "okay", "sure", "apply", "applyit", "doit", "go", "goahead", "好", "好的", "好啊", "可以", "行", "是", "是的",
@@ -184,6 +191,14 @@ def _box(height: int) -> Any:
     """A scrolling box of a fixed height; a Streamlit old enough to have no such container gets a plain one."""
     try:
         return st.container(height=height, border=True)
+    except TypeError:
+        return st.container()
+
+
+def _bordered() -> Any:
+    """A container with a border; a Streamlit old enough to have none gets a plain one."""
+    try:
+        return st.container(border=True)
     except TypeError:
         return st.container()
 
@@ -242,7 +257,7 @@ def _proposal(work: Any, key: str, session_state: Any, in_chat: bool = True) -> 
     def table() -> None:
         st.dataframe(rows, use_container_width=True, hide_index=True, height=38 + 35 * len(rows))
 
-    with (st.chat_message("assistant") if in_chat else st.container(border=True)):
+    with (st.chat_message("assistant") if in_chat else _bordered()):
         if in_chat:
             st.markdown(words)
             table()
@@ -281,6 +296,7 @@ def _scrape(df: Any, height: int = TABLE_HEIGHT) -> None:
         except AttributeError:
             config = None
         shown = pd.DataFrame(rows).style.format(lambda v: f"{v:,.1f}".rstrip("0").rstrip(".") if isinstance(v, (int, float)) else v, na_rep=" ")   # a heading row has no figure: blank, not None
+        height = min(height, 42 + 35 * len(rows))                       # a short table is as tall as its rows, not padded with blank ones
         st.dataframe(shown, use_container_width=True, height=height, hide_index=True, **({"column_config": config} if config else {}))
 
 
@@ -345,13 +361,13 @@ def _follow_model_choice(work: Any, session_state: Any) -> None:
     work.model_name = session_state.get("model_name")
 
 
-def _chat(work: Any, accounts: List[str], current: str, session_state: Any) -> None:
+def _chat(work: Any, accounts: List[str], current: str, session_state: Any, height: int = CHAT_HEIGHT) -> None:
     """The one chat room of step 3, in the column on the right: the messages in a box that scrolls, a card for each reading the agent proposed
     (any account), one line to type in. It stays as the person moves between accounts; `current` is the account whose tab is open ('' when
     this Streamlit cannot say), and a sentence that names one account is about that one. Where no account is known it asks which."""
     st.caption("Agent" + (f" · {current}" if current else " · name the account in what you type"))
     waiting = [a for a in accounts if a in work.source.proposals and work.source.proposals[a].get("found_by") != FOUND_BY_THE_PAGE]    # the agent's
-    with _box(CHAT_HEIGHT):
+    with _box(height):
         if not st.session_state.get(THREAD) and not waiting:             # an empty room says what it is for
             st.caption("Ask about a figure, or tell me what to change in a comment. Open an account's tab, or name it in what you type.")
         for message in st.session_state.get(THREAD, [])[-24:]:
@@ -359,8 +375,7 @@ def _chat(work: Any, accounts: List[str], current: str, session_state: Any) -> N
                 st.markdown((f"**{message['account']}** · " if message["role"] == "user" and message.get("account") else "") + message["text"])
         for account in waiting:                              # the readings still waiting, last in the room where the person is looking
             _proposal(work, account, session_state)
-    text = st.chat_input("yes to apply, or tell the agent what to change" if waiting else "Tell the agent what to change in this comment, or ask about it",
-                         key="ws_input")
+    text = st.chat_input("yes to apply, or tell the agent what to change" if waiting else "Tell the agent what to change, or ask", key="ws_input")
     if not text:
         return
     named = _named(text, accounts)
@@ -408,23 +423,32 @@ def _detect(work: Any, key: str, d: Dict[str, Any], ahead: bool) -> None:
         return
 
 
-def _data_view(work: Any, key: str, session_state: Any, ahead: bool = True, comments: bool = True) -> None:
-    """One account: its comment (when the run wrote them), what Python found in the tab (a card with Apply), the workbook's tab, and under it what
-    was read from it."""
+def _described(work: Any, key: str) -> Optional[Dict[str, Any]]:
     from ..agent import layout as LY
-    df = work.source.dfs[key]
     try:
-        d = LY.describe_account(work.source, key, rows=200)
+        return LY.describe_account(work.source, key, rows=200)
     except Exception as exc:                                                # noqa: BLE001
         st.warning(f"{type(exc).__name__}: {exc}")
-        return
-    height = TABLE_HEIGHT if comments else WIDE_HEIGHT
-    if comments:
-        st.caption("Comment")
-        with _box(COMMENT_HEIGHT):
-            _comment(work, key)
+        return None
+
+
+def _card(work: Any, key: str, d: Dict[str, Any], session_state: Any, ahead: bool) -> None:
+    """What Python found in the tab, as a card with Apply (nothing at all when it found nothing)."""
     _detect(work, key, d, ahead)
     _proposal(work, key, session_state, in_chat=False)
+
+
+def _original(work: Any, key: str, d: Dict[str, Any], height: int) -> None:
+    """The workbook's own tab, the rows and columns that were read shaded."""
+    rv = d.get("report_view")
+    st.caption(f"Excel · {d['sheet']} · 🟨 read" + (" · 🟦 table" if rv else ""))
+    view = _excel_view(work, work.source.dfs[key], d)
+    if view is not None:
+        st.dataframe(view, use_container_width=True, height=height)
+
+
+def _read_table(work: Any, key: str, d: Dict[str, Any], height: int, session_state: Any) -> None:
+    """What was read, as the deck will draw it, and the Undo of a reading in force."""
     tie = d.get("tie") or {}
     rv = d.get("report_view")
     # only the good news: the check adds every row, so a schedule that carries its own subtotal rows "differs" (6 of 26 tabs of one book, 长期借款
@@ -434,16 +458,48 @@ def _data_view(work: Any, key: str, session_state: Any, ahead: bool = True, comm
         notes.append(f"⚠ {len(d['repeated_labels'])} label(s) on several rows")
     if rv and rv["headings_in_the_source"] and not (d.get("layout_in_force") or {}).get("block_headings"):
         notes.append(f"⚠ {rv['headings_in_the_source']} heading row(s) not shown")
-    st.caption(f"Excel · {d['sheet']} · 🟨 read" + (" · 🟦 table" if rv else ""))
-    view = _excel_view(work, df, d)
-    if view is not None:
-        st.dataframe(view, use_container_width=True, height=height)
     st.caption(" · ".join(["Read (千元)"] + [n for n in notes if n]))
-    _scrape(df, height)
+    _scrape(work.source.dfs[key], height)
     if d.get("layout_in_force") and st.button("Undo the new reading of this tab", key=f"ws_undo_{key}"):
         work.clear_layout(key)
         session_state["layout_overrides"] = dict(work.layout_overrides)
         st.rerun()
+
+
+def _tab_grid(work: Any, key: str, accounts: List[str], current: str, session_state: Any) -> None:
+    """One account of the review, four panes: the workbook's tab (top left), what was read from it (bottom left), the comment (top right) and the
+    chat with the agent (bottom right). What Python found in the tab is a card across the top, over the four. Where this Streamlit says which
+    tab is open only that tab is drawn, so the chat in it is the one chat of the page."""
+    d = _described(work, key)
+    if d is None:
+        return
+    _card(work, key, d, session_state, ahead=True)
+    left, right = st.columns(PANES)
+    with left:
+        _original(work, key, d, TABLE_HEIGHT)
+        _read_table(work, key, d, TABLE_HEIGHT, session_state)
+    with right:
+        st.caption("Comment")
+        with _box(COMMENT_HEIGHT):
+            _comment(work, key)
+        _chat(work, accounts, current, session_state, GRID_CHAT_HEIGHT)
+
+
+def _data_view(work: Any, key: str, session_state: Any, ahead: bool = True, comments: bool = False) -> None:
+    """One account as a column of panes. Without comments (the run failed): what Python found, and what was read, as the page has always shown
+    it, no comparison with the workbook's tab. With them, in a Streamlit that does not say which tab is open (the chat is a column of its own
+    there): the comment, what Python found, the workbook's tab and what was read."""
+    d = _described(work, key)
+    if d is None:
+        return
+    if comments:
+        st.caption("Comment")
+        with _box(COMMENT_HEIGHT):
+            _comment(work, key)
+    _card(work, key, d, session_state, ahead)
+    if comments:
+        _original(work, key, d, TABLE_HEIGHT)
+    _read_table(work, key, d, TABLE_HEIGHT if comments else WIDE_HEIGHT, session_state)
 
 
 def _tracks_the_open_tab() -> bool:
@@ -515,11 +571,19 @@ def render_workspace(session_state: Any, factory: Optional[Callable[[Any], Any]]
     else:
         st.markdown("**Data**")
 
-    left, right = st.columns(PANES) if comments else (st.container(), None)       # the agent is there once there are comments: before that the tabs have the width
+    if comments and _tracks_the_open_tab():
+        tabs, current = _tabs(accounts, session_state)
+        for key, tab in zip(accounts, tabs):
+            if getattr(tab, "open", True) is False:         # a tab that is not open is not drawn
+                continue
+            with tab:
+                _tab_grid(work, key, accounts, current, session_state)
+        return
+    left, right = st.columns(PANES) if comments else (st.container(), None)       # no comments: the tabs have the whole width and there is no agent
     with left:
         tabs, current = _tabs(accounts, session_state)
         for key, tab in zip(accounts, tabs):
-            if getattr(tab, "open", True) is False:         # a tab that is not open is not drawn (only where this Streamlit tracks the open tab)
+            if getattr(tab, "open", True) is False:
                 continue
             with tab:
                 _data_view(work, key, session_state, ahead=key == current, comments=comments)

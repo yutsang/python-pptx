@@ -32,6 +32,14 @@ from test_agent_controller import Policy, tool  # noqa: E402
 import test_layout as TL  # noqa: E402   (the module, not its test classes: unittest would run them here too)
 
 
+def flat(node):
+    """Every element under a block of the page, in the order it is drawn."""
+    for child in node.children.values():
+        yield child
+        if hasattr(child, "children"):
+            yield from flat(child)
+
+
 def app(work, path):
     import streamlit as st
     from fdd_utils.ui.review_flow import render_workspace
@@ -104,6 +112,19 @@ class Rows(unittest.TestCase):
         for text in ("make the comment shorter", "银行借款这句写得太长", "rewrite the second sentence in the column", "mention the tone of the headings, concise"):
             self.assertFalse(RF.about_the_tab(text), text)
 
+    def test_a_streamlit_without_bordered_containers_gets_plain_ones(self):
+        from unittest import mock
+        import streamlit as st
+        real = st.container
+
+        def old_container(*a, **k):
+            if k:
+                raise TypeError("container() got an unexpected keyword argument")
+            return real()
+        with mock.patch.object(st, "container", side_effect=old_container):
+            with RF._bordered(), RF._box(100):
+                pass
+
     def test_the_step_is_the_data_until_there_are_comments(self):
         self.assertEqual(RF.stage({}), "data")
         self.assertEqual(RF.stage({"ai_run_requested": True, "ai_results": None}), "data")
@@ -153,6 +174,9 @@ class Page(unittest.TestCase):
         self.assertIn(self.key, self.work.source.proposals)
         self.assertEqual(self.work.layout_overrides, {}, "a finding applies nothing")
         self.assertEqual(getattr(self.work.model, "calls", 0), calls, "Python looked, no model was asked")
+        captions = [c.value for c in at.caption]
+        self.assertFalse(any(c.startswith("Excel ·") for c in captions), "what was read is shown as it always was, with no comparison with the workbook's tab")
+        self.assertTrue(any(c.startswith("Read (千元)") for c in captions))
 
     def test_apply_on_the_card_of_step_two_reads_the_tab_that_way_and_undo_takes_it_back(self):
         self.clean()
@@ -311,6 +335,31 @@ class Comments(unittest.TestCase):
             self.assertFalse(at.exception, at.exception)
             ask.assert_called_once_with(f"[{self.key}] group the rows by category")
             edit.assert_not_called()
+
+    def test_a_tab_is_four_panes_the_workbook_and_what_was_read_on_the_left_the_comment_and_the_chat_on_the_right(self):
+        at = self.run_app()
+        self.assertFalse(at.exception, at.exception)
+        captions_of = lambda col: [e.value for e in flat(col) if e.type == "caption"]                                 # noqa: E731
+        left = [c for c in at.columns if any(v.startswith("Excel ·") for v in captions_of(c))]
+        right = [c for c in at.columns if "Comment" in captions_of(c)]
+        self.assertEqual((len(left), len(right)), (1, 1))
+        left, right = left[0], right[0]
+        self.assertIsNot(left, right)
+        lc, rc = captions_of(left), captions_of(right)
+        self.assertTrue(lc[0].startswith("Excel ·") and any(v.startswith("Read (千元)") for v in lc[1:]), f"top left the workbook, bottom left what was read: {lc}")
+        self.assertEqual(rc[0], "Comment", "top right the comment")
+        self.assertEqual([e.type for e in flat(left)].count("chat_input"), 0)
+        order = [e.type for e in flat(right)]
+        self.assertEqual(order.count("chat_input"), 1, "bottom right the chat")
+        self.assertFalse(any(v.startswith("Excel ·") for v in rc))
+
+    def test_where_the_open_tab_is_not_known_every_tab_is_drawn_stacked_and_there_is_still_one_chat(self):
+        from unittest import mock
+        with mock.patch.object(RF, "_tracks_the_open_tab", return_value=False):
+            at = self.run_app()
+            self.assertFalse(at.exception, at.exception)
+            self.assertEqual(len(at.chat_input), 1, "no chat per tab (their keys would collide)")
+            self.assertGreater(len(at.tabs), 1)
 
     def test_yes_does_not_take_a_reading_the_page_itself_found_and_that_one_is_a_card_on_the_tab(self):
         from unittest import mock
