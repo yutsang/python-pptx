@@ -79,9 +79,10 @@ class Rows(unittest.TestCase):
     def test_a_question_goes_to_the_model_the_sidebar_names_now(self):
         """The session was opened with the model the sidebar named at the time; a person who changed it after a refusal went on asking the old one."""
         from types import SimpleNamespace
-        work = SimpleNamespace(model=None, config={}, model_type="local", model_name=None)
+        work = SimpleNamespace(model=None, config={}, model_type="local", model_name=None, _clients={("primary", "local", "", "", "", None): "built with the old key"})
         RF._follow_model_choice(work, {"model_type": "dashscope", "model_name": "m1"})
         self.assertEqual((work.model_type, work.model_name), ("dashscope", "m1"))
+        self.assertEqual(work._clients, {}, "the client is built again from config.yml as it is now, so a new key works without a restart")
         configured = SimpleNamespace(model=None, config={"agent": {"models": {"primary": {"provider": "workbench", "model": "x"}}}}, model_type="", model_name=None)
         RF._follow_model_choice(configured, {"model_type": "dashscope", "model_name": "m1"})
         self.assertEqual(configured.model_type, "", "agent.models.primary in config.yml wins, as in open_book")

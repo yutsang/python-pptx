@@ -273,11 +273,16 @@ def _named(text: str, accounts: List[str]) -> List[str]:
 
 
 def _follow_model_choice(work: Any, session_state: Any) -> None:
-    """The model the sidebar names now is the one the next question goes to. The session was opened with the model the sidebar named at that
-    time, and a person who changed it after a refusal kept asking the old one; the whole-book run opens its own session and always used the
-    new one. agent.models in config.yml, when it names a primary model, wins as it does in open_book."""
+    """The model the sidebar names now, and the key config.yml holds now, are what the next question goes to. The session was opened with the
+    model the sidebar named at that time, and kept the client it built at the first question (key included): a person who changed the dropdown
+    or put a new key in config.yml after a refusal went on asking with the old ones (three refusals in 16 minutes, one identical error text),
+    while the whole-book run, which opens its own session, used the new ones. agent.models in config.yml, when it names a primary model, wins
+    as it does in open_book."""
     if getattr(work, "model", None) is not None:
         return
+    clients = getattr(work, "_clients", None)
+    if isinstance(clients, dict):
+        clients.clear()                                         # built again from config.yml as it is now (a few milliseconds)
     from ..agent import flag as F
     try:
         if F.role_config(getattr(work, "config", None), "primary").get("provider"):
