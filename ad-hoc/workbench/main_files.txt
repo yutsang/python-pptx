@@ -66,6 +66,7 @@ ad-hoc/workbench/main_files.txt
 ad-hoc/workbench/main_hashes.txt
 ad-hoc/workbench/migration_checks.py
 ad-hoc/workbench/period_audit.py
+ad-hoc/workbench/ping_model.py
 ad-hoc/workbench/portfolio_trial.py
 ad-hoc/workbench/probe_unresolved_reasons.py
 ad-hoc/workbench/recheck_session.py

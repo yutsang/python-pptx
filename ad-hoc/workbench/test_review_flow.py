@@ -76,6 +76,26 @@ class Rows(unittest.TestCase):
         self.assertFalse(RF.workspace_on({"workspace_mode": False}))
         self.assertFalse(RF.workspace_on({"batch_entity_order": ["a", "b"]}))
 
+    def test_a_question_goes_to_the_model_the_sidebar_names_now(self):
+        """The session was opened with the model the sidebar named at the time; a person who changed it after a refusal went on asking the old one."""
+        from types import SimpleNamespace
+        work = SimpleNamespace(model=None, config={}, model_type="local", model_name=None)
+        RF._follow_model_choice(work, {"model_type": "dashscope", "model_name": "m1"})
+        self.assertEqual((work.model_type, work.model_name), ("dashscope", "m1"))
+        configured = SimpleNamespace(model=None, config={"agent": {"models": {"primary": {"provider": "workbench", "model": "x"}}}}, model_type="", model_name=None)
+        RF._follow_model_choice(configured, {"model_type": "dashscope", "model_name": "m1"})
+        self.assertEqual(configured.model_type, "", "agent.models.primary in config.yml wins, as in open_book")
+        scripted = SimpleNamespace(model=object(), config={}, model_type="scripted", model_name="s")
+        RF._follow_model_choice(scripted, {"model_type": "dashscope"})
+        self.assertEqual(scripted.model_type, "scripted")
+        self.assertEqual(RF._via(work), "dashscope / m1")
+
+    def test_the_accounts_a_sentence_names_a_name_inside_a_longer_one_does_not_count(self):
+        accounts = ["应付账款", "其他应付款", "应付款", "存货"]
+        self.assertEqual(RF._named("其他应付款 的客商", accounts), ["其他应付款"])
+        self.assertEqual(RF._named("应付账款 和 存货", accounts), ["应付账款", "存货"])
+        self.assertEqual(RF._named("nothing here", accounts), [])
+
     def test_the_step_is_the_data_until_there_are_comments(self):
         self.assertEqual(RF.stage({}), "data")
         self.assertEqual(RF.stage({"ai_run_requested": True, "ai_results": None}), "data")
@@ -99,17 +119,18 @@ class Page(unittest.TestCase):
 
     def run_app(self, work, **state):
         at = AppTest.from_function(app, kwargs={"work": work, "path": self.path}, default_timeout=120)
+        at.session_state["ws_tab"] = self.key               # the tab the person has open
         for name, value in state.items():
             at.session_state[name] = value
         return at.run()
 
-    def test_every_account_is_a_tab_with_its_own_chat_and_the_only_button_is_ok_and_nothing_asks_a_model(self):
+    def test_every_account_is_a_tab_with_one_chat_beside_them_and_the_only_button_is_ok_and_nothing_asks_a_model(self):
         calls = getattr(self.work.model, "calls", 0)
         at = self.run_app(self.work)
         self.assertFalse(at.exception, at.exception)
         accounts = [k for k in self.work.source.contracts if k in self.work.source.dfs]
         self.assertEqual([t.label for t in at.tabs], accounts)
-        self.assertEqual(len(at.chat_input), len(accounts), "a chat in each tab")
+        self.assertEqual(len(at.chat_input), 1, "one chat for the page: it stays while the person moves from account to account")
         self.assertEqual([b.key for b in at.button], ["ws_ok"], "no other button until the agent proposes something or a reading is in force")
         self.assertEqual(len(at.selectbox) + len(at.radio) + len(at.expander), 0, "no selector, no steps, no folded part: one page")
         self.assertEqual(getattr(self.work.model, "calls", 0), calls)
@@ -157,11 +178,11 @@ class Page(unittest.TestCase):
     def test_the_agent_looks_proposes_and_a_click_applies_it_and_another_takes_it_back(self):
         agent = W.WorkSession(self.work.source, model=reading_policy(self.key), budget=C.Budget(max_steps=8))
         at = self.run_app(agent)
-        at.chat_input(key=f"ws_input_{self.key}").set_value("the counterparties are missing, group them").run()
+        at.chat_input(key="ws_input").set_value("the counterparties are missing, group them").run()
         self.assertFalse(at.exception, at.exception)
         self.assertEqual(agent.layout_overrides, {}, "the agent proposes; nothing is applied")
         self.assertIn(self.key, agent.source.proposals)
-        thread = at.session_state[f"ws_chat_{self.key}"]
+        thread = at.session_state["ws_chat"]
         self.assertEqual([m["role"] for m in thread], ["user", "assistant"])
         self.assertEqual(sorted(b.key for b in at.button), sorted(["ws_ok", f"ws_apply_{self.key}"]), "Apply appears with the proposal, there is no Discard")
         at.button(key=f"ws_apply_{self.key}").click().run()
@@ -176,7 +197,7 @@ class Page(unittest.TestCase):
         agent = W.WorkSession(self.work.source, model=reading_policy(self.key), budget=C.Budget(max_steps=8))
         self.addCleanup(lambda: (agent.layout_overrides and agent.clear_layout(self.key), agent.source.proposals.clear()))
         at = self.run_app(agent)
-        box = f"ws_input_{self.key}"
+        box = "ws_input"
         at.chat_input(key=box).set_value("the counterparties are missing, group them").run()
         self.assertIn(self.key, agent.source.proposals)
         asked = agent.model.calls
@@ -186,15 +207,28 @@ class Page(unittest.TestCase):
         self.assertEqual(agent.model.calls, asked, "yes is taken by the page, the agent is not asked")
         self.assertEqual(len(agent.layout_overrides), 1)
         self.assertNotIn(self.key, agent.source.proposals)
-        said = [m["text"] for m in at.session_state[f"ws_chat_{self.key}"] if m["role"] == "assistant"]
+        said = [m["text"] for m in at.session_state["ws_chat"] if m["role"] == "assistant"]
         self.assertTrue(said[-1].startswith("Done."), said)
         self.assertEqual([b.key for b in at.button], sorted(["ws_ok", f"ws_undo_{self.key}"], key=lambda k: k != "ws_ok"), "Undo is there, Apply is gone")
+
+    def test_where_the_open_tab_is_not_known_the_sentence_goes_as_it_is_and_a_named_account_is_the_one_meant(self):
+        from unittest import mock
+        agent = W.WorkSession(self.work.source, model=reading_policy(self.key), budget=C.Budget(max_steps=8))
+        turn = type("T", (), {"text": "ok", "unresolved": [], "question": "", "report": {}, "ok": True, "stop_reason": ""})()
+        with mock.patch.object(RF, "_tracks_the_open_tab", return_value=False), mock.patch.object(agent, "ask", return_value=turn) as ask:
+            at = self.run_app(agent)
+            self.assertFalse(at.exception, at.exception)
+            self.assertEqual(len(at.tabs), len([k for k in agent.source.contracts if k in agent.source.dfs]), "every tab is drawn")
+            at.chat_input(key="ws_input").set_value("the counterparties are missing").run()
+            ask.assert_called_with("the counterparties are missing")
+            at.chat_input(key="ws_input").set_value(f"{self.key} has no counterparties").run()
+            ask.assert_called_with(f"[{self.key}] {self.key} has no counterparties")
 
     def test_yes_with_nothing_proposed_goes_to_the_agent_like_any_other_line(self):
         agent = W.WorkSession(self.work.source, model=reading_policy(self.key), budget=C.Budget(max_steps=8))
         self.addCleanup(lambda: (agent.layout_overrides and agent.clear_layout(self.key), agent.source.proposals.clear()))
         at = self.run_app(agent)
-        at.chat_input(key=f"ws_input_{self.key}").set_value("yes").run()
+        at.chat_input(key="ws_input").set_value("yes").run()
         self.assertFalse(at.exception, at.exception)
         self.assertGreater(agent.model.calls, 0)
         self.assertEqual(agent.layout_overrides, {})
@@ -244,6 +278,7 @@ class Comments(unittest.TestCase):
 
     def run_app(self):
         at = AppTest.from_function(app, kwargs={"work": self.work, "path": str(Path(self.tmp) / "book.xlsx")}, default_timeout=120)
+        at.session_state["ws_tab"] = self.key               # the tab the person has open
         at.session_state["ai_results"] = B.results_for_deck(self.work)
         return at.run()
 
@@ -268,15 +303,27 @@ class Comments(unittest.TestCase):
         at = self.run_app()
         turn = type("T", (), {"text": "", "unresolved": [], "question": "", "report": {}, "ok": True, "stop_reason": ""})()
         with mock.patch.object(self.work, "edit", return_value=turn) as edit, mock.patch.object(self.work, "ask", return_value=turn) as ask:
-            at.chat_input(key=f"ws_input_{self.key}").set_value("make it shorter").run()
+            at.chat_input(key="ws_input").set_value("make it shorter").run()
             self.assertFalse(at.exception, at.exception)
             edit.assert_called_once_with("make it shorter", self.key, accept=True)
             ask.assert_not_called()
-            at.chat_input(key=f"ws_input_{self.key}").set_value("why is the balance this high?").run()
+            at.chat_input(key="ws_input").set_value("why is the balance this high?").run()
             ask.assert_called_once()
             self.assertEqual(edit.call_count, 1)
-        said = [m["text"] for m in at.session_state[f"ws_chat_{self.key}"] if m["role"] == "assistant"]
+        said = [m["text"] for m in at.session_state["ws_chat"] if m["role"] == "assistant"]
         self.assertIn("The comment stays as it was.", said[0], "an edit that changed nothing says so")
+
+    def test_where_the_open_tab_is_not_known_a_statement_must_name_the_account_and_a_name_makes_it_an_edit(self):
+        from unittest import mock
+        turn = type("T", (), {"text": "", "unresolved": [], "question": "", "report": {}, "ok": True, "stop_reason": ""})()
+        with mock.patch.object(RF, "_tracks_the_open_tab", return_value=False), mock.patch.object(self.work, "edit", return_value=turn) as edit:
+            at = self.run_app()
+            at.chat_input(key="ws_input").set_value("make it shorter").run()
+            edit.assert_not_called()
+            said = [m["text"] for m in at.session_state["ws_chat"] if m["role"] == "assistant"]
+            self.assertTrue(said[-1].startswith("Which account?"), said)
+            at.chat_input(key="ws_input").set_value(f"{self.key} shorter please").run()
+            edit.assert_called_once_with(f"{self.key} shorter please", self.key, accept=True)
 
 
 if __name__ == "__main__":

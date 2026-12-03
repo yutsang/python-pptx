@@ -1,15 +1,17 @@
-"""The workspace: every account of the workbook as a tab, the tab's cells, what was read from them and a chat with the agent, side by side.
+"""The workspace: every account of the workbook as a tab on the left (the workbook's tab with the rows and columns that were read shaded, and
+under it what was read from them), one chat with the agent on the right that stays while the person moves from account to account.
 
-    step 2, data      one tab per account: the cells of the workbook's tab as Excel shows them, what was read (the table the deck draws),
-                      and on the right a chat with the agent. Tell it what is wrong. One OK for the whole list writes the comments.
-    step 3, comments  the same tabs: the comment, the table, the chat. Tell the agent what to change. One OK writes the deck.
+    step 2, data      the person tells the agent what is wrong in an account; a different reading comes back as a card in the chat. One OK for
+                      the whole list writes the comments.
+    step 3, comments  the comment of the open account above the table it rests on. Tell the agent what to change. One OK writes the deck.
 
-The only other controls are the Apply in the chat under a different reading of a tab the agent proposed (or typing yes: a person takes it, the agent never
-does, and no model is asked) and the Undo of one that was applied. A proposed reading is read ahead on another thread while the agent is still
-talking (SourceSession.prepare_reading), so applying it takes no time. Step 2 shows no language and no processing time (bare_page). The mapping
-of tabs to accounts and the drawing of the deck are the code that was there. The commentary of the whole book is written when the person says
-OK in step 2, not when the file is processed. Everything runs on the session in session_state (agent_run.WORK_KEY), so a reading applied here
-is the one the whole-book run reads.
+The only other controls are the Apply on a card (or typing yes: a person takes it, the agent never does, and no model is asked) and the Undo of
+a reading that was applied. A proposed reading is read ahead on another thread while the agent is still talking (SourceSession.
+prepare_reading), so applying it takes no time. The chat knows which tab is open where this Streamlit says so (st.tabs on_change; tabs that
+are not open are then not drawn) and a sentence that names one account is about that one. Step 2 shows no language and no processing time
+(bare_page). The model a question goes to is the sidebar's choice now. The mapping of tabs to accounts and the drawing of the deck are the code
+that was there. The commentary of the whole book is written when the person says OK in step 2, not when the file is processed. Everything runs
+on the session in session_state (agent_run.WORK_KEY), so a reading applied here is the one the whole-book run reads.
 """
 from __future__ import annotations
 
@@ -21,6 +23,9 @@ import pandas as pd
 import streamlit as st
 
 from .agent_panel import EXPORT_KEY, KEY, _open_work, _show_export, reading_text
+
+
+THREAD = "ws_chat"          # the one conversation of the page: it stays while the person moves from account to account
 
 
 def workspace_on(session_state: Any) -> bool:
@@ -41,11 +46,11 @@ def stage(session_state: Any) -> str:
     return "comments" if session_state.get("ai_results") else "data"
 
 
-def _say(scope: str, role: str, text: str) -> None:
-    st.session_state.setdefault(f"ws_chat_{scope}", []).append({"role": role, "text": text})
+def _say(role: str, text: str, account: str = "") -> None:
+    st.session_state.setdefault(THREAD, []).append({"role": role, "text": text, "account": account})
 
 
-def _turn_text(turn: Any) -> str:
+def _turn_text(turn: Any, via: str = "") -> str:
     lines: List[str] = []
     if turn.text:
         lines.append(str(turn.text))
@@ -53,7 +58,7 @@ def _turn_text(turn: Any) -> str:
     if turn.question:
         lines.append(str(turn.question))
     if (turn.report or {}).get("model_error"):
-        lines.append(f"The model did not answer: {turn.report['model_error']}")
+        lines.append(f"The model did not answer{f' ({via})' if via else ''}: {turn.report['model_error']}")
     elif not turn.ok and turn.stop_reason:
         lines.append(f"(it stopped: {str(turn.stop_reason).replace('_', ' ')})")
     return "\n".join(lines) or "I found nothing to change."
@@ -153,9 +158,9 @@ def _excel_view(work: Any, df: Any, d: Dict[str, Any]) -> Optional[Any]:
 
 # ---------------------------------------------------------------------------------------------------------------------------
 
-TABLE_HEIGHT = 360          # the two tables of a tab are this tall, so they sit on one line
-CHAT_HEIGHT = 280           # the box of messages in the third pane: with the line to type in, it ends where the tables end
-PANES = [4, 4, 3]           # the workbook's tab, what was read, the chat
+TABLE_HEIGHT = 300          # the workbook's tab and what was read, one above the other, are this tall each
+CHAT_HEIGHT = 540           # the box of messages beside them: with the line to type in it ends where the two tables end
+PANES = [5, 3]              # the accounts' tabs, the chat
 
 #: what a person types to take what the agent proposed: no model is asked, the reading the agent prepared is applied
 _YES = {"yes", "y", "yep", "yeah", "ok", "okay", "sure", "apply", "applyit", "doit", "go", "goahead", "好", "好的", "好啊", "可以", "行", "是", "是的",
@@ -185,22 +190,22 @@ def apply_proposal(work: Any, key: str, session_state: Any) -> bool:
         with st.spinner("Applying…"):
             result = work.set_layout(key, lay.get("item_col", ""), lay.get("category_col", ""), bool(lay.get("block_headings")))
     except Exception as exc:                                                # noqa: BLE001
-        _say(key, "assistant", f"The reading failed: {type(exc).__name__}: {exc}")
+        _say("assistant", f"The reading failed: {type(exc).__name__}: {exc}", key)
         return False
     session_state["layout_overrides"] = dict(work.layout_overrides)
-    _say(key, "assistant", f"Done. This tab is read with {reading_text(lay)}." if result.get("ok") else f"The reading failed: {result.get('error')}")
+    _say("assistant", f"Done. {key} is read with {reading_text(lay)}." if result.get("ok") else f"The reading failed: {result.get('error')}", key)
     return True
 
 
 def _proposal(work: Any, key: str, session_state: Any) -> None:
-    """The reading the agent proposed, as a card pinned above the line the person types in. Apply (or typing yes) is the person's; typing
-    something else leaves it."""
+    """The reading the agent proposed for an account, as a card above the line the person types in. Apply (or typing yes) is the person's;
+    typing something else leaves it."""
     proposal = work.source.proposals.get(key)
     if not proposal:
         return
     lay = proposal["layout"]
     with st.chat_message("assistant"):
-        st.markdown(f"Read this tab with {reading_text(lay)}: {proposal['rows_relabelled']} rows get a new label, "
+        st.markdown(f"**{key}**: read the tab with {reading_text(lay)}. {proposal['rows_relabelled']} rows get a new label, "
                     f"{proposal['headings']} heading(s) in the deck, the figures stay.")
         preview = [{"row": x["excel_row"], "would be": x["becomes"]} for x in proposal["preview"][:4]]
         st.dataframe(preview, use_container_width=True, hide_index=True, height=38 + 35 * len(preview))
@@ -241,51 +246,93 @@ def _digest(work: Any, key: str) -> Any:
     return (candidate.claims_digest, bool(candidate.accepted)) if candidate else None
 
 
+def _via(work: Any) -> str:
+    """Which model a question went to, for the line that says it did not answer (never a key)."""
+    return f"{getattr(work, 'model_type', '') or 'agent.models.primary'} / {getattr(work, 'model_name', '') or 'default model'}"
+
+
 def _reply(work: Any, key: str, text: str, comments: bool) -> str:
-    """What the agent answers. In step 2 anything typed is a question about the tab (a different reading comes back as a proposal). In step 3
-    it is an instruction for the comment, unless it ends with a question mark: the agent rewrites the paragraph from the evidence it has, the
-    verifier checks it, and only a paragraph that passes replaces the comment."""
+    """What the agent answers. In step 2 anything typed is a question about the tab (a different reading comes back as a proposal; key is the
+    account the person is looking at, '' when the page does not know it). In step 3 it is an instruction for the comment of that account,
+    unless it ends with a question mark: the agent rewrites the paragraph from the evidence it has, the verifier checks it, and only a
+    paragraph that passes replaces the comment."""
     if not comments or text.strip().endswith(("?", "？")):
-        return _turn_text(work.ask(f"[{key}] {text}"))
+        return _turn_text(work.ask(f"[{key}] {text}" if key else text), _via(work))
     before = _digest(work, key)
     turn = work.edit(text, key, accept=True)
     after = _digest(work, key)
     if after is not None and after != before and after[1]:
-        return "Changed. The comment on the left is the new one." + "".join(f"\n- {u}" for u in turn.unresolved)
-    return _turn_text(turn) + "\n\nThe comment stays as it was."
+        return f"Changed. The comment of {key} is the new one." + "".join(f"\n- {u}" for u in turn.unresolved)
+    return _turn_text(turn, _via(work)) + "\n\nThe comment stays as it was."
 
 
-def _chat(work: Any, key: str, session_state: Any, comments: bool) -> None:
-    """A chat room in the column on the right: the messages in a box that scrolls, the agent's proposal under them, one line to type in."""
-    st.caption("Agent")
+def _named(text: str, accounts: List[str]) -> List[str]:
+    """The accounts a sentence names, a name inside a longer name that is also named left out."""
+    hits = [a for a in accounts if a and a in text]
+    return [a for a in hits if not any(a != b and a in b for b in hits)]
+
+
+def _follow_model_choice(work: Any, session_state: Any) -> None:
+    """The model the sidebar names now is the one the next question goes to. The session was opened with the model the sidebar named at that
+    time, and a person who changed it after a refusal kept asking the old one; the whole-book run opens its own session and always used the
+    new one. agent.models in config.yml, when it names a primary model, wins as it does in open_book."""
+    if getattr(work, "model", None) is not None:
+        return
+    from ..agent import flag as F
+    try:
+        if F.role_config(getattr(work, "config", None), "primary").get("provider"):
+            return
+    except Exception:                                                       # noqa: BLE001
+        return
+    work.model_type = session_state.get("model_type", "local") or "local"
+    work.model_name = session_state.get("model_name")
+
+
+def _chat(work: Any, accounts: List[str], current: str, session_state: Any, comments: bool) -> None:
+    """One chat room for the page, in the column on the right: the messages in a box that scrolls, a card for each reading the agent proposed
+    (any account), one line to type in. It stays as the person moves between accounts; `current` is the account whose tab is open ('' when
+    this Streamlit cannot say), and a sentence that names one account is about that one."""
+    st.caption("Agent" + (f" · {current}" if current else " · name the account in what you type" if comments else ""))
+    waiting = [] if comments else [a for a in accounts if a in work.source.proposals]
     with _box(CHAT_HEIGHT):
-        for message in st.session_state.get(f"ws_chat_{key}", []):
+        for message in st.session_state.get(THREAD, [])[-24:]:
             with st.chat_message(message["role"]):
-                st.markdown(message["text"])
-    waiting = not comments and key in work.source.proposals
-    if waiting:
-        _proposal(work, key, session_state)
+                st.markdown((f"**{message['account']}** · " if message["role"] == "user" and message.get("account") else "") + message["text"])
+        for account in waiting:                              # the readings still waiting, last in the room where the person is looking
+            _proposal(work, account, session_state)
     text = st.chat_input("Tell the agent what to change in this comment" if comments
                          else "yes to apply, or say what else is wrong" if waiting else "Tell the agent what is wrong with this tab",
-                         key=f"ws_input_{key}")
+                         key="ws_input")
     if not text:
         return
-    _say(key, "user", text)
+    named = _named(text, accounts)
+    about = named[0] if len(named) == 1 else current
+    _say("user", text, about)
     if waiting and is_yes(text):
-        apply_proposal(work, key, session_state)
+        target = about if about in waiting else waiting[0] if len(waiting) == 1 else ""
+        if target:
+            apply_proposal(work, target, session_state)
+        else:
+            _say("assistant", "Readings wait for " + ", ".join(waiting) + ". Press Apply on the one you mean, or say its name.")
         st.rerun()
         return
+    if comments and not about:
+        _say("assistant", "Which account? Open its tab, or write its name.")
+        st.rerun()
+        return
+    _follow_model_choice(work, session_state)
     try:
         with st.spinner("The agent is working on it…" if comments else "The agent is looking at the tab…"):
-            _say(key, "assistant", _reply(work, key, text, comments))
+            _say("assistant", _reply(work, about, text, comments), about)
         if comments:
             session_state["pptx_ready"] = False
     except Exception as exc:                                                # noqa: BLE001
-        _say(key, "assistant", f"I could not run: {type(exc).__name__}: {exc}")
+        _say("assistant", f"I could not run ({_via(work)}): {type(exc).__name__}: {exc}", about)
     st.rerun()
 
 
-def _data_tab(work: Any, key: str, session_state: Any) -> None:
+def _data_view(work: Any, key: str, session_state: Any) -> None:
+    """One account in step 2: the workbook's tab, and under it what was read from it."""
     from ..agent import layout as LY
     df = work.source.dfs[key]
     try:
@@ -302,34 +349,44 @@ def _data_tab(work: Any, key: str, session_state: Any) -> None:
         notes.append(f"⚠ {len(d['repeated_labels'])} label(s) on several rows")
     if rv and rv["headings_in_the_source"] and not (d.get("layout_in_force") or {}).get("block_headings"):
         notes.append(f"⚠ {rv['headings_in_the_source']} heading row(s) not shown")
-    left, middle, right = st.columns(PANES)
-    with left:
-        st.caption(f"Excel · {d['sheet']} · 🟨 read" + (" · 🟦 table" if rv else ""))
-        view = _excel_view(work, df, d)
-        if view is not None:
-            st.dataframe(view, use_container_width=True, height=TABLE_HEIGHT)
-    with middle:
-        st.caption(" · ".join(["Read (千元)"] + [n for n in notes if n]))
-        _scrape(df)
-        if d.get("layout_in_force") and st.button("Undo the new reading of this tab", key=f"ws_undo_{key}"):
-            work.clear_layout(key)
-            session_state["layout_overrides"] = dict(work.layout_overrides)
-            st.rerun()
-    with right:
-        _chat(work, key, session_state, comments=False)
+    st.caption(f"Excel · {d['sheet']} · 🟨 read" + (" · 🟦 table" if rv else ""))
+    view = _excel_view(work, df, d)
+    if view is not None:
+        st.dataframe(view, use_container_width=True, height=TABLE_HEIGHT)
+    st.caption(" · ".join(["Read (千元)"] + [n for n in notes if n]))
+    _scrape(df)
+    if d.get("layout_in_force") and st.button("Undo the new reading of this tab", key=f"ws_undo_{key}"):
+        work.clear_layout(key)
+        session_state["layout_overrides"] = dict(work.layout_overrides)
+        st.rerun()
 
 
-def _comment_tab(work: Any, key: str, session_state: Any) -> None:
-    left, middle, right = st.columns(PANES)
-    with left:
-        st.caption("Comment")
-        with _box(TABLE_HEIGHT):
-            _comment(work, key)
-    with middle:
-        st.caption("Read (千元)")
-        _scrape(work.source.dfs[key])
-    with right:
-        _chat(work, key, session_state, comments=True)
+def _comment_view(work: Any, key: str, session_state: Any) -> None:
+    """One account in step 3: the comment, and under it the table it rests on."""
+    st.caption("Comment")
+    with _box(TABLE_HEIGHT):
+        _comment(work, key)
+    st.caption("Read (千元)")
+    _scrape(work.source.dfs[key])
+
+
+def _tracks_the_open_tab() -> bool:
+    """Whether this Streamlit says which tab is open (st.tabs on_change, a recent release). Where it does not, every tab is drawn, the page
+    does not know which one the person is looking at, and a sentence has to name the account."""
+    import inspect
+    try:
+        return "on_change" in inspect.signature(st.tabs).parameters
+    except (TypeError, ValueError):
+        return False
+
+
+def _tabs(accounts: List[str], session_state: Any) -> Any:
+    """(the tab containers, the account whose tab is open or '')."""
+    if not _tracks_the_open_tab():
+        return list(st.tabs(accounts)), ""
+    tabs = st.tabs(accounts, key="ws_tab", on_change="rerun")
+    chosen = session_state.get("ws_tab")
+    return list(tabs), (chosen if chosen in accounts else accounts[0])
 
 
 def bare_page(session_state: Any) -> bool:
@@ -383,6 +440,13 @@ def render_workspace(session_state: Any, factory: Optional[Callable[[Any], Any]]
             (st.error if decision.get("status") == "blocked" else st.warning)(banner(DeliveryDecision.from_dict(decision), limit=3).replace("\n", "\n\n"))
         _show_export(session_state.get(EXPORT_KEY))
 
-    for key, tab in zip(accounts, st.tabs(accounts)):
-        with tab:
-            (_comment_tab if comments else _data_tab)(work, key, session_state)
+    left, right = st.columns(PANES)
+    with left:
+        tabs, current = _tabs(accounts, session_state)
+        for key, tab in zip(accounts, tabs):
+            if getattr(tab, "open", True) is False:         # a tab that is not open is not drawn (only where this Streamlit tracks the open tab)
+                continue
+            with tab:
+                (_comment_view if comments else _data_view)(work, key, session_state)
+    with right:
+        _chat(work, accounts, current, session_state, comments)
