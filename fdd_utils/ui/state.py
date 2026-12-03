@@ -47,7 +47,7 @@ DEFAULT_SESSION_STATE = {
     "rollup_temp_path": None,
     "rollup_sheet": None,
     "prev_entity_dropdown": "",
-    "ai_run_requested": False,              # the workspace writes the whole book when asked, not when the file is processed
+    "ai_run_requested": False,              # the workspace marks the whole-book run as asked for once the file is processed (the page then waits for it)
     "mapping_overrides": {},
     "layout_overrides": {},                 # {sheet: {"item_col": "C", "category_col": "B"}}: which column of a tab is the item and which the category
     "account_comments": {},

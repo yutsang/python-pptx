@@ -1,5 +1,6 @@
-"""The workspace (ui/review_flow.py): one tab per account (the workbook's tab, and under it what was read), the agent's chat in step 3 only, and one
-OK per step (data, then comments). Step 2 has no agent: Python finds a reading to suggest and puts a card on the tab. No provider is called.
+"""The workspace (ui/review_flow.py): processing the file writes the comments by itself; the page is then one review, a tab per account (its comment,
+the workbook's tab, what was read), the agent's chat beside them, and one button, Make the deck. Python finds a reading to suggest and puts a card
+on the tab. Where the run failed the tabs show the data only. No provider is called.
 
     python ad-hoc/workbench/test_review_flow.py
 
@@ -137,7 +138,7 @@ class Page(unittest.TestCase):
         if self.work.layout_overrides:
             self.work.clear_layout(self.key)
 
-    def test_step_two_is_the_tabs_and_the_one_ok_with_no_chat_and_Python_puts_its_own_finding_on_the_tab(self):
+    def test_where_there_are_no_comments_the_page_is_the_tabs_with_no_chat_and_no_button_and_Python_puts_its_own_finding_on_the_tab(self):
         self.clean()
         self.addCleanup(self.clean)
         calls = getattr(self.work.model, "calls", 0)
@@ -147,8 +148,8 @@ class Page(unittest.TestCase):
         self.assertEqual([t.label for t in at.tabs], accounts)
         self.assertEqual(len(at.chat_input), 0, "the agent is in step 3")
         self.assertEqual(len(at.selectbox) + len(at.radio) + len(at.expander), 0, "no selector, no folded part")
-        self.assertEqual(sorted(b.key for b in at.button), sorted(["ws_ok", f"ws_apply_{self.key}"]),
-                         "the tab Python found something in has its card with Apply; there is no other button")
+        self.assertEqual([b.key for b in at.button], [f"ws_apply_{self.key}"],
+                         "the tab Python found something in has its card with Apply; no OK (the run starts by itself) and no other button")
         self.assertIn(self.key, self.work.source.proposals)
         self.assertEqual(self.work.layout_overrides, {}, "a finding applies nothing")
         self.assertEqual(getattr(self.work.model, "calls", 0), calls, "Python looked, no model was asked")
@@ -162,7 +163,7 @@ class Page(unittest.TestCase):
         self.assertEqual(len(self.work.layout_overrides), 1)
         self.assertEqual(at.session_state["layout_overrides"], self.work.layout_overrides)
         self.assertNotIn(self.key, self.work.source.proposals)
-        self.assertEqual(sorted(b.key for b in at.button), sorted(["ws_ok", f"ws_undo_{self.key}"]), "Undo is there, the card is gone")
+        self.assertEqual([b.key for b in at.button], [f"ws_undo_{self.key}"], "Undo is there, the card is gone")
         at.button(key=f"ws_undo_{self.key}").click().run()
         self.assertEqual(self.work.layout_overrides, {})
 
@@ -218,16 +219,14 @@ class Page(unittest.TestCase):
         self.assertTrue(relabelled)
         self.assertTrue(relabelled <= shaded, sorted(relabelled - shaded))
 
-    def test_the_language_and_the_timings_are_not_on_the_page_of_step_two_and_come_back_in_step_three(self):
+    def test_the_language_the_detected_line_and_the_timings_are_not_on_the_page_at_any_stage(self):
         self.assertTrue(RF.bare_page({}))
-        self.assertFalse(RF.bare_page({"ai_results": {"a": {}}}))
+        self.assertTrue(RF.bare_page({"ai_results": {"a": {}}}))
         self.assertFalse(RF.bare_page({"workspace_mode": False}))
         self.assertFalse(RF.bare_page({"batch_entity_order": ["a"]}))
 
-    def test_ok_in_step_two_asks_for_the_whole_book_and_the_page_waits_for_it(self):
-        at = self.run_app(self.work)
-        at.button(key="ws_ok").click().run()
-        self.assertTrue(at.session_state["ai_run_requested"])
+    def test_while_the_run_writes_the_page_waits_and_nothing_can_be_typed(self):
+        at = self.run_app(self.work, ai_run_requested=True, ai_results=None)
         self.assertTrue(any("Writing the comments" in i.value for i in at.info), [i.value for i in at.info])
         self.assertEqual(len(at.chat_input), 0, "typing now would stop the run")
         self.assertEqual(len(at.tabs), 0)
@@ -267,13 +266,18 @@ class Comments(unittest.TestCase):
         at.session_state["ai_results"] = B.results_for_deck(self.work)
         return at.run()
 
-    def test_the_tabs_show_the_comment_beside_the_table_and_the_only_button_is_ok(self):
+    def test_the_tab_has_the_comment_and_the_data_and_one_chat_and_the_button_is_make_the_deck(self):
         at = self.run_app()
         self.assertFalse(at.exception, at.exception)
-        self.assertEqual([b.key for b in at.button], ["ws_ok"])
-        self.assertEqual(at.button(key="ws_ok").label, "OK, make the deck")
-        self.assertGreaterEqual(len(at.markdown), 1)
-        self.assertTrue(any("Step 3" in m.value for m in at.markdown))
+        self.assertIn("ws_ok", [b.key for b in at.button])
+        self.assertEqual(at.button(key="ws_ok").label, "Make the deck")
+        self.assertEqual(len(at.chat_input), 1)
+        captions = [c.value for c in at.caption]
+        self.assertIn("Comment", captions)
+        self.assertTrue(any(c.startswith("Excel ·") for c in captions), "the workbook's tab is under the comment")
+        self.assertTrue(any(c.startswith("Read (千元)") for c in captions), "and what was read")
+        self.assertEqual([r.label for r in at.radio if "Language" in str(r.label)], [], "no language selector")
+        self.assertFalse(any("Detected" in s.value for s in at.success), "no detected-language line")
 
     def test_ok_in_step_three_writes_the_deck_and_offers_it(self):
         at = self.run_app()
@@ -308,6 +312,22 @@ class Comments(unittest.TestCase):
             ask.assert_called_once_with(f"[{self.key}] group the rows by category")
             edit.assert_not_called()
 
+    def test_yes_does_not_take_a_reading_the_page_itself_found_and_that_one_is_a_card_on_the_tab(self):
+        from unittest import mock
+        key = self.read_key
+        self.work.source.proposals.clear()
+        self.addCleanup(self.work.source.proposals.clear)
+        turn = type("T", (), {"text": "", "unresolved": [], "question": "", "report": {}, "ok": True, "stop_reason": ""})()
+        at = self.run_app(tab=key)
+        self.assertFalse(at.exception, at.exception)
+        self.assertEqual(self.work.source.proposals[key].get("found_by"), "page")
+        self.assertEqual([b.key for b in at.button].count(f"ws_apply_{key}"), 1, "one card, on the tab")
+        with mock.patch.object(self.work, "edit", return_value=turn) as edit:
+            at.chat_input(key="ws_input").set_value("ok").run()
+            self.assertFalse(at.exception, at.exception)
+            edit.assert_called_once()                       # "ok" is a line to the agent: it did not apply the page's reading
+        self.assertEqual(self.work.layout_overrides, {})
+
     def test_a_reading_the_agent_proposes_in_step_three_is_a_card_in_the_chat_and_yes_applies_it_and_the_comment_stands(self):
         """The reading moves labels only. The rebinding that follows it withdraws the acceptance of an account whose other lines moved (8 new and 8 gone
         on a real book, the draft kept and verified); the person who has just applied it is the one who sees that, so it is accepted again."""
@@ -328,7 +348,7 @@ class Comments(unittest.TestCase):
         self.work.propose_layout(key, s.get("item_col", ""), s.get("category_col", ""), bool(s.get("block_headings")))     # what the agent's tool does
         at = self.run_app(tab=key)
         self.assertFalse(at.exception, at.exception)
-        self.assertIn(f"ws_apply_{key}", [b.key for b in at.button], "the card is in the chat")
+        self.assertEqual([b.key for b in at.button].count(f"ws_apply_{key}"), 1, "the card is in the chat, and only there")
         with mock.patch.object(self.work, "ask", side_effect=AssertionError("yes asks no model")), mock.patch.object(self.work, "edit", side_effect=AssertionError("nor edits")):
             at.chat_input(key="ws_input").set_value("yes").run()
         self.assertFalse(at.exception, at.exception)

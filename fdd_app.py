@@ -346,12 +346,8 @@ def render_entity_and_sheet_controls(processed: bool = False):
                     else "Eng" if _raw_detected else None
                 )
                 st.session_state._lang_preview_path = temp_path
-            # Placed here (not the sidebar) to fill the blank space this
-            # column otherwise has below the sheet dropdown while Entity
-            # Name's column is taller (dropdown/caption + text input) — and
-            # gating it on temp_path keeps both columns balanced before
-            # upload too (both just show the "please upload" prompt then).
-            render_language_selector(st.session_state)
+            # (the language selector was here, filling the blank space under the sheet dropdown. It is in the Advanced expander below now: the
+            # language is the detected one and the comments are written as soon as the file is processed, so nobody has to look at it.)
         else:
             st.info("👈 Please upload a databook file first")
             st.session_state.selected_sheet = None
@@ -364,7 +360,9 @@ def render_entity_and_sheet_controls(processed: bool = False):
         # have their own Financials sheet and never need this. Placed BEFORE
         # the Process button, same principle as the language reminder: must
         # be known/set before processing, not discovered after.
-        with st.expander("📎 Advanced: Roll-up file (if this databook has no Financials tab)"):
+        with st.expander("📎 Advanced: language, roll-up file (if this databook has no Financials tab)"):
+            # Always drawn, so the detected language is the one in force whether or not this is opened (render_language_selector sets it)
+            render_language_selector(st.session_state)
             st.caption(
                 "Some portfolios keep each sub-entity's own databook free of any Financials tab -- "
                 "the real summary instead lives in a shared roll-up file, one sheet per entity. "
@@ -427,7 +425,7 @@ def render_entity_and_sheet_controls(processed: bool = False):
             st.warning("⚠️ Please enter an entity name")
         elif not has_financials_source:
             st.warning("⚠️ Please select a financial statement sheet (from this databook, or from an "
-                       "uploaded roll-up file under 'Advanced: Roll-up file' above)")
+                       "uploaded roll-up file under 'Advanced' above)")
         else:
             st.session_state.process_data_clicked = True
             st.rerun()
@@ -1117,7 +1115,11 @@ else:
 
     # Main content
     if st.session_state.get('dfs') is None:
-        st.info("👈 Upload a databook, set entity name and sheet, then click 'Process Data' to begin")
+        if st.session_state.get("temp_path"):
+            st.info("Process Data reads the workbook, then the agent writes the comment of every account with the model chosen on the left "
+                    "(a paid run, a few minutes). The review opens when it is done.")
+        else:
+            st.info("👈 Upload a databook, set entity name and sheet, then click 'Process Data' to begin")
     else:
         # render_entity_and_sheet_controls (with the language selector) only
         # renders BEFORE processing (should_render_preprocess_controls hides it

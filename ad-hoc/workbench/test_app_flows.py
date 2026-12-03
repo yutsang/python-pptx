@@ -79,12 +79,14 @@ class Flows(unittest.TestCase):
         at.text_input[0].set_value("HN").run()
         next(b for b in at.button if "Process Data" in b.label).click().run()
         self.assertFalse(at.exception, [e.value[:300] for e in at.exception])
-        # the workspace: processing the file writes no commentary; the tabs and what was read are on the page until it is asked for, and the agent is not
-        self.assertIsNone(at.session_state["ai_results"], "no paid run starts by itself")
+        # processing the file starts the comments by itself (no OK), and the page that is left is one review: the tabs, the chat, Make the deck
+        self.assertIsNotNone(at.session_state["ai_results"], "the commentary was written without anybody saying OK")
         self.assertGreaterEqual(len(at.tabs), 1, "one tab per account")
-        self.assertEqual(len(at.chat_input), 0, "the agent is in step 3, not before")
-        self.assertEqual([r.label for r in at.radio if "Language" in str(r.label)], [], "step 2 shows the tabs and the one OK, not the language")
+        self.assertEqual(len(at.chat_input), 1, "one chat with the agent, across the accounts")
+        self.assertEqual([r.label for r in at.radio if "Language" in str(r.label)], [], "no language selector after processing")
         self.assertFalse(any("Process Data took" in c.value for c in at.caption), "nor how long processing took")
+        self.assertFalse(any("Detected" in s.value for s in at.success), "nor the detected-language line")
+        self.assertFalse([e for e in at.expander if "Manual" in str(e.label)], "nor the manual mapping")
         at.button(key="ws_ok").click().run()
         self.assertFalse(at.exception, [e.value[:300] for e in at.exception])
         state = at.session_state
@@ -94,10 +96,8 @@ class Flows(unittest.TestCase):
         self.assertEqual(type(state["agent_work"]).__name__, "WorkSession")
         self.assertIn(state["delivery_decision"]["status"], ("ready", "review", "blocked"))
         self.assertEqual([t.label for t in at.tabs], [k for k in state["agent_work"].source.contracts if k in state["agent_work"].source.dfs],
-                         "step 3: the same tabs, one per account")
-        self.assertEqual(at.button(key="ws_ok").label, "OK, make the deck")
-        self.assertEqual(len(at.chat_input), 1, "step 3: one chat with the agent, across the accounts")
-        self.assertTrue([r for r in at.radio if "Language" in str(r.label)], "step 3 has the language back (the deck is written in it)")
+                         "the same tabs, one per account")
+        self.assertEqual(at.button(key="ws_ok").label, "Make the deck")
         if state["delivery_decision"]["status"] != "ready":
             self.assertTrue(any("DELIVERY" in e.value or "REVIEW" in e.value for e in list(at.error) + list(at.warning)),
                             "a deck that is not ready says so on the page")

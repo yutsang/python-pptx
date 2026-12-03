@@ -60,13 +60,14 @@ class Run(unittest.TestCase):
     def app(self):
         return AppTest.from_function(page, kwargs={"mappings": self.mappings}, default_timeout=30)
 
-    def test_nothing_is_written_until_the_person_asks_for_it(self):
+    def test_the_section_starts_no_run_until_the_run_is_marked_as_asked_for(self):
+        """The page of a processed file marks it itself (processed.render_processed_view, tested in test_app_flows: processing the file writes the book)."""
         with mock.patch.object(agent_run, "run_for_state", side_effect=self.scripted_run):
             at = self.app()
             at.session_state["ai_run_requested"] = False
             at.run()
             self.assertFalse(at.exception, at.exception)
-            self.assertEqual(self.runs, [], "processing a file starts no paid run: the workspace asks for it")
+            self.assertEqual(self.runs, [], "the section itself starts nothing before the run is marked")
             self.assertIsNone(at.session_state["ai_results"])
             at.session_state["ai_run_requested"] = True
             at.run()

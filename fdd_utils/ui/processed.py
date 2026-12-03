@@ -277,9 +277,12 @@ def render_processed_view(
 ) -> None:
     from .review_flow import render_workspace, workspace_on
     if workspace_on(session_state):
-        # the page of a single file is the workspace and nothing else: the tabs, the chat, one OK per step; the run's progress (or its error)
-        # shows under the line that says the comments are being written. The mapping overrides, the reconciliation tables, the debug log and the
-        # old workbench are what workspace_mode False brings back.
+        # the page of a single file is the workspace and nothing else: processing the file starts the comments of every account by itself, the
+        # run's progress (or its error) shows under the line that says they are being written, and when it is done the page is the review (the
+        # tabs, the chat, Make the deck). The mapping overrides, the reconciliation tables, the debug log and the old workbench are what
+        # workspace_mode False brings back.
+        if session_state.get("ai_results") is None and not session_state.get("book_error"):
+            session_state["ai_run_requested"] = True
         render_workspace(session_state)
         render_ai_generation_section(session_state, get_model_display_name)
         return

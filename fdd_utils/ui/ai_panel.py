@@ -346,7 +346,7 @@ def render_ai_generation_section(session_state: Any, get_model_display_name) -> 
         return
     from .review_flow import workspace_on
     if workspace_on(session_state) and not session_state.get("ai_run_requested"):
-        return                                     # the workspace: the agent writes when the person says OK in step 2, not when the file is processed (the demo and a batch keep their page)
+        return                                     # the workspace starts a run only when the run is marked as asked for: processed.py marks it as soon as the file is processed (the demo and a batch keep their page)
     if session_state.get("book_error"):
         # a run that failed is not started again by the next click on the page: every attempt is paid for
         st.error(f"❌ The last run did not produce commentary: {session_state.book_error}")
