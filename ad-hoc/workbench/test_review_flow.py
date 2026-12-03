@@ -124,6 +124,18 @@ class Page(unittest.TestCase):
         first = int(next(r for r in df["__source_row_idx"] if r == r)) + 1
         self.assertIn(f">{first}</th>", html, "the window of the tab includes the first row that was read")
 
+    def test_the_columns_the_figures_were_read_from_are_on_the_excel_side(self):
+        """A tab with several stages side by side is read from one of them, often past the first screen (a real book: columns T to W of a tab
+        whose first screen ends at P); the label columns then lead into them."""
+        from fdd_utils.agent import layout as LY
+        df = self.work.source.dfs[self.key]
+        read = RF._read_columns(df)
+        if not read:
+            self.skipTest("this tab carries no stage columns")
+        view = RF._excel_view(self.work, df, LY.describe_account(self.work.source, self.key, rows=5))
+        self.assertLessEqual({LY.letter(c) for c in read}, set(view.data.columns))
+        self.assertEqual(view.data.columns[0], "A")
+
     def test_the_rows_a_reading_gave_a_new_label_are_shaded_once_it_is_applied(self):
         """They leave the schedule for the deck's detail table (the first apply of a real book: rows 6 to 9 of a tab were read and not yellow)."""
         from fdd_utils.agent import layout as LY

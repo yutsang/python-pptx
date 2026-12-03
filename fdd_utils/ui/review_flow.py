@@ -1,10 +1,10 @@
-"""The workspace: every account of the workbook as a tab, the tab's cells on the left, what was read from them on the right, a chat under them.
+"""The workspace: every account of the workbook as a tab, the tab's cells, what was read from them and a chat with the agent, side by side.
 
-    step 2, data      one tab per account: left the cells of the workbook's tab as Excel shows them, right what was read (the table the deck
-                      draws), under them a chat with the agent. Tell it what is wrong. One OK for the whole list writes the comments.
-    step 3, comments  the same tabs: left the comment, right the table, a chat under them. Tell the agent what to change. One OK writes the deck.
+    step 2, data      one tab per account: the cells of the workbook's tab as Excel shows them, what was read (the table the deck draws),
+                      and on the right a chat with the agent. Tell it what is wrong. One OK for the whole list writes the comments.
+    step 3, comments  the same tabs: the comment, the table, the chat. Tell the agent what to change. One OK writes the deck.
 
-The only other controls are the Apply under a different reading of a tab the agent proposed (or typing yes: a person takes it, the agent never
+The only other controls are the Apply in the chat under a different reading of a tab the agent proposed (or typing yes: a person takes it, the agent never
 does, and no model is asked) and the Undo of one that was applied. A proposed reading is read ahead on another thread while the agent is still
 talking (SourceSession.prepare_reading), so applying it takes no time. Step 2 shows no language and no processing time (bare_page). The mapping
 of tabs to accounts and the drawing of the deck are the code that was there. The commentary of the whole book is written when the person says
@@ -105,9 +105,17 @@ def _cell(value: Any) -> str:
     return str(value)
 
 
+def _read_columns(df: Any) -> List[int]:
+    """The columns of the tab the figures were read from (0-based): the period columns of the stage the extraction settled on. A tab that carries
+    several stages side by side (management, audited, adjusted...) is read from one of them, often far to the right of what the eye starts on."""
+    stage = (df.attrs.get("integrity") or {}).get("effective_stage")
+    return sorted({int(c["col_idx"]) for c in (df.attrs.get("normalized_columns") or []) if stage and c.get("stage") == stage and c.get("col_idx") is not None})
+
+
 def _excel_view(work: Any, df: Any, d: Dict[str, Any]) -> Optional[Any]:
-    """The cells of the account's tab as Excel shows them (row numbers, column letters), a window around what was read, the rows of the
-    schedule shaded yellow and the ready-made block the deck draws shaded blue."""
+    """The cells of the account's tab as Excel shows them (row numbers, column letters), a window around what was read, the cells of the schedule
+    shaded yellow (the rows read, in the columns read) and the ready-made block the deck draws shaded blue. When the figures are read from
+    columns beyond the first screen, those columns follow the label columns instead of being out of sight."""
     from ..agent import layout as LY
     sheet, raw = LY._raw_of(work.source, df)
     if raw is None or raw.empty:
@@ -122,24 +130,32 @@ def _excel_view(work: Any, df: Any, d: Dict[str, Any]) -> Optional[Any]:
     r0 = max(first - 4, 0)
     r1 = min(raw.shape[0], max(last + 8, first + 40), first + 160)
     c1 = min(raw.shape[1], max(16, (LY.index_of(rv["label_col"]) + 8) if rv else 16), 48)
-    view = raw.iloc[r0:r1, :c1].map(_cell)
+    read = [c for c in _read_columns(df) if c < raw.shape[1]]
+    keep = list(range(c1))
+    if read and max(read) >= c1:
+        keep = sorted(set(range(min(4, raw.shape[1]))) | set(read) | (set(range(LY.index_of(rv["label_col"]), min(LY.index_of(rv["label_col"]) + 8, raw.shape[1]))) if rv else set()))
+    view = raw.iloc[r0:r1, keep].map(_cell)
     view.index = [r + 1 for r in range(r0, r1)]
-    view.columns = [LY.letter(c) for c in range(c1)]
+    view.columns = [LY.letter(c) for c in keep]
     shade = pd.DataFrame("", index=view.index, columns=view.columns)
+    yellow = [LY.letter(c) for c in keep if c in read or c < 3] if read else list(view.columns[: min(c1, 14)])
     for r in rows:
         if r0 <= r < r1:
-            shade.loc[r + 1, view.columns[: min(c1, 14)]] = "background-color: rgba(255, 200, 0, 0.22)"
+            shade.loc[r + 1, yellow] = "background-color: rgba(255, 200, 0, 0.22)"
     if rv:
         c0 = LY.index_of(rv["label_col"])
+        blue = [LY.letter(c) for c in keep if c0 <= c < c0 + 8]
         for r in range(rv["header_row"], min(rv["last_row_read"], r1) + 1):
             if r0 < r <= r1:
-                shade.loc[r, view.columns[c0: min(c1, c0 + 8)]] = "background-color: rgba(70, 150, 255, 0.25)"
+                shade.loc[r, blue] = "background-color: rgba(70, 150, 255, 0.25)"
     return view.style.apply(lambda _: shade, axis=None)
 
 
 # ---------------------------------------------------------------------------------------------------------------------------
 
-TABLE_HEIGHT = 360          # both sides of a tab are this tall, so they sit on one line
+TABLE_HEIGHT = 360          # the two tables of a tab are this tall, so they sit on one line
+CHAT_HEIGHT = 280           # the box of messages in the third pane: with the line to type in, it ends where the tables end
+PANES = [4, 4, 3]           # the workbook's tab, what was read, the chat
 
 #: what a person types to take what the agent proposed: no model is asked, the reading the agent prepared is applied
 _YES = {"yes", "y", "yep", "yeah", "ok", "okay", "sure", "apply", "applyit", "doit", "go", "goahead", "好", "好的", "好啊", "可以", "行", "是", "是的",
@@ -177,7 +193,8 @@ def apply_proposal(work: Any, key: str, session_state: Any) -> bool:
 
 
 def _proposal(work: Any, key: str, session_state: Any) -> None:
-    """The reading the agent proposed, as one more message of the chat. Apply (or typing yes) is the person's; typing something else leaves it."""
+    """The reading the agent proposed, as a card pinned above the line the person types in. Apply (or typing yes) is the person's; typing
+    something else leaves it."""
     proposal = work.source.proposals.get(key)
     if not proposal:
         return
@@ -185,7 +202,7 @@ def _proposal(work: Any, key: str, session_state: Any) -> None:
     with st.chat_message("assistant"):
         st.markdown(f"Read this tab with {reading_text(lay)}: {proposal['rows_relabelled']} rows get a new label, "
                     f"{proposal['headings']} heading(s) in the deck, the figures stay.")
-        preview = [{"row": x["excel_row"], "now": x["was"], "would be": x["becomes"]} for x in proposal["preview"][:5]]
+        preview = [{"row": x["excel_row"], "would be": x["becomes"]} for x in proposal["preview"][:4]]
         st.dataframe(preview, use_container_width=True, hide_index=True, height=38 + 35 * len(preview))
         if st.button("Apply", key=f"ws_apply_{key}"):
             apply_proposal(work, key, session_state)
@@ -239,15 +256,17 @@ def _reply(work: Any, key: str, text: str, comments: bool) -> str:
 
 
 def _chat(work: Any, key: str, session_state: Any, comments: bool) -> None:
-    """A chat room: the messages, the agent's proposal as the last of them, one line to type in."""
-    for message in st.session_state.get(f"ws_chat_{key}", []):
-        with st.chat_message(message["role"]):
-            st.markdown(message["text"])
+    """A chat room in the column on the right: the messages in a box that scrolls, the agent's proposal under them, one line to type in."""
+    st.caption("Agent")
+    with _box(CHAT_HEIGHT):
+        for message in st.session_state.get(f"ws_chat_{key}", []):
+            with st.chat_message(message["role"]):
+                st.markdown(message["text"])
     waiting = not comments and key in work.source.proposals
     if waiting:
         _proposal(work, key, session_state)
     text = st.chat_input("Tell the agent what to change in this comment" if comments
-                         else "yes to apply this reading, or say what else is wrong" if waiting else "Tell the agent what is wrong with this tab",
+                         else "yes to apply, or say what else is wrong" if waiting else "Tell the agent what is wrong with this tab",
                          key=f"ws_input_{key}")
     if not text:
         return
@@ -283,32 +302,34 @@ def _data_tab(work: Any, key: str, session_state: Any) -> None:
         notes.append(f"⚠ {len(d['repeated_labels'])} label(s) on several rows")
     if rv and rv["headings_in_the_source"] and not (d.get("layout_in_force") or {}).get("block_headings"):
         notes.append(f"⚠ {rv['headings_in_the_source']} heading row(s) not shown")
-    left, right = st.columns(2)
+    left, middle, right = st.columns(PANES)
     with left:
         st.caption(f"Excel · {d['sheet']} · 🟨 read" + (" · 🟦 table" if rv else ""))
         view = _excel_view(work, df, d)
         if view is not None:
             st.dataframe(view, use_container_width=True, height=TABLE_HEIGHT)
-    with right:
+    with middle:
         st.caption(" · ".join(["Read (千元)"] + [n for n in notes if n]))
         _scrape(df)
-    if d.get("layout_in_force") and st.button("Undo the new reading of this tab", key=f"ws_undo_{key}"):
-        work.clear_layout(key)
-        session_state["layout_overrides"] = dict(work.layout_overrides)
-        st.rerun()
-    _chat(work, key, session_state, comments=False)
+        if d.get("layout_in_force") and st.button("Undo the new reading of this tab", key=f"ws_undo_{key}"):
+            work.clear_layout(key)
+            session_state["layout_overrides"] = dict(work.layout_overrides)
+            st.rerun()
+    with right:
+        _chat(work, key, session_state, comments=False)
 
 
 def _comment_tab(work: Any, key: str, session_state: Any) -> None:
-    left, right = st.columns(2)
+    left, middle, right = st.columns(PANES)
     with left:
         st.caption("Comment")
         with _box(TABLE_HEIGHT):
             _comment(work, key)
-    with right:
+    with middle:
         st.caption("Read (千元)")
         _scrape(work.source.dfs[key])
-    _chat(work, key, session_state, comments=True)
+    with right:
+        _chat(work, key, session_state, comments=True)
 
 
 def bare_page(session_state: Any) -> bool:
