@@ -439,7 +439,8 @@ _TOOLS += [
          "(N ref) a cause can cite. Returns sheet, cell, the cell's text, and what was and was not searched.",
          {"query": {"type": "str", "required": True, "help": "words to find, e.g. a counterparty, a policy, 'adjustment'"},
           "account": {"type": "str", "required": False, "help": "file the hits on this account"},
-          "max_hits": {"type": "int", "required": False, "help": "default 12, at most 30"}}, I.search_notes),
+          "max_hits": {"type": "int", "required": False, "help": "default 12, at most 30"},
+          "skip_financials": {"type": "bool", "required": False, "help": "leave the Financials sheets out of the search (the survey does)"}}, I.search_notes),
     Tool("cross_account_evidence", "Which other accounts the numbers tie this one to (tie-outs, shared names, ratios), with the test and its evidence; "
          "and the relationships that were looked for and did NOT tie, with what was compared and why (failed_checks: they explain a gap, they never support a link).",
          {"account": {"type": "str", "required": True, "help": ""},

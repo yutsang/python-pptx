@@ -14,9 +14,10 @@ simply absent (a balance, "no schedule tab was found; the deck has no commentary
     SUPERVISOR   reads the state and chooses the next (line, node); the unmatched lines first, because that is where the report has a hole.
                  It never repeats a node on a line unless a gate sent it back, and it stops at a step ceiling.
 
-The state calls the tools (search_notes, the contracts the session already holds); a model is not asked anything in this slice. What a model
-will be asked is where a gate finds several candidates and cannot choose, and to write; both go through the same state, so what the agent
-looked at and why is on the trail for the person to read. Nothing here changes what the writer is shown: run on its own, it only reads.
+The state calls the tools (search_notes, read_source_block, the contracts the session already holds). run_survey is the free pass and asks no
+model anything. supervise adds the model: it reads the state and chooses the next step (search, read, done) and the state checks what it was
+asked and puts the result back in the state and on the trail, so what the agent looked at and why is there for the person to read. A search on
+a line with a tab files what it finds on that line as notes, which is the one way this changes what the writer is shown.
 """
 from __future__ import annotations
 
@@ -72,12 +73,15 @@ class Survey:
     trail: List[Dict[str, Any]] = field(default_factory=list)
     steps: int = 0
     stopped: str = ""                  # "" when every line was seen; otherwise why it stopped
+    model_calls: int = 0               # the supervising model's replies (supervise)
+    error: str = ""                    # why the supervising model's part ended early, when it did
 
     def unmatched(self) -> List[Line]:
         return [x for x in self.lines if x.status != SKIPPED and not x.tab]
 
     def to_dict(self) -> Dict[str, Any]:
-        return {"lines": [x.to_dict() for x in self.lines], "steps": self.steps, "stopped": self.stopped, "trail": list(self.trail)}
+        return {"lines": [x.to_dict() for x in self.lines], "steps": self.steps, "stopped": self.stopped, "model_calls": self.model_calls, "error": self.error,
+                "trail": list(self.trail)}
 
 
 # -- nodes: the state does these, with the tools it already has --------------------------------------------------
@@ -114,7 +118,7 @@ def inventory(source: Any) -> List[Line]:
 def _search(source: Any, query: str) -> List[Dict[str, Any]]:
     """Every cell of the visible sheets that speaks of the words (tools.search_notes). Filed on no account."""
     from . import tools as T
-    result = T.call_tool(source, "search_notes", {"query": query, "max_hits": 12})
+    result = T.call_tool(source, "search_notes", {"query": query, "max_hits": 12, "skip_financials": True})
     return list((result.data or {}).get("hits") or []) if result.ok else []
 
 
@@ -235,4 +239,146 @@ def run_survey(source: Any, *, max_steps: Optional[int] = None, progress: Any = 
                              "gate": gate.why, "goto": gate.goto, "status": line.status})
         if progress is not None:
             progress(survey.steps, ceiling, line.name)
+    return survey
+
+
+# -- the model supervises: it reads the state and chooses the next step ------------------------------------------
+
+SUPERVISOR_SYSTEM = (
+    "You supervise a buy-side financial due diligence survey of ONE workbook, before the paragraphs of the report are written.\n"
+    "STATE lists every line of the Financials: its statement, its latest balance (万元), the tab it was matched to, what that tab holds\n"
+    "(schedule lines, supporting tables, notes), what is missing, and what has been searched. Python has already read the matched tabs.\n"
+    "Your job is to decide where the workbook holds more than a buyer needs to be told and have it looked up before the writer starts:\n"
+    "an ageing, a counterparty, a maturity or rate, a policy, a related-party item, a restriction, an adjustment, the reason for a movement,\n"
+    "a pledge or guarantee, a commitment. Think as the buyer's adviser does: debt and debt-like items, the quality of receivables, what\n"
+    "the net assets would be after adjustments, what must be confirmed with management.\n"
+    "Each step you choose ONE of:\n"
+    "  SEARCH  the whole workbook for words a cell would contain (in the workbook's own language, e.g. 账龄, 质押, 关联方). On a line that has\n"
+    "          a tab, what it finds is filed on that line as notes the writer may cite.\n"
+    "  READ    the cells around a row of a sheet (a sheet name and a row number you have seen in a hit), to see what a hit is part of.\n"
+    "  DONE    when another look would not change what the buyer is told.\n"
+    "Few, specific steps on the lines that matter most (large balances, debt, related parties, adjustments) beat many on small ones.\n"
+    "Do not repeat a search. A step costs money.\n"
+    'Reply with exactly one JSON object: {"action": "search" | "read" | "done", "line": "<name exactly as in STATE>", "query": "<words>", '
+    '"sheet": "<sheet>", "row": <n>, "why": "<a few words>"}. Leave out what the action does not use.'
+)
+MAX_SEARCHES_PER_LINE = 3
+
+
+def _state_text(survey: Survey, steps_left: int) -> str:
+    rows = []
+    for x in survey.lines:
+        if x.status == SKIPPED:
+            continue
+        value = "" if x.value is None else f"{x.value / 10000:,.1f}"
+        holds = (f"{x.support.get('detail_lines', 0)} schedule, {x.support.get('supporting_lines', 0)} supporting, {x.support.get('notes', 0)} notes"
+                 if x.tab else f"no tab, {len(x.hits)} hit(s) elsewhere")
+        rows.append(f"{x.statement} | {x.name} | {value} | tab: {x.tab or '-'} | {holds} | {x.status}"
+                    + (f" | searched {x.attempts.get('search', 0)}x" if x.attempts.get("search") else "")
+                    + (f" | missing: {x.gaps[0][:90]}" if x.gaps else ""))
+    recent = [t for t in survey.trail if t.get("node") in ("search", "read")][-8:]
+    seen = [f"step {t['step']} {t['node']} {t['line'] or ''} {t['did']}: {t.get('gate')}" + (f" -> {t['seen']}" if t.get("seen") else "") for t in recent]
+    return ("STATE (statement | line | balance 万元 | tab | what the tab holds | status):\n" + "\n".join(rows)
+            + f"\n\nSTEPS LEFT: {steps_left}\n" + ("RECENT STEPS:\n" + "\n".join(seen) if seen else "RECENT STEPS: none yet"))
+
+
+def _parse_action(text: str) -> Optional[Dict[str, Any]]:
+    import json
+    import re
+    m = re.search(r"\{.*\}", str(text or ""), re.S)
+    try:
+        data = json.loads(m.group(0)) if m else None
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) and str(data.get("action") or "").lower() in ("search", "read", "done") else None
+
+
+def _line_named(survey: Survey, name: str) -> Optional[Line]:
+    wanted = _clean(name).casefold()
+    return next((x for x in survey.lines if x.status != SKIPPED and x.name.casefold() == wanted), None)
+
+
+def _do_search(source: Any, survey: Survey, line: Line, query: str, why: str) -> Dict[str, Any]:
+    """The state runs the search the model chose. On a line with a tab the hits are filed on it as notes (N refs) the writer can cite."""
+    from . import tools as T
+    line.attempts["search"] = line.attempts.get("search", 0) + 1
+    args = {"query": query, "max_hits": 8, "skip_financials": True}
+    if line.tab:
+        args["account"] = line.tab
+    result = T.call_tool(source, "search_notes", args)
+    hits = list((result.data or {}).get("hits") or []) if result.ok else []
+    for hit in hits:
+        if hit.get("location") not in {h.get("location") for h in line.hits}:
+            line.hits.append({k: hit.get(k) for k in ("sheet", "address", "location", "row_label", "text", "match", "ref")} | {"query": query})
+    gate = (f"{len(hits)} hit(s), filed on {line.tab} as notes" if line.tab else f"{len(hits)} hit(s), kept in the state (no tab to file them on)") if result.ok \
+        else f"the search failed: {(result.error or {}).get('message', '')[:80]}"
+    return {"node": "search", "line": line.name, "did": f"{query!r}" + (f" ({why[:50]})" if why else ""), "found": len(hits), "gate": gate,
+            "seen": " / ".join(f"{h.get('location')}: {str(h.get('text') or '')[:60]}" for h in hits[:3])}
+
+
+def _do_read(source: Any, sheet: str, row: int, why: str) -> Dict[str, Any]:
+    from . import tools as T
+    result = T.call_tool(source, "read_source_block", {"sheet": sheet, "row": row, "rows_before": 1, "rows_after": 6, "max_cols": 10})
+    if not result.ok:
+        return {"node": "read", "line": "", "did": f"{sheet}!{row}", "gate": f"could not read: {(result.error or {}).get('message', '')[:80]}", "seen": ""}
+    rows = (result.data or {}).get("rows") or []
+    seen = " / ".join(f"r{r.get('row')}: " + ", ".join(f"{k}={str(v)[:24]}" for k, v in list((r.get("cells") or {}).items())[:6]) for r in rows[:7])
+    return {"node": "read", "line": "", "did": f"{sheet}!{row}" + (f" ({why[:50]})" if why else ""), "gate": f"{len(rows)} row(s)", "seen": seen[:600]}
+
+
+def supervise(source: Any, router: Any, *, role: str = "escalation", max_steps: int = 12, progress: Any = None) -> Survey:
+    """The free pass first (inventory, locate, support), then a model reads the state and chooses the steps (search, read, done) until it says
+    done, the steps are used up, or its replies cannot be read twice in a row. After each step the state checks what it was asked to do (a line
+    that exists, a query not asked before, at most three searches on one line) and puts the result in the state and on the trail, where the
+    model sees it at the next step. Each reply is one model call (about two to three thousand tokens in, a hundred out)."""
+    survey = run_survey(source)
+    if survey.stopped:
+        return survey
+    role = role if role in getattr(router, "roles", ()) else "primary"
+    asked: set = set()
+    unreadable = 0
+    for _ in range(max(1, int(max_steps))):
+        try:
+            reply = router.call_as(role, SUPERVISOR_SYSTEM, _state_text(survey, max_steps - survey.model_calls), 500, "survey")
+        except Exception as exc:                                            # noqa: BLE001 -- a budget that ran out or a model that did not answer ends the survey, not the run
+            survey.error = f"{type(exc).__name__}: {str(exc)[:160]}"
+            break
+        survey.model_calls += 1
+        action = _parse_action((reply or {}).get("content"))
+        if action is None:
+            unreadable += 1
+            survey.trail.append({"step": survey.steps, "node": "model", "line": "", "did": "a reply that is not one of search, read, done", "gate": "ignored"})
+            if unreadable >= 2:
+                survey.error = "the model's reply could not be read twice in a row"
+                break
+            continue
+        unreadable = 0
+        kind, why = str(action["action"]).lower(), _clean(action.get("why"))
+        if kind == "done":
+            survey.trail.append({"step": survey.steps, "node": "done", "line": "", "did": why[:80], "gate": "the model is satisfied"})
+            break
+        survey.steps += 1
+        if kind == "read":
+            try:
+                row = int(action.get("row") or 0)
+            except (TypeError, ValueError):
+                row = 0
+            event = _do_read(source, _clean(action.get("sheet")), row, why) if _clean(action.get("sheet")) and row >= 1 else \
+                {"node": "read", "line": "", "did": "no sheet or row", "gate": "ignored", "seen": ""}
+        else:
+            line, query = _line_named(survey, _clean(action.get("line"))), _clean(action.get("query"))[:80]
+            if line is None:
+                event = {"node": "search", "line": _clean(action.get("line")), "did": query, "gate": "no such line in STATE: ignored", "seen": ""}
+            elif not query:
+                event = {"node": "search", "line": line.name, "did": "", "gate": "no query: ignored", "seen": ""}
+            elif (line.name, query.casefold()) in asked:
+                event = {"node": "search", "line": line.name, "did": query, "gate": "asked before: ignored", "seen": ""}
+            elif line.attempts.get("search", 0) >= MAX_SEARCHES_PER_LINE:
+                event = {"node": "search", "line": line.name, "did": query, "gate": f"{MAX_SEARCHES_PER_LINE} searches on this line already: ignored", "seen": ""}
+            else:
+                asked.add((line.name, query.casefold()))
+                event = _do_search(source, survey, line, query, why)
+        survey.trail.append({"step": survey.steps, **event})
+        if progress is not None:
+            progress(survey.model_calls, max_steps, event.get("line") or event["node"])
     return survey

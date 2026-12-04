@@ -237,6 +237,16 @@ class AIClient:
         body = mapping.get(key)
         return dict(body) if isinstance(body, dict) and body else None
 
+    def _identity_body(self) -> Dict[str, Any]:
+        """The identifier a gateway asks for in the request body, at the level of model, messages, stream and enable_thinking (the OpenAI SDK's
+        extra_body is merged there): {identity_field: identity_id} from the provider block of config.yml. Nothing is sent when identity_id is empty.
+        The field's name is the gateway's (kIdentityID); identity_field only renames it."""
+        details = self.config_details or {}
+        value = str(details.get('identity_id') or '').strip()
+        if not value:
+            return {}
+        return {str(details.get('identity_field') or 'kIdentityID').strip() or 'kIdentityID': value}
+
     @staticmethod
     def _read_reasoning_tokens(usage: Any) -> Optional[int]:
         """Tokens the model spent thinking, where the provider says so (OpenAI-style `completion_tokens_details.
@@ -717,6 +727,9 @@ class AIClient:
                 params['frequency_penalty'] = frequency_penalty
             if presence_penalty is not None:
                 params['presence_penalty'] = presence_penalty
+            identity = self._identity_body()
+            if identity:
+                params['extra_body'] = dict(identity)
             
             if self.model_type == 'openai':
                 response = response_method(**params)
@@ -828,7 +841,7 @@ class AIClient:
                 # (strip_thinking still cleans any inline <think> as a fallback).
                 if allow_thinking is False:
                     local_params = dict(params)
-                    local_params['extra_body'] = {'chat_template_kwargs': {'enable_thinking': False}}
+                    local_params['extra_body'] = {**identity, 'chat_template_kwargs': {'enable_thinking': False}}
                     try:
                         response = response_method(**local_params)
                     except TypeError:
@@ -850,7 +863,7 @@ class AIClient:
                 if thinking_body:
                     # Only a provider block that DECLARES its thinking parameter (thinking_extra_body in config.yml) gets one; this
                     # branch sent none before, and whether a given gateway honours it is unverified until a probe says so.
-                    ds_params['extra_body'] = thinking_body
+                    ds_params['extra_body'] = {**identity, **thinking_body}
                 response = response_method(**ds_params)
                 content = self._extract_response_content(response)
                 usage = getattr(response, 'usage', None)

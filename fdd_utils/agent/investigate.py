@@ -248,11 +248,14 @@ def _scan_text(session: SourceSession) -> Dict[str, Any]:
     return out
 
 
-def search_notes(session: SourceSession, query: str, account: str = "", max_hits: int = 12) -> Dict[str, Any]:
+def search_notes(session: SourceSession, query: str, account: str = "", max_hits: int = 12, skip_financials: bool = False) -> Dict[str, Any]:
     terms = _terms(query)
     if not terms:
         raise _tool_error("BAD_ARGS", "the query has no searchable word")
     scan = _scan_text(session)
+    if skip_financials:                  # a line is of course on the Financials sheets: that is not where its support is, and a note filed from there is noise
+        own = str(session.financials_sheet or "").casefold()
+        scan = dict(scan, cells=[c for c in scan["cells"] if "financials" not in str(c["sheet"]).casefold() and str(c["sheet"]).casefold() != own])
     key = _account(session, account) if account else ""
     max_hits = max(1, min(int(max_hits), 30))
     scored = []

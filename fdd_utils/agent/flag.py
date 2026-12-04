@@ -75,6 +75,25 @@ def lead_write(config: Optional[Dict[str, Any]] = None) -> bool:
     return bool(_agent_block(config).get("lead_write"))
 
 
+def survey(config: Optional[Dict[str, Any]] = None) -> bool:
+    """agent.survey (default false): before the paragraphs are written a model supervises a survey that starts from the Financials lines
+    (graph.supervise): it reads the state of every line (its tab, what the tab holds, what is missing) and chooses, step by step, what to
+    search for or read in the workbook; what a search finds on a line with a tab is filed as notes the writer may cite. At most
+    agent.survey_steps steps (default 12), by agent.survey_role (default escalation, else the primary)."""
+    return bool(_agent_block(config).get("survey"))
+
+
+def survey_steps(config: Optional[Dict[str, Any]] = None) -> int:
+    try:
+        return max(1, min(int(_agent_block(config).get("survey_steps") or 12), 60))
+    except (TypeError, ValueError):
+        return 12
+
+
+def survey_role(config: Optional[Dict[str, Any]] = None) -> str:
+    return str(_agent_block(config).get("survey_role") or "escalation")
+
+
 def plan_first(config: Optional[Dict[str, Any]] = None) -> bool:
     """agent.plan_first (default false): in a prepared write the escalation model reads the evidence once and writes a short plan
     (the points to make and the traps to avoid); the primary model writes from it, the verifier decides, and a paragraph the

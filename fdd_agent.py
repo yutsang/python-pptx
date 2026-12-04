@@ -5,6 +5,7 @@
     python fdd_agent.py summary <databook>                        numerical summary, every figure traced     (free)
     python fdd_agent.py describe <databook> --account KEY [--shape] [--propose C,B]   where an account's figures come from, how its rows are grouped (free)
     python fdd_agent.py survey <databook> [--trail]   the Financials line by line: its tab, what is under it, where else the workbook speaks of it (free)
+    python fdd_agent.py survey <databook> --ask [--steps 12] [--trail]   the same with a model choosing what to search and read (paid, a dozen calls)
     python fdd_agent.py ask <databook> "question"                 investigate and answer, sources + states   (model)
     python fdd_agent.py edit <databook> --account KEY "instruction" [--export] [--out DECK]                  (model)
     python fdd_agent.py diff <databook> --baseline-deck DECK      what the sources changed since that deck   (free)
@@ -543,17 +544,27 @@ def cmd_survey(args) -> int:
     """The Financials line by line: which tab holds it, what the workbook holds under it, and for a line with no tab, where else the workbook
     speaks of it. No model is asked and nothing is written. Free."""
     from tqdm import tqdm
+    from fdd_utils.agent import flag as F
     from fdd_utils.agent import graph as G
-    session = _session(args)
-    bar = tqdm(total=3 * max(1, len(session.reconciliation[0]) + len(session.reconciliation[1])) if session.reconciliation else 1, desc="lines", leave=False)
-    survey = G.run_survey(session, progress=lambda done, ceiling, name: (bar.update(1), bar.set_postfix_str(name[:24])))
-    bar.close()
+    if args.ask:                                    # a model supervises: a few calls, paid
+        work = _work(args)
+        session, steps = work.source, int(args.steps)
+        bar = tqdm(total=steps, desc="supervisor steps", leave=False)
+        survey = G.supervise(session, work._router(), role=F.survey_role(work.config), max_steps=steps,
+                             progress=lambda done, ceiling, name: (bar.update(1), bar.set_postfix_str(str(name)[:24])))
+        bar.close()
+    else:
+        session = _session(args)
+        bar = tqdm(total=3 * max(1, len(session.reconciliation[0]) + len(session.reconciliation[1])) if session.reconciliation else 1, desc="lines", leave=False)
+        survey = G.run_survey(session, progress=lambda done, ceiling, name: (bar.update(1), bar.set_postfix_str(name[:24])))
+        bar.close()
     if args.json:
         print(json.dumps(survey.to_dict(), ensure_ascii=False, indent=2, default=str))
         return 0
     shown = [x for x in survey.lines if x.status != G.SKIPPED]
     print(f"{os.path.basename(args.databook)}  {len(shown)} Financials lines to report on, {len(survey.unmatched())} with no tab, {survey.steps} steps"
-          + (f"  STOPPED: {survey.stopped}" if survey.stopped else ""))
+          + (f", {survey.model_calls} model call(s)" if args.ask else "")
+          + (f"  STOPPED: {survey.stopped}" if survey.stopped else "") + (f"  MODEL PART ENDED EARLY: {survey.error}" if survey.error else ""))
     for x in shown:
         value = "" if x.value is None else f"{x.value / 10000:,.1f}万"
         detail = (f"{len(x.hits)} hit(s) outside the Financials" if not x.tab else
@@ -566,7 +577,7 @@ def cmd_survey(args) -> int:
             print(f"  hit  {x.name}: {hit['location']} {str(hit.get('text') or '')[:70]!r}")
     if args.trail:
         for t in survey.trail:
-            print(f"  step {t['step']:>3} {t['node']:<9} {t['line'][:30]:<30} {t['did'][:60]}  -> {t['gate']}")
+            print(f"  step {t['step']:>3} {t['node']:<9} {t['line'][:30]:<30} {t['did'][:60]}  -> {t['gate']}" + (f"   saw: {str(t['seen'])[:160]}" if t.get("seen") else ""))
     return 0
 
 
@@ -710,7 +721,10 @@ def main(argv=None) -> int:
     ds.add_argument("--shape", action="store_true", help="leave out every text taken from the workbook (headers, labels), so the output names no counterparty")
     ds.add_argument("--propose", default=None, metavar="ITEM[,CATEGORY]", help="the labels with this item (and category) column, e.g. C,B; applies nothing")
     ds.set_defaults(fn=cmd_describe)
-    sv = sub.add_parser("survey"); common(sv); sv.add_argument("--trail", action="store_true", help="every step the graph took, with the check after it")
+    sv = sub.add_parser("survey"); common(sv); model_args(sv)
+    sv.add_argument("--trail", action="store_true", help="every step the graph took, with the check after it")
+    sv.add_argument("--ask", action="store_true", help="a model supervises the survey (search, read, done): a few calls, paid. Without it nothing is asked")
+    sv.add_argument("--steps", type=int, default=12, help="with --ask: the most steps the model may take (default 12)")
     sv.set_defaults(fn=cmd_survey)
     a = sub.add_parser("ask"); common(a); model_args(a); a.add_argument("question"); session_arg(a); a.set_defaults(fn=cmd_ask)
     e = sub.add_parser("edit"); common(e); model_args(e); e.add_argument("instruction")

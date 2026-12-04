@@ -98,6 +98,8 @@ class BookResult:
     ai_results: Dict[str, Any] = field(default_factory=dict)
     issue_cases: int = 0
     seconds: float = 0.0
+    survey: Any = None                  # graph.Survey when agent.survey is on: what the supervising model looked at, before the paragraphs were written
+    survey_error: str = ""
 
     @property
     def deck(self) -> Dict[str, Any]:
@@ -277,6 +279,15 @@ def run_book(work: Any, accounts: Optional[List[str]] = None, *, on_account: Opt
     tokens = max_tokens if max_tokens is not None else book_token_cap(work.config, len(keys))
     work.shared.limits.max_tokens = tokens          # a book's guard replaces the session cap of an ask or edit (None: no cap)
     result = BookResult(work=work, accounts=keys)
+    from . import flag as F
+    if F.survey(work.config):
+        from . import graph as G
+        try:
+            work.survey = result.survey = G.supervise(work.source, work._router(), role=F.survey_role(work.config), max_steps=F.survey_steps(work.config))
+        except R.BudgetExhausted as exc:
+            result.survey_error = str(exc)
+        except Exception as exc:                                            # noqa: BLE001 -- the survey is an addition: the paragraphs are written without it
+            result.survey_error = f"{type(exc).__name__}: {exc}"
     work.deck["whole_book"] = {"at": time.strftime("%Y-%m-%dT%H:%M:%S"), "accounts": len(keys)}     # the session's drafts are now the deck
     remarks = {k: request_for(k, v) for k, v in (guidance or {}).items() if str(v or "").strip()}
     done = work.draft_entity(keys, on_account=on_account, on_review=on_review, instructions=remarks or None)
