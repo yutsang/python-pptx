@@ -192,18 +192,21 @@ agent:
   # inference (the deck colours it for a person), and is shown the team's own sentences for the account (mappings.yml patterns) as the form to
   # follow; every fact still comes from the evidence. Off, the writer states figures and notes and nothing else.
   buyside: false
-  # findings_steps: the most steps the agent takes in step 4, where it starts from the Financials, opens accounts, searches the workbook and works ratios
-  # out (a model call for each step).
-  findings_steps: 14
-  # findings_role: the model that reads the whole book and writes the key findings of step 4 (escalation, else the primary). One call.
+  # findings_steps: the most replies the agent takes in step 4 (a model call each, up to 64). A reply carries up to eight steps (open an account, search,
+  # read, work a ratio out, record a finding, answer for an area); ratios cost no reply. The agent starts from what Python worked out (the panel) and may not
+  # finish while an area (revenue, expenses, working capital, debt, equity, cash, related parties, whether the statements tie) has neither a finding nor
+  # a verdict. The state is long (the tables, the panel, every account opened), so a reply is about ten thousand tokens in. Try it alone first:
+  #   python fdd_agent.py findings <databook>
+  findings_steps: 24
+  # findings_role: the model that reads the whole book and writes the key findings of step 4 (escalation, else the primary).
   findings_role: "escalation"
   # survey: before the paragraphs are written a model supervises a survey that starts from the Financials lines (agent/graph.py): it reads the
   # state of every line (its tab, what the tab holds, what is missing) and chooses, step by step, what to search for or read in the workbook;
-  # what a search finds on a line with a tab is filed as notes the writer may cite. survey_steps is the most steps (one model call each, about
-  # two to three thousand tokens in); survey_role is the model (escalation, else the primary). Try it alone first, it asks about a dozen calls:
+  # what a search finds on a line with a tab is filed as notes the writer may cite. survey_steps is the most replies (a model call each, up to 64; a
+  # reply carries up to six steps, a few thousand tokens in); survey_role is the model (escalation, else the primary). Try it alone first:
   #   python fdd_agent.py survey <databook> --ask --trail
   survey: false
-  survey_steps: 12
+  survey_steps: 32
   survey_role: "escalation"
   # repair_inference: a draft that passes only as an inference (a reason such as "主要因X所致" with no note behind it) goes back to the
   # writer ONCE, before the deck colours the sentence orange, to cite the note or leave the reason out; what comes back is taken as

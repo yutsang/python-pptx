@@ -5,7 +5,8 @@
     python fdd_agent.py summary <databook>                        numerical summary, every figure traced     (free)
     python fdd_agent.py describe <databook> --account KEY [--shape] [--propose C,B]   where an account's figures come from, how its rows are grouped (free)
     python fdd_agent.py survey <databook> [--trail]   the Financials line by line: its tab, what is under it, where else the workbook speaks of it (free)
-    python fdd_agent.py survey <databook> --ask [--steps 12] [--trail]   the same with a model choosing what to search and read (paid, a dozen calls)
+    python fdd_agent.py survey <databook> --ask [--steps 32] [--trail]   the same with a model choosing what to open, search, read and note (paid, up to 32 replies)
+    python fdd_agent.py findings <databook> [--steps 24] [--survey]   step 4: the key findings from the Financials, an answer for every area (paid)
     python fdd_agent.py ask <databook> "question"                 investigate and answer, sources + states   (model)
     python fdd_agent.py edit <databook> --account KEY "instruction" [--export] [--out DECK]                  (model)
     python fdd_agent.py diff <databook> --baseline-deck DECK      what the sources changed since that deck   (free)
@@ -548,8 +549,8 @@ def cmd_survey(args) -> int:
     from fdd_utils.agent import graph as G
     if args.ask:                                    # a model supervises: a few calls, paid
         work = _work(args)
-        session, steps = work.source, int(args.steps)
-        bar = tqdm(total=steps, desc="supervisor steps", leave=False)
+        session, steps = work.source, int(args.steps or F.survey_steps(work.config))
+        bar = tqdm(total=steps, desc="supervisor replies", leave=False)
         survey = G.supervise(session, work._router(), role=F.survey_role(work.config), max_steps=steps,
                              progress=lambda done, ceiling, name: (bar.update(1), bar.set_postfix_str(str(name)[:24])))
         bar.close()
@@ -575,10 +576,74 @@ def cmd_survey(args) -> int:
             print(f"  gap  {x.name}: {gap}")
         for hit in x.hits[:3]:
             print(f"  hit  {x.name}: {hit['location']} {str(hit.get('text') or '')[:70]!r}")
+    for x in shown:
+        for note in getattr(x, "insight", []) or []:
+            print(f"  note {x.name}: {note[:160]}")
+    if args.ask:
+        print(f"  usage: {work._router().budget.charged_tokens:,} tokens charged over {work._router().budget.calls} call(s)"
+              + (f", cost {work._router().budget.cost}" if work._router().budget.cost is not None else ""))
     if args.trail:
         for t in survey.trail:
             print(f"  step {t['step']:>3} {t['node']:<9} {t['line'][:30]:<30} {t['did'][:60]}  -> {t['gate']}" + (f"   saw: {str(t['seen'])[:160]}" if t.get("seen") else ""))
     return 0
+
+
+def cmd_findings(args) -> int:
+    """Step 4 on its own: the agent starts from the Financials and works through the areas a buyer's adviser covers (a model, paid). Prints a short summary
+    to paste back and writes the whole run (the panel, every step, every finding with its figures checked) to findings_run.json and findings_run.txt."""
+    from tqdm import tqdm
+    from fdd_utils.agent import findings as FD
+    from fdd_utils.agent import flag as F
+    from fdd_utils.agent import graph as G
+    work = _work(args)
+    source = work.source
+    router = work._router()
+    steps = int(args.steps or F.findings_steps(work.config))
+    survey = None
+    if args.survey:                                 # the survey with a model first, as the app does when agent.survey is on
+        bar = tqdm(total=int(F.survey_steps(work.config)), desc="survey replies", leave=False)
+        survey = G.supervise(source, router, role=F.survey_role(work.config), max_steps=int(F.survey_steps(work.config)),
+                             progress=lambda done, ceiling, name: (bar.update(1), bar.set_postfix_str(str(name)[:24])))
+        bar.close()
+    else:
+        survey = G.run_survey(source)
+    bar = tqdm(total=steps, desc="findings replies", leave=False)
+    state = {"done": 0}
+
+    def tick(done: int, ceiling: int) -> None:
+        bar.update(done - state["done"])
+        state["done"] = done
+
+    result = FD.investigate(source, router, role=F.findings_role(work.config), survey=survey, max_steps=steps,
+                            on_step=lambda s: bar.set_postfix_str(f"{s['kind']}: {s['text']}"[:40]), progress=tick)
+    bar.close()
+    budget = router.budget
+    result["usage"] = {"calls": budget.calls, "charged_tokens": budget.charged_tokens, "cost": budget.cost}
+    with open("findings_run.json", "w", encoding="utf-8") as fh:
+        json.dump(result, fh, ensure_ascii=False, indent=2, default=str)
+    kinds: Dict[str, int] = {}
+    for s in result["steps"]:
+        kinds[s["kind"]] = kinds.get(s["kind"], 0) + 1
+    lines = [f"findings: {len(result['findings'])}  replies: {result['model_calls']} of {steps}  steps by kind: " + ", ".join(f"{k} {v}" for k, v in sorted(kinds.items()))
+             + f"  usage: {budget.charged_tokens:,} tokens, {budget.calls} call(s)" + (f", cost {budget.cost}" if budget.cost is not None else "")
+             + (f"  STOPPED: {result['error']}" if result["error"] else "")]
+    lines.append("areas: " + "; ".join(f"{k} {a['state']}" for k, a in result["areas"].items()))
+    for k, a in result["areas"].items():
+        if a["state"] in ("cleared", "no_data") and a["why"]:
+            lines.append(f"  {k} {a['state']}: {a['why'][:120]}")
+    for i, f in enumerate(result["findings"], 1):
+        bad = sum(1 for c in f.get("checks") or [] if c.get("status") != "ok")
+        lines.append(f"  {i}. [{f['severity']}] {f['title']}  areas {','.join(f.get('areas') or []) or '-'}  accounts {','.join(f.get('accounts') or []) or '-'}  "
+                     f"figures {len(f.get('figures') or [])}" + (f" ({bad} not recomputed)" if bad else ""))
+    opened = [s["text"] for s in result["steps"] if s["kind"] == "open"]
+    lines.append("opened: " + (", ".join(t.replace("Opened ", "").split(":")[0] for t in opened) or "none"))
+    lines.append("searched: " + (", ".join(s["text"].replace("Searched ", "") for s in result["steps"] if s["kind"] == "search")[:400] or "none"))
+    summary = "\n".join(lines)
+    with open("findings_run.txt", "w", encoding="utf-8") as fh:
+        fh.write(summary + "\n\nPANEL\n" + (result.get("panel") or "") + "\n\nSTEPS\n" + "\n".join(f"{s['kind']}: {s['text']}" for s in result["steps"]) + "\n")
+    print(summary)
+    print("whole run: findings_run.txt and findings_run.json (paste the summary above; send the .txt when asked)")
+    return 0 if not result["error"] else 2
 
 
 def cmd_ask(args) -> int:
@@ -724,8 +789,12 @@ def main(argv=None) -> int:
     sv = sub.add_parser("survey"); common(sv); model_args(sv)
     sv.add_argument("--trail", action="store_true", help="every step the graph took, with the check after it")
     sv.add_argument("--ask", action="store_true", help="a model supervises the survey (search, read, done): a few calls, paid. Without it nothing is asked")
-    sv.add_argument("--steps", type=int, default=12, help="with --ask: the most steps the model may take (default 12)")
+    sv.add_argument("--steps", type=int, default=None, help="with --ask: the most replies the model may take (default agent.survey_steps in config.yml, 32)")
     sv.set_defaults(fn=cmd_survey)
+    fd = sub.add_parser("findings"); common(fd); model_args(fd)
+    fd.add_argument("--steps", type=int, default=None, help="the most replies the agent may take (default agent.findings_steps in config.yml, 24)")
+    fd.add_argument("--survey", action="store_true", help="run step 2's survey with a model first (paid), as the app does when agent.survey is on; without it the free survey")
+    fd.set_defaults(fn=cmd_findings)
     a = sub.add_parser("ask"); common(a); model_args(a); a.add_argument("question"); session_arg(a); a.set_defaults(fn=cmd_ask)
     e = sub.add_parser("edit"); common(e); model_args(e); e.add_argument("instruction")
     e.add_argument("--account", default=None, help="required without --session; with one, the account of the last answer")

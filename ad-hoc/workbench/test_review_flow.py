@@ -468,12 +468,13 @@ class Comments(unittest.TestCase):
         two = self.run_app(step="2")
         self.assertFalse(two.exception, two.exception)
         self.assertTrue(any("looked at nothing beyond the tabs" in i.value for i in two.info), "no supervising model: said so")
-        line = G.Line(statement="BS", name="X", tab=self.key, kept=["N5"])
+        line = G.Line(statement="BS", name="X", tab=self.key, kept=["N5"], insight=["97% of liabilities"], looked=2)
         self.work.survey = G.Survey(lines=[line], model_calls=3, trail=[{"step": 1, "node": "search", "line": "X", "did": "'质押'", "gate": "质押: 2 -> 2 hit(s) to judge"},
                                                                       {"step": 2, "node": "keep", "line": "X", "did": "H1", "gate": "kept 1", "seen": "质押借款"}])
         two = self.run_app(step="2")
-        self.assertTrue(any("3 model call(s), 1 search(es), 1 hit(s) kept" in c.value for c in two.caption), [c.value for c in two.caption])
-        self.assertEqual(len(two.dataframe), 1)
+        self.assertTrue(any("3 model reply(ies), 2 step(s), 1 search(es), 1 hit(s) kept" in c.value for c in two.caption), [c.value for c in two.caption])
+        self.assertEqual(len(two.dataframe), 2, "the working paper, line by line, and under it every step in order")
+        self.assertIn("97% of liabilities", two.dataframe[0].value.to_string(), "what the agent understood about the line is in its own words")
 
     def test_what_the_supervising_model_searched_for_is_one_quiet_line_in_the_account(self):
         from fdd_utils.agent import graph as G
@@ -689,7 +690,7 @@ class Comments(unittest.TestCase):
                    "figures": [{"label": "编的数", "expr": "777/3*100", "value": 25900, "unit": "%"}]},
                   {"action": "finding", "title": "利息负担", "severity": "high", "what": "财务费用占收入比例高。", "why": "影响估值", "accounts": [self.key], "ask": "借款条款？",
                    "figures": [{"label": "倍数", "expr": "6/3*100", "value": 200, "unit": "%"}]},
-                  {"action": "done", "why": "enough"}]
+                  {"action": "done", "why": "enough"}, {"action": "done"}, {"action": "done"}]
 
         class Router:
             roles = ("primary", "escalation")
@@ -711,7 +712,9 @@ class Comments(unittest.TestCase):
         self.assertFalse(at.exception, at.exception)
         self.assertEqual(Router.asked[0], ("escalation", "findings"))
         stored = at.session_state["ws_findings"]["result"]
-        self.assertEqual([s["kind"] for s in stored["steps"]], ["open", "ratio", "sent_back", "finding", "done"])
+        self.assertEqual([s["kind"] for s in stored["steps"]], ["open", "ratio", "sent_back", "finding", "gate", "gate", "done", "gap"])
+        self.assertEqual(stored["areas"]["debt"]["state"], "not_looked", "an area it did not answer for is not shown as cleared")
+        self.assertTrue(any("Not answered for" in c.value for c in at.caption), "and the page says so")
         self.assertEqual([f["title"] for f in stored["findings"]], ["利息负担"], "the finding with the number from nowhere was sent back and the corrected one recorded")
         text = " ".join(m.value for m in at.markdown)
         self.assertIn("利息负担", text)

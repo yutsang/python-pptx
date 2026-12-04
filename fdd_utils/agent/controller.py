@@ -1060,6 +1060,10 @@ class AgentController:
         if examples:
             parts.append("HOUSE STYLE (the team's own sentences for this account; the form only, <AMT>, <DATE> and <ENTITY> stand where EVIDENCE's own go):\n"
                          + "\n".join(f"  - {e}" for e in examples))
+        noted = (getattr(self.session, "survey_insights", None) or {}).get(account) if self.buyside else None
+        if noted:
+            parts.append("THE ADVISER'S NOTE (an earlier reading of the whole workbook: what to look at and say about this account; it is not evidence, so state only what "
+                         "the refs in EVIDENCE support and put the rest to management in 'unresolved'):\n" + "\n".join(f"  - {x}" for x in noted))
         open_issues = [i for i in self.issues.values() if not i.resolved and (not i.account or i.account == account)]
         if open_issues:
             parts.append("OPEN ISSUES (from the evidence):\n" + "\n".join(f"  [{i.severity}] {i.message}" + (f" -> {i.suggest}" if i.suggest else "")

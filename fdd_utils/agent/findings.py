@@ -1,20 +1,34 @@
-"""The key findings of the whole book: an investigation that starts from the Financials and goes where it decides to.
+"""The key findings of the whole book: an investigation that starts from the Financials, goes where it decides to, and is held to a coverage state.
 
 An FDD senior reading a target for the buyer does not write findings from the face of the statements. They start from the Financials, see which line
 or ratio looks odd, open the schedule behind it, search the workbook for the note that explains it, work out the ratio, and only then write the
-finding. This does the same, as a loop in which the model chooses the step and the state does it:
+finding. This does the same, as a loop in which the model chooses the steps and the state does them. Three things keep it from stopping short:
+
+    A PANEL      Python works out, before the model is asked anything, what a reader would work out first (growth, margins, expense ratios, days,
+                 debt and net debt, liquidity, composition, the lines that moved most, whether the statements tie, whether a period is a part-year)
+                 and the model starts from it, so its steps go to looking into things, not to arithmetic.
+    A LEDGER     the areas a buyer's adviser covers (revenue and margin, expenses and profit, working capital, debt and debt-like items, equity and net
+                 assets, cash and liquidity, related parties, whether the statements tie). Each is open, has a finding, is cleared with a reason, or has
+                 no data. The model is sent back from `done` while an area is open (twice at most), so an area is one it answered for and not one it
+                 forgot. Findings outside the areas are free.
+    A MEMORY     every account it opens stays in the state as a line for the whole run (not the last five), with what step 2 found and noted about
+                 each line, what was searched and what was worked out.
+
+A reply carries up to eight steps:
 
     OPEN     an account (a Financials line or its tab): its balance and movement, its main lines, its notes, what the report says about it now
     SEARCH   the whole workbook for words a cell would contain (not the Financials sheets)
     READ     the cells round a row of a sheet it has seen in a hit
-    RATIO    work an expression out (Python does it) and keep the answer: a margin, a coverage, days
+    RATIO    work an expression out (Python does it) and keep the answer; free: it costs no reply
     FINDING  record a finding. Python checks every figure in it first: the expression is worked out again, and every number in it must be one the
-             agent has seen (the Financials tables, an account it opened, a hit it was shown, a ratio it worked out) or a plain constant. A figure that
-             does not recompute sends the finding back for the model to correct, up to twice; the views it draws from the figures are its own.
+             agent has seen (the Financials tables, the panel, an account it opened, a hit it was shown, a ratio it worked out) or a plain constant.
+             A figure that does not recompute sends the finding back for the model to correct, up to twice; the views it draws from the figures
+             are its own.
+    AREA     a verdict on an area with no finding: cleared (with the reason) or no data
     DONE
 
-The steps that matter (an account opened, a search, a ratio, a finding recorded, a finding sent back) are given to `on_step` as they happen, so the
-person sees the agent work and not a wait.
+The steps that matter (an account opened, a search, a ratio, a finding recorded, a finding sent back, an area cleared) are given to `on_step` as they
+happen, so the person sees the agent work and not a wait.
 """
 from __future__ import annotations
 
@@ -23,37 +37,53 @@ import json
 import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+#: the areas a buyer's adviser covers; the ledger asks for a word on each
+AREAS: Tuple[Tuple[str, str], ...] = (
+    ("revenue", "Revenue and margin"),
+    ("expenses", "Expenses, finance cost and profit"),
+    ("working_capital", "Working capital"),
+    ("debt", "Debt and debt-like items"),
+    ("equity", "Equity and net assets"),
+    ("cash", "Cash and liquidity"),
+    ("related_parties", "Related parties"),
+    ("consistency", "Do the statements tie, are the periods comparable"),
+)
+AREA_LABEL = dict(AREAS)
+
 INVESTIGATE_SYSTEM = (
     "You are the senior of a financial due diligence team, reading a target for the BUYER. You start from the Financials (TABLES: every line of the BS and\n"
-    "IS in every period, in 万元) and you decide where to look, as a senior does: which line or ratio looks odd, then open the schedule behind it, search\n"
-    "the workbook for the note that explains it, work out the ratio, and only then write the finding. Look at how revenue, cost and margin move (a\n"
-    "part-year period is not comparable with a full year: annualise to compare); gross and operating margin and expense ratios; interest against profit;\n"
-    "debt against equity and against cash, and how much of the debt falls due soon; receivables and payables against revenue and cost; what current assets\n"
-    "cover; negative or odd equity and what sits in it; lines that are large and unexplained or that moved a lot; a total that does not follow from its\n"
-    "lines; a gap between the P&L and the balance sheet; whatever a buyer would price, adjust or ask about. Rank by what matters to the price or the deal.\n"
-    "Each step you choose ONE of:\n"
-    "  open     an account: {\"action\": \"open\", \"account\": \"<line name as in OPENABLE>\", \"why\": \"...\"}. You get its balance by period, its main lines, its notes and\n"
-    "           what the report says about it now.\n"
+    "IS in every period, in 万元) and from PANEL, what Python has already worked out from them (growth, margins, expense ratios, days, debt, liquidity,\n"
+    "composition, the lines that moved most, whether the statements tie, how long each P&L period is). Read both, decide where to look, as a senior does:\n"
+    "which line or ratio looks odd, then open the schedule behind it, search the workbook for the note that explains it, and only then write the finding.\n"
+    "A part-year P&L period is not comparable with a full year: annualise (× 12 / months) to compare. Rank by what matters to the price or the deal.\n"
+    "AREAS is the ledger of what a buyer's adviser covers. Every area ends with a finding or with a verdict from you: cleared (you looked, and say why\n"
+    "nothing needs the buyer's attention) or no data. You may not finish while an area is open. A finding may be about something outside the areas.\n"
+    "Each reply carries up to eight steps, in order, as {\"actions\": [ ... ]}. A step is ONE of:\n"
+    "  open     {\"action\": \"open\", \"account\": \"<line name as in OPENABLE>\", \"why\": \"...\"}: its balance by period, main lines, notes, what the report says now.\n"
     "  search   {\"action\": \"search\", \"query\": \"<words a cell would contain>\", \"why\": \"...\"}: the whole workbook, up to six alternative words separated by commas.\n"
     "  read     {\"action\": \"read\", \"sheet\": \"<sheet>\", \"row\": <n>} for a sheet and row you saw in a hit.\n"
-    "  ratio    {\"action\": \"ratio\", \"label\": \"毛利率\", \"expr\": \"(918.6-1032.9)/918.6*100\", \"unit\": \"%\"}: Python works it out and tells you the value. Use it\n"
-    "           for every ratio, so a figure in a finding is one you have worked out.\n"
-    "  finding  {\"action\": \"finding\", \"title\": \"...\", \"severity\": \"high\"|\"medium\"|\"low\", \"what\": \"what the figures show, a few sentences\",\n"
-    "           \"figures\": [{\"label\": \"...\", \"expr\": \"...\", \"value\": <number>, \"unit\": \"%\"|\"万元\"|\"x\"|\"天\"}], \"why\": \"why it matters to the buyer\",\n"
+    "  ratio    {\"action\": \"ratio\", \"label\": \"毛利率\", \"expr\": \"(918.6-1032.9)/918.6*100\", \"unit\": \"%\"}: Python works it out. It is free (it costs no reply):\n"
+    "           use it for every figure you quote that is not already in PANEL, so a figure in a finding is one that was worked out.\n"
+    "  finding  {\"action\": \"finding\", \"area\": \"<an area key, or a list of them>\", \"title\": \"...\", \"severity\": \"high\"|\"medium\"|\"low\", \"what\": \"what the figures show, a few\n"
+    "           sentences\", \"figures\": [{\"label\": \"...\", \"expr\": \"...\", \"value\": <number>, \"unit\": \"%\"|\"万元\"|\"x\"|\"天\"}], \"why\": \"why it matters to the buyer\",\n"
     "           \"accounts\": [\"<line>\"], \"ask\": \"what to put to management\"}.\n"
-    "  done     when what is left would not change what the buyer is told.\n"
-    "RULES. Every number in an expression is one you have SEEN (TABLES, an account you opened, a hit, a ratio you worked out) or a plain constant (100, 12,\n"
-    "365): Python works each expression out again and sends a finding back if a figure does not recompute. What you conclude from the figures is your view:\n"
-    "word it as a view ('可能', '值得关注') where the figures alone do not settle it, and put to management what they cannot settle. 5 to 10 findings, fewer\n"
-    "if there are fewer; do not pad. Open only what you need: a step costs money.\n"
-    "Reply with exactly one JSON object, the step."
+    "  area     {\"action\": \"area\", \"area\": \"<key>\", \"verdict\": \"cleared\"|\"no_data\", \"why\": \"what you looked at and why nothing needs the buyer's attention\"}.\n"
+    "  done     when every area has a finding or a verdict and what is left would not change what the buyer is told.\n"
+    "RULES. Every number in an expression is one you have SEEN (TABLES, PANEL, an account you opened, a hit, a ratio you worked out) or a plain constant\n"
+    "(100, 12, 365): Python works each expression out again and sends a finding back if a figure does not recompute. What you conclude from the figures is\n"
+    "your view: word it as a view ('可能', '值得关注') where the figures alone do not settle it, and put to management what they cannot settle. One finding\n"
+    "per matter, as many as there are matters (usually six to fourteen); do not pad and do not merge unlike things. A step costs money: open what you need.\n"
+    "Reply with exactly one JSON object."
 )
 
 #: a constant that may stand in an expression without being a number seen
 FREE_CONSTANTS = {0, 1, 2, 3, 4, 5, 6, 9, 10, 12, 100, 360, 365, 1000, 10000}
-MAX_FINDINGS = 10
+MAX_FINDINGS = 16
 MAX_BACK = 2
-SEEN_KEPT = 5
+MAX_ACTIONS = 8
+MAX_REFUSALS = 2        # how many times `done` is sent back while an area is open
+SEEN_KEPT = 6           # accounts and reads shown in full; every account it opened stays as a line
+ACTIONS = ("open", "search", "read", "ratio", "finding", "area", "done")
 
 
 def _wan(value: Any) -> Optional[float]:
@@ -133,6 +163,279 @@ def check_figure(figure: Dict[str, Any], known: List[float]) -> Dict[str, Any]:
     return {"status": "off", "got": round(got, 2)}
 
 
+# -- the panel: what Python works out before the model is asked anything ---------------------------------------------
+
+_PATTERNS: Dict[str, str] = {
+    # balance sheet
+    "cash": r"^(cash\b|货币资金|现金及)",
+    "ar": r"^(accounts? receivables?|notes and accounts receivable|trade receivables?|应收账款|应收票据及应收账款)$",
+    "prepay": r"^(prepayments?|prepaid|预付款项|预付账款)",
+    "orec": r"^(other receivables?|其他应收款)",
+    "inv": r"^(inventor(y|ies)|存货)$",
+    "tca": r"^(total current assets|流动资产合计|流动资产总计)",
+    "ta": r"^(total assets$|资产总计|资产合计|总资产)",
+    "ap": r"^(accounts? payables?|trade payables?|notes and accounts payable|应付账款|应付票据及应付账款)$",
+    "opay": r"^(other payables?|其他应付款)",
+    "stb": r"^(short[- ]term (borrowings?|loans?)|短期借款)",
+    "cpl": r"(current portion|due within one year|一年内到期)",
+    "ltb": r"^(long[- ]term (borrowings?|loans?)|长期借款)",
+    "bonds": r"^(bonds? payable|应付债券)",
+    "lease": r"^(lease liabilit|租赁负债)",
+    "tcl": r"^(total current liabilities|流动负债合计)",
+    "tl": r"^(total liabilities$|负债合计|负债总计|总负债)",
+    "te": r"^(total (owners?['’]?s?|shareholders?['’]?s?) equity$|total equity$|所有者权益合计|股东权益合计)",
+    "tle": r"^(total liabilities (and|&) |负债和所有者权益|负债及所有者权益|负债和股东权益)",
+    "re": r"(retained earnings|undistributed|未分配利润|accumulated (loss|deficit))",
+    # income statement
+    "rev": r"^(operating (income|revenues?)|revenues?|turnover|net sales|sales|total revenues?|营业收入|营业总收入|主营业务收入)$",
+    "cost": r"^(operating costs?|cost of (sales|revenues?|goods sold)|营业成本|主营业务成本)$",
+    "gp": r"^(gross (profit|margin)|毛利)",
+    "sell": r"^(selling|sales and distribution|distribution)|^销售费用",
+    "ga": r"^(general and administrative|administrative( and general)?) expenses?|^管理费用",
+    "rd": r"^(research and development|r&d)|^研发费用",
+    "fin": r"^(financ(e|ial) (expenses?|costs?))|^财务费用",
+    "op": r"^(operating (profit|loss)|profit from operations)|^营业利润",
+    "np": r"^(net (profit|income|loss)|profit for the (year|period))|^净利润",
+    "tax": r"^(income tax|所得税)",
+}
+_DEBT_KEYS = ("stb", "cpl", "ltb", "bonds", "lease")
+_TOTAL_NAME = re.compile(r"total|合计|总计|小计|subtotal", re.I)
+_SUBTOTAL_IS = re.compile(r"profit|loss before|利润|净利", re.I)          # a profit line is a result of the lines above it, not a line that moved of its own
+_LABELS = {"cash": "cash", "ar": "receivables", "prepay": "prepayments", "orec": "other receivables", "inv": "inventory", "tca": "total current assets",
+           "ta": "total assets", "ap": "payables", "opay": "other payables", "tcl": "total current liabilities", "tl": "total liabilities", "te": "total equity",
+           "tle": "total liabilities and equity", "re": "retained earnings", "rev": "revenue", "cost": "operating cost", "gp": "gross profit", "sell": "selling expenses",
+           "ga": "G&A expenses", "rd": "R&D expenses", "fin": "finance expenses", "op": "operating profit", "np": "net profit"}
+SCALE_GAP = 200.0            # a column whose total assets are this many times (or this fraction of) the median of the others, the others being alike, is in another unit, another entity, or a tiny opening balance
+MOVER_SHARE = 0.01           # a line that moved by at least this share of total assets (of annualised revenue for the P&L) ...
+MOVER_CHANGE = 0.30          # ... and by at least this fraction of itself
+TIE_TOLERANCE = 0.5          # 万元: a gap the tables' rounding can explain
+
+
+def _rows_of(df: Any) -> List[Tuple[str, Dict[str, float]]]:
+    out: List[Tuple[str, Dict[str, float]]] = []
+    if df is None or getattr(df, "empty", True):
+        return out
+    cols = list(df.columns)
+    for _, row in df.iterrows():
+        values: Dict[str, float] = {}
+        for c in cols[1:]:
+            v = _wan(row[c])
+            if v is not None and v == v:
+                values[str(c)] = v
+        out.append((str(row[cols[0]]).strip(), values))
+    return out
+
+
+def _find(rows: List[Tuple[str, Dict[str, float]]], key: str) -> Optional[Tuple[str, Dict[str, float]]]:
+    rx = re.compile(_PATTERNS[key], re.I)
+    for name, values in rows:
+        if values and rx.search(name):
+            return name, values
+    return None
+
+
+def _months(periods: List[str]) -> Dict[str, float]:
+    try:
+        from ..ai.facts import _period_lengths
+        got = _period_lengths(periods) or {}
+        return {p: float(got[p]) for p in periods if got.get(p)}
+    except Exception:                                                        # noqa: BLE001 -- the panel is an addition: a period it cannot measure is read as a year
+        return {}
+
+
+def _gap_months(a: str, b: str) -> Optional[int]:
+    """Months from period end a to period end b, read from labels like 2021-12-31; None when a label is not a date."""
+    ma, mb = re.match(r"(\d{4})-(\d{1,2})", a or ""), re.match(r"(\d{4})-(\d{1,2})", b or "")
+    if not ma or not mb:
+        return None
+    return (int(mb.group(1)) - int(ma.group(1))) * 12 + int(mb.group(2)) - int(ma.group(2))
+
+
+def _f(v: Optional[float], nd: int = 1) -> str:
+    return "n/a" if v is None else f"{v:,.{nd}f}"
+
+
+def _pct(a: Optional[float], b: Optional[float], nd: int = 1) -> str:
+    return "n/a" if a is None or not b else f"{a / b * 100:,.{nd}f}%"
+
+
+def _across(periods: List[str], fn: Callable[[str], str]) -> str:
+    return " | ".join(f"{p}: {fn(p)}" for p in periods)
+
+
+def panel(source: Any) -> Tuple[str, List[float]]:
+    """(the panel as text, every number in it). What a reader works out first from the Financials, in 万元, by name where a line can be found by its name
+    and from the position of the totals where it cannot (the liabilities are the rows between Total assets and Total liabilities). A line the panel
+    cannot find is said not to have been found, so the model reads it from the tables."""
+    frames = getattr(source, "bs_is_results", None) or {}
+    bs_rows, is_rows = _rows_of(frames.get("balance_sheet")), _rows_of(frames.get("income_statement"))
+    if not bs_rows and not is_rows:
+        return "", []
+    out: List[str] = []
+    missing: List[str] = []
+
+    def get(rows: List[Tuple[str, Dict[str, float]]], key: str) -> Dict[str, float]:
+        found = _find(rows, key)
+        if found is None:
+            missing.append(key)
+            return {}
+        return found[1]
+
+    bs_periods = [str(c) for c in frames["balance_sheet"].columns[1:]] if bs_rows else []
+    is_periods = [str(c) for c in frames["income_statement"].columns[1:]] if is_rows else []
+    months = _months(sorted(set(bs_periods) | set(is_periods)))
+
+    # a column in another unit, or of another entity, would poison every comparison: say so, and leave it out of them
+    ta = get(bs_rows, "ta")
+    odd: List[str] = []
+    if len(ta) >= 3:
+        ordered = sorted(abs(v) for v in ta.values() if v)
+        mid = ordered[len(ordered) // 2] if ordered else 0.0
+        for p, v in ta.items():
+            others = [abs(x) for q, x in ta.items() if q != p and x]
+            alike = bool(others) and max(others) <= 20 * min(others)
+            if mid and v and alike and (abs(v) / mid > SCALE_GAP or abs(v) / mid < 1 / SCALE_GAP):
+                odd.append(p)
+    for p in odd:
+        others = sorted(abs(x) for q, x in ta.items() if q != p and x)
+        out.append(f"COLUMN {p}: total assets there are {_f(ta[p])} against {_f(others[len(others) // 2])} in the other periods, so it looks to be in another unit, "
+                   f"another entity or a very small opening balance; it is left out of the ratios and comparisons below and is itself something to put to management.")
+    bs_ok = [p for p in bs_periods if p not in odd]
+    is_ok = [p for p in is_periods if p not in odd]
+
+    if is_rows:
+        rev, cost, gp = get(is_rows, "rev"), get(is_rows, "cost"), get(is_rows, "gp")
+        ga, sell, rd, fin = get(is_rows, "ga"), get(is_rows, "sell"), get(is_rows, "rd"), get(is_rows, "fin")
+        op, np_ = get(is_rows, "op"), get(is_rows, "np")
+        m = {p: months.get(p, 12.0) for p in is_ok}
+        part = [p for p in is_ok if m[p] < 11.5]
+        out.append("P&L PERIOD LENGTH (months): " + ", ".join(f"{p}: {m[p]:g}" for p in is_ok)
+                   + (f". {', '.join(part)} is a part-year: annualise it (× 12 / months, a straight line) before comparing it with a full year." if part else ""))
+        ann = {p: rev[p] * 12.0 / m[p] for p in is_ok if p in rev and m[p]}
+        if rev:
+            out.append("Revenue: " + _across([p for p in is_ok if p in rev], lambda p: _f(rev[p])))
+            if part:
+                out.append("Revenue annualised: " + _across([p for p in part if p in ann], lambda p: _f(ann[p])))
+            ps = [p for p in is_ok if p in ann]
+            if len(ps) >= 2:
+                out.append("Revenue growth (annualised where a part-year): " + ", ".join(f"{b} vs {a}: {(ann[b] / ann[a] - 1) * 100:+,.1f}%" for a, b in zip(ps, ps[1:]) if ann[a]))
+            margin = lambda num, p: _pct(num.get(p), rev.get(p))          # noqa: E731
+            gross = gp or {p: rev[p] + cost[p] for p in rev if p in cost}           # costs carry their sign in the tables; a positive cost is taken as it stands
+            if cost and not gp and cost and all(v > 0 for v in cost.values()):
+                gross = {p: rev[p] - cost[p] for p in rev if p in cost}
+            if gross:
+                out.append("Gross margin (gross profit / revenue): " + _across([p for p in is_ok if p in gross], lambda p: margin(gross, p)))
+            if op:
+                out.append("Operating margin: " + _across([p for p in is_ok if p in op], lambda p: margin(op, p)))
+            if np_:
+                out.append("Net margin: " + _across([p for p in is_ok if p in np_], lambda p: margin(np_, p)))
+            ratios = [(n, d) for n, d in (("G&A", ga), ("selling", sell), ("R&D", rd), ("finance", fin)) if d]
+            if ratios:
+                out.append("Expenses / revenue: " + _across([p for p in is_ok if p in rev], lambda p: ", ".join(f"{n} {_pct(abs(d[p]), rev[p])}" for n, d in ratios if p in d)))
+        if fin and op:
+            out.append("Interest cover ((operating profit + finance expense) / finance expense; below 1 the profit does not pay the interest): "
+                       + _across([p for p in is_ok if p in fin and p in op and fin[p]], lambda p: f"{(op[p] + abs(fin[p])) / abs(fin[p]):,.2f}x"))
+        out.append("")
+
+    if bs_rows:
+        cash, ar, prepay, orec, inv = (get(bs_rows, k) for k in ("cash", "ar", "prepay", "orec", "inv"))
+        ap, opay, tcl, tl, te, tca = (get(bs_rows, k) for k in ("ap", "opay", "tcl", "tl", "te", "tca"))
+        debt_parts = {k: v for k in _DEBT_KEYS if (v := (_find(bs_rows, k) or ("", {}))[1])}
+        rev_all, cost_all = (_find(is_rows, "rev") or ("", {}))[1], (_find(is_rows, "cost") or ("", {}))[1]
+        if rev_all and ar:
+            out.append("Receivable days (receivables / annualised revenue × 365): " + _across([p for p in bs_ok if p in ar and p in rev_all and months.get(p, 12.0)],
+                       lambda p: _f(ar[p] / (rev_all[p] * 12.0 / months.get(p, 12.0)) * 365 if rev_all[p] else None, 0)))
+        if cost_all and ap:
+            out.append("Payable days (payables / annualised operating cost × 365): " + _across([p for p in bs_ok if p in ap and p in cost_all and months.get(p, 12.0)],
+                       lambda p: _f(ap[p] / (abs(cost_all[p]) * 12.0 / months.get(p, 12.0)) * 365 if cost_all[p] else None, 0)))
+        if cost_all and inv:
+            out.append("Inventory days (inventory / annualised operating cost × 365): " + _across([p for p in bs_ok if p in inv and p in cost_all and months.get(p, 12.0)],
+                       lambda p: _f(inv[p] / (abs(cost_all[p]) * 12.0 / months.get(p, 12.0)) * 365 if cost_all[p] else None, 0)))
+        for label, line, base in (("Other receivables / total assets", orec, ta), ("Prepayments / total assets", prepay, ta), ("Other payables / total liabilities", opay, tl)):
+            if line and base:
+                out.append(f"{label}: " + _across([p for p in bs_ok if p in line and p in base], lambda p: _pct(line[p], base[p])))
+        if debt_parts:
+            total = {p: sum(v.get(p, 0.0) for v in debt_parts.values()) for p in bs_ok}
+            out.append(f"Borrowings counted ({', '.join(debt_parts)}): " + _across(bs_ok, lambda p: _f(total[p])))
+            if cash:
+                out.append("Net debt (borrowings - cash): " + _across([p for p in bs_ok if p in cash], lambda p: _f(total[p] - cash[p])))
+            if te:
+                out.append("Borrowings / equity: " + _across([p for p in bs_ok if p in te], lambda p: _f(total[p] / te[p], 2) + "x" if te[p] > 0 else "equity is not positive"))
+        if tl and ta:
+            out.append("Total liabilities / total assets: " + _across([p for p in bs_ok if p in tl and p in ta], lambda p: _pct(tl[p], ta[p])))
+        if te and ta:
+            out.append("Equity / total assets: " + _across([p for p in bs_ok if p in te and p in ta], lambda p: _pct(te[p], ta[p])))
+        if tca and tcl:
+            out.append("Current ratio (current assets / current liabilities): " + _across([p for p in bs_ok if p in tca and p in tcl and tcl[p]], lambda p: f"{tca[p] / tcl[p]:,.2f}x"))
+        if cash and tcl:
+            out.append("Cash / current liabilities: " + _across([p for p in bs_ok if p in cash and p in tcl], lambda p: _pct(cash[p], tcl[p])))
+
+        # composition, by the position of the totals: assets are above Total assets, liabilities between it and Total liabilities
+        names = [n for n, _ in bs_rows]
+        ta_found, tl_found = _find(bs_rows, "ta"), _find(bs_rows, "tl")
+        latest = bs_ok[-1] if bs_ok else ""
+        if ta_found and tl_found and latest:
+            i_ta, i_tl = names.index(ta_found[0]), names.index(tl_found[0])
+            for label, group, base in (("Largest assets", bs_rows[:i_ta], ta), ("Largest liabilities", bs_rows[i_ta + 1:i_tl], tl)):
+                parts = sorted(((n, v[latest]) for n, v in group if latest in v and not _TOTAL_NAME.search(n) and v[latest]), key=lambda x: -abs(x[1]))[:4]
+                if parts and base.get(latest):
+                    out.append(f"{label} at {latest} (share of the total): " + "; ".join(f"{n} {_f(v)} ({_pct(v, base[latest])})" for n, v in parts))
+
+        # what moved most between consecutive periods
+        if len(ta) >= 2:
+            moved: List[Tuple[float, str]] = []
+            for a, b in zip(bs_ok, bs_ok[1:]):
+                if not ta.get(b):
+                    continue
+                for n, v in bs_rows:
+                    if _TOTAL_NAME.search(n) or a not in v or b not in v:
+                        continue
+                    d = v[b] - v[a]
+                    if abs(d) >= MOVER_SHARE * abs(ta[b]) and abs(d) >= MOVER_CHANGE * max(abs(v[a]), 0.1):
+                        moved.append((abs(d), f"{n} {a} -> {b}: {_f(v[a])} -> {_f(v[b])} ({d:+,.1f})"))
+            if moved:
+                out.append("Balance sheet lines that moved by at least 1% of total assets and 30% of themselves: " + "; ".join(t for _, t in sorted(moved, reverse=True)[:8]))
+        if is_rows and rev_all:
+            moved = []
+            for a, b in zip(is_ok, is_ok[1:]):
+                fa, fb = 12.0 / months.get(a, 12.0), 12.0 / months.get(b, 12.0)
+                base = abs(rev_all.get(b, 0.0)) * fb
+                for n, v in is_rows:
+                    if _TOTAL_NAME.search(n) or _SUBTOTAL_IS.search(n) or a not in v or b not in v or not base:
+                        continue
+                    va, vb = v[a] * fa, v[b] * fb
+                    if abs(vb - va) >= MOVER_SHARE * base and abs(vb - va) >= MOVER_CHANGE * max(abs(va), 0.1):
+                        moved.append((abs(vb - va), f"{n} {a} -> {b}: {_f(va)} -> {_f(vb)} annualised ({vb - va:+,.1f})"))
+            if moved:
+                out.append("P&L lines (annualised) that moved by at least 1% of revenue and 30% of themselves: " + "; ".join(t for _, t in sorted(moved, reverse=True)[:6]))
+
+        # do the statements tie
+        tle = get(bs_rows, "tle")
+        if ta and (tle or (tl and te)):
+            gaps = []
+            for p in bs_ok:
+                other = tle.get(p) if tle else (tl.get(p, 0.0) + te.get(p, 0.0) if p in tl and p in te else None)
+                if p in ta and other is not None and abs(ta[p] - other) > TIE_TOLERANCE:
+                    gaps.append(f"{p}: assets {_f(ta[p])} against liabilities and equity {_f(other)} (gap {_f(ta[p] - other)})")
+            out.append("Balance sheet ties: " + ("; ".join(gaps) if gaps else "assets equal liabilities plus equity in every period"))
+        re_, np2 = get(bs_rows, "re"), (_find(is_rows, "np") or ("", {}))[1]
+        if re_ and np2:
+            checks = []
+            for a, b in zip(bs_ok, bs_ok[1:]):
+                gap = _gap_months(a, b)
+                if gap is not None and abs(gap - months.get(b, 12.0)) < 0.5 and b in np2 and a in re_ and b in re_:     # only where the P&L period is what lies between the two balance sheets
+                    delta = re_[b] - re_[a]
+                    checks.append(f"{b}: retained earnings moved {_f(delta)}, net profit {_f(np2[b])}" + ("" if abs(delta - np2[b]) <= max(TIE_TOLERANCE, abs(np2[b]) * 0.02)
+                                                                                                             else f" (differ by {_f(delta - np2[b])}: a dividend, an appropriation, a restatement or an error)"))
+            if checks:
+                out.append("Retained earnings against net profit: " + "; ".join(checks))
+        out.append("")
+    if missing:
+        out.append("No line found by name for: " + ", ".join(_LABELS.get(k, k) for k in sorted(set(missing))) + " (absent from this book or named differently: read TABLES)")
+    text = "\n".join(x for x in out).strip()
+    return text, _numbers_in(text)
+
+
 # -- what the state does for each step -------------------------------------------------------------------------------
 
 def _numbers_in(text: str) -> List[float]:
@@ -145,27 +448,64 @@ def _numbers_in(text: str) -> List[float]:
     return out
 
 
+def _totals_by_period(view: Dict[str, Any]) -> Dict[str, Tuple[int, Any]]:
+    """The tab's total per period: the authority's figure where there is one, else the Financials', else the tab's own."""
+    by_period: Dict[str, Tuple[int, Any]] = {}
+    for t in view.get("totals") or []:
+        if t.get("line") == "(total)" and t.get("basis") in ("authority_adjusted", "financials", "raw_schedule"):
+            rank = {"authority_adjusted": 0, "financials": 1, "raw_schedule": 2}[t["basis"]]
+            if t["period"] not in by_period or rank < by_period[t["period"]][0]:
+                by_period[t["period"]] = (rank, t.get("wan"))
+    return by_period
+
+
+def glance(source: Any, tab: str, top: int = 3) -> str:
+    """One line on an account: its total in the last two periods and its largest lines in the latest. Shown to a model for every tab at once, so that it
+    chooses what to open from what is in the tabs and not from the names alone."""
+    from ..ai import claims as cl
+    contract = (getattr(source, "contracts", None) or {}).get(tab)
+    if contract is None:
+        return ""
+    try:
+        view = cl.evidence_view(contract)
+    except Exception:                                                        # noqa: BLE001 -- a tab that cannot be viewed has no glance
+        return ""
+    by_period = _totals_by_period(view)
+    shown = [p for p in (view.get("periods") or []) if p in by_period and by_period[p][1] is not None][-2:]
+    total = " | ".join(f"{p}: {by_period[p][1]:,.1f}" for p in shown)
+    comp = view.get("components") or {}
+    periods = list(comp.get("periods") or [])
+    rows = []
+    for x in comp.get("lines", []):
+        wan = list(x.get("wan") or [])
+        last = next((v for v in reversed(wan) if v is not None), None)
+        if last is not None:
+            rows.append((abs(last), f"{str(x.get('line'))[:24]} {last:,.1f}"))
+    largest = ", ".join(t for _, t in sorted(rows, reverse=True)[:top])
+    notes = len(view.get("notes") or [])
+    return (total or "no total") + (f"; largest at {periods[-1]}: {largest}" if largest and periods else "") + (f"; {notes} note(s)" if notes else "")
+
+
 def _account_digest(source: Any, tab: str) -> Tuple[str, List[float]]:
     """A short reading of one account: balance by period, main lines, notes, what the report says now. Returns (text, the numbers it shows)."""
     from ..ai import claims as cl
     contract = (getattr(source, "contracts", None) or {}).get(tab)
     if contract is None:
         return "", []
-    view = cl.evidence_view(contract)
+    try:
+        view = cl.evidence_view(contract)
+    except Exception:                                                        # noqa: BLE001 -- a tab that cannot be viewed shows nothing, it does not end the run
+        return "", []
     periods = list(view.get("periods") or [])
-    by_period: Dict[str, Any] = {}
-    for t in view.get("totals") or []:                                     # the authority's figure where there is one, else the Financials', else the tab's
-        if t.get("line") == "(total)" and t.get("basis") in ("authority_adjusted", "financials", "raw_schedule"):
-            rank = {"authority_adjusted": 0, "financials": 1, "raw_schedule": 2}[t["basis"]]
-            if t["period"] not in by_period or rank < by_period[t["period"]][0]:
-                by_period[t["period"]] = (rank, t.get("wan"))
-    lines = [f"    {x.get('line')}: " + " / ".join("" if v is None else f"{v:,.1f}" for v in (x.get("wan") or [])) for x in (view.get("components") or {}).get("lines", [])[:10]]
-    notes = [f"    {str(n.get('text') or '')[:130]}" for n in (view.get("notes") or [])[:6]]
+    by_period = _totals_by_period(view)
+    comp = view.get("components") or {}
+    lines = [f"    {x.get('line')}: " + " / ".join("" if v is None else f"{v:,.1f}" for v in (x.get("wan") or [])) for x in comp.get("lines", [])[:12]]
+    notes = [f"    {str(n.get('text') or '')[:150]}" for n in (view.get("notes") or [])[:8]]
     candidate = (getattr(source, "candidates", None) or {}).get(tab)
-    said = cl.render_claims(candidate.claims)[:260] if candidate is not None and candidate.claims else ""
+    said = cl.render_claims(candidate.claims)[:300] if candidate is not None and candidate.claims else ""
     total = " / ".join(f"{p}: {by_period[p][1]:,.1f}" for p in periods if p in by_period and by_period[p][1] is not None)
     text = (f"ACCOUNT {tab} (万元; periods {', '.join(periods)})\n  total: {total}"
-            + ("\n  main lines (by period):\n" + "\n".join(lines) if lines else "")
+            + (f"\n  main lines (periods {' / '.join(comp.get('periods') or [])}):\n" + "\n".join(lines) if lines else "")
             + (f"\n  notes ({len(view.get('notes') or [])}):\n" + "\n".join(notes) if notes else "")
             + (f"\n  the report says now: {said}" if said else ""))
     return text, _numbers_in(text)
@@ -179,47 +519,64 @@ def _search(source: Any, query: str) -> List[Dict[str, Any]]:
         result = T.call_tool(source, "search_notes", {"query": word, "max_hits": 4, "skip_financials": True})
         for hit in (list((result.data or {}).get("hits") or []) if result.ok else []):
             seen.setdefault(str(hit.get("location")), hit)
-    return list(seen.values())[:8]
-
-
-def _parse_step(text: str) -> Optional[Dict[str, Any]]:
-    m = re.search(r"\{.*\}", str(text or ""), re.S)
-    try:
-        data = json.loads(m.group(0)) if m else None
-    except ValueError:
-        return None
-    return data if isinstance(data, dict) and str(data.get("action") or "").lower() in ("open", "search", "read", "ratio", "finding", "done") else None
+    return list(seen.values())[:10]
 
 
 def _clean_finding(step: Dict[str, Any]) -> Dict[str, Any]:
     sev = str(step.get("severity") or "").lower()
+    area = step.get("area")
+    areas = [str(a).strip() for a in (area if isinstance(area, list) else [area] if area else [])]
     return {"title": str(step.get("title") or "").strip()[:120], "severity": sev if sev in ("high", "medium", "low") else "medium",
             "what": str(step.get("what") or "").strip()[:900], "why": str(step.get("why") or "").strip()[:500], "ask": str(step.get("ask") or "").strip()[:400],
             "accounts": [str(a)[:60] for a in (step.get("accounts") or []) if a][:6] if isinstance(step.get("accounts"), list) else [],
+            "areas": [a for a in areas if a in AREA_LABEL][:3],
             "figures": [x for x in (step.get("figures") or []) if isinstance(x, dict)][:6] if isinstance(step.get("figures"), list) else []}
 
 
-def investigate(source: Any, router: Any, *, role: str = "escalation", survey: Any = None, max_steps: int = 14,
-                on_step: Optional[Callable[[Dict[str, str]], None]] = None) -> Dict[str, Any]:
-    """The loop. Returns {"findings": [...each with "checks"...], "steps": [{"kind", "text"}...], "error": "", "model_calls": n}. A model that fails or a budget
-    that runs out ends it with what it has found so far."""
+def _ledger_text(ledger: Dict[str, Dict[str, Any]]) -> str:
+    lines = []
+    for key, a in ledger.items():
+        state = {"open": "OPEN", "finding": "finding", "cleared": "cleared", "no_data": "no data"}.get(a["state"], a["state"])
+        lines.append(f"{key} ({a['label']}): {state}" + (f" - {'; '.join(a['findings'])[:120]}" if a["findings"] else "") + (f" - {a['why'][:100]}" if a["why"] and not a["findings"] else ""))
+    return "\n".join(lines)
+
+
+def investigate(source: Any, router: Any, *, role: str = "escalation", survey: Any = None, max_steps: int = 24,
+                on_step: Optional[Callable[[Dict[str, str]], None]] = None, progress: Optional[Callable[[int, int], None]] = None) -> Dict[str, Any]:
+    """The loop. max_steps counts replies (model calls); a reply carries up to eight steps. Returns {"findings": [...each with "checks"...], "steps": [{"kind",
+    "text"}...], "areas": {key: {label, state, why, findings}}, "panel": text, "error": "", "model_calls": n}. A model that fails or a budget that runs out
+    ends it with what it has found so far, and an area it never answered for is left "not_looked", not cleared."""
+    from . import graph as G
     tables, known = snapshot(source)
-    out: Dict[str, Any] = {"findings": [], "steps": [], "error": "", "model_calls": 0}
+    ledger: Dict[str, Dict[str, Any]] = {k: {"label": v, "state": "open", "why": "", "findings": []} for k, v in AREAS}
+    out: Dict[str, Any] = {"findings": [], "steps": [], "error": "", "model_calls": 0, "areas": ledger, "panel": ""}
     if not tables:
         out["error"] = "the Financials gave no statement to read"
         return out
+    panel_text, panel_numbers = panel(source)
+    known.extend(panel_numbers)
+    out["panel"] = panel_text
     role = role if role in getattr(router, "roles", ()) else "primary"
     chinese = str(getattr(source, "language", "") or "") in ("Chi", "Chn")
     names: Dict[str, Tuple[str, str]] = {}
     lines = [x for x in (getattr(survey, "lines", None) or []) if x.status != "skipped"]
     if not lines:
-        from . import graph as G
         lines = [x for x in G.inventory(source) if x.status != "skipped"]
+    openable_rows = []
     for x in lines:
         names[x.name.casefold()] = (x.name, x.tab)
+        value = "" if getattr(x, "value", None) is None else f" | {x.value / 10000:,.1f}"
+        openable_rows.append(f"{x.name} -> tab {x.tab or '(none)'}{value} | {x.status}")
     for tab in getattr(source, "contracts", None) or {}:
         names.setdefault(str(tab).casefold(), (str(tab), str(tab)))
-    openable = "\n".join(f"{n} -> tab {t or '(none)'}" for n, t in names.values())
+    openable = "\n".join(openable_rows) or "\n".join(f"{n} -> tab {t or '(none)'}" for n, t in names.values())
+    from_survey = []
+    for x in lines:
+        parts = ([x.gaps[0][:110]] if getattr(x, "gaps", None) else []) + ([f"noted: {' / '.join(x.insight)[:220]}"] if getattr(x, "insight", None) else []) \
+            + ([f"{len(x.kept)} note(s) kept from searches ({', '.join(x.kept[:4])})"] if getattr(x, "kept", None) else [])
+        if parts:
+            from_survey.append(f"{x.name}: " + "; ".join(parts))
+    from_survey_text = "\n".join(from_survey[:30])
 
     def say(kind: str, text: str) -> None:
         out["steps"].append({"kind": kind, "text": text})
@@ -227,99 +584,147 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
             on_step({"kind": kind, "text": text})
 
     seen: List[str] = []
+    opened: Dict[str, str] = {}
+    searched: List[str] = []
     computed: List[str] = []
-    opened: set = set()
+    opened_tabs: set = set()
     back: Dict[str, int] = {}
     unreadable = 0
+    refused = 0
     for n in range(max(1, int(max_steps))):
-        state = (f"WRITE IN {'简体中文' if chinese else 'English'}.\n\nTABLES:\n{tables}\nOPENABLE (Financials line -> its tab):\n{openable}\n\n"
-                 + ("SEEN SO FAR:\n" + "\n\n".join(seen[-SEEN_KEPT:]) + "\n\n" if seen else "")
-                 + ("WORKED OUT:\n" + "\n".join(computed[-12:]) + "\n\n" if computed else "")
-                 + (f"FINDINGS RECORDED ({len(out['findings'])}): " + "; ".join(f["title"] for f in out["findings"]) + "\n\n" if out["findings"] else "")
-                 + f"STEPS LEFT: {max_steps - n}")
+        left = max_steps - n
+        open_now = [k for k, a in ledger.items() if a["state"] == "open"]
+        state = (f"WRITE IN {'简体中文' if chinese else 'English'}.\n\nTABLES:\n{tables}\n"
+                 + (f"\nPANEL (worked out by Python from the tables, in 万元; the numbers in it are numbers you have seen):\n{panel_text}\n" if panel_text else "")
+                 + f"\nOPENABLE (Financials line -> its tab | latest balance 万元 | status in the survey):\n{openable}\n"
+                 + (f"\nWHAT THE SURVEY (step 2) FOUND AND NOTED:\n{from_survey_text}\n" if from_survey_text else "")
+                 + ("\nOPENED SO FAR (one line each):\n" + "\n".join(f"{k}: {v}" for k, v in opened.items()) + "\n" if opened else "")
+                 + ("\nWHAT THE LAST OPENS, SEARCHES AND READS SHOWED:\n" + "\n\n".join(seen[-SEEN_KEPT:]) + "\n" if seen else "")
+                 + ("\nSEARCHED SO FAR:\n" + "\n".join(searched[-20:]) + "\n" if searched else "")
+                 + ("\nWORKED OUT:\n" + "\n".join(computed[-30:]) + "\n" if computed else "")
+                 + (f"\nFINDINGS RECORDED ({len(out['findings'])}): " + "; ".join(f["title"] for f in out["findings"]) + "\n" if out["findings"] else "")
+                 + f"\nAREAS:\n{_ledger_text(ledger)}\n"
+                 + (f"\nREPLIES LEFT: {left}" + (f". The last replies: give every OPEN area ({', '.join(open_now)}) a finding or a verdict now, then done." if left <= 2 and open_now else "")))
         try:
-            reply = router.call_as(role, INVESTIGATE_SYSTEM, state, 1500, "findings")
+            reply = router.call_as(role, INVESTIGATE_SYSTEM, state, 3000, "findings")
         except Exception as exc:                                            # noqa: BLE001
             out["error"] = f"{type(exc).__name__}: {str(exc)[:200]}"
             break
         out["model_calls"] += 1
-        step = _parse_step((reply or {}).get("content"))
-        if step is None:
+        if progress is not None:
+            progress(out["model_calls"], max_steps)
+        steps = G._parse_actions((reply or {}).get("content"), ACTIONS, MAX_ACTIONS)
+        if steps is None:
             unreadable += 1
             if unreadable >= 2:
                 out["error"] = "the model's reply could not be read twice in a row"
                 break
             continue
         unreadable = 0
-        action = str(step["action"]).lower()
-        if action == "done":
-            say("done", str(step.get("why") or "enough")[:100])
-            break
-        if action == "open":
-            name = str(step.get("account") or "").strip()
-            hit = names.get(name.casefold())
-            if hit is None or not hit[1]:
-                seen.append(f"OPEN {name}: no tab to open for it (a line with no tab is only the Financials)")
-                say("open", f"{name}: no tab behind it")
-            elif hit[1] in opened:
-                seen.append(f"OPEN {name}: already opened")
-            else:
-                opened.add(hit[1])
-                text, nums = _account_digest(source, hit[1])
-                known.extend(nums)
-                seen.append("OPEN " + (text or f"{hit[1]}: nothing to show"))
-                say("open", f"Opened {hit[0]}" + (f": {str(step.get('why'))[:80]}" if step.get("why") else ""))
-        elif action == "search":
-            query = str(step.get("query") or "").strip()[:80]
-            hits = _search(source, query) if query else []
-            for h in hits:
-                known.extend(_numbers_in(str(h.get("text") or "")))
-            seen.append(f"SEARCH {query!r}: " + ("; ".join(f"{h.get('location')}: {str(h.get('text') or '')[:110]}" for h in hits) or "nothing"))
-            say("search", f"Searched {query!r}: {len(hits)} hit(s)")
-        elif action == "read":
-            from . import tools as T
-            try:
-                row = int(step.get("row") or 0)
-            except (TypeError, ValueError):
-                row = 0
-            res = T.call_tool(source, "read_source_block", {"sheet": str(step.get("sheet") or ""), "row": row, "rows_before": 1, "rows_after": 6, "max_cols": 10}) if row >= 1 else None
-            rows = ((res.data or {}).get("rows") or []) if res is not None and res.ok else []
-            text = " / ".join(f"r{r.get('row')}: " + ", ".join(f"{k}={str(v)[:24]}" for k, v in list((r.get("cells") or {}).items())[:6]) for r in rows[:7])
-            known.extend(_numbers_in(text))
-            seen.append(f"READ {step.get('sheet')}!{row}: {text or 'could not read it'}")
-            say("read", f"Read {step.get('sheet')} row {row}")
-        elif action == "ratio":
-            done = evaluate(step.get("expr"))
-            label = str(step.get("label") or "ratio")[:40]
-            if done is None:
-                computed.append(f"{label}: the expression could not be worked out")
-                say("ratio", f"{label}: not arithmetic")
-            else:
-                value, literals = done
-                foreign = _foreign(literals, known)
-                computed.append(f"{label} = {step.get('expr')} = {value:,.2f}{step.get('unit') or ''}" + (f" (the number {foreign[0]} is one you have not seen)" if foreign else ""))
-                if not foreign:
-                    known.append(round(value, 2))
-                say("ratio", f"{label} = {value:,.1f}{step.get('unit') or ''}")
-        elif action == "finding":
-            finding = _clean_finding(step)
-            if not finding["title"]:
-                continue
-            checks = [check_figure(x, known) for x in finding["figures"]]
-            bad = [(x, c) for x, c in zip(finding["figures"], checks) if c["status"] != "ok"]
-            tries = back.get(finding["title"], 0)
-            if bad and tries < MAX_BACK:
-                back[finding["title"]] = tries + 1
-                why = "; ".join(f"{x.get('label')}: " + ("it works out to " + str(c.get("got")) if c["status"] == "off" else
-                                                          "uses a number you have not seen (" + str(c.get("foreign")) + ")" if c["status"] == "foreign" else "not arithmetic")
-                                for x, c in bad)
-                seen.append(f"FINDING SENT BACK: {finding['title']}: {why}. Correct the figures and send it again.")
-                say("sent_back", f"“{finding['title']}” sent back: a figure did not recompute")
-                continue
-            finding["checks"] = checks
-            out["findings"].append(finding)
-            say("finding", f"Finding {len(out['findings'])}: {finding['title']} ({finding['severity']})")
-            if len(out["findings"]) >= MAX_FINDINGS:
-                say("done", "enough findings")
+        finished = False
+        for step in steps:
+            action = str(step["action"]).lower()
+            if action == "done":
+                open_now = [k for k, a in ledger.items() if a["state"] == "open"]
+                if open_now and refused < MAX_REFUSALS and left > 1:
+                    refused += 1
+                    seen.append("DONE REFUSED: no finding and no verdict yet for " + ", ".join(open_now) + ". Record a finding or an area verdict (cleared with a reason, or no_data) for each.")
+                    say("gate", "Not finished: " + ", ".join(ledger[k]["label"] for k in open_now) + " still to answer for")
+                    continue
+                say("done", str(step.get("why") or "enough")[:100])
+                finished = True
                 break
+            if action == "open":
+                name = str(step.get("account") or "").strip()
+                hit = names.get(name.casefold())
+                if hit is None or not hit[1]:
+                    seen.append(f"OPEN {name}: no tab to open for it (a line with no tab is only the Financials)")
+                    say("open", f"{name}: no tab behind it")
+                elif hit[1] in opened_tabs:
+                    seen.append(f"OPEN {name}: already opened (see OPENED SO FAR)")
+                else:
+                    opened_tabs.add(hit[1])
+                    text, nums = _account_digest(source, hit[1])
+                    known.extend(nums)
+                    seen.append("OPEN " + (text or f"{hit[1]}: nothing to show"))
+                    opened[hit[0]] = glance(source, hit[1]) or (text.splitlines()[1].strip()[:140] if text.count("\n") else "nothing to show")
+                    say("open", f"Opened {hit[0]}" + (f": {str(step.get('why'))[:80]}" if step.get("why") else ""))
+            elif action == "search":
+                query = str(step.get("query") or "").strip()[:80]
+                hits = _search(source, query) if query else []
+                for h in hits:
+                    known.extend(_numbers_in(str(h.get("text") or "")))
+                seen.append(f"SEARCH {query!r}: " + ("; ".join(f"{h.get('location')}: {str(h.get('text') or '')[:110]}" for h in hits) or "nothing"))
+                searched.append(f"{query!r}: {len(hits)} hit(s)" + (f", e.g. {str(hits[0].get('text') or '')[:70]}" if hits else ""))
+                say("search", f"Searched {query!r}: {len(hits)} hit(s)")
+            elif action == "read":
+                from . import tools as T
+                try:
+                    row = int(step.get("row") or 0)
+                except (TypeError, ValueError):
+                    row = 0
+                res = T.call_tool(source, "read_source_block", {"sheet": str(step.get("sheet") or ""), "row": row, "rows_before": 1, "rows_after": 6, "max_cols": 10}) if row >= 1 else None
+                rows = ((res.data or {}).get("rows") or []) if res is not None and res.ok else []
+                text = " / ".join(f"r{r.get('row')}: " + ", ".join(f"{k}={str(v)[:24]}" for k, v in list((r.get("cells") or {}).items())[:6]) for r in rows[:7])
+                known.extend(_numbers_in(text))
+                seen.append(f"READ {step.get('sheet')}!{row}: {text or 'could not read it'}")
+                say("read", f"Read {step.get('sheet')} row {row}")
+            elif action == "ratio":
+                done = evaluate(step.get("expr"))
+                label = str(step.get("label") or "ratio")[:40]
+                if done is None:
+                    computed.append(f"{label}: the expression could not be worked out")
+                    say("ratio", f"{label}: not arithmetic")
+                else:
+                    value, literals = done
+                    foreign = _foreign(literals, known)
+                    computed.append(f"{label} = {step.get('expr')} = {value:,.2f}{step.get('unit') or ''}" + (f" (the number {foreign[0]} is one you have not seen)" if foreign else ""))
+                    if not foreign:
+                        known.append(round(value, 2))
+                    say("ratio", f"{label} = {value:,.1f}{step.get('unit') or ''}")
+            elif action == "area":
+                key = str(step.get("area") or "").strip()
+                verdict = str(step.get("verdict") or "").strip().lower()
+                why = str(step.get("why") or "").strip()
+                if key not in ledger or verdict not in ("cleared", "no_data"):
+                    seen.append(f"AREA {key!r}: not an area key or not a verdict (cleared | no_data): ignored")
+                elif len(why) < 6:
+                    seen.append(f"AREA {key}: a verdict needs the reason: what you looked at and why nothing needs the buyer's attention")
+                else:
+                    if ledger[key]["state"] != "finding":
+                        ledger[key]["state"] = verdict
+                    ledger[key]["why"] = why[:240]
+                    say("area", f"{ledger[key]['label']}: {'cleared' if verdict == 'cleared' else 'no data'}: {why[:90]}")
+            elif action == "finding":
+                finding = _clean_finding(step)
+                if not finding["title"]:
+                    continue
+                checks = [check_figure(x, known) for x in finding["figures"]]
+                bad = [(x, c) for x, c in zip(finding["figures"], checks) if c["status"] != "ok"]
+                tries = back.get(finding["title"], 0)
+                if bad and tries < MAX_BACK:
+                    back[finding["title"]] = tries + 1
+                    why = "; ".join(f"{x.get('label')}: " + ("it works out to " + str(c.get("got")) if c["status"] == "off" else
+                                                              "uses a number you have not seen (" + str(c.get("foreign")) + ")" if c["status"] == "foreign" else "not arithmetic")
+                                    for x, c in bad)
+                    seen.append(f"FINDING SENT BACK: {finding['title']}: {why}. Correct the figures and send it again.")
+                    say("sent_back", f"“{finding['title']}” sent back: a figure did not recompute")
+                    continue
+                finding["checks"] = checks
+                out["findings"].append(finding)
+                for key in finding["areas"]:
+                    ledger[key]["state"] = "finding"
+                    ledger[key]["findings"].append(finding["title"])
+                say("finding", f"Finding {len(out['findings'])}: {finding['title']} ({finding['severity']})")
+                if len(out["findings"]) >= MAX_FINDINGS:
+                    say("done", "enough findings")
+                    finished = True
+                    break
+        if finished:
+            break
+    left_open = [k for k, a in ledger.items() if a["state"] == "open"]
+    for k in left_open:
+        ledger[k]["state"] = "not_looked"
+    if left_open and not out["error"]:
+        say("gap", "Not answered for: " + ", ".join(ledger[k]["label"] for k in left_open))
     return out

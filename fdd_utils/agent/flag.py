@@ -81,11 +81,11 @@ def findings_role(config: Optional[Dict[str, Any]] = None) -> str:
 
 
 def findings_steps(config: Optional[Dict[str, Any]] = None) -> int:
-    """agent.findings_steps (default 14): the most steps the agent takes in step 4 (each is one model call)."""
+    """agent.findings_steps (default 24, at most 64): the most replies the agent takes in step 4 (each is one model call and carries up to eight steps)."""
     try:
-        return max(2, min(int(_agent_block(config).get("findings_steps") or 14), 40))
+        return max(2, min(int(_agent_block(config).get("findings_steps") or 24), 64))
     except (TypeError, ValueError):
-        return 14
+        return 24
 
 
 def buyside(config: Optional[Dict[str, Any]] = None) -> bool:
@@ -102,15 +102,15 @@ def survey(config: Optional[Dict[str, Any]] = None) -> bool:
     """agent.survey (default false): before the paragraphs are written a model supervises a survey that starts from the Financials lines
     (graph.supervise): it reads the state of every line (its tab, what the tab holds, what is missing) and chooses, step by step, what to
     search for or read in the workbook; what a search finds on a line with a tab is filed as notes the writer may cite. At most
-    agent.survey_steps steps (default 12), by agent.survey_role (default escalation, else the primary)."""
+    agent.survey_steps replies (default 32, at most 64), by agent.survey_role (default escalation, else the primary)."""
     return bool(_agent_block(config).get("survey"))
 
 
 def survey_steps(config: Optional[Dict[str, Any]] = None) -> int:
     try:
-        return max(1, min(int(_agent_block(config).get("survey_steps") or 12), 60))
+        return max(1, min(int(_agent_block(config).get("survey_steps") or 32), 64))
     except (TypeError, ValueError):
-        return 12
+        return 32
 
 
 def survey_role(config: Optional[Dict[str, Any]] = None) -> str:

@@ -989,17 +989,32 @@ def _step_financials(survey: Any) -> None:
 
 
 def _step_supporting(survey: Any) -> None:
-    """Step 2: what the supervising model looked for beyond the tabs and what it kept: one row a step, in order."""
-    steps = [t for t in survey.trail if t.get("node") in ("search", "keep", "read", "done", "model")]
+    """Step 2: the agent's working paper on the Financials, line by line: what it opened and searched, what it understood (in its own words), what it kept
+    as a note the comment may cite. A line it never looked at is counted and not listed. The steps in order are under it, for whoever wants them."""
+    steps = [t for t in survey.trail if t.get("node") in ("open", "search", "keep", "read", "note", "done", "model")]
     if not steps:
-        st.info("The agent looked at nothing beyond the tabs. With agent.survey on in config.yml, a model chooses what to search for and keep, and it is listed here.")
+        st.info("The agent looked at nothing beyond the tabs. With agent.survey on in config.yml, a model chooses what to open, search and keep, and it is listed here.")
         return
     kept = sum(len(x.kept) for x in survey.lines)
-    st.caption(f"{survey.model_calls} model call(s), {sum(1 for t in steps if t['node'] == 'search' and 'ignored' not in str(t.get('gate')))} search(es), "
-               f"{kept} hit(s) kept as notes the comments may cite" + (f" · it stopped early: {survey.error}" if survey.error else ""))
-    rows = [{"Step": t["step"], "Did": t["node"], "Line": t.get("line") or "", "What": str(t.get("did") or "")[:90], "Result": str(t.get("gate") or "")[:120],
-             "Saw / kept": str(t.get("seen") or "")[:140]} for t in steps]
-    st.dataframe(rows, use_container_width=True, hide_index=True, height=min(640, 42 + 35 * len(rows)))
+    asked = sum(1 for t in steps if t["node"] == "search" and "ignored" not in str(t.get("gate")))
+    st.caption(f"{survey.model_calls} model reply(ies), {len(steps)} step(s), {asked} search(es), {kept} hit(s) kept as notes the comments may cite"
+               + (f" · it stopped early: {survey.error}" if survey.error else ""))
+    live = [x for x in survey.lines if x.status != "skipped"]
+    worked = [x for x in live if getattr(x, "looked", 0) or x.insight or x.kept]
+    worked.sort(key=lambda x: -abs(x.value or 0.0))
+    rows = []
+    for x in worked:
+        did = [str(t.get("node")) + (f" {str(t.get('did') or '')[:36]}" if t.get("node") in ("search",) else "") for t in survey.trail if t.get("line") == x.name and t.get("node") in ("open", "search", "keep")]
+        rows.append({"Line": x.name, "Balance (万元)": None if x.value is None else round(x.value / 10000, 1), "Tab": x.tab or "(no tab)",
+                     "Did": ", ".join(did)[:90], "What the agent understood": " / ".join(x.insight), "Kept as notes": ", ".join(x.kept)})
+    if rows:
+        st.dataframe(rows, use_container_width=True, hide_index=True, height=min(640, 42 + 35 * len(rows)))
+    unseen = len(live) - len(worked)
+    if unseen > 0:
+        st.caption(f"{unseen} of the {len(live)} lines were not looked at beyond their tab: the agent judged them ordinary.")
+    with st.expander(f"Every step in order ({len(steps)})"):
+        st.dataframe([{"Step": t["step"], "Did": t["node"], "Line": t.get("line") or "", "What": str(t.get("did") or "")[:90], "Result": str(t.get("gate") or "")[:120],
+                       "Saw / kept": str(t.get("seen") or "")[:140]} for t in steps], use_container_width=True, hide_index=True, height=min(640, 42 + 35 * len(steps)))
 
 
 _SEVERITY_ICON = {"high": "🔴", "medium": "🟠", "low": "🟡"}
@@ -1016,6 +1031,20 @@ def _figure_line(figure: Dict[str, Any], check: Dict[str, Any]) -> str:
     return f"- {figure.get('label') or ''}: {figure.get('expr') or ''} = **{value}{figure.get('unit') or ''}** · {mark}"
 
 
+_AREA_MARK = {"finding": "🔎 finding", "cleared": "✓ looked, nothing for the buyer", "no_data": "— no data in the book", "not_looked": "⚠ the agent did not answer for it"}
+
+
+def _areas_table(areas: Dict[str, Any]) -> None:
+    """The ledger of step 4: every area a buyer's adviser covers, and what became of it. An area the agent never answered for says so; it is not shown as cleared."""
+    if not areas:
+        return
+    open_ones = [a["label"] for a in areas.values() if a["state"] == "not_looked"]
+    st.dataframe([{"Area": a["label"], "State": _AREA_MARK.get(a["state"], a["state"]), "What": ("; ".join(a["findings"]) if a["findings"] else a["why"])[:160]} for a in areas.values()],
+                 use_container_width=True, hide_index=True, height=42 + 35 * len(areas))
+    if open_ones:
+        st.caption("Not answered for: " + ", ".join(open_ones) + ". Look again, or read the tables for these yourself.")
+
+
 def _step_findings(work: Any, session_state: Any) -> None:
     """Step 4: the agent starts from the Financials and goes where it decides to (opens an account, searches the workbook, works a ratio out), as a buyer's
     adviser would, and writes what is worth digging into. The steps that matter appear as it takes them; Python works each figure out again."""
@@ -1028,17 +1057,19 @@ def _step_findings(work: Any, session_state: Any) -> None:
     top[0].caption("The agent starts from the Financials, looks where it decides to, and says what a buyer's adviser would dig into. The figures are worked out again by "
                    "Python; the views are the agent's own.")
     if top[1].button("Look again" if stored else "Start", type="primary", key="ws_findings_go", use_container_width=True,
-                     help="The agent opens accounts, searches the workbook and works ratios out, a model call for each step (at most agent.findings_steps)."):
+                     help="The agent reads what Python worked out from the Financials, opens accounts, searches the workbook, and must answer for every area (revenue, expenses, working capital, debt, equity, cash, related parties, whether the statements tie): a model call for each reply, at most agent.findings_steps."):
         try:
             holder = st.status("The agent is reading the book…", expanded=True)
         except AttributeError:                                              # a Streamlit with no st.status
             holder = _bordered()
         with holder:
             _follow_model_choice(work, session_state)
-            result = FD.investigate(work.source, work._router(), role=F.findings_role(work.config), survey=getattr(work, "survey", None), max_steps=F.findings_steps(work.config),
-                                    on_step=lambda e: st.write(("✓ " if e["kind"] == "finding" else "↩ " if e["kind"] == "sent_back" else "• ") + e["text"]))
+            ceiling = F.findings_steps(work.config)
+            result = FD.investigate(work.source, work._router(), role=F.findings_role(work.config), survey=getattr(work, "survey", None), max_steps=ceiling,
+                                    on_step=lambda e: st.write(("✓ " if e["kind"] in ("finding", "area") else "↩ " if e["kind"] in ("sent_back", "gate") else "• ") + e["text"]),
+                                    progress=lambda done, total: holder.update(label=f"The agent is reading the book… reply {done} of {total}") if hasattr(holder, "update") else None)
         if hasattr(holder, "update"):
-            holder.update(label=f"{len(result['findings'])} finding(s) in {result['model_calls']} step(s)", state="error" if result["error"] and not result["findings"] else "complete", expanded=False)
+            holder.update(label=f"{len(result['findings'])} finding(s) in {result['model_calls']} reply(ies)", state="error" if result["error"] and not result["findings"] else "complete", expanded=False)
         session_state["ws_findings"] = {"version": version, "result": result} if result["findings"] or result["steps"] else None
         session_state["ws_findings_error"] = (("The agent stopped: " + result["error"]) if result["error"] else "The agent found nothing to put on the list.") if (result["error"] or not result["findings"]) else ""
         st.rerun()
@@ -1046,6 +1077,7 @@ def _step_findings(work: Any, session_state: Any) -> None:
         st.info(session_state["ws_findings_error"])
     if not stored:
         return
+    _areas_table(stored["result"].get("areas") or {})
     for finding in stored["result"]["findings"]:
         with _bordered():
             st.markdown(f"**{_SEVERITY_ICON.get(finding['severity'], '🟠')} {finding['title']}**")
@@ -1062,6 +1094,9 @@ def _step_findings(work: Any, session_state: Any) -> None:
     if steps:
         with st.expander(f"What the agent looked at ({len(steps)} steps)"):
             st.markdown("\n".join(f"- {t['text']}" for t in steps))
+    if stored["result"].get("panel"):
+        with st.expander("What Python worked out first (the agent starts from this)"):
+            st.text(stored["result"]["panel"])
 
 
 def bare_page(session_state: Any) -> bool:

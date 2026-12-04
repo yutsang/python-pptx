@@ -42,6 +42,23 @@ class Buyside(unittest.TestCase):
         self.assertEqual(C.style_examples(session, "no such account", "Chi"), [])
         self.assertLessEqual(len(C.style_examples(session, "AR", "Chi", limit=1)), 1)
 
+    def test_what_the_survey_understood_about_the_account_is_shown_to_the_buyside_writer_as_a_note_that_is_not_evidence(self):
+        from unittest import mock
+        for buyside, shown in ((True, True), (False, False)):
+            ctl = mock.MagicMock()
+            ctl.buyside, ctl.language, ctl.research, ctl.issues = buyside, "Eng", False, {}
+            ctl.session = SimpleNamespace(survey_insights={"OP": ["92% of liabilities, so the funding of the entity"]}, mappings={})
+            ctl._earlier_answer.return_value = ""
+            ctl._must, ctl._plan = [], {}
+            with mock.patch.object(C, "_compact", return_value="{}"), mock.patch.object(C, "length_line", return_value="LEN"), mock.patch.object(C, "style_examples", return_value=[]):
+                prompt = C.AgentController._writer_user(ctl, "write it", "OP", {}, [], [], {}, [])
+            self.assertEqual("THE ADVISER'S NOTE" in prompt, shown)
+            if shown:
+                self.assertIn("it is not evidence", prompt)
+                self.assertIn("92% of liabilities, so the funding of the entity", prompt)
+            with mock.patch.object(C, "_compact", return_value="{}"), mock.patch.object(C, "length_line", return_value="LEN"), mock.patch.object(C, "style_examples", return_value=[]):
+                self.assertNotIn("THE ADVISER'S NOTE", C.AgentController._writer_user(ctl, "write it", "OTHER", {}, [], [], {}, []), "only the account it is about")
+
     def test_the_flag_is_off_unless_the_config_says_so(self):
         self.assertFalse(F.buyside({}))
         self.assertFalse(F.buyside({"agent": {"buyside": False}}))

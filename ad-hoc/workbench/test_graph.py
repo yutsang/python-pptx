@@ -8,6 +8,7 @@ reconciliation says have none, and a second run takes the same steps.
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
 import unittest
@@ -146,7 +147,74 @@ class Supervisor(unittest.TestCase):
         self.assertEqual(event["found"], 1, "H9 was never shown")
         self.assertEqual([n["ref"] for n in contract.notes], ["N1", "N2"])
         self.assertEqual(contract.notes[1]["text"], "质押借款")
-        self.assertEqual((line.kept, survey.to_judge), (["N2"], []), "the one not kept is dropped, and the room is clear for the next search")
+        self.assertEqual(line.kept, ["N2"])
+
+    def supervised(self, replies, bs=None, tabs=None):
+        """supervise() over a fake source, a router that gives these replies in order, and one hit for 质押. Returns (survey, what each reply was shown)."""
+        shown = []
+
+        class Router:
+            roles = ("primary", "escalation")
+
+            def __init__(self):
+                self.i = 0
+
+            def call_as(self, role, system, user, max_tokens, label):
+                shown.append(user)
+                self.i += 1
+                return {"content": json.dumps(replies[self.i - 1])}
+
+        def call_tool(src, name, args):
+            hits = [{"sheet": "S", "address": "A1", "location": "S!A1", "text": "质押 of x", "match": 1.0}] if args.get("query") == "质押" else []
+            return SimpleNamespace(ok=True, data={"hits": hits}, error=None)
+        src = source(bs or self.BASE, tabs if tabs is not None else {"Cash": contract(detail=5)})
+        with mock.patch.object(G, "_search", side_effect=lambda s, q: []), mock.patch("fdd_utils.agent.tools.call_tool", side_effect=call_tool):
+            survey = G.supervise(src, Router(), max_steps=len(replies))
+        return survey, shown
+
+    BASE = [("Cash", "2024-12-31", 1000000, "Cash", "ok", "Cash", "Mapped"), ("Deferred tax", "2024-12-31", 5000, "Not Found", "no", "DTA", "Mapped but missing tab")]
+
+    def test_one_reply_carries_several_steps_and_the_hits_are_judged_in_the_next_reply_on_the_line_they_were_found_for(self):
+        survey, shown = self.supervised([
+            {"actions": [{"action": "open", "line": "Cash"}, {"action": "search", "line": "Cash", "query": "质押"},
+                         {"action": "note", "line": "Cash", "note": "one account, nothing odd"}, {"action": "note", "line": "Deferred tax", "note": "5k, ignore"}]},
+            {"actions": [{"action": "keep", "hits": ["H1"]}]},
+            {"actions": [{"action": "done", "why": "enough"}]}])
+        cash = next(x for x in survey.lines if x.name == "Cash")
+        self.assertEqual(survey.model_calls, 3)
+        self.assertIn("Cash", survey.opened, "an account it opened stays in the state for the whole survey")
+        self.assertIn("HITS TO JUDGE", shown[1])
+        self.assertIn("H1 | for Cash", shown[1])
+        self.assertEqual(cash.kept, ["N1"], "the keep named no line: the hit is filed on the line it was found for")
+        self.assertEqual(survey.to_judge, [], "judged hits are not offered again")
+        self.assertEqual(cash.insight, ["one account, nothing odd"], "what it understood is in the state, in its own words")
+        self.assertIn("you noted: one account, nothing odd", shown[1])
+        self.assertEqual(survey.trail[-1]["gate"], "the model is satisfied")
+
+    def test_a_hit_it_is_shown_and_does_not_judge_in_the_next_reply_is_dropped(self):
+        survey, shown = self.supervised([
+            {"actions": [{"action": "search", "line": "Cash", "query": "质押"}, {"action": "note", "line": "Cash", "note": "x"}, {"action": "note", "line": "Deferred tax", "note": "y"}]},
+            {"actions": [{"action": "note", "line": "Cash", "note": "z"}]},
+            {"actions": [{"action": "done"}]}])
+        self.assertIn("H1", shown[1])
+        self.assertNotIn("HITS TO JUDGE", shown[2])
+        self.assertEqual(next(x for x in survey.lines if x.name == "Cash").kept, [])
+
+    def test_done_is_sent_back_twice_while_a_large_line_has_had_no_step_and_then_it_is_let_through(self):
+        survey, shown = self.supervised([{"actions": [{"action": "done"}]}] * 3)
+        self.assertEqual((survey.model_calls, survey.refused_done), (3, 2))
+        self.assertIn("sent back: Cash, Deferred tax", [t for t in survey.trail if t["node"] == "done"][0]["gate"])
+        self.assertEqual(survey.trail[-1]["gate"], "the model is satisfied")
+
+    def test_a_step_on_a_line_that_is_not_in_the_state_or_a_word_already_searched_is_ignored(self):
+        survey, _ = self.supervised([
+            {"actions": [{"action": "search", "line": "No such line", "query": "质押"}, {"action": "open", "line": "No such line"},
+                         {"action": "search", "line": "Cash", "query": "质押"}, {"action": "search", "line": "Cash", "query": "质押"},
+                         {"action": "note", "line": "Cash", "note": "a"}, {"action": "note", "line": "Deferred tax", "note": "b"}]},
+            {"actions": [{"action": "done"}]}])
+        gates = [t["gate"] for t in survey.trail if t["node"] in ("search", "open")]
+        self.assertEqual(gates[:2], ["no such line in STATE: ignored", "no such line in STATE: ignored"])
+        self.assertIn("every word searched on this line before: ignored", gates[-1])
 
 
 @unittest.skipUnless(os.path.exists(WORKBOOK), "needs a databook (FDD_FLOW_WORKBOOK)")

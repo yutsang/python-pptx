@@ -181,3 +181,4 @@ pptx_previews/
 
 # A wrap debugger fed with a real deck's paragraphs (client names and figures): local only
 wrap_debug_real.py
+findings_run.json
