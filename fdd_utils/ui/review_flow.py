@@ -14,9 +14,10 @@ An account is three panes, the chat the whole height of the right side:
                   sentence ending in a question mark, or one about the workbook's tab, is a question, and a reading the agent proposes comes back
                   as a card in the chat. yes applies it. What is typed is answered inside the box of messages (the spinner is there too).
 
-The delivery decision is not a banner of reasons over the page: an account with a reason is marked on its button (🔴 blocked, 🟠 to review; the
-statement above it too) and says why inside its own account, one line over the page says the deck is not ready, and what is about the deck as
-a whole (no account) is in one folded note. Where Python found something in the tab (describe_account's suggestion: a label column that repeats beside a text column that does not, heading
+The delivery decision is not a banner of reasons over the page and has no line of its own on it: an account with a problem is tinted and marked on its
+button (🔴 blocked, 🟠 to review; the statement above it too) and says where the problem is inside its own account (Comment, A sentence, A figure),
+and a note that says nothing is wrong (the workbook gives no ageing, a note to check) is one quiet line inside the account and marks nothing. What is
+about the deck as a whole (no account) stays in the deck's .delivery.json. Where Python found something in the tab (describe_account's suggestion: a label column that repeats beside a text column that does not, heading
 rows the deck drops) a card with the reading it would use and an Apply goes across the top of the account. If the run fails the page shows what
 was read (the workbook's tab, shaded) and nothing else, and the run's own error has its Try again.
 
@@ -34,6 +35,7 @@ from __future__ import annotations
 
 import os
 import re
+import time
 from typing import Any, Callable, Dict, List, Optional
 
 import pandas as pd
@@ -100,9 +102,10 @@ def _read_columns(df: Any) -> List[int]:
 
 
 def _excel_view(work: Any, df: Any, d: Dict[str, Any]) -> Optional[Any]:
-    """The cells of the account's tab as Excel shows them (row numbers, column letters), a window around what was read, the cells of the schedule
-    shaded yellow (the rows read, in the columns read) and the ready-made block the deck draws shaded blue. When the figures are read from
-    columns beyond the first screen, those columns follow the label columns instead of being out of sight."""
+    """The cells of the account's tab as Excel shows them (row numbers, column letters), the whole tab from its first row (to EXCEL_ROWS rows and
+    EXCEL_COLUMNS columns, and always to the last row and the columns that were read), the cells of the schedule shaded yellow (the rows read, in
+    the columns read) and the ready-made block the deck draws shaded blue. An earlier version showed a window around what was read and skipped
+    the columns between the labels and the columns read: the person asked for the tab itself, a fuller one."""
     from ..agent import layout as LY
     sheet, raw = LY._raw_of(work.source, df)
     if raw is None or raw.empty:
@@ -112,16 +115,12 @@ def _excel_view(work: Any, df: Any, d: Dict[str, Any]) -> Optional[Any]:
     if lay.get("item_col"):                 # rows a reading gave a new label move into the deck's detail table and leave the schedule: they were read all the same
         rows = sorted(set(rows) | set(LY.labels_for(raw, lay)[0]))
     rv = d.get("report_view")
-    first = min(rows + ([rv["header_row"] - 1] if rv else []) or [0])
     last = max(rows + ([rv["last_row_read"] - 1] if rv else []) or [0])
-    block = (df.attrs.get("integrity") or {}).get("block_start_row")       # the first row of figures: the dates, the stage and the title are over it
-    r0 = max(min(first, int(block) if isinstance(block, (int, float)) and not pd.isna(block) else first) - 4, 0)
-    r1 = min(raw.shape[0], max(last + 8, first + 40), first + 160)
-    c1 = min(raw.shape[1], max(16, (LY.index_of(rv["label_col"]) + 8) if rv else 16), 48)
+    r0 = 0
+    r1 = min(raw.shape[0], max(last + 20, EXCEL_ROWS))
     read = [c for c in _read_columns(df) if c < raw.shape[1]]
-    keep = list(range(c1))
-    if read and max(read) >= c1:
-        keep = sorted(set(range(min(4, raw.shape[1]))) | set(read) | (set(range(LY.index_of(rv["label_col"]), min(LY.index_of(rv["label_col"]) + 8, raw.shape[1]))) if rv else set()))
+    c1 = min(raw.shape[1], EXCEL_COLUMNS)
+    keep = sorted(set(range(c1)) | set(read) | (set(range(LY.index_of(rv["label_col"]), min(LY.index_of(rv["label_col"]) + 8, raw.shape[1]))) if rv else set()))
     view = raw.iloc[r0:r1, keep].map(_cell)
     view.index = [r + 1 for r in range(r0, r1)]
     view.columns = [LY.letter(c) for c in keep]
@@ -141,7 +140,9 @@ def _excel_view(work: Any, df: Any, d: Dict[str, Any]) -> Optional[Any]:
 
 # ---------------------------------------------------------------------------------------------------------------------------
 
-TABLE_HEIGHT = 340          # the workbook's tab (top left)
+TABLE_HEIGHT = 380          # the workbook's tab (top left)
+EXCEL_ROWS = 400            # the workbook's tab is shown whole to this many rows (more when what was read is lower down), from its first row
+EXCEL_COLUMNS = 60          # ... and to this many columns (more when what was read is further right)
 COMMENT_HEIGHT = 210        # the comment, or each of the previous and the new one (bottom left)
 GRID_CHAT_HEIGHT = 520      # the box of messages (right): with the line to type in, the right side ends about where the left one does
 PENDING = "ws_pending"      # {account: {"candidate": the new draft, "previous": the draft it would replace or None}}: written by the agent, not yet kept
@@ -242,27 +243,37 @@ def _proposal(work: Any, key: str, session_state: Any, in_chat: bool = True) -> 
             st.rerun()
 
 
+def _coloured(text: str, candidate: Any) -> str:
+    """The comment with each sentence the verifier refused in red and each it could not check in orange, where it stands in the paragraph."""
+    for verdict in ((candidate.outcome.get("verdicts") if candidate else None) or []):
+        colour = {"failed": "red", "unverified": "orange"}.get(verdict.get("verdict"))
+        sentence = str(verdict.get("text") or "").strip()
+        if colour and sentence and sentence in text and "\n" not in sentence:
+            text = text.replace(sentence, f":{colour}[{sentence.replace(chr(92), chr(92) * 2).replace('[', chr(92) + '[').replace(']', chr(92) + ']')}]", 1)
+    return text
+
+
 def _comment(work: Any, key: str) -> None:
     view = next((v for v in work.candidates_view() if v["account"] == key), None)
     if view is None:
         st.caption("No comment was written for this account. Tell the agent what to write.")
         return
-    st.markdown(view["text"])
+    candidate = work.source.candidates.get(key)
+    st.markdown(_coloured(view["text"], candidate))
     v = view["verification"]
     st.caption(f"{v['verified']} verified, {v['inference']} inference, {v['failed']} failed, {v['unverified']} unverified"
                + (f" · {view['invalid_reason']}" if view["invalid_reason"] else ""))
-    candidate = work.source.candidates.get(key)
     for verdict in (candidate.outcome.get("verdicts") if candidate else None) or []:
         if verdict.get("verdict") in ("failed", "unverified"):
             finding = next((f for f in verdict.get("findings") or [] if f.get("severity") in ("failed", "review")), {})
             st.warning(f"Refused: {verdict.get('text')}  \n{finding.get('message') or verdict.get('verdict')}")
 
 
-def _new_comment(candidate: Any) -> None:
+def _new_comment(candidate: Any, previous: Any = None) -> None:
     """The draft the agent has just written, as _comment shows the one that stands."""
     from ..ai import claims as cl
     from collections import Counter
-    st.markdown(cl.render_claims(candidate.claims))
+    st.markdown(_coloured(cl.render_claims(candidate.claims), candidate))
     n = Counter(v.get("verdict") for v in candidate.outcome.get("verdicts") or [])
     st.caption(f"{n.get('verified', 0)} verified, {n.get('verified_inference', 0)} inference, {n.get('failed', 0)} failed, {n.get('unverified', 0)} unverified")
 
@@ -298,22 +309,22 @@ def _comments(work: Any, key: str, session_state: Any) -> None:
         with _box(COMMENT_HEIGHT):
             _comment(work, key)
         return
+    head = st.columns([4, 1, 1.5, 1.5])                    # the half of the left box, then the half of the right one: New, Keep, Abandon
+    head[0].caption("Previous")
+    head[1].caption("New")
+    if head[2].button("Keep", type="primary", key=f"ws_keep_{key}", use_container_width=True, help="The new comment replaces the previous one and is accepted."):
+        _keep(work, key, session_state)
+        st.rerun()
+    if head[3].button("Abandon", key=f"ws_abandon_{key}", use_container_width=True, help="The previous comment stays."):
+        _abandon(key, session_state)
+        st.rerun()
     before, after = st.columns(2)
     with before:
-        st.caption("Previous")
         with _box(COMMENT_HEIGHT):
             _comment(work, key)
     with after:
-        st.caption("New")
         with _box(COMMENT_HEIGHT):
-            _new_comment(pending["candidate"])
-    keep, abandon, _rest = st.columns([1, 1, 3])
-    if keep.button("Keep the new one", type="primary", key=f"ws_keep_{key}", use_container_width=True):
-        _keep(work, key, session_state)
-        st.rerun()
-    if abandon.button("Abandon", key=f"ws_abandon_{key}", use_container_width=True):
-        _abandon(key, session_state)
-        st.rerun()
+            _new_comment(pending["candidate"], pending.get("previous"))
 
 
 def _digest(work: Any, key: str) -> Any:
@@ -336,14 +347,18 @@ def about_the_tab(text: str) -> bool:
     return bool(_ABOUT_THE_TAB.search(text)) and not _ABOUT_THE_WORDING.search(text)
 
 
-def _reply(work: Any, key: str, text: str, session_state: Any) -> str:
+TRIES = 3                   # a question the model did not answer (the provider refused or did not reply) is asked again, up to this many times in all
+
+
+def _reply(work: Any, key: str, text: str, session_state: Any) -> Any:
     """What the agent answers in step 3 (key is the account the sentence is about). A statement is an instruction for that account's comment: the
     agent rewrites the paragraph from the evidence it has and the verifier checks it. One that passes is put beside the previous comment, Keep or
     Abandon is the person's; the comment that stands is the previous one until then (and after a paragraph that fails, which the session would
     otherwise have stored over it). A sentence that ends with a question mark, or is about the workbook's tab, is a question: a different
     reading comes back as a proposal."""
     if text.strip().endswith(("?", "？")) or about_the_tab(text):
-        return _turn_text(work.ask(f"[{key}] {text}"), _via(work))
+        turn = work.ask(f"[{key}] {text}")
+        return _turn_text(turn, _via(work)), bool((turn.report or {}).get("model_error"))
     before = work.source.candidates.get(key)
     turn = work.edit(text, key, accept=False)
     after = work.source.candidates.get(key)
@@ -353,8 +368,8 @@ def _reply(work: Any, key: str, text: str, session_state: Any) -> str:
         work.source.candidates[key] = before
     if after is not None and after is not before and turn.ok and after.validated and (before is None or after.claims_digest != before.claims_digest):
         session_state.setdefault(PENDING, {})[key] = {"candidate": after, "previous": before}
-        return f"The new comment of {key} is next to the previous one. Keep it or abandon it." + "".join(f"\n- {u}" for u in turn.unresolved)
-    return _turn_text(turn, _via(work)) + "\n\nThe comment stays as it was."
+        return f"The new comment of {key} is next to the previous one. Keep it or abandon it." + "".join(f"\n- {u}" for u in turn.unresolved), False
+    return _turn_text(turn, _via(work)) + "\n\nThe comment stays as it was.", bool((turn.report or {}).get("model_error"))
 
 
 def _named(text: str, accounts: List[str]) -> List[str]:
@@ -403,13 +418,20 @@ def _answer(work: Any, accounts: List[str], current: str, text: str, waiting: Li
             _say("assistant", "Readings wait for " + ", ".join(waiting) + ". Press Apply on the one you mean, or say its name.")
         st.rerun()
         return
-    _follow_model_choice(work, session_state)
     with st.chat_message("assistant"):
-        try:
-            with st.spinner("The agent is working on it…"):
-                _say("assistant", _reply(work, about, text, session_state), about)
-        except Exception as exc:                                            # noqa: BLE001
-            _say("assistant", f"I could not run ({_via(work)}): {type(exc).__name__}: {exc}", about)
+        answer, failed = "", True
+        for attempt in range(1, TRIES + 1):
+            _follow_model_choice(work, session_state)                       # a key put in config.yml between two tries is the one the next try uses
+            try:
+                with st.spinner("The agent is working on it…" + (f" (try {attempt} of {TRIES})" if attempt > 1 else "")):
+                    answer, failed = _reply(work, about, text, session_state)
+            except Exception as exc:                                        # noqa: BLE001
+                answer, failed = f"I could not run ({_via(work)}): {type(exc).__name__}: {exc}", True
+            if not failed:
+                break
+            if attempt < TRIES:
+                time.sleep(attempt)                                         # 1 s, then 2 s
+        _say("assistant", answer + (f"\n\n(tried {TRIES} times)" if failed else ""), about)
     st.rerun()
 
 
@@ -492,21 +514,25 @@ def _original(work: Any, key: str, d: Dict[str, Any], height: int, session_state
         st.rerun()
 
 
-def _reasons(found: List[Any]) -> None:
-    """Why the account is marked, inside the account: what blocks the deck in red, what is to review in orange."""
+def _reasons(found: List[Any], notes: Optional[List[str]] = None) -> None:
+    """Why the account is marked, inside the account: what blocks the deck in red, what is to review in orange, each line saying where; then the
+    notes that mark nothing, as one quiet line each."""
     for severity, show in (("blocked", st.error), ("review", st.warning)):
         lines = [m for sev, m in found if sev == severity]
         if lines:
             show("\n".join(f"- {m}" for m in lines[:4]) + (f"\n- … and {len(lines) - 4} more" if len(lines) > 4 else ""))
+    for note in (notes or [])[:4]:
+        st.caption(f"ℹ {note}")
 
 
-def _tab_grid(work: Any, key: str, accounts: List[str], current: str, session_state: Any, found: Optional[List[Any]] = None) -> None:
+def _tab_grid(work: Any, key: str, accounts: List[str], current: str, session_state: Any, found: Optional[List[Any]] = None,
+              notes: Optional[List[str]] = None) -> None:
     """One account of the review: the workbook's tab over the comment on the left, the chat with the agent the whole height of the right. What
     Python found in the tab is a card across the top, over both. Only the open account is drawn, so the chat in it is the one chat of the page."""
     d = _described(work, key)
     if d is None:
         return
-    _reasons(found or [])
+    _reasons(found or [], notes)
     _card(work, key, d, session_state, ahead=True)
     left, right = st.columns(PANES)
     with left:
@@ -557,6 +583,14 @@ def _tinted(widget_key: str, marks: List[str]) -> str:
 #: what a finding of the delivery decision looks like on a button: blocked is worse than review, info is not shown
 _MARK = {"blocked": "🔴", "review": "🟠"}
 
+#: findings that tell the person something about the account and do not say its comment is wrong: the workbook gives no ageing, a note to check
+#: against the source. One per account on most accounts, so marking them marked nearly every tab. They are a quiet line inside the account.
+_ADVISORY = {"SOURCE_GAP", "HUMAN_CHECK"}
+#: where the finding is, for the line inside the account
+_WHERE = {"ACCOUNT_NOT_DRAFTED": "Comment", "ACCOUNT_MISSING": "Comment", "NO_CONTENT": "Comment", "ACCOUNT_EMPTY_TEXT": "Comment", "REVIEW_PENDING": "Comment",
+          "SEMANTIC_OBJECTION": "Comment", "VERIFIER_OVERRULED": "A sentence", "ACCOUNT_UNGROUNDED": "A figure", "ACCOUNT_RESIDUAL_HALLUCINATION": "A figure",
+          "SOURCE_GAP": "Workbook", "HUMAN_CHECK": "Sentences to check", "LAYOUT_PROBLEM": "Deck layout"}
+
 
 def _decision(session_state: Any) -> Dict[str, Any]:
     """The delivery decision the page is about: the one of the deck made a moment ago, else the one of the run."""
@@ -565,15 +599,24 @@ def _decision(session_state: Any) -> Dict[str, Any]:
 
 
 def _split_findings(decision: Dict[str, Any], accounts: List[str]) -> Any:
-    """({account: [(severity, message)]} for the accounts of the page, [(severity, message)] for the rest: the deck as a whole, a line of a
-    statement no tab was found for). Info is left out."""
-    by_account: Dict[str, List[Any]] = {}
+    """(problems {account: [(severity, text)]}, notes {account: [text]}, the rest [(severity, text)]). A problem says the account's comment or its
+    figures are wrong or missing, and marks the account; a note (_ADVISORY) is a line inside it; the rest is what is about the deck as a whole or
+    a line of a statement no tab was found for. Info is left out. The text says where the finding is."""
+    problems: Dict[str, List[Any]] = {}
+    notes: Dict[str, List[str]] = {}
     rest: List[Any] = []
     for f in sorted(decision.get("findings") or [], key=lambda f: ("blocked", "review").index(f.get("severity")) if f.get("severity") in _MARK else 2):
         if f.get("severity") not in _MARK:
             continue
-        (by_account.setdefault(f["account"], []) if f.get("account") in accounts else rest).append((f["severity"], str(f.get("message") or "")))
-    return by_account, rest
+        where = _WHERE.get(f.get("code"), "")
+        text = (f"{where}: " if where else "") + str(f.get("message") or "")
+        if f.get("account") not in accounts:
+            rest.append((f["severity"], text))
+        elif f.get("code") in _ADVISORY:
+            notes.setdefault(f["account"], []).append(text)
+        else:
+            problems.setdefault(f["account"], []).append((f["severity"], text))
+    return problems, notes, rest
 
 
 def _choose(work: Any, accounts: List[str], session_state: Any, marked: Optional[Dict[str, List[Any]]] = None) -> str:
@@ -646,22 +689,14 @@ def render_workspace(session_state: Any, factory: Optional[Callable[[Any], Any]]
                 session_state[EXPORT_KEY] = work.export()
             st.rerun()
         decision = _decision(session_state)                     # what the run found, until a deck made now replaces it
-        marked, rest = _split_findings(decision, accounts)
-        if decision and decision.get("status") in ("blocked", "review"):
-            blocked = decision["status"] == "blocked"
-            (st.error if blocked else st.warning)(
-                ("DELIVERY: BLOCKED — a draft, not a deliverable." if blocked else "DELIVERY: REVIEW REQUIRED — read the reasons before sending.")
-                + " The accounts marked " + ("🔴 or 🟠" if blocked else "🟠") + " say why.")
+        marked, notes, _rest = _split_findings(decision, accounts)       # what is about no account (the deck as a whole) is in .delivery.json and not on this page
         _show_export(session_state.get(EXPORT_KEY), reasons=False)
-        if rest:
-            with st.expander(f"About the deck as a whole ({len(rest)})"):
-                st.markdown("\n".join(f"- {_MARK[sev]} {m}" for sev, m in rest))
     else:
         st.markdown("**Data**")
-        marked = {}
+        marked, notes = {}, {}
 
     current = _choose(work, accounts, session_state, marked)
     if comments:
-        _tab_grid(work, current, accounts, current, session_state, marked.get(current))
+        _tab_grid(work, current, accounts, current, session_state, marked.get(current), notes.get(current))
     else:
         _data_view(work, current, session_state)                    # the run failed: what was read, no agent
