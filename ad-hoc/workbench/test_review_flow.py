@@ -26,6 +26,7 @@ from streamlit.testing.v1 import AppTest  # noqa: E402
 
 from fdd_utils.agent import book as B  # noqa: E402
 from fdd_utils.agent import controller as C  # noqa: E402
+from fdd_utils.agent import layout as LY  # noqa: E402
 from fdd_utils.agent import workspace as W  # noqa: E402
 from fdd_utils.ui import review_flow as RF  # noqa: E402
 from test_agent_controller import Policy, tool  # noqa: E402
@@ -62,21 +63,6 @@ def reading_policy(key):
 
 
 class Rows(unittest.TestCase):
-    def test_rows_that_share_a_category_are_grouped_under_a_heading_by_the_decks_own_rule(self):
-        df = pd.DataFrame({"x": [1]})
-        df.attrs["presentation_detail_table"] = {
-            "periods": ["2024-12-31"], "period_labels": {"2024-12-31": "2024年"},
-            "rows": [{"label": "甲类-a", "values": {"2024-12-31": 5000.0}}, {"label": "甲类-b", "values": {"2024-12-31": 3000.0}},
-                     {"label": "单独", "values": {"2024-12-31": 1000.0}}],
-            "total_row": {"label": "合计", "values": {"2024-12-31": 9000.0}}}
-        rows = RF._scrape_rows(df)
-        self.assertEqual([r[""] for r in rows], ["▸ 甲类", "      a", "      b", "单独", "合计"])
-        self.assertEqual([r.get("2024年") for r in rows], [None, 5.0, 3.0, 1.0, 9.0])
-
-    def test_the_schedule_is_shown_when_there_is_no_ready_made_block(self):
-        df = pd.DataFrame({"应付账款": ["甲", "乙"], "2024-12-31": [2000.0, 1000.0]})
-        self.assertEqual([(r[""], r["2024-12-31"]) for r in RF._scrape_rows(df)], [("甲", 2.0), ("乙", 1.0)])
-
     def test_cells_read_like_excel_shows_them(self):
         self.assertEqual([RF._cell(v) for v in (None, float("nan"), 1234.5, 3.0, 12, "text")], ["", "", "1,234.5", "3", "12", "text"])
 
@@ -181,8 +167,8 @@ class Page(unittest.TestCase):
         self.assertEqual(self.work.layout_overrides, {}, "a finding applies nothing")
         self.assertEqual(getattr(self.work.model, "calls", 0), calls, "Python looked, no model was asked")
         captions = [c.value for c in at.caption]
-        self.assertFalse(any(c.startswith("Excel ·") for c in captions), "what was read is shown as it always was, with no comparison with the workbook's tab")
-        self.assertTrue(any(c.startswith("Read (千元)") for c in captions))
+        self.assertTrue(any(c.startswith("Excel ·") for c in captions), "the workbook's tab, with what was read shaded: the one table")
+        self.assertFalse(any(c.startswith("Read (千元)") for c in captions), "no second table of what was read")
 
     def test_apply_on_the_card_of_step_two_reads_the_tab_that_way_and_undo_takes_it_back(self):
         self.clean()
@@ -215,7 +201,16 @@ class Page(unittest.TestCase):
         if other:
             at.radio(key=f"ws_acct_{stmt}").set_value(other).run()
             self.assertEqual(at.session_state["ws_tab"], other)
-            self.assertEqual(sum(1 for c in at.caption if c.value.startswith("Read (千元)")), 1, "only the open account is drawn")
+            self.assertEqual(sum(1 for c in at.caption if c.value.startswith("Excel ·")), 1, "only the open account is drawn")
+
+    def test_the_workbooks_tab_starts_at_the_heading_of_the_block_so_the_dates_and_the_stage_are_in_view(self):
+        """A total read from a tab whose detail rows were not read began four rows over the total and showed no dates: the heading is over the block."""
+        d = LY.describe_account(self.work.source, self.key, rows=200)
+        view = RF._excel_view(self.work, self.work.source.dfs[self.key], d)
+        block = (self.work.source.dfs[self.key].attrs.get("integrity") or {}).get("block_start_row")
+        if view is None or block is None:
+            self.skipTest("no block start recorded for this account")
+        self.assertLessEqual(view.data.index.min(), max(int(block) - 1, 1), "the row of the dates (just over the first row of figures) is shown")
 
     def test_the_excel_side_shades_the_rows_that_were_read(self):
         from fdd_utils.agent import layout as LY
@@ -298,11 +293,38 @@ class Comments(unittest.TestCase):
         import shutil
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
-    def run_app(self, tab=None):
+    def run_app(self, tab=None, decision=None):
         at = AppTest.from_function(app, kwargs={"work": self.work, "path": str(Path(self.tmp) / "book.xlsx")}, default_timeout=120)
         at.session_state["ws_tab"] = tab or self.key        # the tab the person has open
         at.session_state["ai_results"] = B.results_for_deck(self.work)
+        if decision:
+            at.session_state["delivery_decision"] = decision
         return at.run()
+
+    def test_what_blocks_the_deck_is_on_the_button_of_the_account_and_inside_it_and_not_a_banner_of_reasons_over_the_page(self):
+        accounts = [k for k in self.work.source.contracts if k in self.work.source.dfs]
+        other = next(a for a in accounts if a != self.key)
+        decision = {"status": "blocked", "findings": [
+            {"code": "x", "severity": "blocked", "account": self.key, "message": "has no accepted paragraph (test)"},
+            {"code": "y", "severity": "review", "account": other, "message": "a figure to look at (test)"},
+            {"code": "z", "severity": "review", "account": "", "message": "a line no tab was found for (test)"},
+            {"code": "i", "severity": "info", "account": self.key, "message": "only information (test)"}]}
+        at = self.run_app(decision=decision)
+        self.assertFalse(at.exception, at.exception)
+        stmt = at.session_state["ws_stmt"]
+        shown = at.radio(key=f"ws_acct_{stmt}").options
+        self.assertIn(f"🔴 {self.key}", shown, "the account that blocks the deck is marked red on its button")
+        if other in dict(RF._statements(self.work, accounts))[stmt]:
+            self.assertIn(f"🟠 {other}", shown, "and the one to review orange")
+        self.assertTrue(any(o.endswith(" " + stmt) and o[0] in "🔴🟠" for o in at.radio(key="ws_stmt").options) if at.session_state.get("ws_stmt") and len(dict(RF._statements(self.work, accounts))) > 1 else True,
+                        "the statement above it is marked too")
+        self.assertTrue(any("has no accepted paragraph (test)" in e.value for e in at.error), "the reason is inside the account")
+        self.assertFalse(any("a figure to look at" in e.value for e in list(at.error) + list(at.warning)), "another account's reason is not over this one")
+        self.assertFalse(any("only information" in e.value for e in list(at.error) + list(at.warning)))
+        banner = [e.value for e in at.error if e.value.startswith("DELIVERY")]
+        self.assertEqual(len(banner), 1)
+        self.assertEqual(banner[0].count("\n"), 0, "one line over the page")
+        self.assertEqual([e.label for e in at.expander], ["About the deck as a whole (1)"], "what is about no account is one folded note")
 
     def test_the_tab_has_the_comment_and_the_data_and_one_chat_and_the_button_is_make_the_deck(self):
         at = self.run_app()
@@ -312,8 +334,7 @@ class Comments(unittest.TestCase):
         self.assertEqual(len(at.chat_input), 1)
         captions = [c.value for c in at.caption]
         self.assertIn("Comment", captions)
-        self.assertTrue(any(c.startswith("Excel ·") for c in captions), "the workbook's tab is under the comment")
-        self.assertTrue(any(c.startswith("Read (千元)") for c in captions), "and what was read")
+        self.assertTrue(any(c.startswith("Excel ·") for c in captions), "the workbook's tab is over the comment")
         self.assertEqual([r.label for r in at.radio if "Language" in str(r.label)], [], "no language selector")
         self.assertFalse(any("Detected" in s.value for s in at.success), "no detected-language line")
 
@@ -325,20 +346,72 @@ class Comments(unittest.TestCase):
         self.assertTrue(export.get("ok"), export)
         self.assertTrue(any("Deck written" in s.value for s in at.success), [s.value for s in at.success])
 
-    def test_a_statement_in_a_tab_is_an_edit_that_is_accepted_when_it_passes_and_a_question_is_asked(self):
+    def test_a_statement_in_a_tab_is_an_edit_and_a_question_is_asked(self):
         from unittest import mock
         at = self.run_app()
         turn = type("T", (), {"text": "", "unresolved": [], "question": "", "report": {}, "ok": True, "stop_reason": ""})()
         with mock.patch.object(self.work, "edit", return_value=turn) as edit, mock.patch.object(self.work, "ask", return_value=turn) as ask:
             at.chat_input(key="ws_input").set_value("make it shorter").run()
             self.assertFalse(at.exception, at.exception)
-            edit.assert_called_once_with("make it shorter", self.key, accept=True)
+            edit.assert_called_once_with("make it shorter", self.key, accept=False)
             ask.assert_not_called()
             at.chat_input(key="ws_input").set_value("why is the balance this high?").run()
             ask.assert_called_once()
             self.assertEqual(edit.call_count, 1)
         said = [m["text"] for m in at.session_state["ws_chat"] if m["role"] == "assistant"]
         self.assertIn("The comment stays as it was.", said[0], "an edit that changed nothing says so")
+
+    def written(self, text="a new sentence"):
+        """An edit that passes the verifier, as the session stores it: the new draft is in candidates over the previous one."""
+        import copy
+        work, key = self.work, self.key
+        turn = type("T", (), {"text": "", "unresolved": [], "question": "", "report": {}, "ok": True, "stop_reason": "", "n": 99})()
+
+        def edit(instruction, account="", accept=False, **_k):
+            fresh = copy.deepcopy(work.source.candidates[account])
+            fresh.claims_digest, fresh.accepted = "new-" + fresh.claims_digest, False
+            fresh.outcome = dict(fresh.outcome, ok=True)
+            work.source.candidates[account] = fresh
+            return turn
+        previous = work.source.candidates[key]
+        was = previous.accepted
+        self.addCleanup(lambda: (work.source.candidates.__setitem__(key, previous), setattr(previous, "accepted", was)))
+        return edit, previous
+
+    def test_a_new_comment_is_two_boxes_the_previous_and_the_new_with_keep_and_abandon_and_either_puts_it_back_to_one(self):
+        from unittest import mock
+        edit, previous = self.written()
+        at = self.run_app()
+        self.assertEqual([b.key for b in at.button if "keep" in str(b.key) or "abandon" in str(b.key)], [], "one box and no buttons while nothing is written")
+        self.assertNotIn("Previous", [c.value for c in at.caption])
+        with mock.patch.object(self.work, "edit", side_effect=edit):
+            at.chat_input(key="ws_input").set_value("make it shorter").run()
+        self.assertFalse(at.exception, at.exception)
+        self.assertIs(self.work.source.candidates[self.key], previous, "the comment that stands is still the previous one")
+        captions = [c.value for c in at.caption]
+        self.assertIn("Previous", captions)
+        self.assertIn("New", captions)
+        self.assertEqual([b.key for b in at.button if str(b.key).startswith(("ws_keep_", "ws_abandon_"))], [f"ws_keep_{self.key}", f"ws_abandon_{self.key}"])
+        at.button(key=f"ws_abandon_{self.key}").click().run()
+        self.assertIs(self.work.source.candidates[self.key], previous, "abandoned: as it was")
+        self.assertNotIn("Previous", [c.value for c in at.caption], "back to one box")
+        with mock.patch.object(self.work, "edit", side_effect=edit):
+            at.chat_input(key="ws_input").set_value("make it shorter").run()
+        at.button(key=f"ws_keep_{self.key}").click().run()
+        self.assertFalse(at.exception, at.exception)
+        kept = self.work.source.candidates[self.key]
+        self.assertIsNot(kept, previous)
+        self.assertTrue(kept.accepted, "kept is accepted: the person has read both")
+        self.assertNotIn("Previous", [c.value for c in at.caption], "back to one box")
+        self.assertFalse(at.session_state["pptx_ready"], "a deck made before it has the old comment")
+
+    def test_the_comment_box_is_the_width_of_the_left_side_the_chat_is_not_counted(self):
+        at = self.run_app()
+        captions_of = lambda col: [e.value for e in flat(col) if e.type == "caption"]                                 # noqa: E731
+        left = next(c for c in at.columns if any(v.startswith("Excel ·") for v in captions_of(c)))
+        self.assertIn("Comment", captions_of(left), "the comment is under the workbook's tab, on the left")
+        self.assertLess(captions_of(left).index(next(v for v in captions_of(left) if v.startswith("Excel ·"))), captions_of(left).index("Comment"))
+        self.assertEqual([e.type for e in flat(left)].count("chat_input"), 0)
 
     def test_a_sentence_about_the_workbooks_tab_goes_to_the_agent_as_a_question(self):
         from unittest import mock
@@ -350,22 +423,19 @@ class Comments(unittest.TestCase):
             ask.assert_called_once_with(f"[{self.key}] group the rows by category")
             edit.assert_not_called()
 
-    def test_a_tab_is_four_panes_the_workbook_and_what_was_read_on_the_left_the_comment_and_the_chat_on_the_right(self):
+    def test_an_account_is_the_workbook_over_the_comment_on_the_left_and_the_chat_on_the_right(self):
         at = self.run_app()
         self.assertFalse(at.exception, at.exception)
         captions_of = lambda col: [e.value for e in flat(col) if e.type == "caption"]                                 # noqa: E731
         left = [c for c in at.columns if any(v.startswith("Excel ·") for v in captions_of(c))]
-        right = [c for c in at.columns if "Comment" in captions_of(c)]
+        right = [c for c in at.columns if any(e.type == "chat_input" for e in flat(c))]
         self.assertEqual((len(left), len(right)), (1, 1))
         left, right = left[0], right[0]
         self.assertIsNot(left, right)
         lc, rc = captions_of(left), captions_of(right)
-        self.assertTrue(lc[0].startswith("Excel ·") and any(v.startswith("Read (千元)") for v in lc[1:]), f"top left the workbook, bottom left what was read: {lc}")
-        self.assertEqual(rc[0], "Comment", "top right the comment")
-        self.assertEqual([e.type for e in flat(left)].count("chat_input"), 0)
-        order = [e.type for e in flat(right)]
-        self.assertEqual(order.count("chat_input"), 1, "bottom right the chat")
-        self.assertFalse(any(v.startswith("Excel ·") for v in rc))
+        self.assertTrue(lc[0].startswith("Excel ·") and "Comment" in lc[1:], f"top left the workbook, bottom left the comment: {lc}")
+        self.assertFalse(any(v.startswith("Excel ·") or v == "Comment" for v in rc))
+        self.assertTrue(rc[0].startswith("Agent ·"), "the chat is the whole right side")
 
     def test_yes_does_not_take_a_reading_the_page_itself_found_and_that_one_is_a_card_on_the_tab(self):
         from unittest import mock
@@ -420,14 +490,14 @@ class Comments(unittest.TestCase):
         with mock.patch.object(self.work, "edit", return_value=turn) as edit:
             at = self.run_app()
             at.chat_input(key="ws_input").set_value("make it shorter").run()
-            edit.assert_called_once_with("make it shorter", self.key, accept=True)
+            edit.assert_called_once_with("make it shorter", self.key, accept=False)
             said = [m["text"] for m in at.session_state["ws_chat"] if m["role"] == "assistant"]
             self.assertFalse(any("Which account" in t for t in said), said)
             self.assertIn(self.key, [c.value for c in at.caption if c.value.startswith("Agent")][0])
             other = next((a for a in self.work.source.contracts if a != self.key and a in self.work.source.dfs and a.isascii() is False), None)
             if other:
                 at.chat_input(key="ws_input").set_value(f"{other} shorter please").run()
-                edit.assert_called_with(f"{other} shorter please", other, accept=True)
+                edit.assert_called_with(f"{other} shorter please", other, accept=False)
 
 
 if __name__ == "__main__":

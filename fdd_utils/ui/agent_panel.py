@@ -213,7 +213,7 @@ def _show_layout(work: Any, session_state: Any) -> None:
     reading_card(work, key, session_state, d)
 
 
-def _show_export(result: Optional[Dict[str, Any]]) -> None:
+def _show_export(result: Optional[Dict[str, Any]], reasons: bool = True) -> None:
     if not result:
         return
     data = result.get("data") or {}
@@ -232,7 +232,7 @@ def _show_export(result: Optional[Dict[str, Any]]) -> None:
             st.code(step["command"], language="bash")
         if data.get("path"):
             st.caption(f"A draft was still written: {os.path.basename(data['path'])}")
-    for reason in ((data.get("delivery") or {}).get("findings") or [])[:6]:
+    for reason in (((data.get("delivery") or {}).get("findings") or [])[:6] if reasons else []):      # the review page puts them inside the accounts
         if reason.get("severity") in ("blocked", "review"):
             st.caption(f"[{reason['severity']}] {reason.get('account') or 'deck'}: {reason['message']}")
 

@@ -98,7 +98,8 @@ class Flows(unittest.TestCase):
         accounts = [k for k in state["agent_work"].source.contracts if k in state["agent_work"].source.dfs]
         from fdd_utils.ui import review_flow as RF
         chosen = [name for name, items in RF._statements(state["agent_work"], accounts)]
-        self.assertEqual([at.radio(key="ws_stmt").options] if len(chosen) > 1 else [chosen], [chosen], "the statements of the book, one radio each layer")
+        unmarked = lambda opts: [o.lstrip("🔴🟠 ") for o in opts]                                                  # noqa: E731
+        self.assertEqual([unmarked(at.radio(key="ws_stmt").options)] if len(chosen) > 1 else [chosen], [chosen], "the statements of the book, one radio each layer")
         self.assertIn(at.radio(key=f"ws_acct_{state['ws_stmt']}").value, accounts, "and the account that is open")
         self.assertEqual(at.button(key="ws_ok").label, "Make the deck")
         if state["delivery_decision"]["status"] != "ready":
@@ -124,7 +125,7 @@ class Flows(unittest.TestCase):
         self.assertFalse(any("Writing the comments" in i.value for i in at.info), "the line that says it is writing is not left over the error")
         self.assertGreaterEqual(len(at.radio), 1, "the account can be chosen and the page shows what was read")
         self.assertEqual(len(at.chat_input), 0, "and there is no agent before there are comments")
-        self.assertFalse(any(str(c.value).startswith("Excel ·") for c in at.caption), "what was read is not compared with the workbook's tab here")
+        self.assertTrue(any(str(c.value).startswith("Excel ·") for c in at.caption), "the workbook's tab shows what was read")
         at.run()
         self.assertEqual(len(calls), 1, "a click on the page does not start it again")
         at.button(key="book_retry").click().run()
