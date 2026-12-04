@@ -339,6 +339,8 @@ class Comments(unittest.TestCase):
         self.assertFalse(at.exception, at.exception)
         self.assertIn("ws_ok", [b.key for b in at.button])
         self.assertEqual(at.button(key="ws_ok").label, "Make the deck")
+        agent = next(c for c in at.columns if any(e.type == "chat_input" for e in flat(c)))
+        self.assertIn("ws_ok", [getattr(e, "key", None) for e in flat(agent)], "Make the deck is in the agent's window, not at the far top of the page")
         self.assertEqual(len(at.chat_input), 1)
         captions = [c.value for c in at.caption]
         self.assertIn("Comment", captions)
@@ -389,8 +391,9 @@ class Comments(unittest.TestCase):
         self.assertTrue(said[-1].endswith("(tried 3 times)"), said[-1])
 
     def test_a_sentence_the_verifier_refused_is_red_where_it_stands_and_one_it_could_not_check_is_orange(self):
-        cand = type("C", (), {"outcome": {"verdicts": [{"text": "甲句。", "verdict": "failed"}, {"text": "乙句。", "verdict": "unverified"}, {"text": "丙句。", "verdict": "verified"}]}})()
-        self.assertEqual(RF._coloured("甲句。乙句。丙句。", cand), ":red[甲句。]:orange[乙句。]丙句。")
+        cand = type("C", (), {"outcome": {"verdicts": [{"text": "甲句。", "verdict": "failed"}, {"text": "乙句。", "verdict": "unverified"}, {"text": "丙句。", "verdict": "verified"},
+                                                       {"text": "丁句。", "verdict": "verified_inference"}]}})()
+        self.assertEqual(RF._coloured("甲句。乙句。丙句。丁句。", cand), ":red[甲句。]:orange[乙句。]丙句。:orange[丁句。]", "the agent's own inference is orange, as in the deck")
         self.assertEqual(RF._coloured("甲[1]句。", type("C", (), {"outcome": {"verdicts": [{"text": "甲[1]句。", "verdict": "failed"}]}})()), ":red[甲\\[1\\]句。]")
 
     def written(self, text="a new sentence"):

@@ -87,6 +87,7 @@ ad-hoc/workbench/test_app_flows.py
 ad-hoc/workbench/test_baseline_pack.py
 ad-hoc/workbench/test_baseline_snapshot.py
 ad-hoc/workbench/test_book.py
+ad-hoc/workbench/test_buyside.py
 ad-hoc/workbench/test_claims.py
 ad-hoc/workbench/test_codemap.py
 ad-hoc/workbench/test_config_report.py

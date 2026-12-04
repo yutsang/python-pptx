@@ -426,6 +426,40 @@ LEAD_CHECK_PROTOCOL = (
     '  {"claims": [{"index": <n>, "verdict": "ok" | "fix" | "human", "why": "...", "fix": "<what it must say>", "by": "cheap" | "strong"}],\n'
     '   "missing": [{"point": "...", "refs": ["..."], "by": "cheap" | "strong"}]}'
 )
+#: the one sentence of CLAIM_SCHEMA that forbids a cause without a note, and what stands in its place when the writer is the buyer's adviser (agent.buyside)
+_NO_CAUSE_WITHOUT_NOTE = ("A cause needs a cited note (N ref). Where no note in EVIDENCE states a cause, do not write one: state the figures and\n"
+                          "the change, and name the question in 'unresolved' (原因未在底稿中说明). ")
+_CAUSE_AS_POSSIBILITY = ("A cause stated as fact needs a cited note (N ref). Where no note in EVIDENCE states a cause, do not state one as fact: give the\n"
+                         "figures and the change, and you may offer the cause the figures make likely as an inference (inference=true, worded as a\n"
+                         "possibility: 可能, 或与…有关), then name what management should be asked in 'unresolved'. ")
+
+BUYSIDE_RULES = (
+    "8. You are the buyer's adviser, not a transcriber. After the facts, add what a buyer would take from them, in one or two sentences, when the\n"
+    "   evidence supports a view: what the balance or its change means for the net assets or the price; a debt or debt-like item; the quality or\n"
+    "   recoverability of a balance; a concentration; a dependence on a related party; a one-off; a gap between the tab and the Financials.\n"
+    "   Put the view as an adviser does (我方认为, 可能反映, 值得关注). A view that goes beyond what a note states is an inference claim\n"
+    "   (inference=true): worded as a possibility, resting on the figures it cites, with no figure of its own; the deck marks it for a person.\n"
+    "   Where something is left to confirm, end with it (建议向管理层确认…, 建议贵方将…予以扣除). Where there is nothing to add, add nothing: no\n"
+    "   filler, no generic risk language, no view the figures do not make likely.\n"
+    "   HOUSE STYLE, when shown, is how the team writes this account. Follow its order, its wording and its habit of naming what it did and what\n"
+    "   management said; take every fact, name and figure from EVIDENCE only, never from it.\n"
+)
+
+
+def style_examples(session: Any, account: str, language: str, limit: int = 3) -> List[str]:
+    """The team's own sentences for the account (mappings.yml patterns), in the language of the report: the form to follow. Python picks them;
+    nothing in them is evidence."""
+    from ..workbook.mapping import find_mapping_key
+    mappings = getattr(session, "mappings", None) or {}
+    key = find_mapping_key(account, mappings)
+    patterns = ((mappings.get(key) or {}).get("patterns") or {}) if key else {}
+    chinese = language in ("Chi", "Chn")
+    # the label of a pattern says when it applies ("ONLY where the remarks show the bank statements have NOT been obtained"): it goes with the sentence,
+    # or the writer would take a procedure the evidence does not show for the form
+    out = [f"[{str(k).strip()}] {str(v).strip()}" for k, v in patterns.items() if str(v or "").strip() and bool(re.search(r"[一-鿿]", str(v))) == chinese]
+    return out[:limit]
+
+
 CLAIM_SCHEMA = (
     "A claim is {\"kind\": amount|movement|composition|share|difference|annualized|cause|descriptive, \"text\",\n"
     '  "periods": [ISO dates], "cites": [F/D refs], "cause_cites": [N refs], "inference": false}.\n'
@@ -470,8 +504,9 @@ def length_line(view: Dict[str, Any], language: str) -> str:
     return f"LENGTH: at most about {size}; fewer when there is less to say."
 
 
-def writer_system_prompt(language: str) -> str:
-    """The prepared write's instructions: the same rules as the tool loop's, without the tool menu (nothing here calls a tool)."""
+def writer_system_prompt(language: str, buyside: bool = False) -> str:
+    """The prepared write's instructions: the same rules as the tool loop's, without the tool menu (nothing here calls a tool). With buyside the
+    writer is the buyer's adviser (BUYSIDE_RULES) and may offer a cause the notes do not state, as an inference."""
     answer_lang = "简体中文" if language in ("Chi", "Chn") else "English"
     return (
         "You write ONE account's paragraph for a financial due diligence report. EVIDENCE is what Python read from the workbook and\n"
@@ -503,8 +538,9 @@ def writer_system_prompt(language: str) -> str:
         "   up to it.\n"
         "7. Write as the team does: the balance by nature with each group's amount, then the main counterparties; name small\n"
         "   special items (retentions, deposits, aged, disputed or unexplained balances); where a note gives the reason, end with\n"
-        "   what the buyer should check or do (建议...). No working-paper terms (工作底稿, ADJ#, check).\n\n"
-        + CLAIM_SCHEMA
+        "   what the buyer should check or do (建议...). No working-paper terms (工作底稿, ADJ#, check).\n"
+        + (BUYSIDE_RULES if buyside else "") + "\n"
+        + (CLAIM_SCHEMA.replace(_NO_CAUSE_WITHOUT_NOTE, _CAUSE_AS_POSSIBILITY) if buyside else CLAIM_SCHEMA)
     )
 
 
@@ -550,8 +586,12 @@ class AgentController:
     def __init__(self, session: SourceSession, model: Model, *, budget: Optional[Budget] = None, language: Optional[str] = None,
                  memory: Optional[Memory] = None, prepare: bool = False, seed: bool = False, review: bool = False,
                  lead: bool = False, plan: bool = False, tool_loop_on_repeat: bool = False, review_mark: bool = False,
-                 research: bool = False, research_lookups: int = 3, repair_inference: bool = False, judge_binding: bool = False):
+                 research: bool = False, research_lookups: int = 3, repair_inference: bool = False, judge_binding: bool = False,
+                 buyside: bool = False):
         self.session = session
+        #: prepared write only (agent.buyside): the writer is the buyer's adviser (BUYSIDE_RULES), may offer a cause the notes do not state as an
+        #: inference, and is shown the team's own sentences for the account as the form to follow (style_examples)
+        self.buyside = buyside
         #: prepared write only (agent.repair_inference): a draft the verifier passes but only as an inference ("主要因X所致" with no note
         #: behind X) goes back to the writer once before the deck colours it, to cite the note or drop the reason
         self.repair_inference = repair_inference
@@ -1016,6 +1056,10 @@ class AgentController:
                      rejected: Dict[int, List[str]], unresolved: List[str]) -> str:
         # what does not change between a draft and its repairs comes first, so a provider's prompt cache can serve it again
         parts = [f"EVIDENCE for {account} (cite only these refs):\n{_compact(view)}"]
+        examples = style_examples(self.session, account, self.language) if self.buyside else []
+        if examples:
+            parts.append("HOUSE STYLE (the team's own sentences for this account; the form only, <AMT>, <DATE> and <ENTITY> stand where EVIDENCE's own go):\n"
+                         + "\n".join(f"  - {e}" for e in examples))
         open_issues = [i for i in self.issues.values() if not i.resolved and (not i.account or i.account == account)]
         if open_issues:
             parts.append("OPEN ISSUES (from the evidence):\n" + "\n".join(f"  [{i.severity}] {i.message}" + (f" -> {i.suggest}" if i.suggest else "")
@@ -1514,7 +1558,7 @@ class AgentController:
         run.report["lead"] = {"understanding": {"points": points, "cautions": cautions, "difficulty": plan.get("difficulty")},
                               "writer": writer, "rounds": []}
         self._must = [{"ref": ", ".join(p["refs"]) or "-", "why": p["why"], "text": p["point"]} for p in points]
-        system = writer_system_prompt(self.language)
+        system = writer_system_prompt(self.language, self.buyside)
         claims: List[Dict[str, Any]] = []
         rejected: Dict[int, List[str]] = {}
         unresolved: List[str] = []
@@ -1670,7 +1714,7 @@ class AgentController:
         if self.plan and self.router is not None and R.ROLE_ESCALATION in self.router.roles:
             self._plan = self._make_plan(run, account, view, usage)
             run.report["plan"] = self._plan
-        system = writer_system_prompt(self.language)
+        system = writer_system_prompt(self.language, self.buyside)
         router = self.router
         claims: List[Dict[str, Any]] = []
         rejected: Dict[int, List[str]] = {}

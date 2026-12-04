@@ -75,6 +75,16 @@ def lead_write(config: Optional[Dict[str, Any]] = None) -> bool:
     return bool(_agent_block(config).get("lead_write"))
 
 
+def buyside(config: Optional[Dict[str, Any]] = None) -> bool:
+    """agent.buyside (default false): the writer is the buyer's adviser and not a transcriber. It may add, after the facts, what a buyer would
+    take from them (what it means for the net assets or the price, a debt or debt-like item, the quality of a balance, a concentration, a
+    related-party dependence, what to confirm with management), and offer a cause the notes do not state as a possibility, marked as an
+    inference (the deck colours it for a person) and followed by what to ask; and it is shown the team's own sentences for the account
+    (mappings.yml patterns) as the form to follow, with every fact still from the evidence. Off, the writer states figures, notes and
+    nothing else, which read as mechanical."""
+    return bool(_agent_block(config).get("buyside"))
+
+
 def survey(config: Optional[Dict[str, Any]] = None) -> bool:
     """agent.survey (default false): before the paragraphs are written a model supervises a survey that starts from the Financials lines
     (graph.supervise): it reads the state of every line (its tab, what the tab holds, what is missing) and chooses, step by step, what to

@@ -187,6 +187,11 @@ agent:
   # 'researched' is compared with arm 'flash' on books neither was tuned on.
   research: false
   research_lookups: 3
+  # buyside: the writer is the buyer's adviser and not a transcriber (what a balance means for the net assets or the price, the quality of a
+  # balance, a related-party dependence, what to confirm with management), may offer a cause the notes do not state as a possibility marked as an
+  # inference (the deck colours it for a person), and is shown the team's own sentences for the account (mappings.yml patterns) as the form to
+  # follow; every fact still comes from the evidence. Off, the writer states figures and notes and nothing else.
+  buyside: false
   # survey: before the paragraphs are written a model supervises a survey that starts from the Financials lines (agent/graph.py): it reads the
   # state of every line (its tab, what the tab holds, what is missing) and chooses, step by step, what to search for or read in the workbook;
   # what a search finds on a line with a tab is filed as notes the writer may cite. survey_steps is the most steps (one model call each, about

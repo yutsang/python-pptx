@@ -1,6 +1,6 @@
 """The workspace of a single file. Processing the file starts the comments of every account by itself (a paid run, the page shows its progress);
-when it is done the page is one review, two layers to choose the account (BS or IS, then the account), and one button, Make the deck, that writes
-the deck from what is accepted at that moment. The account is chosen with radio buttons and not st.tabs, so the page always knows which account is
+when it is done the page is one review, two layers to choose the account (BS or IS, then the account), and one button, Make the deck (in the agent's
+window, where the person is working), that writes the deck from what is accepted at that moment. The account is chosen with radio buttons and not st.tabs, so the page always knows which account is
 open, on any Streamlit (st.tabs says so only in a recent release; where it does not, the agent asked "Which account?" and forgot what it was asked).
 An account is three panes, the chat the whole height of the right side:
 
@@ -244,9 +244,11 @@ def _proposal(work: Any, key: str, session_state: Any, in_chat: bool = True) -> 
 
 
 def _coloured(text: str, candidate: Any) -> str:
-    """The comment with each sentence the verifier refused in red and each it could not check in orange, where it stands in the paragraph."""
+    """The comment with each sentence the verifier refused in red, and each it could not check or that is the agent's own inference (a cause the notes do
+    not state, offered as a possibility) in orange, where it stands in the paragraph: as the deck colours them. Run again on every draft the agent writes,
+    before and after Keep."""
     for verdict in ((candidate.outcome.get("verdicts") if candidate else None) or []):
-        colour = {"failed": "red", "unverified": "orange"}.get(verdict.get("verdict"))
+        colour = {"failed": "red", "unverified": "orange", "verified_inference": "orange"}.get(verdict.get("verdict"))
         sentence = str(verdict.get("text") or "").strip()
         if colour and sentence and sentence in text and "\n" not in sentence:
             text = text.replace(sentence, f":{colour}[{sentence.replace(chr(92), chr(92) * 2).replace('[', chr(92) + '[').replace(']', chr(92) + ']')}]", 1)
@@ -439,7 +441,14 @@ def _chat(work: Any, accounts: List[str], current: str, session_state: Any, heig
     """The one chat room of step 3, under the comment: the messages in a box that scrolls, a card for each reading the agent proposed (any
     account), one line to type in. It stays as the person moves between accounts. `current` is the account that is open, always known, and
     a sentence is about it unless it names exactly one other account."""
-    st.caption(f"Agent · {current}")
+    head, deck = st.columns([3, 2])
+    head.caption(f"Agent · {current}")
+    if deck.button("Make the deck", type="primary", key="ws_ok", use_container_width=True,
+                   help="Puts the comments that are accepted now into the deck and checks the slides. It can be pressed at any time."):
+        with st.spinner("Writing the deck and checking the slides…"):
+            session_state[EXPORT_KEY] = work.export()
+        st.rerun()
+    _show_export(session_state.get(EXPORT_KEY), reasons=False)
     waiting = [a for a in accounts if a in work.source.proposals and work.source.proposals[a].get("found_by") != FOUND_BY_THE_PAGE]    # the agent's
     box = _box(height)
     text = st.chat_input("yes to apply, or tell the agent what to change" if waiting else "Tell the agent what to change, or ask", key="ws_input")
@@ -741,16 +750,9 @@ def render_workspace(session_state: Any, factory: Optional[Callable[[Any], Any]]
 
     comments = stage(session_state) == "comments"
     if comments:
-        words, ok = st.columns([5, 2])
-        words.markdown("**Review**")
-        if ok.button("Make the deck", type="primary", key="ws_ok", use_container_width=True,
-                     help="Puts the comments that are accepted now into the deck and checks the slides. It can be pressed at any time."):
-            with st.spinner("Writing the deck and checking the slides…"):
-                session_state[EXPORT_KEY] = work.export()
-            st.rerun()
+        st.markdown("**Review**")
         decision = _decision(session_state)                     # what the run found, until a deck made now replaces it
         marked, notes, _rest = _split_findings(decision, accounts)       # what is about no account (the deck as a whole) is in .delivery.json and not on this page
-        _show_export(session_state.get(EXPORT_KEY), reasons=False)
     else:
         st.markdown("**Data**")
         marked, notes = {}, {}
