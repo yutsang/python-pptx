@@ -61,6 +61,10 @@ BASIS_SUPPORT = "supporting_table"
 #: non-current, deposits across short and long, borrowings with their interest). Citable; never part of this account's detail.
 ROLE_RELATED = "related"
 BASIS_RELATED = "related_total"
+#: a figure from a range the agent bound to the account (agent/explore.py bind): another tab, or a block Python did not read. Filed with
+#: ROLE_SUPPORT, so it is citable and the detail check ignores it; each fact carries its binding, its stage and how the range ties to the
+#: adjusted balance (ties | bridged | differs | not_comparable), and the verifier holds a sentence on a `differs` figure to its basis.
+BASIS_LOCATED = "located_support"
 
 CHECK_TOTAL_VS_FINANCIALS = "total_vs_financials"
 CHECK_DETAIL_VS_TOTAL = "detail_vs_total"

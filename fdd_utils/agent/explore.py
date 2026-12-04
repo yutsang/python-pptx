@@ -291,3 +291,324 @@ def read_range(source: Any, sheet: str, cells: str = "", row: int = 0, around: i
     return {"sheet": sheet, "range": range_text((r0, last, c0, c1)), "asked": range_text((r0, r1, region[2], region[3])), "rows": rows,
             "columns": f"{letter(c0)}-{letter(c1)} ({per_row})", "cut": cut}
 
+
+
+# -- bindings (S3): Python's reading, and a range the agent binds to a line ------------------------------------------------
+
+#: what a writer may do with a support's figures, by how they tie to the adjusted balance (PLAN §2.3); shown beside the table in the evidence
+WRITE_RULE = {
+    "ties": "ties to the adjusted balance: may be written as its make-up",
+    "bridged": "differs from the adjusted balance by the adjustment: may be written as its make-up, naming the adjustment",
+    "differs": "on another basis: cite it with its basis (管理层口径下 / per management accounts / 审定数), never as the make-up of the adjusted balance",
+    "not_comparable": "not comparable with the balance (another period, terms, days, a rate): background only",
+}
+BASIS_WORDS = ("口径", "管理层", "管理層", "审定", "審定", "未经调整", "未审", "调整前", "調整前", "账面", "management", "audited", "unadjusted",
+               "before adjustment", "per the", "basis", "book value")
+
+
+def _tol(a: float, b: float) -> float:
+    from ..ai.evidence_contract import TIE_ABSOLUTE, TIE_RELATIVE
+    return max(TIE_ABSOLUTE, TIE_RELATIVE * max(abs(a), abs(b)))
+
+
+def tie_status(total: Optional[float], adjusted: Optional[float], adjustment: Optional[float] = None, comparable: bool = True) -> Dict[str, Any]:
+    """How a range's total stands against the line's adjusted balance: ties, bridged (the gap is the adjustment), differs, or not_comparable (no
+    balance for that period, a column that is not one of the account's periods, a table of terms)."""
+    if not comparable or total is None or adjusted is None:
+        return {"status": "not_comparable", "gap": None, "against": adjusted}
+    gap = abs(adjusted) - abs(total)
+    if abs(gap) <= _tol(total, adjusted):
+        return {"status": "ties", "gap": round(gap, 2), "against": adjusted}
+    if adjustment and min(abs(gap - adjustment), abs(gap + adjustment)) <= _tol(gap, adjustment):
+        return {"status": "bridged", "gap": round(gap, 2), "against": adjusted, "adjustment": adjustment}
+    return {"status": "differs", "gap": round(gap, 2), "against": adjusted}
+
+
+def _adjustment(source: Any, tab: str, period: str) -> Optional[float]:
+    """The account's indicative adjustment for the period, read from its own tab (the total row, the adjustment column), in yuan."""
+    from ..ai.evidence_contract import BASIS_RAW, ROLE_TOTAL
+    df, contract = (getattr(source, "dfs", None) or {}).get(tab), (getattr(source, "contracts", None) or {}).get(tab)
+    if df is None or contract is None:
+        return None
+    col = next((int(c["col_idx"]) for c in df.attrs.get("normalized_columns") or [] if c.get("stage") == "Indicative adjustment" and c.get("date") == period), None)
+    row = next((f.get("row") for f in contract.facts if f["period"] == period and f["role"] == ROLE_TOTAL and f["basis"] == BASIS_RAW), None)
+    frame = frames(source).get(str(df.attrs.get("source_sheet_name") or ""))
+    if col is None or row is None or frame is None or row >= frame.shape[0] or col >= frame.shape[1]:
+        return None
+    from ..financial_common import coerce_numeric
+    v = coerce_numeric(frame.iat[int(row), col])
+    return None if v is None else float(v) * float(df.attrs.get("source_multiplier") or 1)
+
+
+def _adjusted(source: Any, line: Any, period: str) -> Optional[float]:
+    from ..ai.evidence_contract import BASIS_ADJUSTED
+    contract = (getattr(source, "contracts", None) or {}).get(line.tab) if line.tab else None
+    if contract is not None:
+        return contract.total(period, BASIS_ADJUSTED)
+    return line.value if period == line.period else None
+
+
+def _table_total(table: Dict[str, Any], col: int) -> Optional[float]:
+    """A column's total: its last total row, else the sum of its lines."""
+    totals = [r["values"][col] for r in table["rows"] if r.get("total") and col in r["values"]]
+    if totals:
+        return float(totals[-1])
+    values = [r["values"][col] for r in table["rows"] if col in r["values"]]
+    return float(sum(values)) if values else None
+
+
+def _ties(source: Any, line: Any, table: Dict[str, Any], kind: str) -> Dict[str, Dict[str, Any]]:
+    periods = set(getattr((getattr(source, "contracts", None) or {}).get(line.tab), "periods", None) or ([line.period] if line.period else []))
+    out: Dict[str, Dict[str, Any]] = {}
+    for col in table["columns"]:
+        p = col.get("period") or ""
+        comparable = bool(p) and p in periods and not col.get("assumed") and kind != "terms"
+        out[p or col.get("header") or str(col["col"])] = tie_status(_table_total(table, col["col"]), _adjusted(source, line, p) if comparable else None,
+                                                                   _adjustment(source, line.tab, p) if comparable and line.tab else None, comparable)
+    return out
+
+
+def _sheet_multiplier(source: Any, sheet: str) -> float:
+    """What a cell of the sheet is multiplied by to be yuan: an account read from the sheet says (source_multiplier); else the sheet's unit marks."""
+    for df in (getattr(source, "dfs", None) or {}).values():
+        if str(df.attrs.get("source_sheet_name") or "") == sheet:
+            return float(df.attrs.get("source_multiplier") or 1)
+    marks = " ".join((visible(source).get(sheet) or {}).get("unit_markers") or []).lower()
+    return 1_000_000.0 if ("million" in marks or "百万" in marks) else 1000.0 if ("'000" in marks or "千元" in marks) else 1.0
+
+
+def _fingerprint(table: Dict[str, Any]) -> str:
+    import hashlib
+    import json
+    rows = [[r["label"], sorted((str(k), v) for k, v in r["values"].items())] for r in table["rows"]]
+    return hashlib.sha256(json.dumps(rows, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:16]
+
+
+def _read_table(source: Any, sheet: str, region: Tuple[int, int, int, int], periods: Sequence[str]) -> Optional[Dict[str, Any]]:
+    from ..workbook.supporting import read_block
+    frame = frames(source).get(sheet)
+    if frame is None:
+        return None
+    r0, r1, c0, c1 = region
+    region = (r0, min(r1, frame.shape[0] - 1), c0, min(c1, frame.shape[1] - 1))
+    table = read_block(frame, region, periods=list(periods), multiplier=_sheet_multiplier(source, sheet), max_rows=60, max_columns=12)
+    if table is not None:
+        at = _stage_lookup(source, sheet, {})
+        for col in table["columns"]:
+            if not col.get("stage"):
+                col["stage"] = at(table["header_row"] + 1, col["col"])[0]
+    return table
+
+
+def _overlaps(a: Sequence[int], b: Sequence[int]) -> bool:
+    return bool(a) and bool(b) and a[0] <= b[1] and b[0] <= a[1] and a[2] <= b[3] and b[2] <= a[3]
+
+
+def _file_facts(contract: Any, binding: Any, table: Dict[str, Any]) -> List[str]:
+    """The range's figures as facts on the account (basis located_support, role supporting), numbered after every ref the contract already has, each
+    with its binding, its stage and its period's tie."""
+    from ..ai import evidence_contract as ec
+    taken = {f["id"] for f in contract.facts}
+    last = max((int(f["ref"][1:]) for f in contract.facts if str(f.get("ref") or "")[1:].isdigit()), default=len(contract.facts))
+    refs: List[str] = []
+    for row in table["rows"]:
+        for col in table["columns"]:
+            if col["col"] not in row["values"]:
+                continue
+            last += 1
+            period = col.get("period") or ""
+            tie = (binding.ties.get(period) or binding.ties.get(col.get("header") or "") or {}).get("status") or "not_comparable"
+            fid = ec._fact_id(contract.account, period, ec.BASIS_LOCATED, f"{binding.id}|{row['label']}|{col.get('header')}", taken)
+            contract.facts.append({
+                "id": fid, "ref": f"F{last}", "account": contract.account, "period": period, "basis": ec.BASIS_LOCATED, "role": ec.ROLE_SUPPORT,
+                "line": row["label"], "value": float(row["values"][col["col"]]), "unit": "yuan", "sheet": binding.sheet, "visible": True, "row": row.get("row"),
+                "column_index": col["col"], "table": binding.id, "table_title": table.get("title") or binding.title, "where": f"{binding.sheet}!{binding.range}",
+                "column": col.get("header") or "", "period_assumed": bool(col.get("assumed")), "subtotal": bool(row.get("total")),
+                "binding": binding.id, "stage": col.get("stage") or binding.stage, "tie": tie, "parser_version": ec.PARSER_VERSION})
+            refs.append(f"F{last}")
+    return refs
+
+
+def _unfile(contract: Any, binding_id: str) -> int:
+    before = len(contract.facts)
+    contract.facts[:] = [f for f in contract.facts if f.get("binding") != binding_id]
+    return before - len(contract.facts)
+
+
+def python_bindings(source: Any, state: Any) -> int:
+    """Python's own reading written as bindings (located_by python): a headline for every line with a tab (its sheet, the rows the schedule read, the
+    columns of the stage production projected, with their columns) and a support for every table Python filed from the tab itself. Nothing in the
+    contracts changes. Returns how many were written."""
+    from ..ai import evidence_contract as ec
+    from ..financial_common import cell_text
+    from . import state as S
+    made = 0
+    for line in state.lines:
+        if line.status == S.SKIPPED or not line.tab or line.headline:
+            continue
+        df, contract = (getattr(source, "dfs", None) or {}).get(line.tab), (getattr(source, "contracts", None) or {}).get(line.tab)
+        if df is None or contract is None:
+            continue
+        attrs = df.attrs
+        sheet = str(attrs.get("source_sheet_name") or "")
+        stage = attrs.get("prompt_analysis_stage")
+        cols = {str(c["date"]): int(c["col_idx"]) for c in attrs.get("normalized_columns") or [] if c.get("stage") == stage}
+        if not sheet or not cols or "__source_row_idx" not in df.columns:
+            continue
+        rows = [int(r) for r in df["__source_row_idx"].tolist() if r == r]
+        frame = frames(source).get(sheet)
+        label_col = min(cols.values()) - 1
+        if frame is not None and rows:
+            first = cell_text(df.iloc[0, 0])
+            label_col = next((c for c in range(min(cols.values())) if cell_text(frame.iat[rows[0], c]) == first), label_col)
+        region = [min(rows), max(rows), max(0, label_col), max(cols.values())] if rows else []
+        binding = S.Binding(id=state.next_binding_id(), line=line.name, role="headline", kind="breakdown", sheet=sheet,
+                            range=range_text(tuple(region)) if region else "", header_row=None, label_col=label_col, period_cols=cols, stage=stage,
+                            unit=float(attrs.get("source_multiplier") or 1), located_by=S.BY_PYTHON, status=S.IN_FORCE, account=line.tab,
+                            title=str(attrs.get("block_title") or "")[:80], region=region)
+        for p in contract.periods:
+            binding.ties[p] = tie_status(contract.total(p, ec.BASIS_RAW), contract.total(p, ec.BASIS_ADJUSTED))
+        state.bindings[binding.id] = binding
+        line.headline = binding.id
+        made += 1
+        tables: Dict[str, List[Dict[str, Any]]] = {}
+        for f in contract.facts:
+            if f.get("role") == ec.ROLE_SUPPORT and f.get("basis") == ec.BASIS_SUPPORT:
+                tables.setdefault(str(f.get("table")), []).append(f)
+        for tid, facts in tables.items():
+            region_s = parse_a1(str(facts[0].get("where") or ""))
+            support = S.Binding(id=state.next_binding_id(), line=line.name, role="support", kind="other", sheet=str(facts[0].get("sheet") or sheet),
+                                range=str(facts[0].get("where") or ""), stage=None, unit=1.0, located_by=S.BY_PYTHON, status=S.IN_FORCE, account=line.tab,
+                                title=str(facts[0].get("table_title") or "")[:80], facts=[f["ref"] for f in facts], region=list(region_s) if region_s else [])
+            by_period: Dict[str, List[Dict[str, Any]]] = {}
+            for f in facts:
+                by_period.setdefault(f["period"], []).append(f)
+            for p, fs in by_period.items():
+                subtotal = [f for f in fs if f.get("subtotal")]
+                total = (subtotal[-1]["value"] if subtotal else sum(f["value"] for f in fs))
+                assumed = any(f.get("period_assumed") for f in fs)
+                support.ties[p] = tie_status(total, contract.total(p, ec.BASIS_ADJUSTED), _adjustment(source, line.tab, p), comparable=not assumed)
+            state.bindings[support.id] = support
+            line.supports.append(support.id)
+            made += 1
+    for row in state.map:
+        row["lines"] = sorted({b.line for b in state.bindings.values() if b.sheet == row["sheet"]})
+    return made
+
+
+def bind(source: Any, state: Any, line: str, sheet: str, cells: str, role: str = "support", kind: str = "other", why: str = "",
+         by: str = "agent") -> Dict[str, Any]:
+    """A range of a sheet bound to a Financials line. Python reads the range (header row, label column, period columns, stage, unit) and says how it
+    ties to the line's adjusted balance. A support is filed on the line's account as facts the writer may cite, whatever its tie; a headline other
+    than Python's is recorded as a proposal for a person, never applied. Refused, with the reason: a line not in the state, a hidden sheet, a
+    Financials sheet, a range that is empty or holds fewer than three figures (or no table of amounts), a range that overlaps one already bound to the
+    line. A headline on a tab that has indicative adjusted columns, bound to another stage, is sent back once with the tab's stages; bound again it
+    is kept as a proposal, with the agent's reason, for a person to see."""
+    from . import state as S
+    target = state.line(line)
+    if target is None:
+        raise _err("UNKNOWN_LINE", f"no Financials line '{line}' in the state")
+    if role not in ("headline", "support"):
+        raise _err("BAD_ARGS", "role is headline or support")
+    _sheet_or_fail(source, sheet)
+    if sheet in financial_sheets(source):
+        raise _err("FINANCIALS_SHEET", f"'{sheet}' is the Financials itself: a line is bound to where it is read or supported, not to the Financials")
+    region = parse_a1(cells)
+    if region is None:
+        raise _err("BAD_ARGS", f"'{cells}' is not an A1 range")
+    python = state.headline_of(target)
+    if role == "headline" and python is not None and python.sheet == sheet and python.region and list(region) == list(python.region):
+        target.confirmed = by                       # Python's own range: the agent confirms the reading, nothing is read again
+        state.trail.append({"step": state.steps, "phase": "bind", "node": "confirm", "line": target.name, "did": f"{sheet}!{python.range}", "gate": "the headline is Python's: confirmed"})
+        return {"ok": True, "confirmed": python.id, "binding": python.to_dict()}
+    for b in state.bindings_of(target.name):
+        if b.sheet == sheet and b.region and _overlaps(region, b.region) and not (role == "headline" and b.role == "headline"):
+            raise _err("OVERLAP", f"{sheet}!{range_text(region)} overlaps {b.id} ({b.role}, {b.sheet}!{b.range}) already bound to '{target.name}'")
+    contract = (getattr(source, "contracts", None) or {}).get(target.tab) if target.tab else None
+    periods = list(getattr(contract, "periods", None) or ([target.period] if target.period else []))
+    table = _read_table(source, sheet, region, periods)
+    if table is None:
+        raise _err("NO_TABLE", f"Python could not read a table of amounts from {sheet}!{range_text(region)}: it is empty, or has no label column, "
+                               "fewer than three figures, only rates or counts, or is a tie-out")
+    stages = sorted({str(c.get("stage")) for c in table["columns"] if c.get("stage")})
+    binding = S.Binding(id=state.next_binding_id(), line=target.name, role=role, kind=kind or "other", sheet=sheet, range=range_text(region),
+                        header_row=table["header_row"], label_col=table["label_col"],
+                        period_cols={str(c["period"]): int(c["col"]) for c in table["columns"] if c.get("period") and not c.get("assumed")},
+                        stage=stages[0] if len(stages) == 1 else (", ".join(stages) or None), unit=float(table["unit"]), located_by=by, why=str(why or "")[:240],
+                        account=target.tab, title=str(table.get("title") or "")[:80], fingerprint=_fingerprint(table), region=list(region))
+    binding.ties = _ties(source, target, table, binding.kind)
+    read = {"title": table.get("title"), "columns": [{"letter": letter(c["col"]), "header": c.get("header"), "period": c.get("period"), "stage": c.get("stage"),
+                                                     "assumed": bool(c.get("assumed"))} for c in table["columns"]],
+            "rows": len(table["rows"]), "unit": table["unit"]}
+    if role == "headline":
+        info = stage_columns(source, sheet)
+        if info["has_preferred"] and binding.stage != PREFERRED_STAGE:
+            if not target.attempts.get("headline_gate"):
+                target.attempts["headline_gate"] = 1
+                binding.status, binding.note = S.REJECTED, f"sent back: '{sheet}' has indicative adjusted columns and this range is read as {binding.stage or 'no stage'}"
+                state.bindings[binding.id] = binding
+                state.trail.append({"step": state.steps, "phase": "bind", "node": "bind", "line": target.name, "did": f"{sheet}!{binding.range} headline", "gate": binding.note})
+                return {"ok": False, "sent_back": binding.note, "stages": info, "binding": binding.to_dict(), "read": read,
+                        "hint": "bind the indicative adjusted columns, or bind this again with the reason it is the headline"}
+            binding.note = f"kept against the stage gate (the tab has indicative adjusted columns): {binding.why or 'no reason given'}"
+        binding.status = S.PROPOSED
+        target.confirmed = target.confirmed or "proposed"
+        state.bindings[binding.id] = binding
+        state.trail.append({"step": state.steps, "phase": "bind", "node": "bind", "line": target.name, "did": f"{sheet}!{binding.range} headline",
+                            "gate": "proposed for a person (a headline is never changed by the agent)" + (f"; {binding.note}" if binding.note else "")})
+        return {"ok": True, "proposed": binding.id, "binding": binding.to_dict(), "read": read}
+    binding.status = S.IN_FORCE
+    if contract is not None:
+        binding.facts = _file_facts(contract, binding, table)
+    else:
+        binding.note = "the line has no tab: the range is kept in the state and not filed as evidence"
+    target.supports.append(binding.id)
+    state.bindings[binding.id] = binding
+    for row in state.map:
+        if row["sheet"] == sheet and target.name not in row["lines"]:
+            row["lines"].append(target.name)
+    state.trail.append({"step": state.steps, "phase": "bind", "node": "bind", "line": target.name, "did": f"{sheet}!{binding.range} support ({binding.kind})",
+                        "gate": f"{binding.tie_summary() or 'no tie'}; {len(binding.facts)} fact(s) filed" + (f"; {binding.note}" if binding.note else "")})
+    return {"ok": True, "binding": binding.to_dict(), "facts": binding.facts, "ties": binding.ties, "read": read,
+            "rule": {p: WRITE_RULE.get(t.get("status"), "") for p, t in binding.ties.items()}}
+
+
+def unbind(source: Any, state: Any, binding_id: str, by: str = "agent", why: str = "") -> Dict[str, Any]:
+    """Take a binding back. The agent takes back only its own; a person may reject any (Python's reading stays in the evidence: only its binding is
+    marked, because the contract is the extractor's)."""
+    from . import state as S
+    b = state.bindings.get(str(binding_id))
+    if b is None:
+        raise _err("UNKNOWN_BINDING", f"no binding {binding_id!r}")
+    if by == S.BY_AGENT and b.located_by != S.BY_AGENT:
+        raise _err("NOT_YOURS", f"{b.id} was bound by {b.located_by}: the agent takes back only what it bound")
+    removed = 0
+    if b.located_by == S.BY_AGENT and b.role == "support":
+        contract = (getattr(source, "contracts", None) or {}).get(b.account)
+        removed = _unfile(contract, b.id) if contract is not None else 0
+    b.status, b.note = S.REJECTED, (f"rejected by {by}" + (f": {why}" if why else ""))
+    line = state.line(b.line)
+    if line is not None and b.id in line.supports:
+        line.supports.remove(b.id)
+    state.trail.append({"step": state.steps, "phase": "person" if by == S.BY_PERSON else "bind", "node": "unbind", "line": b.line, "did": b.id, "gate": f"{removed} fact(s) taken out"})
+    return {"ok": True, "binding": b.id, "facts_removed": removed}
+
+
+def refile_bindings(source: Any, state: Any) -> List[str]:
+    """After a session is reopened (or the workbook read again): every support the agent bound is read again and filed as facts, in the order it was
+    bound, so its refs come out as they were; a range that now reads differently is marked stale and filed nowhere. Returns the stale ids."""
+    from . import state as S
+    stale: List[str] = []
+    for b in sorted(state.bindings.values(), key=lambda x: int(x.id[1:]) if x.id[1:].isdigit() else 0):
+        if b.located_by != S.BY_AGENT or b.role != "support" or b.status != S.IN_FORCE or not b.region:
+            continue
+        line = state.line(b.line)
+        contract = (getattr(source, "contracts", None) or {}).get(b.account) if b.account else None
+        table = _read_table(source, b.sheet, tuple(b.region), list(getattr(contract, "periods", None) or []))
+        if table is None or _fingerprint(table) != b.fingerprint or line is None:
+            b.status, b.note = S.STALE, "the range reads differently since it was bound: bind it again"
+            stale.append(b.id)
+            continue
+        if contract is not None and not any(f.get("binding") == b.id for f in contract.facts):
+            b.facts = _file_facts(contract, b, table)
+    return stale

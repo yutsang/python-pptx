@@ -105,6 +105,8 @@ class Binding:
     note: str = ""                      # what the gate said, when it said something
     account: str = ""                   # the contract its facts are filed on (the line's tab)
     title: str = ""
+    fingerprint: str = ""               # a hash of what the range read: a refresh that reads it differently marks the binding stale
+    region: List[int] = field(default_factory=list)                 # [first row, last row, first col, last col], 0-based, as `range` says in A1
 
     def to_dict(self) -> Dict[str, Any]:
         return {f.name: getattr(self, f.name) for f in fields(self)}

@@ -513,6 +513,17 @@ _TOOLS += [
           "row": {"type": "int", "required": False, "help": "1-based; with around"}, "around": {"type": "int", "required": False, "help": "rows each side, default 8"},
           "block": {"type": "int", "required": False, "help": "a block id from map/grep"}, "max_cells": {"type": "int", "required": False, "help": "default 600"}},
          lambda session, sheet, range="", **kw: _x().read_range(session, sheet, cells=range, **kw), reads_evidence=False, in_prompt=False),
+    Tool("bind", "Bind a range to a Financials line: as its headline (where its balance is read; a change is only proposed, a person decides) or as a "
+         "support (its figures become facts you may cite). Python reads the range and says how it ties to the adjusted balance.",
+         {"line": {"type": "str", "required": True, "help": "the Financials line, as the state names it"}, "sheet": {"type": "str", "required": True, "help": ""},
+          "range": {"type": "str", "required": True, "help": "A1, the whole table with its header and labels"},
+          "role": {"type": "str", "required": False, "help": "headline | support (default)"},
+          "kind": {"type": "str", "required": False, "help": "breakdown | ageing | movement | terms | list | other"},
+          "why": {"type": "str", "required": False, "help": "one sentence: why this is it"}},
+         lambda session, line, sheet, range, role="support", kind="other", why="": _x().bind(session, _book(session), line, sheet, range, role, kind, why),
+         in_prompt=False),
+    Tool("unbind", "Take back a binding you made (a B id).", {"id": {"type": "str", "required": True, "help": "B id"}},
+         lambda session, id: _x().unbind(session, _book(session), id), in_prompt=False),
 ]
 
 TOOLS: Dict[str, Tool] = {t.name: t for t in _TOOLS}

@@ -2580,7 +2580,9 @@ def _supporting_view(contract: EvidenceContract, totals: Dict[str, float], shown
         t["rows"].setdefault((f.get("row"), f["line"]), {"subtotal": bool(f.get("subtotal"))})[col] = f
     latest = next((totals[p] for p in reversed(shown_periods) if totals.get(p)), 0.0)
     out = []
-    for tid in sorted(tables, key=lambda x: int(x[1:]) if x[1:].isdigit() else 0)[:max_tables]:
+    bound_tables = {f["table"] for f in contract.facts if f["role"] == ROLE_SUPPORT and f.get("binding")}
+    # a range the agent bound comes before Python's own tables (it is why it was bound); without one the order is as it always was
+    for tid in sorted(tables, key=lambda x: (x not in bound_tables, int(x[1:]) if x[1:].isdigit() else 0))[:max_tables]:
         t = tables[tid]
         cols = t["columns"]
         ranked = sorted(t["rows"].items(), key=lambda kv: -max((abs(f["value"]) for c, f in kv[1].items() if c != "subtotal"), default=0))
@@ -2596,6 +2598,13 @@ def _supporting_view(contract: EvidenceContract, totals: Dict[str, float], shown
                          **({"subtotal": True} if cells["subtotal"] else {})})
         entry = {"title": t["title"], "where": t["where"],
                  "columns": [{"head": h, "period": p, **({"period_assumed": True} if a else {})} for h, p, a in cols], "rows": rows}
+        bound = [f for f in contract.facts if f.get("table") == tid and f.get("binding")]
+        if bound:
+            # a range the agent bound (agent/explore.py): its stage and how it ties to the adjusted balance decide how it may be written
+            from ..agent.explore import WRITE_RULE
+            ties = sorted({str(f.get("tie")) for f in bound})
+            entry["binding"] = {"id": bound[0]["binding"], "stage": bound[0].get("stage") or "not stated", "ties": ", ".join(ties),
+                                "rule": " / ".join(WRITE_RULE.get(t, "") for t in ties)}
         if len(t["rows"]) > len(rows):
             entry["rows_not_shown"] = len(t["rows"]) - len(rows)
         out.append(entry)

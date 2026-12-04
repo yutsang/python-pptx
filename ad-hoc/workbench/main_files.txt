@@ -99,6 +99,7 @@ ad-hoc/workbench/test_deck_lineage.py
 ad-hoc/workbench/test_deck_peek.py
 ad-hoc/workbench/test_delivery_decision.py
 ad-hoc/workbench/test_evidence_contract.py
+ad-hoc/workbench/test_explore.py
 ad-hoc/workbench/test_extract_private_settings.py
 ad-hoc/workbench/test_findings.py
 ad-hoc/workbench/test_graph.py

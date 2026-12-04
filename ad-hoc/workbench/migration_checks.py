@@ -67,6 +67,7 @@ SUITES = [
     "test_findings",            # step 4: the key findings of the whole book; each figure is worked out again by Python from the model's expression; no model
     "test_buyside",             # agent.buyside: the buyer's-adviser rule and the team's sentences in the writer's prompt; the prompt without the flag is unchanged
     "test_state",               # the one state of a databook and the agent's raw moves on the workbook (map, grep, stages, read, bind); no model
+    "test_explore",             # bindings: Python's reading, a range the agent binds, the gates, the facts, the survey and findings with the new tools; scripted
     "test_graph",               # the Financials-first survey: a state graph (inventory, locate, support) with a supervisor and gates, no model; real-book part skips without a workbook
     "test_layout",              # which column of a tab is the item and which the category: describe, propose, apply, take back; real-book parts skip without a workbook
     "test_overview_unit",       # page 1 of a deck says thousands and shows thousands with no Financials sheet; skipped without FDD_FLOW_WORKBOOK or databook.xlsx and the template
