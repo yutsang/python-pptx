@@ -179,5 +179,115 @@ class OnABook(unittest.TestCase):
         self.assertFalse([f for f in contract.facts if f.get("binding") == mine.data["binding"]["id"]])
 
 
+class Router:
+    """A scripted model behind call_as: gives these replies in order (the last one again when they run out) and keeps what it was shown."""
+
+    roles = ("primary", "escalation")
+
+    def __init__(self, replies):
+        self.replies, self.shown, self.i = list(replies), [], 0
+
+    def call_as(self, role, system, user, max_tokens, label):
+        self.shown.append(user)
+        self.i += 1
+        return {"content": json.dumps(self.replies[min(self.i, len(self.replies)) - 1], ensure_ascii=False)}
+
+
+def confirm_the_largest(book, n=8):
+    """The steps that answer the gate on done: confirm the largest lines' headlines, note the ones with no tab."""
+    ranked = sorted((x for x in book.lines if x.status != S.SKIPPED and x.value is not None), key=lambda x: -abs(x.value))[:n]
+    return [{"action": "confirm", "line": x.name} if x.headline else {"action": "note", "line": x.name, "note": "no tab; the Financials is all"} for x in ranked]
+
+
+class BoundWriter:
+    """The scripted writer of entity_trial, which also writes one sentence on the first figure of a table the agent bound, when the evidence shows one."""
+
+    def __init__(self):
+        import entity_trial
+        self.inner, self.cited = entity_trial.ScriptedWriter("flash"), []
+
+    def __call__(self, system, user, max_tokens):
+        import entity_trial
+        reply = json.loads(self.inner(system, user, max_tokens)["content"])
+        view = entity_trial._writer_view(user)
+        table = next((t for t in (view or {}).get("supporting_tables") or [] if t.get("binding")), None)
+        if table is not None:
+            row = max((r for r in table["rows"] if not r.get("subtotal") and r["refs"][-1]), key=lambda r: abs(r["wan"][-1] or 0))
+            claim = {"account": view["account"], "kind": "amount", "periods": [table["columns"][-1]["period"]], "cites": [row["refs"][-1]],
+                     "text": f"{row['line']}收入{abs(row['wan'][-1]):,.1f}万元"}
+            self.cited.append(row["refs"][-1])
+            if "draft" in reply:
+                reply["draft"]["claims"].append(claim)
+            elif "add" in reply:
+                reply["add"].append(claim)
+        return {"content": json.dumps(reply, ensure_ascii=False), "prompt_tokens": None, "completion_tokens": None}
+
+
+@unittest.skipUnless(os.path.exists(WORKBOOK), "needs a databook (FDD_FLOW_WORKBOOK)")
+class ExploringSurvey(unittest.TestCase):
+    """S4: the survey with agent.explore, driven by a scripted model. What the model says it does, and what the state becomes."""
+
+    def setUp(self):
+        from fdd_utils.agent.workspace import WorkSession
+        self.writer = BoundWriter()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.work = WorkSession.open(WORKBOOK, model=self.writer, model_name="scripted", config={"agent": {"explore": True}})
+        self.book = self.work.state
+
+    def survey(self, replies, steps=8):
+        from fdd_utils.agent import graph as G
+        router = Router(replies)
+        events = []
+        self.work.survey = G.supervise(self.work.source, router, max_steps=steps, explore=True, on_step=events.append)
+        return router, events
+
+    def test_end_to_end_a_grep_finds_a_range_on_another_tab_it_is_bound_its_facts_reach_the_writer_and_the_sentence_is_verified(self):
+        revenue = self.book.line(REVENUE)
+        latest = self.src_contract().total(self.src_contract().periods[-1], "authority_adjusted")
+        router, events = self.survey([
+            {"actions": [{"action": "grep", "number": f"{latest / 10000:,.1f}", "unit": "万元"}]},
+            {"actions": [{"action": "stages", "sheet": CROSS_SHEET}, {"action": "read", "sheet": CROSS_SHEET, "range": "B1:K18"}]},
+            {"actions": [{"action": "bind", "line": REVENUE, "sheet": CROSS_SHEET, "range": CROSS_RANGE, "role": "support", "kind": "breakdown", "why": "revenue by customer"}]},
+            {"actions": confirm_the_largest(self.book)[:6]}, {"actions": confirm_the_largest(self.book)[6:]},
+            {"actions": [{"action": "done", "why": "the large lines are read where they should be"}]}])
+        self.assertIn(f"{CROSS_SHEET}!", router.shown[1], "the grep's hits on the other tab came back to the model")
+        self.assertRegex(router.shown[1], r"Indicative adjusted", "each with the stage of its column")
+        self.assertIn("READ", router.shown[2])
+        bound = [b for b in self.book.bindings.values() if b.located_by == S.BY_AGENT]
+        self.assertEqual([(b.line, b.sheet, b.status, b.tie_summary()) for b in bound], [(REVENUE, CROSS_SHEET, S.IN_FORCE, "ties")])
+        self.assertIn(bound[0].id, revenue.supports)
+        self.assertEqual(self.work.survey.trail[-1]["gate"], "the model is satisfied")
+        self.assertTrue(any(e["kind"] == "bind" for e in events), "the steps are reported as they happen")
+        turn = self.work.edit("重写这段", account=REVENUE_TAB)
+        candidate = self.work.source.candidates[REVENUE_TAB]
+        self.assertTrue(self.writer.cited, "the writer was shown the bound table")
+        verdicts = {c["text"]: v["verdict"] for c, v in zip(candidate.claims, candidate.outcome["verdicts"])}
+        sentence = next(t for c, t in ((c, c["text"]) for c in candidate.claims) if self.writer.cited[-1] in c.get("cites", []))
+        self.assertEqual(verdicts[sentence], "verified", (turn.stop_reason, verdicts))
+
+    def src_contract(self):
+        return self.work.source.contracts[REVENUE_TAB]
+
+    def test_done_is_sent_back_while_a_large_headline_is_unconfirmed_and_let_through_after_two(self):
+        router, _ = self.survey([{"actions": [{"action": "done"}]}] * 3)
+        gates = [t["gate"] for t in self.work.survey.trail if t.get("node") == "done"]
+        self.assertEqual(len(gates), 3)
+        self.assertTrue(gates[0].startswith("sent back:") and gates[1].startswith("sent back:"))
+        self.assertEqual(gates[2], "the model is satisfied")
+        self.assertIn("sent back:", router.shown[1], "the model reads why it was sent back")
+
+    def test_a_refusal_is_a_result_the_model_reads_and_the_read_shows_columns_past_the_tenth(self):
+        head = self.book.headline_of(self.book.line(REVENUE))
+        router, _ = self.survey([
+            {"actions": [{"action": "bind", "line": REVENUE, "sheet": sorted(X.financial_sheets(self.work.source))[0], "range": "A1:H30"},
+                         {"action": "read", "sheet": head.sheet, "range": head.range}, {"action": "question", "line": REVENUE, "question": "who are the customers?"}]},
+            {"actions": [{"action": "done"}]}], steps=2)
+        self.assertIn("BIND refused: FINANCIALS_SHEET", router.shown[1])
+        last_col = X.letter(max(head.period_cols.values()))
+        self.assertRegex(router.shown[1], rf"\b{last_col}\d+=", "the read shows the last projected column, past the tenth")
+        self.assertEqual(self.book.line(REVENUE).questions, ["who are the customers?"])
+        self.assertIs(self.work.survey, self.work.source.book_state, "the survey is the session's one state")
+
+
 if __name__ == "__main__":
     unittest.main()

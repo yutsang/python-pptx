@@ -266,7 +266,7 @@ def request_for(account: str, guidance: str = "") -> str:
 def run_book(work: Any, accounts: Optional[List[str]] = None, *, on_account: Optional[Callable[..., Any]] = None,
              on_review: Optional[Callable[..., Any]] = None, overview: bool = True, deck: bool = True, out_path: str = "",
              issues_dir: Optional[Any] = ISSUE_DIR, max_calls: Optional[int] = None, max_tokens: Optional[int] = None,
-             guidance: Optional[Dict[str, str]] = None) -> BookResult:
+             guidance: Optional[Dict[str, str]] = None, on_survey: Optional[Callable[[Dict[str, str]], None]] = None) -> BookResult:
     """Write every account in scope (or `accounts`), the overviews, and export the deck. `on_account(key, turn)` is called as each
     account finishes; `guidance` is a person's remarks per account (the app's "User remarks"), put to the writer with that account's
     request. Returns what was written; a model that failed or a budget that ran out is in the result, not raised."""
@@ -280,10 +280,12 @@ def run_book(work: Any, accounts: Optional[List[str]] = None, *, on_account: Opt
     work.shared.limits.max_tokens = tokens          # a book's guard replaces the session cap of an ask or edit (None: no cap)
     result = BookResult(work=work, accounts=keys)
     from . import flag as F
-    if F.survey(work.config):
+    if F.survey(work.config) or F.explore(work.config):
         from . import graph as G
         try:
-            work.survey = result.survey = G.supervise(work.source, work._router(), role=F.survey_role(work.config), max_steps=F.survey_steps(work.config))
+            # with agent.explore the survey works on the session's one state with the new tools; its steps go to on_survey as they happen
+            work.survey = result.survey = G.supervise(work.source, work._router(), role=F.survey_role(work.config), max_steps=F.survey_steps(work.config),
+                                                      explore=F.explore(work.config), on_step=on_survey)
         except R.BudgetExhausted as exc:
             result.survey_error = str(exc)
         except Exception as exc:                                            # noqa: BLE001 -- the survey is an addition: the paragraphs are written without it

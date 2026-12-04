@@ -72,7 +72,12 @@ def _run(work: Any, progress_callback: Optional[Callable[..., Any]], out_path: s
         if progress_callback is not None:
             progress_callback(done[0], len(accounts), key)
 
-    return B.run_book(work, accounts, on_account=on_account, out_path=out_path, guidance=guidance)
+    def on_survey(event: Dict[str, str]) -> None:
+        # the survey runs before the first account (agent.survey or agent.explore): its steps are shown where the accounts' progress is
+        if progress_callback is not None:
+            progress_callback(0, len(accounts), "survey · " + str(event.get("text") or "")[:70])
+
+    return B.run_book(work, accounts, on_account=on_account, out_path=out_path, guidance=guidance, on_survey=on_survey)
 
 
 def run_for_entity(*, extracted: Dict[str, Any], model_type: str = "local", model_name: Optional[str] = None,

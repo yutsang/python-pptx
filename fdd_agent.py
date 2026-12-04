@@ -462,7 +462,8 @@ def cmd_book(args) -> int:
             bar.update(1)
             bar.set_postfix(ok=sum(1 for c in work.source.candidates.values() if c.accepted and c.validated), calls=work.model_calls)
 
-    result = B.run_book(work, accounts, on_account=on_account, deck=not args.no_deck, out_path=args.out or "", max_calls=args.max_calls, max_tokens=args.max_tokens)
+    result = B.run_book(work, accounts, on_account=on_account, deck=not args.no_deck, out_path=args.out or "", max_calls=args.max_calls, max_tokens=args.max_tokens,
+                        on_survey=lambda e: bar.set_postfix_str(("survey " + e["text"])[:60]) if bar is not None else None)
     if bar is not None:
         bar.close()
     return _print_book(result, args)
@@ -552,7 +553,7 @@ def cmd_survey(args) -> int:
         work = _work(args)
         session, steps = work.source, int(args.steps or F.survey_steps(work.config))
         bar = tqdm(total=steps, desc="supervisor replies", leave=False)
-        survey = G.supervise(session, work._router(), role=F.survey_role(work.config), max_steps=steps,
+        survey = G.supervise(session, work._router(), role=F.survey_role(work.config), max_steps=steps, explore=bool(args.explore or F.explore(work.config)),
                              progress=lambda done, ceiling, name: (bar.update(1), bar.set_postfix_str(str(name)[:24])))
         bar.close()
     else:
@@ -580,6 +581,15 @@ def cmd_survey(args) -> int:
     for x in shown:
         for note in getattr(x, "insight", []) or []:
             print(f"  note {x.name}: {note[:160]}")
+    for b in getattr(survey, "bindings", {}).values():
+        if b.located_by != "python":
+            print(f"  bind {b.id} {b.line}: {b.role} {b.sheet}!{b.range} {b.stage or 'no stage'} [{b.status}] {b.tie_summary()} {len(b.facts)} fact(s)"
+                  + (f" - {b.note}" if b.note else "") + (f" ({b.why[:60]})" if b.why else ""))
+    for x in shown:
+        for q in getattr(x, "questions", []) or []:
+            print(f"  ask  {x.name}: {q[:160]}")
+        if getattr(x, "confirmed", ""):
+            print(f"  headline of {x.name} confirmed by {x.confirmed}")
     if args.ask:
         print(f"  usage: {work._router().budget.charged_tokens:,} tokens charged over {work._router().budget.calls} call(s)"
               + (f", cost {work._router().budget.cost}" if work._router().budget.cost is not None else ""))
@@ -813,6 +823,7 @@ def main(argv=None) -> int:
     sv = sub.add_parser("survey"); common(sv); model_args(sv)
     sv.add_argument("--trail", action="store_true", help="every step the graph took, with the check after it")
     sv.add_argument("--ask", action="store_true", help="a model supervises the survey (search, read, done): a few calls, paid. Without it nothing is asked")
+    sv.add_argument("--explore", action="store_true", help="with --ask: the agent's own hands on the workbook (grep, stages, read, bind), as agent.explore does")
     sv.add_argument("--steps", type=int, default=None, help="with --ask: the most replies the model may take (default agent.survey_steps in config.yml, 32)")
     sv.set_defaults(fn=cmd_survey)
     stt = sub.add_parser("state"); common(stt); stt.set_defaults(fn=cmd_state)

@@ -448,13 +448,17 @@ def _do_note(line: Optional[Line], note: str) -> Dict[str, Any]:
     return {"node": "note", "line": line.name, "did": note[:90], "gate": "noted on the line", "seen": note[:140]}
 
 
-def supervise(source: Any, router: Any, *, role: str = "escalation", max_steps: int = 32, progress: Any = None) -> Survey:
+def supervise(source: Any, router: Any, *, role: str = "escalation", max_steps: int = 32, progress: Any = None, explore: bool = False,
+              on_step: Any = None) -> Survey:
     """The free pass first (inventory, locate, support), then a model reads the state and chooses the steps until it says done, the replies are used
     up (max_steps counts replies; each carries up to six steps), or its replies cannot be read twice in a row. After each step the state checks what
     it was asked (a line that exists, a word not searched on the line before, only ids it was shown) and puts the result in the state and on the
     trail, where the model sees it at the next reply. Two gates: `done` is sent back (at most twice) while one of the largest lines has had no step
     and no note, and a hit the model does not judge in the reply after it was shown is dropped. A reply is one model call: the state is a few
-    thousand tokens in, the steps a few hundred out."""
+    thousand tokens in, the steps a few hundred out. With `explore` (agent.explore) the survey is explore_survey: the session's one state and the
+    agent's own hands on the workbook."""
+    if explore:
+        return explore_survey(source, router, role=role, max_steps=max_steps, progress=progress, on_step=on_step)
     from . import findings as FD
     survey = run_survey(source)
     if survey.stopped:
@@ -527,4 +531,247 @@ def supervise(source: Any, router: Any, *, role: str = "escalation", max_steps: 
             progress(survey.model_calls, max_steps, (survey.trail[-1].get("line") or survey.trail[-1]["node"]) if survey.trail else "")
         if finished:
             break
+    return survey
+
+
+# -- agent.explore: the survey with the agent's own hands on the workbook (PLAN_agent_state.md S4) ----------------------------
+
+#: the policy every exploring prompt carries (PLAN §2.3); findings.py shows it too
+BASIS_POLICY = (
+    "BASIS. The headline figure of a line is the indicative adjusted one (示意性调整后 / Indicative adjusted), unless the tab has no such stage. A supporting\n"
+    "range may be on another basis (management accounts, audited, another date, another unit, another sheet): that is normal, not an error. Bind it all the\n"
+    "same and say what it is; Python tells you whether it ties to the adjusted balance, differs by the adjustment (bridged), or differs. A range that\n"
+    "differs can still be used, but the writer must state its basis and may not present it as the make-up of the adjusted balance.\n"
+)
+
+EXPLORE_SYSTEM = (
+    "You supervise a buy-side financial due diligence survey of ONE workbook, before the paragraphs of the report are written. You have the workbook open:\n"
+    "you find where each line's figures are, and the ranges that explain them, and you bind them to the line. You never type a figure: you point at a\n"
+    "place, Python reads the cells.\n"
+    "STATE lists every line of the Financials: its balance (万元), its tab, its HEADLINE (the range Python reads it from, its stage, and whether it was\n"
+    "confirmed), its SUPPORTS (bound ranges, each with how it ties), what you noted. MAP lists the visible sheets. LINE IN FOCUS gives the line you\n"
+    "worked on last in full.\n" + BASIS_POLICY +
+    "Each reply carries up to six steps, in order: {\"actions\": [ ... ]}. A step is ONE of:\n"
+    "  grep     {\"action\": \"grep\", \"number\": \"1,234.5\", \"unit\": \"万元\"} or {\"action\": \"grep\", \"query\": \"账龄\"}, optionally \"sheet\": where a figure or a word\n"
+    "           is in the workbook (not the Financials). A number hit says its cell, its row label, and the STAGE and period of its column.\n"
+    "  stages   {\"action\": \"stages\", \"sheet\": \"...\"}: which columns of a sheet are which stage and which period.\n"
+    "  read     {\"action\": \"read\", \"sheet\": \"...\", \"range\": \"T5:W40\"} or \"row\": n: the cells, every column.\n"
+    "  bind     {\"action\": \"bind\", \"line\": \"<line>\", \"sheet\": \"...\", \"range\": \"B4:K20\", \"role\": \"support\" | \"headline\", \"kind\": \"breakdown\" | \"ageing\" |\n"
+    "           \"movement\" | \"terms\" | \"list\" | \"other\", \"why\": \"...\"}: the whole table, with its header row and its label column. A support becomes evidence\n"
+    "           the writer may cite. A headline other than the one in STATE is only proposed to a person.\n"
+    "  confirm  {\"action\": \"confirm\", \"line\": \"<line>\"}: you looked, and the HEADLINE in STATE is the right range.\n"
+    "  unbind   {\"action\": \"unbind\", \"id\": \"B7\"}: take back a range you bound.\n"
+    "  open     {\"action\": \"open\", \"line\": \"<line>\"}: Python's reading of the line's tab (balance by period, main lines, notes).\n"
+    "  search / keep: words in text cells, then keep the hits that bear on a line (filed as notes), as before.\n"
+    "  note     {\"action\": \"note\", \"line\": \"<line>\", \"note\": \"what you understood\"}   question {\"action\": \"question\", \"line\": \"<line>\", \"question\": \"...\"}\n"
+    "  done     when another look would not change what the buyer is told. You may not finish while one of the largest lines has a headline nobody\n"
+    "           confirmed.\n"
+    "Spend steps where the money is: the large balances, debt, related parties, adjustments, a line whose tab is thin or that has no tab.\n"
+    'Reply with exactly one JSON object: {"actions": [...]}.'
+)
+EXPLORE_ACTIONS = ("map", "grep", "stages", "read", "bind", "confirm", "unbind", "open", "search", "keep", "note", "question", "done")
+
+
+def _binding_text(b: Any) -> str:
+    return f"{b.id} {b.sheet}!{b.range} {b.stage or 'no stage'} [{b.status}{', ' + b.tie_summary() if b.tie_summary() else ''}]"
+
+
+def _explore_state_text(survey: Survey, steps_left: int, glances: Dict[str, str], focus: str) -> str:
+    rows = []
+    for x in survey.lines:
+        if not _active(x):
+            continue
+        value = "" if x.value is None else f"{x.value / 10000:,.1f}"
+        head = survey.headline_of(x)
+        supports = [survey.bindings[i] for i in x.supports if i in survey.bindings]
+        rows.append(f"{x.statement} | {x.name} | {value} | tab: {x.tab or '-'}"
+                    + (f" | headline: {head.sheet}!{head.range} {head.stage or ''} ({'confirmed by ' + x.confirmed if x.confirmed else 'NOT CONFIRMED'})" if head else " | no headline")
+                    + (f" | supports: {', '.join(f'{b.id} {b.tie_summary()}' for b in supports)}" if supports else "")
+                    + (f" | glance: {glances[x.tab]}" if x.tab in glances else "")
+                    + (f" | noted: {' / '.join(x.insight)[:160]}" if x.insight else "")
+                    + (f" | missing: {x.gaps[0][:80]}" if x.gaps else ""))
+    sheets = [f"{m['sheet']} | {m['kind'] or '-'} | {m['status']} | blocks {m['blocks']} | numbers {m['numbers']}" + (f" | lines: {', '.join(m['lines'])[:60]}" if m.get("lines") else "")
+              for m in survey.map]
+    line = survey.line(focus) if focus else None
+    focus_text = ""
+    if line is not None:
+        bound = survey.bindings_of(line.name, live=False)
+        focus_text = (f"\n\nLINE IN FOCUS: {line.name} ({line.statement}, tab {line.tab or '-'}, {line.status})\n"
+                      + "\n".join(f"  {_binding_text(b)} {b.role} by {b.located_by}" + (f" - {b.note}" if b.note else "")
+                                  + "".join(f"\n      {p}: {t.get('status')}" + (f", gap {t.get('gap'):,.0f}" if t.get("gap") else "") for p, t in b.ties.items())
+                                  for b in bound)
+                      + (f"\n  noted: {' / '.join(line.insight)}" if line.insight else "") + (f"\n  questions: {' / '.join(line.questions)}" if line.questions else "")
+                      + (f"\n  missing: {'; '.join(line.gaps)}" if line.gaps else ""))
+    recent = [t for t in survey.trail if t.get("node") not in (NODE_INVENTORY, NODE_LOCATE, NODE_SUPPORT)][-14:]
+    seen = [f"step {t['step']} {t['node']} {t.get('line') or ''} {str(t.get('did') or '')[:60]}: {str(t.get('gate') or '')[:160]}" for t in recent]
+    judge = ""
+    if survey.to_judge:
+        judge = ("\n\nHITS TO JUDGE (keep the ids that bear on the line each was found for):\n"
+                 + "\n".join(f"{i} | for {survey.pool[i].get('line') or '-'} | {survey.pool[i].get('location')} | {str(survey.pool[i].get('text') or '')[:110]}" for i in survey.to_judge))
+    shown = ("\n\nWHAT THE LAST STEPS SHOWED:\n" + "\n\n".join(survey.seen[-4:])) if survey.seen else ""
+    return ("STATE (statement | line | balance 万元 | tab | headline | supports | glance):\n" + "\n".join(rows)
+            + "\n\nMAP (sheet | kind | read for | blocks | numbers):\n" + "\n".join(sheets) + focus_text
+            + f"\n\nSTEPS LEFT: {steps_left}\n" + ("RECENT STEPS:\n" + "\n".join(seen) if seen else "RECENT STEPS: none yet") + shown + judge)
+
+
+def _unconfirmed_material(survey: Survey) -> List[Line]:
+    """The largest lines whose headline nobody confirmed (or, with no tab, that nobody looked at): the gate on `done` when exploring."""
+    ranked = sorted((x for x in survey.lines if _active(x) and x.value is not None), key=lambda x: abs(x.value or 0.0), reverse=True)[:MATERIAL_LINES]
+    return [x for x in ranked if (x.headline and not x.confirmed) or (not x.headline and not x.looked and not x.insight)]
+
+
+def _tool_text(name: str, args: Dict[str, Any], result: Any) -> str:
+    """What a tool showed, as the model reads it in the next reply."""
+    if not result.ok:
+        return f"{name.upper()} refused: {result.error.get('code')}: {result.error.get('message')}"
+    d = result.data or {}
+    if name == "grep":
+        hits = d.get("hits") or []
+        head = f"GREP {args.get('number') or args.get('query')!r}" + (f" ({args.get('unit')})" if args.get("unit") else "") + f": {d.get('total', 0)} hit(s)"
+        return head + "".join(f"\n  {h['sheet']}!{h['cell']} {h.get('stage') or '-'} {h.get('period') or ''} row '{h.get('row_label', '')[:30]}' "
+                              + (f"value {h.get('value')} (x{h.get('scale'):g})" if h["kind"] == "number" else f"'{str(h.get('text'))[:60]}'") + f" block {h.get('block')}"
+                              for h in hits[:10])
+    if name == "stages":
+        return f"STAGES {d.get('sheet')}:" + "".join(f"\n  {b['header']}: " + "; ".join(f"{st} {','.join(c['letter'] + ' ' + c['period'] for c in b['columns'] if c['stage'] == st)}" for st in b["stages"])
+                                                for b in d.get("blocks") or []) + ("" if d.get("blocks") else " no stage row")
+    if name == "read":
+        rows = d.get("rows") or []
+        return f"READ {d.get('sheet')}!{d.get('range')} (columns {d.get('columns')}){' ' + d['cut'] if d.get('cut') else ''}:" + "".join(
+            "\n  r{}: {}".format(r["row"], ", ".join(f"{k}={str(v)[:22]}" for k, v in r["cells"].items())[:300]) for r in rows[:30])
+    if name == "bind":
+        if d.get("confirmed"):
+            return f"BIND {args.get('line')}: the range is the headline Python reads; confirmed"
+        if d.get("ok") is False:
+            return f"BIND {args.get('line')} {args.get('sheet')}!{args.get('range')} SENT BACK: {d.get('sent_back')}. " + _tool_text("stages", {}, SimpleResult(d.get("stages") or {}))
+        b = d.get("binding") or {}
+        return (f"BIND {b.get('line')} {b.get('sheet')}!{b.get('range')} as {b.get('role')}: {b.get('status')}, stage {b.get('stage') or 'not stated'}, "
+                "ties: " + ", ".join(str(p) + " " + str(t.get("status")) for p, t in (b.get("ties") or {}).items()) + f", {len(d.get('facts') or [])} fact(s) filed"
+                + (f"; {b.get('note')}" if b.get("note") else ""))
+    if name == "map":
+        return f"MAP: {len(d.get('sheets') or [])} visible sheets (they are in MAP), {d.get('hidden_sheets_not_read', 0)} hidden not read"
+    return f"{name.upper()}: " + str(d)[:200]
+
+
+class SimpleResult:
+    def __init__(self, data: Dict[str, Any]):
+        self.ok, self.data, self.error = True, data, None
+
+
+def _explore_step(source: Any, survey: Survey, action: Dict[str, Any], shown_before: set) -> Dict[str, Any]:
+    """One step of the exploring survey. The tools run through tools.call_tool (a refusal is a result the model reads); the rest is the state's."""
+    from . import tools as T
+    kind, why = str(action["action"]).lower(), _clean(action.get("why"))
+    name = _clean(action.get("line"))
+    line = _line_named(survey, name) if name else None
+    if kind in ("map", "grep", "stages", "read", "bind", "unbind"):
+        args = {k: action[k] for k in {"map": (), "grep": ("query", "number", "unit", "sheet", "max_hits"), "stages": ("sheet",),
+                                       "read": ("sheet", "range", "row", "around", "block"), "bind": ("line", "sheet", "range", "role", "kind", "why"),
+                                       "unbind": ("id",)}[kind] if action.get(k) not in (None, "")}
+        if "number" in args:
+            args["number"] = str(args["number"])
+        for k in ("row", "around", "block", "max_hits"):
+            if k in args:
+                try:
+                    args[k] = int(args[k])
+                except (TypeError, ValueError):
+                    args.pop(k)
+        result = T.call_tool(source, kind, args)
+        text = _tool_text(kind, args, result)
+        survey.seen.append(text)
+        if line is not None:
+            line.looked += 1
+        gate = text.split("\n", 1)[0][:200]
+        return {"node": kind, "line": line.name if line else name, "did": ", ".join(f"{k}={v}" for k, v in args.items() if k != "why")[:90] + (f" ({why[:40]})" if why else ""),
+                "gate": gate, "seen": text[:300]}
+    if kind == "confirm":
+        if line is None or not line.headline:
+            return {"node": "confirm", "line": name, "did": "", "gate": "no such line, or it has no headline to confirm: ignored", "seen": ""}
+        line.confirmed, line.looked = line.confirmed or "agent", line.looked + 1
+        return {"node": "confirm", "line": line.name, "did": why[:60], "gate": f"headline {line.headline} confirmed", "seen": ""}
+    if kind == "question":
+        q = _clean(action.get("question") or action.get("why"))
+        if line is None or not q:
+            return {"node": "question", "line": name, "did": "", "gate": "no line or no question: ignored", "seen": ""}
+        line.questions.append(q[:240])
+        line.looked += 1
+        return {"node": "question", "line": line.name, "did": q[:90], "gate": "kept for management", "seen": ""}
+    if kind == "open":
+        return _do_open(source, survey, line, why) if line is not None else {"node": "open", "line": name, "did": "", "gate": "no such line in STATE: ignored", "seen": ""}
+    if kind == "note":
+        event = _do_note(line, _clean(action.get("note") or action.get("why")))
+        _publish_insights(source, survey)
+        return event
+    if kind == "keep":
+        ids = action.get("hits") if isinstance(action.get("hits"), list) else []
+        return _do_keep(source, survey, line, ids, why, shown_before)
+    query = _clean(action.get("query"))[:80]
+    if name and line is None:
+        return {"node": "search", "line": name, "did": query, "gate": "no such line in STATE: ignored", "seen": ""}
+    if not query:
+        return {"node": "search", "line": name, "did": "", "gate": "no query: ignored", "seen": ""}
+    return _do_search(source, survey, line, query, why)
+
+
+def explore_survey(source: Any, router: Any, *, role: str = "escalation", max_steps: int = 32, progress: Any = None,
+                   on_step: Any = None) -> Survey:
+    """The survey with agent.explore on: it works on the session's one state (Python's reading and its bindings, state.attach), with grep, stages,
+    read, bind, confirm, unbind as well as open, search, keep, note and question. Gates: everything the tools refuse comes back to the model as a
+    result; `done` is sent back (MAX_REFUSALS times at most) while one of the eight largest lines has a headline nobody confirmed, or no tab and no
+    step. max_steps counts this run's replies; a state that was explored before is carried on, not started again."""
+    from . import findings as FD
+    from . import state as S
+    survey = S.attach(source)
+    if survey.stopped:
+        return survey
+    survey.explored = True
+    role = role if role in getattr(router, "roles", ()) else "primary"
+    glances = {x.tab: FD.glance(source, x.tab) for x in survey.lines if _active(x) and x.tab}
+    glances = {k: v for k, v in glances.items() if v}
+    start, unreadable, refused = survey.model_calls, 0, 0
+    focus = ""
+    while survey.model_calls - start < max(1, int(max_steps)):
+        left = max_steps - (survey.model_calls - start)
+        try:
+            reply = router.call_as(role, EXPLORE_SYSTEM, _explore_state_text(survey, left, glances, focus), 1500, "survey")
+        except Exception as exc:                                            # noqa: BLE001 -- a budget that ran out or a model that did not answer ends the survey, not the run
+            survey.error = f"{type(exc).__name__}: {str(exc)[:160]}"
+            break
+        survey.model_calls += 1
+        actions = _parse_actions((reply or {}).get("content"), EXPLORE_ACTIONS)
+        if actions is None:
+            unreadable += 1
+            survey.trail.append({"step": survey.steps, "phase": "survey", "node": "model", "line": "", "did": "a reply with no step in it", "gate": "ignored"})
+            if unreadable >= 2:
+                survey.error = "the model's reply could not be read twice in a row"
+                break
+            continue
+        unreadable = 0
+        shown_before = set(survey.to_judge)
+        finished = False
+        for action in actions:
+            if str(action["action"]).lower() == "done":
+                late = _unconfirmed_material(survey)
+                if late and refused < MAX_REFUSALS and survey.model_calls - start < max_steps:
+                    refused += 1
+                    survey.refused_done += 1
+                    event = {"node": "done", "line": "", "did": _clean(action.get("why"))[:80],
+                             "gate": "sent back: " + ", ".join(x.name for x in late) + " (large lines whose headline nobody confirmed, or with no tab and no look)"}
+                else:
+                    event = {"node": "done", "line": "", "did": _clean(action.get("why"))[:80], "gate": "the model is satisfied"}
+                    finished = True
+            else:
+                survey.steps += 1
+                event = _explore_step(source, survey, action, shown_before)
+                focus = event.get("line") or focus
+            survey.trail.append({"step": survey.steps, "phase": "survey", **event})
+            if on_step is not None:
+                on_step({"kind": event["node"], "text": f"{event['node']} {event.get('line') or ''} {str(event.get('did') or '')[:50]}: {str(event.get('gate') or '')[:80]}".strip()})
+            if finished:
+                break
+        survey.to_judge = [i for i in survey.to_judge if i not in shown_before]
+        if progress is not None:
+            progress(survey.model_calls - start, max_steps, focus)
+        if finished:
+            break
+    _publish_insights(source, survey)
     return survey

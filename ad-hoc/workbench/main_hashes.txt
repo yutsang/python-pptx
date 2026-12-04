@@ -95,7 +95,7 @@ abf0a649725fb5b9  ad-hoc/workbench/test_codemap.py
 5cd6129431f72c6d  ad-hoc/workbench/test_deck_peek.py
 f85bfb788a5ef6b9  ad-hoc/workbench/test_delivery_decision.py
 16bbce6433cc306b  ad-hoc/workbench/test_evidence_contract.py
-c657f51b94d4e78b  ad-hoc/workbench/test_explore.py
+33767ece14d9a594  ad-hoc/workbench/test_explore.py
 b70d3cc8c2f3db92  ad-hoc/workbench/test_extract_private_settings.py
 4269f153350e6343  ad-hoc/workbench/test_findings.py
 452f50f72d6878db  ad-hoc/workbench/test_graph.py
@@ -127,11 +127,11 @@ c631f436b6f4c19d  apply_private_settings.py
 727817ba1e46cdb2  deploy_check.py
 c9ce4e3cff2da97c  diagnose_capacity_gap.py
 9eb5d768f194fd76  diagnose_summary.py
-2f1609bbc4091f92  fdd_agent.py
+d956dd692f941f30  fdd_agent.py
 ea7606dad5f8d502  fdd_app.py
 5768771098a63e93  fdd_utils/__init__.py
 0b8891bce3cd7fc9  fdd_utils/agent/__init__.py
-cbb0345b9019bd75  fdd_utils/agent/book.py
+ffa07c54c8400659  fdd_utils/agent/book.py
 f3ca1dfbc0703956  fdd_utils/agent/codemap.py
 99f3b31a345538b6  fdd_utils/agent/controller.py
 9285f0f6fc2f779f  fdd_utils/agent/dispatch.py
@@ -139,7 +139,7 @@ f3ca1dfbc0703956  fdd_utils/agent/codemap.py
 ddb43adab55d3ff5  fdd_utils/agent/export.py
 b5b35d46ca82a50c  fdd_utils/agent/findings.py
 e9b8fd4f19959a1b  fdd_utils/agent/flag.py
-a2454c411449e409  fdd_utils/agent/graph.py
+5e46278464ac341e  fdd_utils/agent/graph.py
 3c69fb50dde61d73  fdd_utils/agent/investigate.py
 43fa36162cb138f9  fdd_utils/agent/issues.py
 1305ee126e9f381a  fdd_utils/agent/knowledge.py
@@ -186,7 +186,7 @@ a5b44950958ba1f2  fdd_utils/run_identity.py
 3a3f1cfcc2334223  fdd_utils/text_metrics.py
 dca9057cb84bc7b0  fdd_utils/ui/__init__.py
 bdc3ef9f93c9ec9c  fdd_utils/ui/agent_panel.py
-9ebbe9e6c9424afc  fdd_utils/ui/agent_run.py
+451110a8f8c8d587  fdd_utils/ui/agent_run.py
 5ff831c4837358ed  fdd_utils/ui/ai_panel.py
 545d82729ecad702  fdd_utils/ui/pptx_export.py
 db03b72f649c4f25  fdd_utils/ui/processed.py
