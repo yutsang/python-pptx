@@ -117,6 +117,15 @@ def survey_role(config: Optional[Dict[str, Any]] = None) -> str:
     return str(_agent_block(config).get("survey_role") or "escalation")
 
 
+def explore(config: Optional[Dict[str, Any]] = None) -> bool:
+    """agent.explore (default false): the agent works on the one state of the databook with its own hands on the workbook (PLAN_agent_state.md):
+    the survey and the key findings may map, grep (words or numbers), read stages and ranges with no ten-column limit, and bind a range to a
+    Financials line; a support it binds is read by Python into facts the writer may cite (state.py, explore.py); the writer is shown the line's
+    state; the state is saved with the working session. Off, everything is as it was before (the baseline is identical). Off until the books
+    of PLAN_agent_state.md's acceptance list have been run with it."""
+    return bool(_agent_block(config).get("explore"))
+
+
 def plan_first(config: Optional[Dict[str, Any]] = None) -> bool:
     """agent.plan_first (default false): in a prepared write the escalation model reads the evidence once and writes a short plan
     (the points to make and the traps to avoid); the primary model writes from it, the verifier decides, and a paragraph the

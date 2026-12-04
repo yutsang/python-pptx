@@ -711,7 +711,8 @@ class Comments(unittest.TestCase):
             at.button(key="ws_findings_go").click().run()
         self.assertFalse(at.exception, at.exception)
         self.assertEqual(Router.asked[0], ("escalation", "findings"))
-        stored = at.session_state["ws_findings"]["result"]
+        from fdd_utils.ui import review_flow as RF
+        stored = RF._findings_of(self.work.state)["result"]                     # kept on the databook's one state, not on the page
         self.assertEqual([s["kind"] for s in stored["steps"]], ["open", "ratio", "sent_back", "finding", "gate", "gate", "done", "gap"])
         self.assertEqual(stored["areas"]["debt"]["state"], "not_looked", "an area it did not answer for is not shown as cleared")
         self.assertTrue(any("Not answered for" in c.value for c in at.caption), "and the page says so")

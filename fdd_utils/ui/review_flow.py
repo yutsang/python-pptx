@@ -962,19 +962,12 @@ STEPS = {"1": "1 · Financials", "2": "2 · Supporting", "3": "3 · Comments", "
 
 
 def _survey_of(work: Any, session_state: Any) -> Any:
-    """The state of the survey the steps show: what the supervising model made when agent.survey was on, else the free pass (graph.run_survey),
-    made once for this reading of the workbook."""
-    made = getattr(work, "survey", None)
-    if made is not None:
-        return made
-    cached = session_state.get("ws_survey_free")
-    version = getattr(work.source, "source_version", "")
-    if not cached or cached[0] != version:
-        from ..agent import graph as G
+    """The state the steps show: the databook's one state (work.state, state.py): what the supervising model made when a survey was run with a model,
+    else Python's first reading (the free pass of the survey), made once for this reading of the workbook and kept on the session."""
+    if getattr(work.source, "book_state", None) is None:
         with st.spinner("Reading the Financials line by line…"):
-            cached = (version, G.run_survey(work.source))
-        session_state["ws_survey_free"] = cached
-    return cached[1]
+            return work.state
+    return work.state
 
 
 def _step_financials(survey: Any) -> None:
@@ -1045,14 +1038,22 @@ def _areas_table(areas: Dict[str, Any]) -> None:
         st.caption("Not answered for: " + ", ".join(open_ones) + ". Look again, or read the tables for these yourself.")
 
 
+def _findings_of(book: Any) -> Optional[Dict[str, Any]]:
+    """Step 4's last run as the page reads it, from the state it was kept on; None before the first run, or after one that found and did nothing."""
+    inquiry = getattr(book, "inquiry", None) or {}
+    if not (book.findings or inquiry.get("steps")):
+        return None
+    return {"result": {"findings": book.findings, "areas": book.areas, "steps": inquiry.get("steps") or [], "panel": inquiry.get("panel") or "",
+                       "error": inquiry.get("error") or "", "model_calls": book.findings_calls}}
+
+
 def _step_findings(work: Any, session_state: Any) -> None:
     """Step 4: the agent starts from the Financials and goes where it decides to (opens an account, searches the workbook, works a ratio out), as a buyer's
     adviser would, and writes what is worth digging into. The steps that matter appear as it takes them; Python works each figure out again."""
     from ..agent import findings as FD
     from ..agent import flag as F
-    version = getattr(work.source, "source_version", "")
-    stored = session_state.get("ws_findings")
-    stored = stored if stored and stored.get("version") == version else None
+    book = work.state
+    stored = _findings_of(book)
     top = st.columns([5, 2])
     top[0].caption("The agent starts from the Financials, looks where it decides to, and says what a buyer's adviser would dig into. The figures are worked out again by "
                    "Python; the views are the agent's own.")
@@ -1065,12 +1066,11 @@ def _step_findings(work: Any, session_state: Any) -> None:
         with holder:
             _follow_model_choice(work, session_state)
             ceiling = F.findings_steps(work.config)
-            result = FD.investigate(work.source, work._router(), role=F.findings_role(work.config), survey=getattr(work, "survey", None), max_steps=ceiling,
+            result = FD.investigate(work.source, work._router(), role=F.findings_role(work.config), survey=getattr(work, "survey", None), max_steps=ceiling, state=book,
                                     on_step=lambda e: st.write(("✓ " if e["kind"] in ("finding", "area") else "↩ " if e["kind"] in ("sent_back", "gate") else "• ") + e["text"]),
                                     progress=lambda done, total: holder.update(label=f"The agent is reading the book… reply {done} of {total}") if hasattr(holder, "update") else None)
         if hasattr(holder, "update"):
             holder.update(label=f"{len(result['findings'])} finding(s) in {result['model_calls']} reply(ies)", state="error" if result["error"] and not result["findings"] else "complete", expanded=False)
-        session_state["ws_findings"] = {"version": version, "result": result} if result["findings"] or result["steps"] else None
         session_state["ws_findings_error"] = (("The agent stopped: " + result["error"]) if result["error"] else "The agent found nothing to put on the list.") if (result["error"] or not result["findings"]) else ""
         st.rerun()
     if session_state.get("ws_findings_error"):

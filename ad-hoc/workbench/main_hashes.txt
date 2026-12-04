@@ -104,13 +104,13 @@ d34e1d085fb1f4f0  ad-hoc/workbench/test_import_audit.py
 4e2494cfea341188  ad-hoc/workbench/test_overview_unit.py
 0e86b830e607f0f6  ad-hoc/workbench/test_public_config.py
 712447a40bae3483  ad-hoc/workbench/test_reconciliation_selection.py
-c01b94733a3b7d1b  ad-hoc/workbench/test_review_flow.py
+358d6ea1591443e8  ad-hoc/workbench/test_review_flow.py
 4489b115889d06fe  ad-hoc/workbench/test_routing.py
 10b7e3e3bd651f8c  ad-hoc/workbench/test_score_review.py
 490e3b77327daf78  ad-hoc/workbench/test_sheet_visibility.py
 bc182f36fa8b8fe1  ad-hoc/workbench/test_slim_compare.py
 8faddfe0b692c59f  ad-hoc/workbench/test_stale_files.py
-4fc591e158a1252d  ad-hoc/workbench/test_state.py
+0805abb0c3604258  ad-hoc/workbench/test_state.py
 e019b0fefebc400e  ad-hoc/workbench/test_text_transfer.py
 c4f388463da35639  ad-hoc/workbench/test_verify_update.py
 34ce76f9c6fb357a  ad-hoc/workbench/test_workbench_connectivity.py
@@ -126,7 +126,7 @@ c631f436b6f4c19d  apply_private_settings.py
 727817ba1e46cdb2  deploy_check.py
 c9ce4e3cff2da97c  diagnose_capacity_gap.py
 9eb5d768f194fd76  diagnose_summary.py
-c2cdc959a93b2066  fdd_agent.py
+2f1609bbc4091f92  fdd_agent.py
 ea7606dad5f8d502  fdd_app.py
 5768771098a63e93  fdd_utils/__init__.py
 0b8891bce3cd7fc9  fdd_utils/agent/__init__.py
@@ -136,9 +136,9 @@ f3ca1dfbc0703956  fdd_utils/agent/codemap.py
 9285f0f6fc2f779f  fdd_utils/agent/dispatch.py
 26dee1164448f834  fdd_utils/agent/explore.py
 ddb43adab55d3ff5  fdd_utils/agent/export.py
-efe4b4c0dc6de161  fdd_utils/agent/findings.py
-108f2440c7e89a56  fdd_utils/agent/flag.py
-3d999165ba474594  fdd_utils/agent/graph.py
+b5b35d46ca82a50c  fdd_utils/agent/findings.py
+e9b8fd4f19959a1b  fdd_utils/agent/flag.py
+a2454c411449e409  fdd_utils/agent/graph.py
 3c69fb50dde61d73  fdd_utils/agent/investigate.py
 43fa36162cb138f9  fdd_utils/agent/issues.py
 1305ee126e9f381a  fdd_utils/agent/knowledge.py
@@ -152,7 +152,7 @@ e530722362a89a8f  fdd_utils/agent/state.py
 6aeb76a49cd8d85c  fdd_utils/agent/summary.py
 a8c002a48aba50a2  fdd_utils/agent/tools.py
 7df31f64b2e31af9  fdd_utils/agent/updates.py
-b094a8589d26d91a  fdd_utils/agent/workspace.py
+2a6e4c5aeb370464  fdd_utils/agent/workspace.py
 08382465795c3f7e  fdd_utils/ai/__init__.py
 2c39c635f1eb7574  fdd_utils/ai/claims.py
 38d7f7c636d93cea  fdd_utils/ai/client.py
@@ -189,7 +189,7 @@ bdc3ef9f93c9ec9c  fdd_utils/ui/agent_panel.py
 5ff831c4837358ed  fdd_utils/ui/ai_panel.py
 545d82729ecad702  fdd_utils/ui/pptx_export.py
 db03b72f649c4f25  fdd_utils/ui/processed.py
-eb59cb56f3a5b425  fdd_utils/ui/review_flow.py
+3d009145a17a746f  fdd_utils/ui/review_flow.py
 fe31e7b4c0360e94  fdd_utils/ui/sidebar.py
 15f76f8560c7e4d6  fdd_utils/ui/state.py
 90d13b3706384d43  fdd_utils/ui/views.py

@@ -522,6 +522,11 @@ def _search(source: Any, query: str) -> List[Dict[str, Any]]:
     return list(seen.values())[:10]
 
 
+def _known(book: Any) -> List[float]:
+    """The numbers the agent has seen, from the state's record of them (number -> where it was seen)."""
+    return [float(k) for k in book.numbers]
+
+
 def _clean_finding(step: Dict[str, Any]) -> Dict[str, Any]:
     sev = str(step.get("severity") or "").lower()
     area = step.get("area")
@@ -542,20 +547,31 @@ def _ledger_text(ledger: Dict[str, Dict[str, Any]]) -> str:
 
 
 def investigate(source: Any, router: Any, *, role: str = "escalation", survey: Any = None, max_steps: int = 24,
-                on_step: Optional[Callable[[Dict[str, str]], None]] = None, progress: Optional[Callable[[int, int], None]] = None) -> Dict[str, Any]:
+                on_step: Optional[Callable[[Dict[str, str]], None]] = None, progress: Optional[Callable[[int, int], None]] = None,
+                state: Any = None) -> Dict[str, Any]:
     """The loop. max_steps counts replies (model calls); a reply carries up to eight steps. Returns {"findings": [...each with "checks"...], "steps": [{"kind",
     "text"}...], "areas": {key: {label, state, why, findings}}, "panel": text, "error": "", "model_calls": n}. A model that fails or a budget that runs out
-    ends it with what it has found so far, and an area it never answered for is left "not_looked", not cleared."""
+    ends it with what it has found so far, and an area it never answered for is left "not_looked", not cleared.
+
+    Its working memory (what it saw, opened, searched and worked out, the numbers it has seen and where, the ledger, the findings) is kept on `state`,
+    the book's one state (state.BookState), when one is given, and on a state of its own otherwise; it starts empty at each run."""
     from . import graph as G
-    tables, known = snapshot(source)
+    from . import state as S
+    book = state if state is not None else S.BookState()
+    tables, table_numbers = snapshot(source)
     ledger: Dict[str, Dict[str, Any]] = {k: {"label": v, "state": "open", "why": "", "findings": []} for k, v in AREAS}
-    out: Dict[str, Any] = {"findings": [], "steps": [], "error": "", "model_calls": 0, "areas": ledger, "panel": ""}
+    book.areas, book.findings, book.computed, book.numbers, book.findings_calls = ledger, [], [], {}, 0
+    book.inquiry = {"seen": [], "opened": {}, "searched": [], "opened_tabs": [], "back": {}, "steps": [], "refused": 0, "panel": "", "error": ""}
+    for v in table_numbers:
+        book.note_number(v, "TABLES")
+    out: Dict[str, Any] = {"findings": book.findings, "steps": book.inquiry["steps"], "error": "", "model_calls": 0, "areas": ledger, "panel": ""}
     if not tables:
-        out["error"] = "the Financials gave no statement to read"
+        out["error"] = book.inquiry["error"] = "the Financials gave no statement to read"
         return out
     panel_text, panel_numbers = panel(source)
-    known.extend(panel_numbers)
-    out["panel"] = panel_text
+    for v in panel_numbers:
+        book.note_number(v, "PANEL")
+    out["panel"] = book.inquiry["panel"] = panel_text
     role = role if role in getattr(router, "roles", ()) else "primary"
     chinese = str(getattr(source, "language", "") or "") in ("Chi", "Chn")
     names: Dict[str, Tuple[str, str]] = {}
@@ -583,18 +599,18 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
         if on_step is not None:
             on_step({"kind": kind, "text": text})
 
-    seen: List[str] = []
-    opened: Dict[str, str] = {}
-    searched: List[str] = []
-    computed: List[str] = []
-    opened_tabs: set = set()
-    back: Dict[str, int] = {}
+    seen: List[str] = book.inquiry["seen"]
+    opened: Dict[str, str] = book.inquiry["opened"]
+    searched: List[str] = book.inquiry["searched"]
+    computed: List[str] = book.computed
+    opened_tabs: set = set(book.inquiry["opened_tabs"])
+    back: Dict[str, int] = book.inquiry["back"]
     unreadable = 0
     refused = 0
     for n in range(max(1, int(max_steps))):
         left = max_steps - n
         open_now = [k for k, a in ledger.items() if a["state"] == "open"]
-        state = (f"WRITE IN {'简体中文' if chinese else 'English'}.\n\nTABLES:\n{tables}\n"
+        prompt = (f"WRITE IN {'简体中文' if chinese else 'English'}.\n\nTABLES:\n{tables}\n"
                  + (f"\nPANEL (worked out by Python from the tables, in 万元; the numbers in it are numbers you have seen):\n{panel_text}\n" if panel_text else "")
                  + f"\nOPENABLE (Financials line -> its tab | latest balance 万元 | status in the survey):\n{openable}\n"
                  + (f"\nWHAT THE SURVEY (step 2) FOUND AND NOTED:\n{from_survey_text}\n" if from_survey_text else "")
@@ -606,7 +622,7 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                  + f"\nAREAS:\n{_ledger_text(ledger)}\n"
                  + (f"\nREPLIES LEFT: {left}" + (f". The last replies: give every OPEN area ({', '.join(open_now)}) a finding or a verdict now, then done." if left <= 2 and open_now else "")))
         try:
-            reply = router.call_as(role, INVESTIGATE_SYSTEM, state, 3000, "findings")
+            reply = router.call_as(role, INVESTIGATE_SYSTEM, prompt, 3000, "findings")
         except Exception as exc:                                            # noqa: BLE001
             out["error"] = f"{type(exc).__name__}: {str(exc)[:200]}"
             break
@@ -645,7 +661,8 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                 else:
                     opened_tabs.add(hit[1])
                     text, nums = _account_digest(source, hit[1])
-                    known.extend(nums)
+                    for v in nums:
+                        book.note_number(v, f"opened {hit[1]}")
                     seen.append("OPEN " + (text or f"{hit[1]}: nothing to show"))
                     opened[hit[0]] = glance(source, hit[1]) or (text.splitlines()[1].strip()[:140] if text.count("\n") else "nothing to show")
                     say("open", f"Opened {hit[0]}" + (f": {str(step.get('why'))[:80]}" if step.get("why") else ""))
@@ -653,7 +670,8 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                 query = str(step.get("query") or "").strip()[:80]
                 hits = _search(source, query) if query else []
                 for h in hits:
-                    known.extend(_numbers_in(str(h.get("text") or "")))
+                    for v in _numbers_in(str(h.get("text") or "")):
+                        book.note_number(v, f"a hit at {h.get('location')}")
                 seen.append(f"SEARCH {query!r}: " + ("; ".join(f"{h.get('location')}: {str(h.get('text') or '')[:110]}" for h in hits) or "nothing"))
                 searched.append(f"{query!r}: {len(hits)} hit(s)" + (f", e.g. {str(hits[0].get('text') or '')[:70]}" if hits else ""))
                 say("search", f"Searched {query!r}: {len(hits)} hit(s)")
@@ -666,7 +684,8 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                 res = T.call_tool(source, "read_source_block", {"sheet": str(step.get("sheet") or ""), "row": row, "rows_before": 1, "rows_after": 6, "max_cols": 10}) if row >= 1 else None
                 rows = ((res.data or {}).get("rows") or []) if res is not None and res.ok else []
                 text = " / ".join(f"r{r.get('row')}: " + ", ".join(f"{k}={str(v)[:24]}" for k, v in list((r.get("cells") or {}).items())[:6]) for r in rows[:7])
-                known.extend(_numbers_in(text))
+                for v in _numbers_in(text):
+                    book.note_number(v, f"read {step.get('sheet')}!{row}")
                 seen.append(f"READ {step.get('sheet')}!{row}: {text or 'could not read it'}")
                 say("read", f"Read {step.get('sheet')} row {row}")
             elif action == "ratio":
@@ -677,10 +696,10 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                     say("ratio", f"{label}: not arithmetic")
                 else:
                     value, literals = done
-                    foreign = _foreign(literals, known)
+                    foreign = _foreign(literals, _known(book))
                     computed.append(f"{label} = {step.get('expr')} = {value:,.2f}{step.get('unit') or ''}" + (f" (the number {foreign[0]} is one you have not seen)" if foreign else ""))
                     if not foreign:
-                        known.append(round(value, 2))
+                        book.note_number(value, f"worked out: {label}")
                     say("ratio", f"{label} = {value:,.1f}{step.get('unit') or ''}")
             elif action == "area":
                 key = str(step.get("area") or "").strip()
@@ -699,7 +718,7 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                 finding = _clean_finding(step)
                 if not finding["title"]:
                     continue
-                checks = [check_figure(x, known) for x in finding["figures"]]
+                checks = [check_figure(x, _known(book)) for x in finding["figures"]]
                 bad = [(x, c) for x, c in zip(finding["figures"], checks) if c["status"] != "ok"]
                 tries = back.get(finding["title"], 0)
                 if bad and tries < MAX_BACK:
@@ -722,6 +741,8 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                     break
         if finished:
             break
+    book.inquiry.update(refused=refused, opened_tabs=sorted(opened_tabs), error=out["error"])
+    book.findings_calls = out["model_calls"]
     left_open = [k for k, a in ledger.items() if a["state"] == "open"]
     for k in left_open:
         ledger[k]["state"] = "not_looked"

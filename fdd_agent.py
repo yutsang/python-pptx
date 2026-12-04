@@ -615,7 +615,7 @@ def cmd_findings(args) -> int:
         bar.update(done - state["done"])
         state["done"] = done
 
-    result = FD.investigate(source, router, role=F.findings_role(work.config), survey=survey, max_steps=steps,
+    result = FD.investigate(source, router, role=F.findings_role(work.config), survey=survey, max_steps=steps, state=survey,
                             on_step=lambda s: bar.set_postfix_str(f"{s['kind']}: {s['text']}"[:40]), progress=tick)
     bar.close()
     budget = router.budget

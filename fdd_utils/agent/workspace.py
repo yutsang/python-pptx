@@ -150,8 +150,35 @@ class WorkSession:
         self.opening_notice: Dict[str, Any] = {}
         #: the deck this work is about: the one last read, the last export and the last update, with what is still unfinished
         self.deck: Dict[str, Any] = {}
+        #: why a saved state was not put back (the workbook changed since it was saved), "" when there was nothing to drop
+        self.state_notice = ""
+        self._survey = None
         if self.path:
             self._check_path(self.path)
+
+    # -- the one state of the databook (state.py) --------------------------------------------------------------------
+    @property
+    def state(self) -> Any:
+        """The state every step shares: the session's own when it was read from the workbook as it is now, else Python's first reading."""
+        from . import state as S
+        return S.attach(self.source)
+
+    @property
+    def survey(self) -> Any:
+        """The state as a model supervised it (agent.survey or agent.explore): None until a survey with a model was run or the state was restored."""
+        return self._survey
+
+    @survey.setter
+    def survey(self, value: Any) -> None:
+        from . import state as S
+        self._survey = value
+        if value is None:
+            try:
+                self.source.book_state = None
+            except Exception:                                                # noqa: BLE001
+                pass
+        else:
+            S.adopt(self.source, value)
 
     @property
     def model_calls(self) -> int:
@@ -930,6 +957,7 @@ class WorkSession:
                              f"use a path under fdd_utils/output/ (ignored) or outside the repo.")
 
     def to_dict(self) -> Dict[str, Any]:
+        from . import flag as F
         derived = {a: [m for m in (self._recipe(d) for d in c.derived)] for a, c in self.source.contracts.items() if c.derived}
         searched = {a: [{k: n.get(k) for k in ("id", "ref", "sheet", "address", "text", "query")} for n in c.notes if n.get("origin") == "search"]
                     for a, c in self.source.contracts.items() if any(n.get("origin") == "search" for n in c.notes)}
@@ -952,6 +980,7 @@ class WorkSession:
             "events": self.events[-200:], "usage": self.usage_total, "model_calls": self.model_calls, "max_model_calls": self.max_model_calls,
             "budget": self.shared.to_dict(), "routing": self.policy.mode, "deck": self.deck,
             "plan": self.plan, "overview": self.source.overview,
+            **({"book_state": self.source.book_state.to_dict()} if F.explore(self.config) and getattr(self.source, "book_state", None) is not None else {}),
         }
 
     @staticmethod
@@ -976,7 +1005,30 @@ class WorkSession:
         if self.path:
             self.save()
 
+    def _restore_state(self, saved: Dict[str, Any]) -> None:
+        """The saved state back on the session, its agent's support bindings read into facts again (the facts were not saved: Python reads the range
+        again, as for a note found by a search); dropped with a reason when the workbook changed since."""
+        from . import state as S
+        dropped = S.restore(self.source, saved)
+        if dropped:
+            self.state_notice = dropped
+            self.events.append({"at": _now(), "type": "state_dropped", "why": dropped})
+            return
+        book = self.source.book_state
+        try:
+            from . import explore as X
+            refile = getattr(X, "refile_bindings", None)
+            if refile is not None:
+                refile(self.source, book)
+        except Exception as exc:                                             # noqa: BLE001 -- a state that cannot be refiled is dropped, the work is not
+            self.state_notice = f"the saved bindings could not be read again ({type(exc).__name__}: {exc}); the state starts again from Python's reading"
+            self.source.book_state = None
+            return
+        if book.model_calls or book.explored:
+            self._survey = book
+
     def _restore(self, data: Dict[str, Any]) -> None:
+        from . import flag as F
         self.id, self.created = data.get("id") or self.id, data.get("created") or self.created
         self.turns = [Turn.from_dict(t) for t in data.get("turns") or []]
         self.events = list(data.get("events") or [])
@@ -1005,6 +1057,8 @@ class WorkSession:
                         self._refile_note(contract, {"text": n.get("text"), "query": n.get("query")})
             self.memory.seen_refs |= set(mem.get("seen_refs") or [])
             self.memory.consulted.extend(mem.get("consulted") or [])
+        if data.get("book_state") and F.explore(self.config):
+            self._restore_state(data["book_state"])
             self.memory.issues.update({k: Issue(**v) for k, v in (mem.get("issues") or {}).items()})
         for a, c in (data.get("candidates") or {}).items():
             self.source.candidates[a] = Candidate(

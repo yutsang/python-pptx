@@ -21,19 +21,16 @@ a line with a tab files what it finds on that line as notes, which is the one wa
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
 NODE_INVENTORY, NODE_LOCATE, NODE_SUPPORT = "inventory", "locate", "support"
 
-#: statuses of a line: where it stands in the graph
-SKIPPED = "skipped"        # a total, a subtotal or a profit line: no commentary of its own
-NEW = "new"                # listed, not looked at
-LOCATED = "located"        # no matching tab, but the workbook speaks of it elsewhere (hits that carry every word of its name)
-NEAR = "near"              # no matching tab and only partial hits ("Other non-current assets" against "Other current assets"): someone has to judge
-ALONE = "alone"            # no matching tab and nothing else in the workbook: the Financials is all there is
-SUPPORTED = "supported"    # a tab holds it, with detail, a supporting table or a note under it
-THIN = "thin"              # a tab holds it and there is only a total
+# The state lives in state.py since 2026-12-05 (one state for steps 2, 3 and 4). Line and Survey are its LineState and BookState under the names this
+# module and its callers always used, so a graph.Line is a state.LineState and a graph.Survey is the whole book's state.
+from .state import ALONE, LOCATED, NEAR, NEW, SKIPPED, SUPPORTED, THIN  # noqa: E402,F401  (re-exported)
+from .state import BookState as Survey  # noqa: E402
+from .state import LineState as Line  # noqa: E402
 
 MAX_LOCATE_ATTEMPTS = 2    # the name, then the names it goes by
 MAX_ALIASES = 4
@@ -41,58 +38,10 @@ NOT_FOUND = "Not Found"
 
 
 @dataclass
-class Line:
-    statement: str                      # BS | IS
-    name: str                           # as the Financials sheet writes it
-    period: str = ""
-    value: Optional[float] = None       # the latest balance (元) as the Financials sheet gives it
-    tab: str = ""                       # the account the line was matched to, "" when no tab was found
-    mapping_key: str = ""
-    match: str = ""                     # how it compared with its tab, as the reconciliation says
-    status: str = NEW
-    attempts: Dict[str, int] = field(default_factory=dict)
-    hits: List[Dict[str, Any]] = field(default_factory=list)       # where else the workbook speaks of the line (outside the Financials sheets)
-    support: Dict[str, int] = field(default_factory=dict)          # what the matched tab holds: detail_lines, supporting_lines, notes
-    gaps: List[str] = field(default_factory=list)                  # what the paragraph will not be able to say, and why
-    words: List[str] = field(default_factory=list)                 # what has been searched for on this line (a word is not searched twice)
-    kept: List[str] = field(default_factory=list)                  # the N refs of the hits the model chose to file on the tab as notes
-    insight: List[str] = field(default_factory=list)               # what the model understood about the line, in its own words (the `note` action): knowledge, not a count
-    looked: int = 0                                                # model steps spent on the line (open, search, keep, note): a line with none was never looked at
-
-    def to_dict(self) -> Dict[str, Any]:
-        return {"statement": self.statement, "name": self.name, "period": self.period, "value": self.value, "tab": self.tab, "match": self.match,
-                "status": self.status, "attempts": dict(self.attempts), "hits": list(self.hits), "support": dict(self.support), "gaps": list(self.gaps),
-                "kept": list(self.kept), "insight": list(self.insight), "looked": self.looked}
-
-
-@dataclass
 class Gate:
     ok: bool
     goto: str          # "next": go on | "again": the same node once more | "person": leave it to a person
     why: str
-
-
-@dataclass
-class Survey:
-    lines: List[Line] = field(default_factory=list)
-    trail: List[Dict[str, Any]] = field(default_factory=list)
-    steps: int = 0
-    stopped: str = ""                  # "" when every line was seen; otherwise why it stopped
-    model_calls: int = 0               # the supervising model's replies (supervise)
-    pool: Dict[str, Dict[str, Any]] = field(default_factory=dict)  # every hit a search found, by id (H1, H2, ...), whatever became of it
-    to_judge: List[str] = field(default_factory=list)              # the ids of the last search's hits, until the model keeps some or goes on
-    judging: str = ""                                              # the line the last search was for
-    error: str = ""                    # why the supervising model's part ended early, when it did
-    opened: Dict[str, str] = field(default_factory=dict)           # a line the model opened -> one line of what it showed, kept for the whole survey
-    seen: List[str] = field(default_factory=list)                  # what an open or a read showed, in full; the last few go back to the model
-    refused_done: int = 0              # how many times the gate sent the model back from `done`
-
-    def unmatched(self) -> List[Line]:
-        return [x for x in self.lines if x.status != SKIPPED and not x.tab]
-
-    def to_dict(self) -> Dict[str, Any]:
-        return {"lines": [x.to_dict() for x in self.lines], "steps": self.steps, "stopped": self.stopped, "model_calls": self.model_calls, "error": self.error,
-                "pool": dict(self.pool), "trail": list(self.trail)}
 
 
 # -- nodes: the state does these, with the tools it already has --------------------------------------------------
