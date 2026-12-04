@@ -251,7 +251,7 @@ class Page(unittest.TestCase):
 
     def test_while_the_run_writes_the_page_waits_and_nothing_can_be_typed(self):
         at = self.run_app(self.work, ai_run_requested=True, ai_results=None)
-        self.assertTrue(any("Writing the comments" in i.value for i in at.info), [i.value for i in at.info])
+        self.assertFalse(any("Writing the comments" in i.value for i in at.info), "no line saying so: the progress bar is enough")
         self.assertEqual(len(at.chat_input), 0, "typing now would stop the run")
         self.assertEqual(len(at.tabs), 0)
 

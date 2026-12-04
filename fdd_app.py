@@ -58,7 +58,8 @@ st.set_page_config(
 # Custom CSS for full width
 st.markdown("""
 <style>
-.block-container {padding-top: 1rem; max-width: 100% !important;}
+/* Streamlit's own bar is fixed over the top of the page and is 3.75rem high; 1rem of room left the first line of the page under it */
+.block-container {padding-top: 4.5rem; max-width: 100% !important;}
 .stTabs [data-baseweb="tab-list"] {gap: 2px;}
 .stTabs [data-baseweb="tab"] {padding: 10px 20px;}
 .main .block-container {max-width: 100%; padding-left: 2rem; padding-right: 2rem;}

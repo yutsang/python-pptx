@@ -531,8 +531,7 @@ def render_workspace(session_state: Any, factory: Optional[Callable[[Any], Any]]
     if not session_state.get("temp_path") or not os.path.exists(str(session_state.get("temp_path"))):
         return
     if writing_all(session_state):
-        st.info("Writing the comments of every account… the workspace opens when it is done (typing now would stop the run).")
-        return
+        return                       # the run's own progress bar is the only thing on the page; the review opens when it is done (a click now would stop the run)
     work = session_state.get(KEY)
     if work is None:
         if session_state.get("workspace_error"):
