@@ -358,7 +358,7 @@ class Comments(unittest.TestCase):
         self.assertTrue(path and os.path.exists(path), export)
         last = at.session_state["ws_chat"][-1]
         self.assertEqual((last["role"], last["deck"]), ("assistant", path), "the agent says the deck is written, in its own window, with the file to take")
-        self.assertTrue(last["text"].startswith("The deck is written"), last["text"])
+        self.assertTrue(last["text"].startswith("I've made the deck"), last["text"])
         self.assertEqual([e.value for e in at.error], [], "no red box: a draft is a message, and the person may take it and correct it in PowerPoint")
         self.assertEqual(len(at.get("download_button")), 1, "the deck can be downloaded from the agent's window")
 
@@ -518,6 +518,111 @@ class Comments(unittest.TestCase):
         text = ctl._earlier_answer(self.key)
         self.assertTrue(text.startswith("THE PARAGRAPH NOW"), text[:80])
 
+    def hand_edit(self, text, verdicts=None, unresolved=(), reword=False):
+        """A fake of work.edit for a hand-written comment: the agent returns the person's text, word for word (or reworded), with the verdicts given."""
+        import copy
+        work, key = self.work, self.key
+        previous = work.source.candidates[key]
+        was = previous.accepted
+        self.addCleanup(lambda: (work.source.candidates.__setitem__(key, previous), setattr(previous, "accepted", was)))
+        turn = type("T", (), {"text": "", "unresolved": list(unresolved), "question": "", "report": {}, "ok": True, "stop_reason": "", "n": 97})()
+
+        def edit(instruction, account="", accept=False, **_k):
+            fresh = copy.deepcopy(work.source.candidates[account])
+            fresh.claims = [dict(fresh.claims[0], text=(text + "（改写）") if reword else text)]
+            fresh.claims_digest, fresh.accepted, fresh.review = "hand-" + fresh.claims_digest, False, {}
+            fresh.outcome = {"ok": not verdicts, "verdicts": verdicts or [{"text": text, "verdict": "verified", "findings": []}]}
+            work.source.candidates[account] = fresh
+            return turn
+        return edit, previous
+
+    def test_a_hand_edit_is_saved_at_once_the_agent_is_sent_a_message_by_itself_and_answers_that_there_is_no_problem(self):
+        from unittest import mock
+        edit, previous = self.hand_edit("我自己写的一段话，余额100万元。")
+        at = self.run_app()
+        at.button(key=f"ws_edit_{self.key}").click().run()
+        self.assertFalse(at.exception, at.exception)
+        self.assertTrue(at.text_area(key=f"ws_text_{self.key}").value.strip(), "the box holds the comment as it stands")
+        at.button(key=f"ws_save_{self.key}").click().run()
+        self.assertNotIn(self.key, at.session_state["ws_before_edit"] if "ws_before_edit" in at.session_state else {}, "an unchanged text sends nothing")
+        at.button(key=f"ws_edit_{self.key}").click().run()
+        at.text_area(key=f"ws_text_{self.key}").set_value("我自己写的一段话，余额100万元。").run()
+        with mock.patch.object(self.work, "edit", side_effect=edit) as sent:
+            at.button(key=f"ws_save_{self.key}").click().run()
+        self.assertFalse(at.exception, at.exception)
+        self.assertIn("THEIR TEXT:\n我自己写的一段话，余额100万元。", sent.call_args[0][0])
+        kept = self.work.source.candidates[self.key]
+        self.assertIsNot(kept, previous)
+        self.assertTrue(kept.accepted, "their text is the comment")
+        thread = at.session_state["ws_chat"]
+        self.assertEqual([(m["role"], m["text"]) for m in thread[-2:]],
+                         [("user", "I edited the comment. Please check it."), ("assistant", "I've checked what you wrote against the evidence: no problems. It is the comment now.")],
+                         "a message goes to the agent by itself and the agent answers it")
+        self.assertEqual(len(at.text_area), 0, "the box is closed")
+        self.assertNotIn("Previous", [c.value for c in at.caption], "no Keep and Abandon: it is their comment")
+        at.button(key=f"ws_undo_edit_{self.key}").click().run()
+        self.assertIs(self.work.source.candidates[self.key], previous, "Undo edit puts the old one back")
+
+    def test_a_hand_edit_with_something_the_evidence_does_not_support_is_marked_and_explained_and_still_their_comment(self):
+        from unittest import mock
+        verdicts = [{"text": "余额999万元。", "verdict": "failed", "findings": [{"severity": "failed", "code": "AMOUNT_NOT_IN_EVIDENCE", "message": "999万元 is in no figure the workbook carries"}]}]
+        edit, previous = self.hand_edit("余额999万元。", verdicts=verdicts, unresolved=["核对银行对账单: no note says the statements were checked"])
+        at = self.run_app()
+        at.button(key=f"ws_edit_{self.key}").click().run()
+        at.text_area(key=f"ws_text_{self.key}").set_value("余额999万元。").run()
+        with mock.patch.object(self.work, "edit", side_effect=edit):
+            at.button(key=f"ws_save_{self.key}").click().run()
+        self.assertFalse(at.exception, at.exception)
+        kept = self.work.source.candidates[self.key]
+        self.assertTrue(kept.accepted and kept.review["status"] == "kept_by_person", "their decision stands against the verifier")
+        said = at.session_state["ws_chat"][-1]["text"]
+        self.assertIn("2 thing(s) do not hold up", said)
+        self.assertIn("999万元 is in no figure the workbook carries", said)
+        self.assertIn("no note says the statements were checked", said)
+        self.assertTrue(any("Refused: 余额999万元。" in w.value for w in at.warning), "the sentence is marked in the comment, with what the verifier found")
+
+    def test_a_hand_edit_the_agent_rewords_is_not_put_in_it_is_put_beside_theirs(self):
+        from unittest import mock
+        edit, previous = self.hand_edit("我自己写的一段话。", reword=True)
+        at = self.run_app()
+        at.button(key=f"ws_edit_{self.key}").click().run()
+        at.text_area(key=f"ws_text_{self.key}").set_value("我自己写的一段话。").run()
+        with mock.patch.object(self.work, "edit", side_effect=edit) as sent:
+            at.button(key=f"ws_save_{self.key}").click().run()
+        self.assertEqual(sent.call_count, 2, "it asks once more, saying the words were changed")
+        self.assertIs(self.work.source.candidates[self.key], previous)
+        self.assertIn("The agent reworded your text", at.session_state["ws_chat"][-1]["text"])
+        self.assertIn("New", [c.value for c in at.caption])
+
+    def test_what_the_person_means_is_read_first_a_question_back_writes_nothing_and_the_conversation_goes_with_the_request(self):
+        from unittest import mock
+        turn = type("T", (), {"text": "", "unresolved": [], "question": "", "report": {}, "ok": True, "stop_reason": ""})()
+        at = self.run_app()
+        with mock.patch.object(RF, "_read_intent", return_value={"intent": "clarify", "ask": "Which sentence do you mean, the first or the second?"}), \
+                mock.patch.object(self.work, "edit") as edit, mock.patch.object(self.work, "ask") as ask:
+            at.chat_input(key="ws_input").set_value("change that").run()
+            self.assertFalse(at.exception, at.exception)
+            edit.assert_not_called()
+            ask.assert_not_called()
+        said = [m["text"] for m in at.session_state["ws_chat"] if m["role"] == "assistant"]
+        self.assertEqual(said[-1], "Which sentence do you mean, the first or the second?")
+        with mock.patch.object(RF, "_read_intent", return_value={"intent": "edit", "instruction": "shorten the second sentence: \"X\""}), \
+                mock.patch.object(self.work, "edit", return_value=turn) as edit:
+            at.chat_input(key="ws_input").set_value("the second one, shorter").run()
+            sent = edit.call_args[0][0]
+            self.assertTrue(sent.startswith('shorten the second sentence: "X"'), sent)
+            self.assertIn("Conversation so far about this account", sent)
+            self.assertIn("change that", sent, "what was said before is with the request")
+            self.assertIn("Which sentence do you mean", sent)
+            self.assertNotIn("the second one, shorter", sent.split("Conversation so far")[1], "the message itself is not the conversation")
+
+    def test_an_edit_sees_the_paragraph_it_changes_even_when_the_last_answer_was_about_another_account(self):
+        from fdd_utils.agent.controller import AgentController
+        ctl = AgentController.__new__(AgentController)
+        ctl.session, ctl.memory = self.work.source, type("M", (), {"history": [{"claims": [], "request": "x", "text": "y"}]})()
+        text = ctl._earlier_answer(self.key)
+        self.assertTrue(text.startswith("THE PARAGRAPH NOW"), text[:80])
+
     def test_the_comment_can_be_written_by_hand_the_agent_checks_it_and_it_comes_back_beside_the_previous_one(self):
         from unittest import mock
         edit, previous = self.written()
@@ -575,32 +680,43 @@ class Comments(unittest.TestCase):
         found = [f.message for f in EX.review_findings(work.source, [key]) if f.code == "VERIFIER_OVERRULED"]
         self.assertTrue(found and "the person kept it against the verifier" in found[0], found)
 
-    def test_step_four_is_the_key_findings_of_the_whole_book_with_every_figure_worked_out_again(self):
+    def test_step_four_is_an_investigation_that_opens_accounts_and_works_ratios_out_and_sends_back_a_figure_that_does_not_recompute(self):
         import json
         from unittest import mock
-        reply = {"findings": [{"title": "利息负担", "severity": "high", "what": "财务费用占收入比例高。",
-                               "figures": [{"label": "利息占收入", "expr": "(-5.0)/50.0*100", "value": -10, "unit": "%"},
-                                           {"label": "编的数", "expr": "777/50*100", "value": 1554, "unit": "%"}],
-                               "why": "影响估值", "accounts": ["财务费用"], "ask": "借款条款？"}]}
+        script = [{"action": "open", "account": self.key, "why": "the biggest line"},
+                  {"action": "ratio", "label": "倍数", "expr": "6/3*100", "unit": "%"},
+                  {"action": "finding", "title": "利息负担", "severity": "high", "what": "财务费用占收入比例高。", "why": "影响估值", "accounts": [self.key], "ask": "借款条款？",
+                   "figures": [{"label": "编的数", "expr": "777/3*100", "value": 25900, "unit": "%"}]},
+                  {"action": "finding", "title": "利息负担", "severity": "high", "what": "财务费用占收入比例高。", "why": "影响估值", "accounts": [self.key], "ask": "借款条款？",
+                   "figures": [{"label": "倍数", "expr": "6/3*100", "value": 200, "unit": "%"}]},
+                  {"action": "done", "why": "enough"}]
 
         class Router:
             roles = ("primary", "escalation")
             asked = []
 
+            def __init__(self):
+                self.i = 0
+
             def call_as(self, role, system, user, max_tokens, label):
-                Router.asked.append((role, label, user))
+                Router.asked.append((role, label))
+                reply = script[self.i]
+                self.i += 1
                 return {"content": json.dumps(reply, ensure_ascii=False)}
         at = self.run_app(step="4")
         self.assertFalse(at.exception, at.exception)
         self.assertEqual(len(at.chat_input), 0, "the chat is in step 3")
-        with mock.patch.object(self.work, "_router", return_value=Router()), mock.patch("fdd_utils.agent.findings.snapshot", return_value=("BS (万元) | p\nX | 5.0\nY | 50.0", [5.0, 50.0])):
+        with mock.patch.object(self.work, "_router", return_value=Router()):
             at.button(key="ws_findings_go").click().run()
         self.assertFalse(at.exception, at.exception)
-        self.assertEqual(Router.asked[0][:2], ("escalation", "findings"))
+        self.assertEqual(Router.asked[0], ("escalation", "findings"))
+        stored = at.session_state["ws_findings"]["result"]
+        self.assertEqual([s["kind"] for s in stored["steps"]], ["open", "ratio", "sent_back", "finding", "done"])
+        self.assertEqual([f["title"] for f in stored["findings"]], ["利息负担"], "the finding with the number from nowhere was sent back and the corrected one recorded")
         text = " ".join(m.value for m in at.markdown)
         self.assertIn("利息负担", text)
-        self.assertIn("✓ recomputed", text, "the figure whose numbers are the tables' recomputes")
-        self.assertIn("a number that is in no table", text, "the figure with a number from nowhere is said so")
+        self.assertIn("✓ recomputed", text)
+        self.assertIn(f"Opened {self.key}", text, "the steps that mattered stay on the page, folded")
 
     def test_the_comment_box_is_the_width_of_the_left_side_the_chat_is_not_counted(self):
         at = self.run_app()

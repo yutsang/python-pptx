@@ -95,7 +95,7 @@ abf0a649725fb5b9  ad-hoc/workbench/test_codemap.py
 f85bfb788a5ef6b9  ad-hoc/workbench/test_delivery_decision.py
 16bbce6433cc306b  ad-hoc/workbench/test_evidence_contract.py
 b70d3cc8c2f3db92  ad-hoc/workbench/test_extract_private_settings.py
-29171b08ff807efb  ad-hoc/workbench/test_findings.py
+f991f41c4c1265bb  ad-hoc/workbench/test_findings.py
 bc41792b96b85e97  ad-hoc/workbench/test_graph.py
 d34e1d085fb1f4f0  ad-hoc/workbench/test_import_audit.py
 64457dd0c182b6b9  ad-hoc/workbench/test_issue_cases.py
@@ -103,7 +103,7 @@ d34e1d085fb1f4f0  ad-hoc/workbench/test_import_audit.py
 4e2494cfea341188  ad-hoc/workbench/test_overview_unit.py
 0e86b830e607f0f6  ad-hoc/workbench/test_public_config.py
 712447a40bae3483  ad-hoc/workbench/test_reconciliation_selection.py
-aef5610672b8280b  ad-hoc/workbench/test_review_flow.py
+6a9a8089d4b9ecf0  ad-hoc/workbench/test_review_flow.py
 4489b115889d06fe  ad-hoc/workbench/test_routing.py
 10b7e3e3bd651f8c  ad-hoc/workbench/test_score_review.py
 490e3b77327daf78  ad-hoc/workbench/test_sheet_visibility.py
@@ -133,8 +133,8 @@ f3ca1dfbc0703956  fdd_utils/agent/codemap.py
 01fd02ead94791bd  fdd_utils/agent/controller.py
 9285f0f6fc2f779f  fdd_utils/agent/dispatch.py
 ddb43adab55d3ff5  fdd_utils/agent/export.py
-641c33100e2540dc  fdd_utils/agent/findings.py
-f34ccaf83b79aa81  fdd_utils/agent/flag.py
+409db026d2fe6226  fdd_utils/agent/findings.py
+596a5d9677299202  fdd_utils/agent/flag.py
 5bf127c167915d1f  fdd_utils/agent/graph.py
 3c69fb50dde61d73  fdd_utils/agent/investigate.py
 43fa36162cb138f9  fdd_utils/agent/issues.py
@@ -158,7 +158,7 @@ b094a8589d26d91a  fdd_utils/agent/workspace.py
 6293b58d622ed656  fdd_utils/ai/facts.py
 d27c5fb6bc59717b  fdd_utils/ai/response_cache.py
 e1efc6fff6a4f606  fdd_utils/ai/validator.py
-46821be1b6c66114  fdd_utils/config.example.yml
+a30585bf4d96fd18  fdd_utils/config.example.yml
 128f32e00c26502e  fdd_utils/delivery.py
 84fd6d8951348874  fdd_utils/financial_common.py
 1381832297693e68  fdd_utils/financial_display_format.py
@@ -185,7 +185,7 @@ bdc3ef9f93c9ec9c  fdd_utils/ui/agent_panel.py
 5ff831c4837358ed  fdd_utils/ui/ai_panel.py
 545d82729ecad702  fdd_utils/ui/pptx_export.py
 db03b72f649c4f25  fdd_utils/ui/processed.py
-579a135412ed7763  fdd_utils/ui/review_flow.py
+c696bedb216fe560  fdd_utils/ui/review_flow.py
 fe31e7b4c0360e94  fdd_utils/ui/sidebar.py
 15f76f8560c7e4d6  fdd_utils/ui/state.py
 90d13b3706384d43  fdd_utils/ui/views.py

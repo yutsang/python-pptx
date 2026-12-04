@@ -192,6 +192,9 @@ agent:
   # inference (the deck colours it for a person), and is shown the team's own sentences for the account (mappings.yml patterns) as the form to
   # follow; every fact still comes from the evidence. Off, the writer states figures and notes and nothing else.
   buyside: false
+  # findings_steps: the most steps the agent takes in step 4, where it starts from the Financials, opens accounts, searches the workbook and works ratios
+  # out (a model call for each step).
+  findings_steps: 14
   # findings_role: the model that reads the whole book and writes the key findings of step 4 (escalation, else the primary). One call.
   findings_role: "escalation"
   # survey: before the paragraphs are written a model supervises a survey that starts from the Financials lines (agent/graph.py): it reads the

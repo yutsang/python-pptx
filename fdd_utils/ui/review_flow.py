@@ -326,20 +326,24 @@ def _comments(work: Any, key: str, session_state: Any) -> None:
     pending = (session_state.get(PENDING) or {}).get(key)
     if not pending:
         editing = session_state.get("ws_editing") == key
-        top = st.columns([6, 1.4])
-        top[0].caption("Comment" + (" · your text, which the agent checks against the evidence before it replaces anything" if editing else ""))
+        undo = key in (session_state.get(BEFORE_EDIT) or {})
+        top = st.columns([5, 1.5, 1.6] if undo and not editing else [6, 1.5])
+        top[0].caption("Comment" + (" · your text: when you save, the agent checks it against the evidence and tells you if anything does not hold up" if editing else ""))
         if not editing:
-            if top[1].button("✎ Edit", key=f"ws_edit_{key}", use_container_width=True, help="Write the comment yourself. The agent checks your text against the evidence "
-                                                                                           "and it comes back beside this one for Keep or Abandon."):
+            if top[1].button("✎ Edit", key=f"ws_edit_{key}", use_container_width=True, help="Write the comment yourself. When you save it the agent checks it against "
+                                                                                           "the evidence and says whether there is a problem; your text is the comment."):
                 session_state["ws_editing"] = key
                 session_state.pop(f"ws_text_{key}", None)
+                st.rerun()
+            if undo and top[2].button("↩ Undo edit", key=f"ws_undo_edit_{key}", use_container_width=True, help="Put the comment back as it was before your edit."):
+                _undo_edit(work, key, session_state)
                 st.rerun()
             with _box(COMMENT_HEIGHT):
                 _comment(work, key)
             return
         mine = st.text_area("Your text", value=_current_text(work, key), key=f"ws_text_{key}", height=COMMENT_HEIGHT, label_visibility="collapsed")
         save, cancel, _rest = st.columns([2.2, 1, 4])
-        if save.button("Send to the agent to check", type="primary", key=f"ws_save_{key}", use_container_width=True, disabled=not mine.strip()):
+        if save.button("Save", type="primary", key=f"ws_save_{key}", use_container_width=True, disabled=not mine.strip()):
             if mine.strip() == _current_text(work, key).strip():
                 session_state.pop("ws_editing", None)
                 st.rerun()
@@ -549,20 +553,93 @@ def _tries(work: Any, session_state: Any, call: Any, label: str) -> Any:
     return answer + (f"\n\n(tried {TRIES} times)" if failed else ""), failed
 
 
+BEFORE_EDIT = "ws_before_edit"      # {account: the comment as it was before the person's hand edit}: what Undo puts back
+
+
+def _same_words(a: str, b: str) -> bool:
+    return re.sub(r"\s+", "", a) == re.sub(r"\s+", "", b)
+
+
+def _check_message(candidate: Any, unresolved: List[str]) -> str:
+    """What the agent says after it has checked the person's text: that there is no problem, or what does not hold up, sentence by sentence (the sentences
+    are marked in the comment). The person's text stays the comment either way."""
+    problems = []
+    for v in candidate.outcome.get("verdicts") or []:
+        if v.get("verdict") in ("failed", "unverified"):
+            finding = next((f for f in v.get("findings") or [] if f.get("severity") in ("failed", "review")), {})
+            problems.append(f"- “{str(v.get('text') or '')[:60]}…”: {str(finding.get('message') or v.get('verdict'))[:200]}")
+    problems += [f"- {u}" for u in unresolved]
+    if not problems:
+        return "I've checked what you wrote against the evidence: no problems. It is the comment now."
+    return ("I've checked what you wrote. " + (f"{len(problems)} thing(s) do not hold up against the evidence; they are marked in the comment:\n" + "\n".join(problems[:5])
+                                              + "\nYour text stays as the comment. Undo edit puts the old one back."))
+
+
 def _adopt(work: Any, key: str, new_text: str, session_state: Any) -> None:
-    """The person has written the comment by hand: the agent takes THEIR text as the paragraph (their wording, their order, their views), gives each
-    figure the citation the evidence has for it and names in unresolved what the evidence does not support, and the verifier checks it. It comes back
-    beside the previous comment for Keep or Abandon, like anything the agent writes."""
-    instruction = ("The person has rewritten the paragraph by hand. Use THEIR text as the paragraph: keep their wording, their order and the views they state. "
-                   "Give each figure the citation from EVIDENCE that carries it. Where the evidence does not support something they wrote, keep the sentence "
-                   "and name the problem in 'unresolved' instead of dropping or changing it.\n\nTHEIR TEXT:\n" + new_text.strip())
+    """The person has written the comment by hand and pressed Save. A message to the agent goes by itself ("I edited the comment, please check it"), the agent
+    gives their text, word for word, the citations the evidence has for it, the verifier checks it, and the agent answers in the conversation: no problem,
+    or what does not hold up, which is marked in the comment. Their text is the comment either way (it is theirs; where the verifier objects that is recorded
+    as the person's decision) and Undo edit puts the old one back. If the agent changes their words the text is put beside theirs instead, for Keep or Abandon."""
+    base = ("The person has written the comment by hand and it is final. Return it VERBATIM as the paragraph: every sentence exactly as they wrote it, in their "
+            "order, not a character changed. Give each figure the citation from EVIDENCE that carries it. Where the evidence does not support something they wrote "
+            "(a figure, a cause, a procedure that was done), keep the sentence exactly as written, mark it inference=true if it is a view, and name what is not "
+            "supported in 'unresolved', one short line. Add nothing.\n\nTHEIR TEXT:\n" + new_text.strip())
+
+    def call() -> Any:
+        before = work.source.candidates.get(key)
+        instruction = base
+        for attempt in range(2):                                            # once more, if the agent changed their words
+            turn = work.edit(instruction, key, accept=False)
+            after = work.source.candidates.get(key)
+            if before is None:
+                work.source.candidates.pop(key, None)
+            else:
+                work.source.candidates[key] = before
+            if (turn.report or {}).get("model_error"):
+                return _turn_text(turn, _via(work)), True
+            if after is not None and after is not before and after.claims and _same_words(_candidate_text(after), new_text):
+                if not after.validated:
+                    _override(after)
+                work.source.candidates[key] = after
+                accepted = work.accept(key)
+                if not accepted:
+                    if before is not None:
+                        work.source.candidates[key] = before
+                    else:
+                        work.source.candidates.pop(key, None)
+                    return "I could not take your text: the workbook was read again since. Ask again.", False
+                session_state.setdefault(BEFORE_EDIT, {})[key] = before
+                session_state["pptx_ready"] = False
+                return _check_message(after, list(turn.unresolved)), False
+            instruction = base + "\n\nYour last answer changed their words. Return their text exactly as it is above."
+        if after is not None and after is not before and after.claims:
+            session_state.setdefault(PENDING, {})[key] = {"candidate": after, "previous": before}
+            return ("The agent reworded your text, so I have not put it in. It is next to the previous comment: keep it, or abandon it and write it again."), False
+        return "I could not read your text into the comment. It stays as it was.", False
+    with st.chat_message("user"):
+        st.markdown(f"**{key}** · I edited the comment. Please check it.")
+    _say("user", "I edited the comment. Please check it.", key)
     with st.chat_message("assistant"):
-        answer, failed = _tries(work, session_state, lambda: _write_beside(work, key, instruction, session_state), "The agent is checking your text against the evidence…")
-    _say("user", "(wrote the comment by hand)", key)
+        answer, failed = _tries(work, session_state, call, "The agent is checking what you wrote against the evidence…")
     _say("assistant", answer, key)
     if not failed:
         session_state.pop("ws_editing", None)
     st.rerun()
+
+
+def _candidate_text(candidate: Any) -> str:
+    from ..ai import claims as cl
+    return cl.render_claims(candidate.claims)
+
+
+def _undo_edit(work: Any, key: str, session_state: Any) -> None:
+    before = (session_state.get(BEFORE_EDIT) or {}).pop(key, None)
+    if before is None:
+        work.source.candidates.pop(key, None)
+    else:
+        work.source.candidates[key] = before
+    session_state["pptx_ready"] = False
+    _say("assistant", f"Done. The comment of {key} is as it was before your edit.", key)
 
 
 def _current_text(work: Any, key: str) -> str:
@@ -600,20 +677,38 @@ def _deck_text(result: Dict[str, Any]) -> str:
     if not path or not os.path.exists(path):
         error = (result or {}).get("error") or {}
         return "I could not write the deck: " + str(error.get("message") or "no file was made")[:300]
-    points = [f for f in (data.get("delivery") or {}).get("findings") or [] if f.get("severity") in ("blocked", "review") and f.get("code") not in _ADVISORY]
-    lines = [f"The deck is written ({os.path.basename(path)}). Download it below."]
+    found = [f for f in (data.get("delivery") or {}).get("findings") or [] if f.get("severity") in ("blocked", "review") and f.get("code") not in _ADVISORY]
+    found.sort(key=lambda f: 0 if f.get("severity") == "blocked" else 1)
+    points, accounts = [], set()
+    for f in found:                                                         # the most important, one for an account
+        if (f.get("account") or "deck") not in accounts:
+            accounts.add(f.get("account") or "deck")
+            points.append(f)
+    lines = [f"I've made the deck ({os.path.basename(path)}). You can download it below."]
     if points:
-        lines.append(f"It is a draft, with {len(points)} thing(s) worth checking before it goes out; you can correct them in the deck:")
-        lines += [f"- {f.get('account') or 'deck'}: {str(f.get('message') or '')[:220]}" for f in points[:6]]
-        if len(points) > 6:
-            lines.append(f"- … and {len(points) - 6} more (they are in the .delivery.json beside the deck)")
+        lines.append("Before it goes out, I'd look at:")
+        lines += [f"- {f.get('account') or 'the deck'}: {_short(str(f.get('message') or ''))}" for f in points[:3]]
+        if len(found) > len(points[:3]):
+            lines.append("The smaller ones are in the checks file beside the deck.")
     return "\n".join(lines)
 
 
+def _short(message: str, limit: int = 130) -> str:
+    """One line of a finding's message: the reason in the last bracket of 'e.g. "the sentence" (the reason)' where it has one, else its start."""
+    m = re.search(r'["”]\s*\((.+)\)\s*$', message)
+    text = (m.group(1) if m else message).strip()
+    return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + "…"
+
+
 def _make_deck(work: Any, session_state: Any) -> None:
-    """Make the deck from what is accepted now. The agent says it is done, with the file to download in its own window and what to check as plain lines."""
-    with st.spinner("Writing the deck and checking the slides…"):
-        result = work.export()
+    """Make the deck, as the agent does it in the conversation: the person's words appear, the agent works under them (the spinner is in the box of messages),
+    and says it is done with the file to download and the few things that matter most."""
+    with st.chat_message("assistant"):
+        try:
+            with st.spinner("Putting the accepted comments into the deck and checking the slides…"):
+                result = work.export()
+        except Exception as exc:                                            # noqa: BLE001
+            result = {"ok": False, "data": {}, "error": {"message": f"{type(exc).__name__}: {exc}"}}
     session_state[EXPORT_KEY] = result
     path = str(((result or {}).get("data") or {}).get("path") or "")
     _say("assistant", _deck_text(result), "", deck=path if path and os.path.exists(path) else "")
@@ -628,7 +723,9 @@ def _chat(work: Any, accounts: List[str], current: str, session_state: Any, heig
     head.caption(f"Agent · {current}")
     if deck.button("Make the deck", type="primary", key="ws_ok", use_container_width=True,
                    help="Puts the comments that are accepted now into the deck and checks the slides. It can be pressed at any time."):
-        _make_deck(work, session_state)
+        _say("user", "Make the deck")
+        session_state["ws_making"] = True
+        st.rerun()
     waiting = [a for a in accounts if a in work.source.proposals and work.source.proposals[a].get("found_by") != FOUND_BY_THE_PAGE]    # the agent's
     box = _box(height)
     text = st.chat_input("yes to apply, or tell the agent what to change" if waiting else "Tell the agent what to change, or ask", key="ws_input")
@@ -644,6 +741,9 @@ def _chat(work: Any, accounts: List[str], current: str, session_state: Any, heig
                     with open(message["deck"], "rb") as fh:
                         st.download_button("Download the deck", fh.read(), file_name=os.path.basename(message["deck"]), key=f"ws_download_{len(shown)}",
                                            mime="application/vnd.openxmlformats-officedocument.presentationml.presentation")
+        if session_state.pop("ws_making", False):
+            _make_deck(work, session_state)
+            return
         if text:
             _answer(work, accounts, current, text, waiting, session_state)
             return
@@ -917,26 +1017,30 @@ def _figure_line(figure: Dict[str, Any], check: Dict[str, Any]) -> str:
 
 
 def _step_findings(work: Any, session_state: Any) -> None:
-    """Step 4: the agent reads the whole book once, as a buyer's adviser, and writes what is worth digging into. Python works each figure out again."""
+    """Step 4: the agent starts from the Financials and goes where it decides to (opens an account, searches the workbook, works a ratio out), as a buyer's
+    adviser would, and writes what is worth digging into. The steps that matter appear as it takes them; Python works each figure out again."""
     from ..agent import findings as FD
     from ..agent import flag as F
     version = getattr(work.source, "source_version", "")
     stored = session_state.get("ws_findings")
     stored = stored if stored and stored.get("version") == version else None
     top = st.columns([5, 2])
-    top[0].caption("What the agent, reading the whole book as the buyer's adviser, would look into. The figures are worked out again by Python; the views are the agent's own.")
-    if top[1].button("Find them again" if stored else "Find the key findings", type="primary", key="ws_findings_go", use_container_width=True,
-                     help="One call to the model, which reads every line of the Financials in every period, the comments and what the survey found."):
-        box: Dict[str, Any] = {}
-
-        def call() -> Any:
-            box["r"] = FD.key_findings(work.source, work._router(), role=F.findings_role(work.config), survey=getattr(work, "survey", None))
-            return (box["r"].get("error") or "ok"), bool(box["r"].get("model_error"))
-        answer, failed = _tries(work, session_state, call, "Reading the whole book…")
-        session_state["ws_findings"] = None if failed else {"version": version, "result": box["r"]}
-        session_state["ws_findings_error"] = answer if failed or not box["r"]["findings"] else ""
-        if not failed and not box["r"]["findings"]:
-            session_state["ws_findings_error"] = "The agent found nothing to put on the list."
+    top[0].caption("The agent starts from the Financials, looks where it decides to, and says what a buyer's adviser would dig into. The figures are worked out again by "
+                   "Python; the views are the agent's own.")
+    if top[1].button("Look again" if stored else "Start", type="primary", key="ws_findings_go", use_container_width=True,
+                     help="The agent opens accounts, searches the workbook and works ratios out, a model call for each step (at most agent.findings_steps)."):
+        try:
+            holder = st.status("The agent is reading the book…", expanded=True)
+        except AttributeError:                                              # a Streamlit with no st.status
+            holder = _bordered()
+        with holder:
+            _follow_model_choice(work, session_state)
+            result = FD.investigate(work.source, work._router(), role=F.findings_role(work.config), survey=getattr(work, "survey", None), max_steps=F.findings_steps(work.config),
+                                    on_step=lambda e: st.write(("✓ " if e["kind"] == "finding" else "↩ " if e["kind"] == "sent_back" else "• ") + e["text"]))
+        if hasattr(holder, "update"):
+            holder.update(label=f"{len(result['findings'])} finding(s) in {result['model_calls']} step(s)", state="error" if result["error"] and not result["findings"] else "complete", expanded=False)
+        session_state["ws_findings"] = {"version": version, "result": result} if result["findings"] or result["steps"] else None
+        session_state["ws_findings_error"] = (("The agent stopped: " + result["error"]) if result["error"] else "The agent found nothing to put on the list.") if (result["error"] or not result["findings"]) else ""
         st.rerun()
     if session_state.get("ws_findings_error"):
         st.info(session_state["ws_findings_error"])
@@ -954,6 +1058,10 @@ def _step_findings(work: Any, session_state: Any) -> None:
                 st.caption("Open · " + ", ".join(finding["accounts"]))
             if finding["ask"]:
                 st.caption("Ask management · " + finding["ask"])
+    steps = stored["result"].get("steps") or []
+    if steps:
+        with st.expander(f"What the agent looked at ({len(steps)} steps)"):
+            st.markdown("\n".join(f"- {t['text']}" for t in steps))
 
 
 def bare_page(session_state: Any) -> bool:

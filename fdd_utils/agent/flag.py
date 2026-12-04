@@ -80,6 +80,14 @@ def findings_role(config: Optional[Dict[str, Any]] = None) -> str:
     return str(_agent_block(config).get("findings_role") or "escalation")
 
 
+def findings_steps(config: Optional[Dict[str, Any]] = None) -> int:
+    """agent.findings_steps (default 14): the most steps the agent takes in step 4 (each is one model call)."""
+    try:
+        return max(2, min(int(_agent_block(config).get("findings_steps") or 14), 40))
+    except (TypeError, ValueError):
+        return 14
+
+
 def buyside(config: Optional[Dict[str, Any]] = None) -> bool:
     """agent.buyside (default false): the writer is the buyer's adviser and not a transcriber. It may add, after the facts, what a buyer would
     take from them (what it means for the net assets or the price, a debt or debt-like item, the quality of a balance, a concentration, a
