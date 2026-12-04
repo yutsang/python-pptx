@@ -514,6 +514,18 @@ def _original(work: Any, key: str, d: Dict[str, Any], height: int, session_state
         st.rerun()
 
 
+def _looked(work: Any, key: str) -> None:
+    """What the supervising model searched for on this account (agent.survey, graph.supervise) and how many hits were filed on it as notes the
+    comment may cite: one quiet line per search, nothing when the survey is off or looked at nothing here."""
+    survey = getattr(work, "survey", None)
+    if survey is None:
+        return
+    names = {x.name for x in survey.lines if x.tab == key}
+    seen = [t for t in survey.trail if t.get("node") == "search" and t.get("line") in names]
+    if seen:
+        st.caption("🔎 The agent looked: " + "; ".join(f"{t['did'].split(' (')[0]} → {t.get('found', 0)} new hit(s)" for t in seen[:4]) + (f"; … {len(seen) - 4} more" if len(seen) > 4 else ""))
+
+
 def _reasons(found: List[Any], notes: Optional[List[str]] = None) -> None:
     """Why the account is marked, inside the account: what blocks the deck in red, what is to review in orange, each line saying where; then the
     notes that mark nothing, as one quiet line each."""
@@ -533,6 +545,7 @@ def _tab_grid(work: Any, key: str, accounts: List[str], current: str, session_st
     if d is None:
         return
     _reasons(found or [], notes)
+    _looked(work, key)
     _card(work, key, d, session_state, ahead=True)
     left, right = st.columns(PANES)
     with left:

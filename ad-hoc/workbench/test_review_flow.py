@@ -441,6 +441,20 @@ class Comments(unittest.TestCase):
         self.assertNotIn("Previous", [c.value for c in at.caption], "back to one box")
         self.assertFalse(at.session_state["pptx_ready"], "a deck made before it has the old comment")
 
+    def test_what_the_supervising_model_searched_for_is_one_quiet_line_in_the_account(self):
+        from fdd_utils.agent import graph as G
+        line = G.Line(statement="BS", name="某科目", tab=self.key)
+        survey = G.Survey(lines=[line], trail=[{"step": 1, "node": "search", "line": "某科目", "did": "'质押, 担保' (pledges)", "found": 2},
+                                              {"step": 2, "node": "search", "line": "other", "did": "'x'", "found": 9}])
+        self.work.survey = survey
+        self.addCleanup(lambda: setattr(self.work, "survey", None))
+        at = self.run_app()
+        self.assertFalse(at.exception, at.exception)
+        looked = [c.value for c in at.caption if c.value.startswith("🔎")]
+        self.assertEqual(looked, ["🔎 The agent looked: '质押, 担保' → 2 new hit(s)"], "only this account's searches")
+        self.work.survey = None
+        self.assertFalse([c for c in self.run_app().caption if c.value.startswith("🔎")], "nothing when no survey was made")
+
     def test_the_comment_box_is_the_width_of_the_left_side_the_chat_is_not_counted(self):
         at = self.run_app()
         captions_of = lambda col: [e.value for e in flat(col) if e.type == "caption"]                                 # noqa: E731

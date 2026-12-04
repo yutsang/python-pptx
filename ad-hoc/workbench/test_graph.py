@@ -113,6 +113,26 @@ class Graph(unittest.TestCase):
         self.assertEqual(sv.steps, 0)
 
 
+class Supervisor(unittest.TestCase):
+    def test_a_query_of_alternatives_is_searched_one_word_at_a_time_and_the_hits_are_put_together(self):
+        """The first run with a model sent '质押, 担保, 到期日, 利率' eleven times and every search found nothing: the tool wants most of a query's
+        words in one cell."""
+        asked = []
+
+        def call_tool(source, name, args):
+            asked.append(args["query"])
+            hits = [{"sheet": "S", "address": "A1", "location": "S!A1", "text": "质押 of x", "match": 1.0}] if args["query"] == "质押" else []
+            return SimpleNamespace(ok=True, data={"hits": hits}, error=None)
+        line = G.Line(statement="BS", name="长期借款", tab="长期借款")
+        with mock.patch("fdd_utils.agent.tools.call_tool", side_effect=call_tool):
+            event = G._do_search(SimpleNamespace(), G.Survey(lines=[line]), line, "质押, 担保, 到期日, 利率", "pledges")
+        self.assertEqual(asked, ["质押", "担保", "到期日", "利率"])
+        self.assertEqual(event["found"], 1)
+        self.assertIn("质押: 1", event["gate"])
+        self.assertIn("filed on 长期借款", event["gate"])
+        self.assertEqual([h["location"] for h in line.hits], ["S!A1"])
+
+
 @unittest.skipUnless(os.path.exists(WORKBOOK), "needs a databook (FDD_FLOW_WORKBOOK)")
 class OnABook(unittest.TestCase):
     @classmethod

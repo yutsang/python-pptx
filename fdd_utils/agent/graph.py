@@ -253,8 +253,9 @@ SUPERVISOR_SYSTEM = (
     "a pledge or guarantee, a commitment. Think as the buyer's adviser does: debt and debt-like items, the quality of receivables, what\n"
     "the net assets would be after adjustments, what must be confirmed with management.\n"
     "Each step you choose ONE of:\n"
-    "  SEARCH  the whole workbook for words a cell would contain (in the workbook's own language, e.g. 账龄, 质押, 关联方). On a line that has\n"
-    "          a tab, what it finds is filed on that line as notes the writer may cite.\n"
+    "  SEARCH  the whole workbook for words a cell would contain (in the workbook's own language, e.g. 账龄, 质押, 关联方). Give up to six\n"
+    "          alternative words in one query, separated by commas: each is searched on its own and the hits are put together. On a line that\n"
+    "          has a tab, what it finds is filed on that line as notes the writer may cite.\n"
     "  READ    the cells around a row of a sheet (a sheet name and a row number you have seen in a hit), to see what a hit is part of.\n"
     "  DONE    when another look would not change what the buyer is told.\n"
     "Few, specific steps on the lines that matter most (large balances, debt, related parties, adjustments) beat many on small ones.\n"
@@ -263,6 +264,7 @@ SUPERVISOR_SYSTEM = (
     '"sheet": "<sheet>", "row": <n>, "why": "<a few words>"}. Leave out what the action does not use.'
 )
 MAX_SEARCHES_PER_LINE = 3
+MAX_WORDS_PER_SEARCH = 6
 
 
 def _state_text(survey: Survey, steps_left: int) -> str:
@@ -300,20 +302,35 @@ def _line_named(survey: Survey, name: str) -> Optional[Line]:
 
 def _do_search(source: Any, survey: Survey, line: Line, query: str, why: str) -> Dict[str, Any]:
     """The state runs the search the model chose. On a line with a tab the hits are filed on it as notes (N refs) the writer can cite."""
+    import re
     from . import tools as T
     line.attempts["search"] = line.attempts.get("search", 0) + 1
-    args = {"query": query, "max_hits": 8, "skip_financials": True}
-    if line.tab:
-        args["account"] = line.tab
-    result = T.call_tool(source, "search_notes", args)
-    hits = list((result.data or {}).get("hits") or []) if result.ok else []
-    for hit in hits:
-        if hit.get("location") not in {h.get("location") for h in line.hits}:
-            line.hits.append({k: hit.get(k) for k in ("sheet", "address", "location", "row_label", "text", "match", "ref")} | {"query": query})
-    gate = (f"{len(hits)} hit(s), filed on {line.tab} as notes" if line.tab else f"{len(hits)} hit(s), kept in the state (no tab to file them on)") if result.ok \
-        else f"the search failed: {(result.error or {}).get('message', '')[:80]}"
-    return {"node": "search", "line": line.name, "did": f"{query!r}" + (f" ({why[:50]})" if why else ""), "found": len(hits), "gate": gate,
-            "seen": " / ".join(f"{h.get('location')}: {str(h.get('text') or '')[:60]}" for h in hits[:3])}
+    # search_notes wants most of the words of one query in ONE cell, so a query of four alternatives ("质押, 担保, 到期日, 利率") finds nothing (the
+    # first run with a model: 11 searches, 0 hits). The model's words are alternatives: each is searched alone and the hits are put together.
+    words = [w for w in re.split(r"[\s,;，；、/|]+", query) if w][:MAX_WORDS_PER_SEARCH]
+    found: List[Dict[str, Any]] = []
+    counts: List[str] = []
+    failed = ""
+    for word in words:
+        args = {"query": word, "max_hits": 5, "skip_financials": True}
+        if line.tab:
+            args["account"] = line.tab
+        result = T.call_tool(source, "search_notes", args)
+        if not result.ok:
+            failed = (result.error or {}).get("message", "")[:80]
+            counts.append(f"{word}: failed")
+            continue
+        hits = list((result.data or {}).get("hits") or [])
+        counts.append(f"{word}: {len(hits)}")
+        for hit in hits:
+            if hit.get("location") not in {h.get("location") for h in line.hits + found}:
+                found.append({k: hit.get(k) for k in ("sheet", "address", "location", "row_label", "text", "match", "ref")} | {"query": word})
+    line.hits.extend(found)
+    gate = ", ".join(counts) + (f" -> {len(found)} new hit(s), filed on {line.tab} as notes" if line.tab else f" -> {len(found)} hit(s), kept in the state (no tab to file them on)")
+    if failed:
+        gate += f" (a search failed: {failed})"
+    return {"node": "search", "line": line.name, "did": f"{query!r}" + (f" ({why[:50]})" if why else ""), "found": len(found), "gate": gate,
+            "seen": " / ".join(f"{h.get('location')}: {str(h.get('text') or '')[:60]}" for h in found[:3])}
 
 
 def _do_read(source: Any, sheet: str, row: int, why: str) -> Dict[str, Any]:
