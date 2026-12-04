@@ -25,10 +25,6 @@ deepseek:
   api_key: ""
   api_base: "https://api.deepseek.com/v1"
   chat_model: "deepseek-chat"
-  # A gateway that asks for an identifier in the request body, at the level of model, messages, stream and enable_thinking: put it here. It is
-  # sent as {identity_field: identity_id} (the field is named kIdentityID unless identity_field says otherwise); empty sends nothing.
-  identity_id: ""
-  identity_field: "kIdentityID"
 
 # Internal enterprise gateway (Azure OpenAI-compatible). api_key doubles as
 # the 'Ocp-Apim-Subscription-Key' header value the gateway requires.
@@ -44,10 +40,6 @@ workbench:
   api_version: ""         # e.g. 2024-12-01-preview
   chat_model: ""          # your Azure deployment name
   charge_code: ""
-  # A gateway that asks for an identifier in the request body, at the level of model, messages, stream and enable_thinking: put it here. It is
-  # sent as {identity_field: identity_id} (the field is named kIdentityID unless identity_field says otherwise); empty sends nothing.
-  identity_id: ""
-  identity_field: "kIdentityID"
   region_override: ""
   reasoning_effort: "high"           # "high" | "medium" | "low" | "" to omit
   # Model capability flags — confirmed against the real gateway. Flip these
@@ -78,10 +70,9 @@ dashscope:
   api_base: ""            # e.g. https://<host>/aiworkbench/openAi/v1
   auth: "bearer"          # bearer | workbench (probe only)
   charge_code: ""
-  # A gateway that asks for an identifier in the request body, at the level of model, messages, stream and enable_thinking: put it here. It is
-  # sent as {identity_field: identity_id} (the field is named kIdentityID unless identity_field says otherwise); empty sends nothing.
-  identity_id: ""
-  identity_field: "kIdentityID"
+  # The DashScope gateway asks for an identifier in the request body, at the level of model, messages, stream and enable_thinking. It is
+  # sent under the name written here (kIdentity_Id); empty sends nothing.
+  kIdentity_Id: ""
   region_override: ""
   chat_model: "dashscope_qwen3.7-max"
   # Only if the gateway's documentation names its thinking switch: the body sent with the agent's thinking / reasoning_effort

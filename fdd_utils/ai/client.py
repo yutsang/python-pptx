@@ -239,13 +239,10 @@ class AIClient:
 
     def _identity_body(self) -> Dict[str, Any]:
         """The identifier a gateway asks for in the request body, at the level of model, messages, stream and enable_thinking (the OpenAI SDK's
-        extra_body is merged there): {identity_field: identity_id} from the provider block of config.yml. Nothing is sent when identity_id is empty.
-        The field's name is the gateway's (kIdentityID); identity_field only renames it."""
-        details = self.config_details or {}
-        value = str(details.get('identity_id') or '').strip()
-        if not value:
-            return {}
-        return {str(details.get('identity_field') or 'kIdentityID').strip() or 'kIdentityID': value}
+        extra_body is merged there): the provider block of config.yml names it kIdentity_Id (kIdentityID is read the same way), and the field
+        is sent under the name the block spells it with. Only the DashScope gateway asks for it; nothing is sent while the value is empty."""
+        return {str(k): str(v).strip() for k, v in (self.config_details or {}).items()
+                if str(k).casefold().replace('_', '') == 'kidentityid' and v is not None and str(v).strip()}
 
     @staticmethod
     def _read_reasoning_tokens(usage: Any) -> Optional[int]:
