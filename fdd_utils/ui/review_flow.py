@@ -1,6 +1,8 @@
 """The workspace of a single file. Processing the file starts the comments of every account by itself (a paid run, the page shows its progress);
-when it is done the page is one review, a tab per account and one button, Make the deck, that writes the deck from what is accepted at that moment.
-A tab is four panes:
+when it is done the page is one review, two layers to choose the account (BS or IS, then the account), and one button, Make the deck, that writes
+the deck from what is accepted at that moment. The account is chosen with radio buttons and not st.tabs, so the page always knows which account is
+open, on any Streamlit (st.tabs says so only in a recent release; where it does not, the agent asked "Which account?" and forgot what it was asked).
+An account is four panes:
 
     top left      the workbook's own tab, the rows and columns that were read shaded
     bottom left   what was read from it, as the deck will draw it (千元)
@@ -10,16 +12,14 @@ A tab is four panes:
                   the chat. yes applies it.
 
 Where Python found something in the tab (describe_account's suggestion: a label column that repeats beside a text column that does not, heading
-rows the deck drops) a card with the reading it would use and an Apply goes across the top of the tab. Where this Streamlit does not say which
-tab is open every tab is drawn, so the chat cannot be in each of them: the chat is then a column of its own and a tab is stacked (the comment,
-the card, the workbook's tab, what was read). If the run fails the tabs show what was read and nothing else, as the page always has, no
-comparison with the workbook's tab, and the run's own error has its Try again.
+rows the deck drops) a card with the reading it would use and an Apply goes across the top of the account. If the run fails the page shows what
+was read and nothing else, as it always has, no comparison with the workbook's tab, and the run's own error has its Try again.
 
 Apply on a card (or typing yes) is the person's, the agent never applies a reading. A proposed reading is read ahead on another thread
 (SourceSession.prepare_reading) while the person is looking, so applying it takes no time and no model call. Applying one moves labels only: the
 figures and checks stay, a draft is checked again against the new reading, and one that stands is accepted again (the account's other lines
-moved, so the rebinding had withdrawn the acceptance). The chat knows which tab is open where this Streamlit says so (st.tabs on_change; tabs
-that are not open are then not drawn) and a sentence that names one account is about that one. The page shows no language, no "detected" line and
+moved, so the rebinding had withdrawn the acceptance). The chat is about the account that is open, and a sentence that names one other account
+is about that one. The page shows no language, no "detected" line and
 no processing time (bare_page): the language is chosen before the file is processed. While the run writes, the page is busy and typing would
 stop it. The model a question goes to is the sidebar's
 choice now. The mapping of tabs to accounts and the drawing of the deck are the code that was there. Everything runs on the session in
@@ -171,11 +171,10 @@ def _excel_view(work: Any, df: Any, d: Dict[str, Any]) -> Optional[Any]:
 
 # ---------------------------------------------------------------------------------------------------------------------------
 
-TABLE_HEIGHT = 260          # the workbook's tab (top left) and what was read (bottom left) are this tall each
-WIDE_HEIGHT = 340           # what was read, when the run failed and the tabs are the whole page
-COMMENT_HEIGHT = 220        # the comment (top right) ...
-GRID_CHAT_HEIGHT = 200      # ... and the box of messages under it (bottom right): with the line to type in, the right side ends where the left one does
-CHAT_HEIGHT = 540           # the box of messages when the chat is a column of its own (a Streamlit that does not say which tab is open)
+TABLE_HEIGHT = 300          # the workbook's tab (top left)
+READ_HEIGHT = 440           # what was read (bottom left): about twelve rows before it scrolls (a table of 22 rows was shown through a slot of six)
+COMMENT_HEIGHT = 300        # the comment (top right) ...
+GRID_CHAT_HEIGHT = 380      # ... and the box of messages under it (bottom right): with the line to type in, the right side ends where the left one does
 PANES = [5, 3]              # left (the workbook's tab over what was read), right (the comment over the chat)
 
 #: what a person types to take what the agent proposed: no model is asked, the reading the agent prepared is applied
@@ -336,7 +335,11 @@ def _reply(work: Any, key: str, text: str) -> str:
 
 def _named(text: str, accounts: List[str]) -> List[str]:
     """The accounts a sentence names, a name inside a longer name that is also named left out."""
-    hits = [a for a in accounts if a and a in text]
+    def in_text(a: str) -> bool:
+        if a.isascii():                           # AR is not in WARN, FA is not in FAIR
+            return re.search(r"(?<![A-Za-z0-9])" + re.escape(a) + r"(?![A-Za-z0-9])", text) is not None
+        return a in text
+    hits = [a for a in accounts if a and in_text(a)]
     return [a for a in hits if not any(a != b and a in b for b in hits)]
 
 
@@ -361,15 +364,15 @@ def _follow_model_choice(work: Any, session_state: Any) -> None:
     work.model_name = session_state.get("model_name")
 
 
-def _chat(work: Any, accounts: List[str], current: str, session_state: Any, height: int = CHAT_HEIGHT) -> None:
-    """The one chat room of step 3, in the column on the right: the messages in a box that scrolls, a card for each reading the agent proposed
-    (any account), one line to type in. It stays as the person moves between accounts; `current` is the account whose tab is open ('' when
-    this Streamlit cannot say), and a sentence that names one account is about that one. Where no account is known it asks which."""
-    st.caption("Agent" + (f" · {current}" if current else " · name the account in what you type"))
+def _chat(work: Any, accounts: List[str], current: str, session_state: Any, height: int = GRID_CHAT_HEIGHT) -> None:
+    """The one chat room of step 3, under the comment: the messages in a box that scrolls, a card for each reading the agent proposed (any
+    account), one line to type in. It stays as the person moves between accounts. `current` is the account that is open, always known, and
+    a sentence is about it unless it names exactly one other account."""
+    st.caption(f"Agent · {current}")
     waiting = [a for a in accounts if a in work.source.proposals and work.source.proposals[a].get("found_by") != FOUND_BY_THE_PAGE]    # the agent's
     with _box(height):
         if not st.session_state.get(THREAD) and not waiting:             # an empty room says what it is for
-            st.caption("Ask about a figure, or tell me what to change in a comment. Open an account's tab, or name it in what you type.")
+            st.caption(f"Ask about a figure, or tell me what to change in the comment of {current}. To talk about another account, open it or name it.")
         for message in st.session_state.get(THREAD, [])[-24:]:
             with st.chat_message(message["role"]):
                 st.markdown((f"**{message['account']}** · " if message["role"] == "user" and message.get("account") else "") + message["text"])
@@ -387,10 +390,6 @@ def _chat(work: Any, accounts: List[str], current: str, session_state: Any, heig
             apply_proposal(work, target, session_state)
         else:
             _say("assistant", "Readings wait for " + ", ".join(waiting) + ". Press Apply on the one you mean, or say its name.")
-        st.rerun()
-        return
-    if not about:
-        _say("assistant", "Which account? Open its tab, or write its name.")
         st.rerun()
         return
     _follow_model_choice(work, session_state)
@@ -468,8 +467,8 @@ def _read_table(work: Any, key: str, d: Dict[str, Any], height: int, session_sta
 
 def _tab_grid(work: Any, key: str, accounts: List[str], current: str, session_state: Any) -> None:
     """One account of the review, four panes: the workbook's tab (top left), what was read from it (bottom left), the comment (top right) and the
-    chat with the agent (bottom right). What Python found in the tab is a card across the top, over the four. Where this Streamlit says which
-    tab is open only that tab is drawn, so the chat in it is the one chat of the page."""
+    chat with the agent (bottom right). What Python found in the tab is a card across the top, over the four. Only the open account is drawn, so
+    the chat in it is the one chat of the page."""
     d = _described(work, key)
     if d is None:
         return
@@ -477,7 +476,7 @@ def _tab_grid(work: Any, key: str, accounts: List[str], current: str, session_st
     left, right = st.columns(PANES)
     with left:
         _original(work, key, d, TABLE_HEIGHT)
-        _read_table(work, key, d, TABLE_HEIGHT, session_state)
+        _read_table(work, key, d, READ_HEIGHT, session_state)
     with right:
         st.caption("Comment")
         with _box(COMMENT_HEIGHT):
@@ -485,40 +484,53 @@ def _tab_grid(work: Any, key: str, accounts: List[str], current: str, session_st
         _chat(work, accounts, current, session_state, GRID_CHAT_HEIGHT)
 
 
-def _data_view(work: Any, key: str, session_state: Any, ahead: bool = True, comments: bool = False) -> None:
-    """One account as a column of panes. Without comments (the run failed): what Python found, and what was read, as the page has always shown
-    it, no comparison with the workbook's tab. With them, in a Streamlit that does not say which tab is open (the chat is a column of its own
-    there): the comment, what Python found, the workbook's tab and what was read."""
+def _data_view(work: Any, key: str, session_state: Any) -> None:
+    """One account when the run failed: what Python found, and what was read, as the page has always shown it, no comparison with the
+    workbook's tab, no comment and no agent."""
     d = _described(work, key)
     if d is None:
         return
-    if comments:
-        st.caption("Comment")
-        with _box(COMMENT_HEIGHT):
-            _comment(work, key)
-    _card(work, key, d, session_state, ahead)
-    if comments:
-        _original(work, key, d, TABLE_HEIGHT)
-    _read_table(work, key, d, TABLE_HEIGHT if comments else WIDE_HEIGHT, session_state)
+    _card(work, key, d, session_state, ahead=True)
+    _read_table(work, key, d, READ_HEIGHT, session_state)
 
 
-def _tracks_the_open_tab() -> bool:
-    """Whether this Streamlit says which tab is open (st.tabs on_change, a recent release). Where it does not, every tab is drawn, the page
-    does not know which one the person is looking at, and a sentence has to name the account."""
-    import inspect
-    try:
-        return "on_change" in inspect.signature(st.tabs).parameters
-    except (TypeError, ValueError):
-        return False
+def _statements(work: Any, accounts: List[str]) -> List[Any]:
+    """[(BS, its accounts), (IS, its accounts)], an account in the order of the book; a tab that is neither (the evidence of an account says what
+    it is) goes under Other."""
+    found: Dict[str, List[str]] = {"BS": [], "IS": [], "Other": []}
+    for a in accounts:
+        statement = str(getattr(work.source.contracts.get(a), "statement_type", "") or "").strip().upper()
+        found[statement if statement in ("BS", "IS") else "Other"].append(a)
+    return [(name, items) for name, items in found.items() if items]
 
 
-def _tabs(accounts: List[str], session_state: Any) -> Any:
-    """(the tab containers, the account whose tab is open or '')."""
-    if not _tracks_the_open_tab():
-        return list(st.tabs(accounts)), ""
-    tabs = st.tabs(accounts, key="ws_tab", on_change="rerun")
-    chosen = session_state.get("ws_tab")
-    return list(tabs), (chosen if chosen in accounts else accounts[0])
+_RADIO_AS_TABS = """<style>
+div[class*="st-key-ws_stmt"] label:has(input:checked), div[class*="st-key-ws_acct_"] label:has(input:checked)
+{background: rgba(255, 75, 75, 0.14); border-radius: 0.4rem; font-weight: 600;}
+div[class*="st-key-ws_stmt"] label, div[class*="st-key-ws_acct_"] label {padding: 0.1rem 0.5rem;}
+</style>"""
+
+
+def _choose(work: Any, accounts: List[str], session_state: Any) -> str:
+    """BS or IS, then the account: two rows of radio buttons, the chosen one marked. A radio and not st.tabs, so the page knows which account is
+    open on any Streamlit and the agent never has to ask. What a layer was left on is kept while the person looks at the other one."""
+    groups = _statements(work, accounts)
+    names = [g for g, _ in groups]
+    opened = session_state.get("ws_tab")                       # where the person was (a page that was shown before, or a test that says so)
+    opened = opened if opened in accounts else accounts[0]
+    for name, items in groups:
+        if session_state.get(f"ws_acct_{name}") not in items:
+            session_state[f"ws_acct_{name}"] = opened if opened in items else items[0]
+    if session_state.get("ws_stmt") not in names:
+        session_state["ws_stmt"] = next(g for g, items in groups if opened in items)
+    st.markdown(_RADIO_AS_TABS, unsafe_allow_html=True)
+    if len(groups) > 1:
+        st.radio("Statement", names, horizontal=True, key="ws_stmt", label_visibility="collapsed")
+    items = dict(groups)[session_state["ws_stmt"]]
+    st.radio("Account", items, horizontal=True, key=f"ws_acct_{session_state['ws_stmt']}", label_visibility="collapsed")
+    current = session_state[f"ws_acct_{session_state['ws_stmt']}"]
+    session_state["ws_tab"] = current
+    return current
 
 
 def bare_page(session_state: Any) -> bool:
@@ -570,22 +582,8 @@ def render_workspace(session_state: Any, factory: Optional[Callable[[Any], Any]]
     else:
         st.markdown("**Data**")
 
-    if comments and _tracks_the_open_tab():
-        tabs, current = _tabs(accounts, session_state)
-        for key, tab in zip(accounts, tabs):
-            if getattr(tab, "open", True) is False:         # a tab that is not open is not drawn
-                continue
-            with tab:
-                _tab_grid(work, key, accounts, current, session_state)
-        return
-    left, right = st.columns(PANES) if comments else (st.container(), None)       # no comments: the tabs have the whole width and there is no agent
-    with left:
-        tabs, current = _tabs(accounts, session_state)
-        for key, tab in zip(accounts, tabs):
-            if getattr(tab, "open", True) is False:
-                continue
-            with tab:
-                _data_view(work, key, session_state, ahead=key == current, comments=comments)
-    if right is not None:
-        with right:
-            _chat(work, accounts, current, session_state)
+    current = _choose(work, accounts, session_state)
+    if comments:
+        _tab_grid(work, current, accounts, current, session_state)
+    else:
+        _data_view(work, current, session_state)                    # the run failed: what was read, no agent

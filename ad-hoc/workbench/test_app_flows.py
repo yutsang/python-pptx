@@ -81,7 +81,7 @@ class Flows(unittest.TestCase):
         self.assertFalse(at.exception, [e.value[:300] for e in at.exception])
         # processing the file starts the comments by itself (no OK), and the page that is left is one review: the tabs, the chat, Make the deck
         self.assertIsNotNone(at.session_state["ai_results"], "the commentary was written without anybody saying OK")
-        self.assertGreaterEqual(len(at.tabs), 1, "one tab per account")
+        self.assertTrue(at.session_state["ws_stmt"] in ("BS", "IS", "Other"), "two layers to choose the account: the statement, then the account")
         self.assertEqual(len(at.chat_input), 1, "one chat with the agent, across the accounts")
         self.assertEqual([r.label for r in at.radio if "Language" in str(r.label)], [], "no language selector after processing")
         self.assertFalse(any("Process Data took" in c.value for c in at.caption), "nor how long processing took")
@@ -95,8 +95,11 @@ class Flows(unittest.TestCase):
         self.assertTrue(state["pptx_ready"] and len(state["pptx_download_data"]) > 10_000, "the deck is ready as bytes")
         self.assertEqual(type(state["agent_work"]).__name__, "WorkSession")
         self.assertIn(state["delivery_decision"]["status"], ("ready", "review", "blocked"))
-        self.assertEqual([t.label for t in at.tabs], [k for k in state["agent_work"].source.contracts if k in state["agent_work"].source.dfs],
-                         "the same tabs, one per account")
+        accounts = [k for k in state["agent_work"].source.contracts if k in state["agent_work"].source.dfs]
+        from fdd_utils.ui import review_flow as RF
+        chosen = [name for name, items in RF._statements(state["agent_work"], accounts)]
+        self.assertEqual([at.radio(key="ws_stmt").options] if len(chosen) > 1 else [chosen], [chosen], "the statements of the book, one radio each layer")
+        self.assertIn(at.radio(key=f"ws_acct_{state['ws_stmt']}").value, accounts, "and the account that is open")
         self.assertEqual(at.button(key="ws_ok").label, "Make the deck")
         if state["delivery_decision"]["status"] != "ready":
             self.assertTrue(any("DELIVERY" in e.value or "REVIEW" in e.value for e in list(at.error) + list(at.warning)),
@@ -119,7 +122,7 @@ class Flows(unittest.TestCase):
         self.assertTrue(any("did not produce commentary" in e.value and "refused (test)" in e.value for e in at.error), [e.value for e in at.error])
         self.assertTrue(any("ValueError" in c.value for c in at.code), "the traceback is there to be pasted")
         self.assertFalse(any("Writing the comments" in i.value for i in at.info), "the line that says it is writing is not left over the error")
-        self.assertGreaterEqual(len(at.tabs), 1, "the tabs show what was read")
+        self.assertGreaterEqual(len(at.radio), 1, "the account can be chosen and the page shows what was read")
         self.assertEqual(len(at.chat_input), 0, "and there is no agent before there are comments")
         self.assertFalse(any(str(c.value).startswith("Excel ·") for c in at.caption), "what was read is not compared with the workbook's tab here")
         at.run()

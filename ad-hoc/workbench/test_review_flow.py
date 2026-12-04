@@ -105,6 +105,8 @@ class Rows(unittest.TestCase):
         self.assertEqual(RF._named("其他应付款 的客商", accounts), ["其他应付款"])
         self.assertEqual(RF._named("应付账款 和 存货", accounts), ["应付账款", "存货"])
         self.assertEqual(RF._named("nothing here", accounts), [])
+        self.assertEqual(RF._named("WARN about FAIR values", ["AR", "FA"]), [], "a name written in Latin letters is a word of its own")
+        self.assertEqual(RF._named("the AR and FA balances", ["AR", "FA"]), ["AR", "FA"])
 
     def test_a_sentence_about_the_workbooks_tab_is_a_question_and_one_about_the_wording_is_not(self):
         for text in ("the counterparties are missing in column C", "group the rows by category", "这张表的客商没有分开", "the headings are dropped"):
@@ -166,9 +168,13 @@ class Page(unittest.TestCase):
         at = self.run_app(self.work)
         self.assertFalse(at.exception, at.exception)
         accounts = [k for k in self.work.source.contracts if k in self.work.source.dfs]
-        self.assertEqual([t.label for t in at.tabs], accounts)
+        stmt = at.session_state["ws_stmt"]
+        shown = at.radio(key=f"ws_acct_{stmt}").options
+        self.assertTrue(shown and set(shown) <= set(accounts))
+        self.assertEqual(at.radio(key=f"ws_acct_{stmt}").value, self.key, "the account the page was on is the one open")
         self.assertEqual(len(at.chat_input), 0, "the agent is in step 3")
-        self.assertEqual(len(at.selectbox) + len(at.radio) + len(at.expander), 0, "no selector, no folded part")
+        self.assertEqual(len(at.selectbox) + len(at.expander), 0, "no selector, no folded part")
+        self.assertEqual([r.label for r in at.radio if "Language" in str(r.label)], [], "no language selector")
         self.assertEqual([b.key for b in at.button], [f"ws_apply_{self.key}"],
                          "the tab Python found something in has its card with Apply; no OK (the run starts by itself) and no other button")
         self.assertIn(self.key, self.work.source.proposals)
@@ -191,17 +197,25 @@ class Page(unittest.TestCase):
         at.button(key=f"ws_undo_{self.key}").click().run()
         self.assertEqual(self.work.layout_overrides, {})
 
-    def test_where_the_open_tab_is_not_known_every_tab_is_drawn_and_none_is_read_ahead(self):
-        from unittest import mock
+    def test_the_account_is_chosen_in_two_layers_statement_then_account_and_the_page_always_knows_which_is_open(self):
         self.clean()
         self.addCleanup(self.clean)
-        with mock.patch.object(RF, "_tracks_the_open_tab", return_value=False), \
-                mock.patch.object(self.work.source, "prepare_reading", side_effect=AssertionError("read ahead")) as ahead:
-            at = self.run_app(self.work)
-            self.assertFalse(at.exception, at.exception)
-            self.assertEqual(len(at.tabs), len([k for k in self.work.source.contracts if k in self.work.source.dfs]))
-            ahead.assert_not_called()
-        self.assertIn(self.key, self.work.source.proposals, "the finding is there all the same")
+        at = self.run_app(self.work)
+        self.assertFalse(at.exception, at.exception)
+        accounts = [k for k in self.work.source.contracts if k in self.work.source.dfs]
+        by_statement = dict(RF._statements(self.work, accounts))
+        self.assertEqual(sorted(sum(by_statement.values(), [])), sorted(accounts), "every account is in one statement")
+        self.assertEqual([k for k in ("BS", "IS", "Other") if k in by_statement], list(by_statement), "BS, then IS")
+        if len(by_statement) > 1:
+            self.assertEqual(at.radio(key="ws_stmt").options, list(by_statement))
+        stmt = at.session_state["ws_stmt"]
+        self.assertIn(self.key, by_statement[stmt], "the page opens on the account it was on")
+        self.assertEqual(at.radio(key=f"ws_acct_{stmt}").options, by_statement[stmt])
+        other = next((a for a in by_statement[stmt] if a != self.key), None)
+        if other:
+            at.radio(key=f"ws_acct_{stmt}").set_value(other).run()
+            self.assertEqual(at.session_state["ws_tab"], other)
+            self.assertEqual(sum(1 for c in at.caption if c.value.startswith("Read (千元)")), 1, "only the open account is drawn")
 
     def test_the_excel_side_shades_the_rows_that_were_read(self):
         from fdd_utils.agent import layout as LY
@@ -253,7 +267,7 @@ class Page(unittest.TestCase):
         at = self.run_app(self.work, ai_run_requested=True, ai_results=None)
         self.assertFalse(any("Writing the comments" in i.value for i in at.info), "no line saying so: the progress bar is enough")
         self.assertEqual(len(at.chat_input), 0, "typing now would stop the run")
-        self.assertEqual(len(at.tabs), 0)
+        self.assertEqual(len(at.radio), 0)
 
 
 TEMPLATE = HERE.parents[1] / "fdd_utils" / "template.pptx"
@@ -353,14 +367,6 @@ class Comments(unittest.TestCase):
         self.assertEqual(order.count("chat_input"), 1, "bottom right the chat")
         self.assertFalse(any(v.startswith("Excel ·") for v in rc))
 
-    def test_where_the_open_tab_is_not_known_every_tab_is_drawn_stacked_and_there_is_still_one_chat(self):
-        from unittest import mock
-        with mock.patch.object(RF, "_tracks_the_open_tab", return_value=False):
-            at = self.run_app()
-            self.assertFalse(at.exception, at.exception)
-            self.assertEqual(len(at.chat_input), 1, "no chat per tab (their keys would collide)")
-            self.assertGreater(len(at.tabs), 1)
-
     def test_yes_does_not_take_a_reading_the_page_itself_found_and_that_one_is_a_card_on_the_tab(self):
         from unittest import mock
         key = self.read_key
@@ -408,17 +414,20 @@ class Comments(unittest.TestCase):
         self.assertTrue(said[-1].startswith("Done.") and "stands" in said[-1], said)
         self.assertFalse(at.session_state["pptx_ready"], "a deck made before it draws the old labels")
 
-    def test_where_the_open_tab_is_not_known_a_statement_must_name_the_account_and_a_name_makes_it_an_edit(self):
+    def test_a_statement_is_about_the_open_account_and_is_never_answered_with_which_account_and_a_name_in_it_moves_it(self):
         from unittest import mock
         turn = type("T", (), {"text": "", "unresolved": [], "question": "", "report": {}, "ok": True, "stop_reason": ""})()
-        with mock.patch.object(RF, "_tracks_the_open_tab", return_value=False), mock.patch.object(self.work, "edit", return_value=turn) as edit:
+        with mock.patch.object(self.work, "edit", return_value=turn) as edit:
             at = self.run_app()
             at.chat_input(key="ws_input").set_value("make it shorter").run()
-            edit.assert_not_called()
+            edit.assert_called_once_with("make it shorter", self.key, accept=True)
             said = [m["text"] for m in at.session_state["ws_chat"] if m["role"] == "assistant"]
-            self.assertTrue(said[-1].startswith("Which account?"), said)
-            at.chat_input(key="ws_input").set_value(f"{self.key} shorter please").run()
-            edit.assert_called_once_with(f"{self.key} shorter please", self.key, accept=True)
+            self.assertFalse(any("Which account" in t for t in said), said)
+            self.assertIn(self.key, [c.value for c in at.caption if c.value.startswith("Agent")][0])
+            other = next((a for a in self.work.source.contracts if a != self.key and a in self.work.source.dfs and a.isascii() is False), None)
+            if other:
+                at.chat_input(key="ws_input").set_value(f"{other} shorter please").run()
+                edit.assert_called_with(f"{other} shorter please", other, accept=True)
 
 
 if __name__ == "__main__":
