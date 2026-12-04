@@ -6,6 +6,7 @@
     python fdd_agent.py describe <databook> --account KEY [--shape] [--propose C,B]   where an account's figures come from, how its rows are grouped (free)
     python fdd_agent.py survey <databook> [--trail]   the Financials line by line: its tab, what is under it, where else the workbook speaks of it (free)
     python fdd_agent.py survey <databook> --ask [--steps 32] [--trail]   the same with a model choosing what to open, search, read and note (paid, up to 32 replies)
+    python fdd_agent.py state <databook> [--json]   Python's first reading as the shared state: lines, bindings, the map of the workbook (free)
     python fdd_agent.py findings <databook> [--steps 24] [--survey]   step 4: the key findings from the Financials, an answer for every area (paid)
     python fdd_agent.py ask <databook> "question"                 investigate and answer, sources + states   (model)
     python fdd_agent.py edit <databook> --account KEY "instruction" [--export] [--out DECK]                  (model)
@@ -646,6 +647,29 @@ def cmd_findings(args) -> int:
     return 0 if not result["error"] else 2
 
 
+def cmd_state(args) -> int:
+    """Python's first reading as the state every step shares (agent/state.py): the Financials lines, where each is read (the headline binding) and
+    what supports it, and the map of the workbook. Free; no model."""
+    from fdd_utils.agent import state as S
+    session = _session(args)
+    book = S.build(session)
+    if args.json:
+        print(json.dumps(book.to_dict(), ensure_ascii=False, indent=2, default=str))
+        return 0
+    shown = [x for x in book.lines if x.status != S.SKIPPED]
+    print(f"{os.path.basename(args.databook)}  source {book.source_version}  {len(shown)} Financials lines, {len(book.unmatched())} with no tab, "
+          f"{len(book.bindings)} binding(s), {len(book.map)} visible sheet(s)")
+    for x in shown:
+        value = "" if x.value is None else f"{x.value / 10000:,.1f}万"
+        head = book.headline_of(x)
+        where = f"{head.sheet}!{head.range} {head.stage or 'no stage'}" if head else "(no headline binding)"
+        print(f"  {x.statement}  {x.name[:30]:<30} {value:>12}  {x.tab or '(no tab)':<22} {x.status:<9} {where}  supports {len(x.supports)}")
+    for row in book.map:
+        print(f"  sheet  {row['sheet'][:28]:<28} {row['kind'] or '-':<20} {row['status']:<10} blocks {row['blocks']:>2}  numbers {row['numbers']:>5}"
+              + (f"  read for {', '.join(row['accounts'])[:60]}" if row["accounts"] else ""))
+    return 0
+
+
 def cmd_ask(args) -> int:
     if getattr(args, "session", None):
         return cmd_ask_session(args)
@@ -791,6 +815,7 @@ def main(argv=None) -> int:
     sv.add_argument("--ask", action="store_true", help="a model supervises the survey (search, read, done): a few calls, paid. Without it nothing is asked")
     sv.add_argument("--steps", type=int, default=None, help="with --ask: the most replies the model may take (default agent.survey_steps in config.yml, 32)")
     sv.set_defaults(fn=cmd_survey)
+    stt = sub.add_parser("state"); common(stt); stt.set_defaults(fn=cmd_state)
     fd = sub.add_parser("findings"); common(fd); model_args(fd)
     fd.add_argument("--steps", type=int, default=None, help="the most replies the agent may take (default agent.findings_steps in config.yml, 24)")
     fd.add_argument("--survey", action="store_true", help="run step 2's survey with a model first (paid), as the app does when agent.survey is on; without it the free survey")

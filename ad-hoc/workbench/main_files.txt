@@ -44,6 +44,7 @@ ad-hoc/pptx-probes/trace_report_tables.py
 ad-hoc/workbench/agent_acceptance.py
 ad-hoc/workbench/baseline_pack.py
 ad-hoc/workbench/baseline_snapshot.py
+ad-hoc/workbench/binding_probe.py
 ad-hoc/workbench/blind_review.py
 ad-hoc/workbench/claim_eval.py
 ad-hoc/workbench/claim_shapes.py
@@ -113,6 +114,7 @@ ad-hoc/workbench/test_score_review.py
 ad-hoc/workbench/test_sheet_visibility.py
 ad-hoc/workbench/test_slim_compare.py
 ad-hoc/workbench/test_stale_files.py
+ad-hoc/workbench/test_state.py
 ad-hoc/workbench/test_text_transfer.py
 ad-hoc/workbench/test_verify_update.py
 ad-hoc/workbench/test_workbench_connectivity.py
@@ -136,6 +138,7 @@ fdd_utils/agent/book.py
 fdd_utils/agent/codemap.py
 fdd_utils/agent/controller.py
 fdd_utils/agent/dispatch.py
+fdd_utils/agent/explore.py
 fdd_utils/agent/export.py
 fdd_utils/agent/findings.py
 fdd_utils/agent/flag.py
@@ -149,6 +152,7 @@ fdd_utils/agent/overview.py
 fdd_utils/agent/probe.py
 fdd_utils/agent/routing.py
 fdd_utils/agent/session.py
+fdd_utils/agent/state.py
 fdd_utils/agent/summary.py
 fdd_utils/agent/tools.py
 fdd_utils/agent/updates.py
