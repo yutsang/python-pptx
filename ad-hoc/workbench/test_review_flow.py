@@ -483,6 +483,56 @@ class Comments(unittest.TestCase):
         self.work.survey = None
         self.assertFalse([c for c in self.run_app().caption if c.value.startswith("🔎")], "nothing when no survey was made")
 
+    def test_what_the_person_means_is_read_first_a_question_back_writes_nothing_and_the_conversation_goes_with_the_request(self):
+        from unittest import mock
+        turn = type("T", (), {"text": "", "unresolved": [], "question": "", "report": {}, "ok": True, "stop_reason": ""})()
+        at = self.run_app()
+        with mock.patch.object(RF, "_read_intent", return_value={"intent": "clarify", "ask": "Which sentence do you mean, the first or the second?"}), \
+                mock.patch.object(self.work, "edit") as edit, mock.patch.object(self.work, "ask") as ask:
+            at.chat_input(key="ws_input").set_value("change that").run()
+            self.assertFalse(at.exception, at.exception)
+            edit.assert_not_called()
+            ask.assert_not_called()
+        said = [m["text"] for m in at.session_state["ws_chat"] if m["role"] == "assistant"]
+        self.assertEqual(said[-1], "Which sentence do you mean, the first or the second?")
+        with mock.patch.object(RF, "_read_intent", return_value={"intent": "edit", "instruction": "shorten the second sentence: \"X\""}), \
+                mock.patch.object(self.work, "edit", return_value=turn) as edit:
+            at.chat_input(key="ws_input").set_value("the second one, shorter").run()
+            sent = edit.call_args[0][0]
+            self.assertTrue(sent.startswith('shorten the second sentence: "X"'), sent)
+            self.assertIn("Conversation so far about this account", sent)
+            self.assertIn("change that", sent, "what was said before is with the request")
+            self.assertIn("Which sentence do you mean", sent)
+            self.assertNotIn("the second one, shorter", sent.split("Conversation so far")[1], "the message itself is not the conversation")
+
+    def test_an_edit_sees_the_paragraph_it_changes_even_when_the_last_answer_was_about_another_account(self):
+        from fdd_utils.agent.controller import AgentController
+        ctl = AgentController.__new__(AgentController)
+        ctl.session, ctl.memory = self.work.source, type("M", (), {"history": [{"claims": [], "request": "x", "text": "y"}]})()
+        text = ctl._earlier_answer(self.key)
+        self.assertTrue(text.startswith("THE PARAGRAPH NOW"), text[:80])
+
+    def test_the_comment_can_be_written_by_hand_the_agent_checks_it_and_it_comes_back_beside_the_previous_one(self):
+        from unittest import mock
+        edit, previous = self.written()
+        at = self.run_app()
+        at.button(key=f"ws_edit_{self.key}").click().run()
+        self.assertFalse(at.exception, at.exception)
+        box = at.text_area(key=f"ws_text_{self.key}")
+        self.assertTrue(box.value.strip(), "the box holds the comment as it stands")
+        at.button(key=f"ws_save_{self.key}").click().run()
+        self.assertEqual(at.session_state["ws_editing"] if "ws_editing" in at.session_state else None, None, "an unchanged text sends nothing")
+        at.button(key=f"ws_edit_{self.key}").click().run()
+        at.text_area(key=f"ws_text_{self.key}").set_value("我自己写的一段话，余额100万元。").run()
+        with mock.patch.object(self.work, "edit", side_effect=edit) as sent:
+            at.button(key=f"ws_save_{self.key}").click().run()
+        self.assertFalse(at.exception, at.exception)
+        self.assertIn("THEIR TEXT:\n我自己写的一段话，余额100万元。", sent.call_args[0][0])
+        self.assertIs(self.work.source.candidates[self.key], previous, "nothing is replaced until Keep")
+        self.assertIn("Previous", [c.value for c in at.caption])
+        self.assertIn("New", [c.value for c in at.caption])
+        self.assertEqual(len(at.text_area), 0, "the box is closed once the agent has it")
+
     def test_the_comment_box_is_the_width_of_the_left_side_the_chat_is_not_counted(self):
         at = self.run_app()
         captions_of = lambda col: [e.value for e in flat(col) if e.type == "caption"]                                 # noqa: E731

@@ -1118,11 +1118,16 @@ class AgentController:
         one: the prepared write is about one account, and the rest of the history would be resent for nothing."""
         history = self.memory.history if self.memory is not None else []
         last = history[-1] if history else None
-        if not last or last.get("stale"):
-            return ""
-        mine = [c for c in last.get("claims") or [] if (self.session.resolve_account(str(c.get("account") or "")) or "") == account]
+        mine = [] if not last or last.get("stale") else \
+            [c for c in last.get("claims") or [] if (self.session.resolve_account(str(c.get("account") or "")) or "") == account]
         if not mine:
-            return ""
+            # the last answer was about another account (after a whole-book run it always is): an edit still has to see the paragraph it changes
+            candidate = self.session.candidates.get(account)
+            if candidate is None or not candidate.claims or candidate.invalid_reason:
+                return ""
+            return ("THE PARAGRAPH NOW (the one this request changes; its refs are in EVIDENCE):\n  " + cl.render_claims(candidate.claims)[:1200] + "\n  its claims: "
+                    + _truncate([{k: c.get(k) for k in ("kind", "periods", "cites", "cause_cites", "inference", "text") if c.get(k) not in (None, [], "")}
+                                 for c in candidate.claims], 2600))
         return ("EARLIER IN THIS SESSION (the answer this request may refer to; its refs are in EVIDENCE):\n"
                 f"  {str(last.get('request'))[:200]}\n  -> {str(last.get('text'))[:800]}\n  its claims: "
                 + _truncate([{k: c.get(k) for k in ("kind", "periods", "cites", "cause_cites", "inference", "text") if c.get(k) not in (None, [], "")}

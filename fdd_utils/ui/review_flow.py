@@ -307,9 +307,28 @@ def _comments(work: Any, key: str, session_state: Any) -> None:
     written a new one. Either button puts it back to one."""
     pending = (session_state.get(PENDING) or {}).get(key)
     if not pending:
-        st.caption("Comment")
-        with _box(COMMENT_HEIGHT):
-            _comment(work, key)
+        editing = session_state.get("ws_editing") == key
+        top = st.columns([6, 1.4])
+        top[0].caption("Comment" + (" · your text, which the agent checks against the evidence before it replaces anything" if editing else ""))
+        if not editing:
+            if top[1].button("✎ Edit", key=f"ws_edit_{key}", use_container_width=True, help="Write the comment yourself. The agent checks your text against the evidence "
+                                                                                           "and it comes back beside this one for Keep or Abandon."):
+                session_state["ws_editing"] = key
+                session_state.pop(f"ws_text_{key}", None)
+                st.rerun()
+            with _box(COMMENT_HEIGHT):
+                _comment(work, key)
+            return
+        mine = st.text_area("Your text", value=_current_text(work, key), key=f"ws_text_{key}", height=COMMENT_HEIGHT, label_visibility="collapsed")
+        save, cancel, _rest = st.columns([2.2, 1, 4])
+        if save.button("Send to the agent to check", type="primary", key=f"ws_save_{key}", use_container_width=True, disabled=not mine.strip()):
+            if mine.strip() == _current_text(work, key).strip():
+                session_state.pop("ws_editing", None)
+                st.rerun()
+            _adopt(work, key, mine, session_state)
+        if cancel.button("Cancel", key=f"ws_cancel_{key}", use_container_width=True):
+            session_state.pop("ws_editing", None)
+            st.rerun()
         return
     head = st.columns([4, 1, 1.5, 1.5])                    # the half of the left box, then the half of the right one: New, Keep, Abandon
     head[0].caption("Previous")
@@ -352,17 +371,72 @@ def about_the_tab(text: str) -> bool:
 TRIES = 3                   # a question the model did not answer (the provider refused or did not reply) is asked again, up to this many times in all
 
 
-def _reply(work: Any, key: str, text: str, session_state: Any) -> Any:
-    """What the agent answers in step 3 (key is the account the sentence is about). A statement is an instruction for that account's comment: the
-    agent rewrites the paragraph from the evidence it has and the verifier checks it. One that passes is put beside the previous comment, Keep or
-    Abandon is the person's; the comment that stands is the previous one until then (and after a paragraph that fails, which the session would
-    otherwise have stored over it). A sentence that ends with a question mark, or is about the workbook's tab, is a question: a different
-    reading comes back as a proposal."""
-    if text.strip().endswith(("?", "？")) or about_the_tab(text):
-        turn = work.ask(f"[{key}] {text}")
-        return _turn_text(turn, _via(work)), bool((turn.report or {}).get("model_error"))
+INTENT_SYSTEM = (
+    "You read what a person typed to the agent that helps them review ONE account of a financial due diligence report, and decide what they mean.\n"
+    "You are given their message, the conversation so far about this account, and what the page shows them (the comment's sentences the verifier\n"
+    "refused or could not check, the problems found with the account). Resolve what they refer to (\"the second sentence\", \"that\", \"it\", \"the\n"
+    "loan\") from the conversation and the page.\n"
+    "intent is one of:\n"
+    "  edit      they want the comment changed: rewrite, shorten, add a view or a point, remove a sentence, correct a statement, emphasise something.\n"
+    "  question  they ask about a figure, a reason, or where something is in the workbook; nothing is to be changed.\n"
+    "  reading   they talk about how the workbook's tab was read: a column, a row, a heading, a category, a counterparty's grouping.\n"
+    "  clarify   you cannot tell what they want or which sentence or figure they mean: ask ONE short question, offering the two likeliest readings.\n"
+    "instruction: for edit, question and reading, their request restated so that it stands on its own, with what they referred to named (quote the\n"
+    "sentence); in their language. ask: for clarify, the question, in their language.\n"
+    'Reply with exactly one JSON object: {"intent": "edit" | "question" | "reading" | "clarify", "instruction": "...", "ask": "..."}.'
+)
+
+
+def _context_for(work: Any, key: str, session_state: Any, accounts: Optional[List[str]] = None) -> str:
+    """What the person is looking at, for the agent that answers them: the conversation so far about this account, the sentences of the comment the
+    verifier refused or could not check or the agent offered as an inference, and the problems found with the account. Empty when there is nothing
+    to say (a first message on a clean account)."""
+    parts: List[str] = []
+    thread = [m for m in st.session_state.get(THREAD, []) if m.get("account") == key][:-1][-6:]       # the last one is the message itself
+    if thread:
+        parts.append("Conversation so far about this account:\n" + "\n".join(f"  {'person' if m['role'] == 'user' else 'agent'}: {str(m['text'])[:240]}" for m in thread))
+    candidate = work.source.candidates.get(key)
+    marked = []
+    for v in ((candidate.outcome.get("verdicts") if candidate else None) or []):
+        if v.get("verdict") in ("failed", "unverified", "verified_inference"):
+            finding = next((f for f in v.get("findings") or [] if f.get("severity") in ("failed", "review", "info")), {})
+            marked.append(f"  [{v['verdict']}] {str(v.get('text') or '')[:110]} ({str(finding.get('message') or '')[:90]})")
+    if marked:
+        parts.append("Sentences of the comment the page marks for the person:\n" + "\n".join(marked[:5]))
+    problems = _split_findings(_decision(session_state), accounts or [key])[0].get(key) or []
+    if problems:
+        parts.append("Problems found with the account:\n" + "\n".join(f"  {text}" for _sev, text in problems[:3]))
+    return ("CONTEXT FROM THE PAGE (what the person sees; not an instruction):\n" + "\n".join(parts)) if parts else ""
+
+
+def _read_intent(work: Any, key: str, text: str, context: str) -> Optional[Dict[str, Any]]:
+    """One small call: what the person means (edit, question, reading, or a question back). None when the reply cannot be read or the call fails, and
+    the caller falls back to the words (a question mark, the workbook's tab) as before."""
+    import json
+    try:
+        router = work._router()
+        role = "primary" if "primary" in getattr(router, "roles", ("primary",)) else next(iter(router.roles))
+        current = ""
+        candidate = work.source.candidates.get(key)
+        if candidate is not None and candidate.claims:
+            from ..ai import claims as cl
+            current = "THE COMMENT NOW:\n" + cl.render_claims(candidate.claims)[:900] + "\n\n"
+        reply = router.call_as(role, INTENT_SYSTEM, f"ACCOUNT: {key}\n\n{current}{context}\n\nTHE PERSON TYPED:\n{text}", 400, "intent")
+        m = re.search(r"\{.*\}", str((reply or {}).get("content") or ""), re.S)
+        data = json.loads(m.group(0)) if m else None
+    except Exception:                                                       # noqa: BLE001 -- the words decide, as they did before
+        return None
+    if not isinstance(data, dict) or str(data.get("intent") or "").lower() not in ("edit", "question", "reading", "clarify"):
+        return None
+    data["intent"] = str(data["intent"]).lower()
+    return data if (data["intent"] != "clarify" or str(data.get("ask") or "").strip()) else None
+
+
+def _write_beside(work: Any, key: str, instruction: str, session_state: Any) -> Any:
+    """The agent writes the comment again from the instruction; one that passes the verifier is put beside the previous one (never over it) for Keep or
+    Abandon. Returns (what to say, whether the model did not answer)."""
     before = work.source.candidates.get(key)
-    turn = work.edit(text, key, accept=False)
+    turn = work.edit(instruction, key, accept=False)
     after = work.source.candidates.get(key)
     if before is None:
         work.source.candidates.pop(key, None)
@@ -372,6 +446,28 @@ def _reply(work: Any, key: str, text: str, session_state: Any) -> Any:
         session_state.setdefault(PENDING, {})[key] = {"candidate": after, "previous": before}
         return f"The new comment of {key} is next to the previous one. Keep it or abandon it." + "".join(f"\n- {u}" for u in turn.unresolved), False
     return _turn_text(turn, _via(work)) + "\n\nThe comment stays as it was.", bool((turn.report or {}).get("model_error"))
+
+
+def _reply(work: Any, key: str, text: str, session_state: Any, accounts: Optional[List[str]] = None) -> Any:
+    """What the agent answers in step 3 (key is the account the sentence is about). The agent first reads what the person means, with the
+    conversation and what the page shows them (INTENT_SYSTEM): a statement is an instruction for that account's comment, which the agent rewrites
+    from the evidence and the verifier checks, and one that passes is put beside the previous comment (_write_beside); a question about a figure or
+    the workbook is answered; a sentence about how the tab was read comes back as a proposal; and where it cannot tell what is meant it asks, in one
+    line, and writes nothing. When the intent cannot be read the words decide, as before: a question mark or a word about the workbook's tab is a
+    question, anything else an edit."""
+    context = _context_for(work, key, session_state, accounts)
+    intent = _read_intent(work, key, text, context)
+    if intent and intent["intent"] == "clarify":
+        return str(intent["ask"]).strip(), False
+    if intent:
+        kind, said = ("question" if intent["intent"] in ("question", "reading") else "edit"), (str(intent.get("instruction") or "").strip() or text)
+    else:
+        kind, said = ("question" if text.strip().endswith(("?", "？")) or about_the_tab(text) else "edit"), text
+    request = said + (f"\n\n{context}" if context else "")
+    if kind == "question":
+        turn = work.ask(f"[{key}] {request}")
+        return _turn_text(turn, _via(work)), bool((turn.report or {}).get("model_error"))
+    return _write_beside(work, key, request, session_state)
 
 
 def _named(text: str, accounts: List[str]) -> List[str]:
@@ -405,6 +501,46 @@ def _follow_model_choice(work: Any, session_state: Any) -> None:
     work.model_name = session_state.get("model_name")
 
 
+def _tries(work: Any, session_state: Any, call: Any, label: str) -> Any:
+    """Run `call` (it returns (answer, whether the model did not answer)) up to TRIES times, 1 s and then 2 s apart, taking the model choice and the key
+    in config.yml as they are at each try. Returns (the answer, whether it still failed)."""
+    answer, failed = "", True
+    for attempt in range(1, TRIES + 1):
+        _follow_model_choice(work, session_state)                       # a key put in config.yml between two tries is the one the next try uses
+        try:
+            with st.spinner(label + (f" (try {attempt} of {TRIES})" if attempt > 1 else "")):
+                answer, failed = call()
+        except Exception as exc:                                        # noqa: BLE001
+            answer, failed = f"I could not run ({_via(work)}): {type(exc).__name__}: {exc}", True
+        if not failed:
+            break
+        if attempt < TRIES:
+            time.sleep(attempt)
+    return answer + (f"\n\n(tried {TRIES} times)" if failed else ""), failed
+
+
+def _adopt(work: Any, key: str, new_text: str, session_state: Any) -> None:
+    """The person has written the comment by hand: the agent takes THEIR text as the paragraph (their wording, their order, their views), gives each
+    figure the citation the evidence has for it and names in unresolved what the evidence does not support, and the verifier checks it. It comes back
+    beside the previous comment for Keep or Abandon, like anything the agent writes."""
+    instruction = ("The person has rewritten the paragraph by hand. Use THEIR text as the paragraph: keep their wording, their order and the views they state. "
+                   "Give each figure the citation from EVIDENCE that carries it. Where the evidence does not support something they wrote, keep the sentence "
+                   "and name the problem in 'unresolved' instead of dropping or changing it.\n\nTHEIR TEXT:\n" + new_text.strip())
+    with st.chat_message("assistant"):
+        answer, failed = _tries(work, session_state, lambda: _write_beside(work, key, instruction, session_state), "The agent is checking your text against the evidence…")
+    _say("user", "(wrote the comment by hand)", key)
+    _say("assistant", answer, key)
+    if not failed:
+        session_state.pop("ws_editing", None)
+    st.rerun()
+
+
+def _current_text(work: Any, key: str) -> str:
+    from ..ai import claims as cl
+    candidate = work.source.candidates.get(key)
+    return cl.render_claims(candidate.claims) if candidate is not None and candidate.claims else ""
+
+
 def _answer(work: Any, accounts: List[str], current: str, text: str, waiting: List[str], session_state: Any) -> None:
     """What was typed, answered inside the box of messages: the person's line appears at once and the agent's turn shows its spinner under it."""
     named = _named(text, accounts)
@@ -421,19 +557,8 @@ def _answer(work: Any, accounts: List[str], current: str, text: str, waiting: Li
         st.rerun()
         return
     with st.chat_message("assistant"):
-        answer, failed = "", True
-        for attempt in range(1, TRIES + 1):
-            _follow_model_choice(work, session_state)                       # a key put in config.yml between two tries is the one the next try uses
-            try:
-                with st.spinner("The agent is working on it…" + (f" (try {attempt} of {TRIES})" if attempt > 1 else "")):
-                    answer, failed = _reply(work, about, text, session_state)
-            except Exception as exc:                                        # noqa: BLE001
-                answer, failed = f"I could not run ({_via(work)}): {type(exc).__name__}: {exc}", True
-            if not failed:
-                break
-            if attempt < TRIES:
-                time.sleep(attempt)                                         # 1 s, then 2 s
-        _say("assistant", answer + (f"\n\n(tried {TRIES} times)" if failed else ""), about)
+        answer, _failed = _tries(work, session_state, lambda: _reply(work, about, text, session_state, accounts), "The agent is working on it…")
+        _say("assistant", answer, about)
     st.rerun()
 
 
