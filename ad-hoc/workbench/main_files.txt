@@ -98,6 +98,7 @@ ad-hoc/workbench/test_deck_peek.py
 ad-hoc/workbench/test_delivery_decision.py
 ad-hoc/workbench/test_evidence_contract.py
 ad-hoc/workbench/test_extract_private_settings.py
+ad-hoc/workbench/test_graph.py
 ad-hoc/workbench/test_import_audit.py
 ad-hoc/workbench/test_issue_cases.py
 ad-hoc/workbench/test_layout.py
@@ -135,6 +136,7 @@ fdd_utils/agent/controller.py
 fdd_utils/agent/dispatch.py
 fdd_utils/agent/export.py
 fdd_utils/agent/flag.py
+fdd_utils/agent/graph.py
 fdd_utils/agent/investigate.py
 fdd_utils/agent/issues.py
 fdd_utils/agent/knowledge.py

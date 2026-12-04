@@ -60,7 +60,7 @@ d20edb2c1780b325  ad-hoc/workbench/import_audit.py
 b7fde54d09cefd40  ad-hoc/workbench/inventory_sources.py
 b872160382bdaa63  ad-hoc/workbench/issue_cases.py
 0203ba2118b73dae  ad-hoc/workbench/list_archived_runs.py
-ef92bae9491d9115  ad-hoc/workbench/migration_checks.py
+680a4eb5844bfad4  ad-hoc/workbench/migration_checks.py
 766dc1581f9b8411  ad-hoc/workbench/period_audit.py
 4f64e963f0f16d4d  ad-hoc/workbench/ping_model.py
 d549e3d09860d9cc  ad-hoc/workbench/portfolio_trial.py
@@ -94,6 +94,7 @@ abf0a649725fb5b9  ad-hoc/workbench/test_codemap.py
 f85bfb788a5ef6b9  ad-hoc/workbench/test_delivery_decision.py
 16bbce6433cc306b  ad-hoc/workbench/test_evidence_contract.py
 b70d3cc8c2f3db92  ad-hoc/workbench/test_extract_private_settings.py
+5e9cfa8971c95f30  ad-hoc/workbench/test_graph.py
 d34e1d085fb1f4f0  ad-hoc/workbench/test_import_audit.py
 64457dd0c182b6b9  ad-hoc/workbench/test_issue_cases.py
 262dfe20bc1af06e  ad-hoc/workbench/test_layout.py
@@ -121,7 +122,7 @@ c631f436b6f4c19d  apply_private_settings.py
 727817ba1e46cdb2  deploy_check.py
 c9ce4e3cff2da97c  diagnose_capacity_gap.py
 9eb5d768f194fd76  diagnose_summary.py
-6dd4f22880e5d7be  fdd_agent.py
+58525a4ce7f82a02  fdd_agent.py
 ea7606dad5f8d502  fdd_app.py
 5768771098a63e93  fdd_utils/__init__.py
 0b8891bce3cd7fc9  fdd_utils/agent/__init__.py
@@ -131,6 +132,7 @@ f06cfafea8dd057a  fdd_utils/agent/controller.py
 9285f0f6fc2f779f  fdd_utils/agent/dispatch.py
 e6058bef886ae68b  fdd_utils/agent/export.py
 c5a7abedc7f2f609  fdd_utils/agent/flag.py
+a30a67d82461f8da  fdd_utils/agent/graph.py
 da8cb29177f1d4e5  fdd_utils/agent/investigate.py
 43fa36162cb138f9  fdd_utils/agent/issues.py
 1305ee126e9f381a  fdd_utils/agent/knowledge.py

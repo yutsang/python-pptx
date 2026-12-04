@@ -4,6 +4,7 @@
     python fdd_agent.py book <databook> [--model P --model-name ID] [--limit N] [--session FILE] [--out DECK]   the whole databook   (model)
     python fdd_agent.py summary <databook>                        numerical summary, every figure traced     (free)
     python fdd_agent.py describe <databook> --account KEY [--shape] [--propose C,B]   where an account's figures come from, how its rows are grouped (free)
+    python fdd_agent.py survey <databook> [--trail]   the Financials line by line: its tab, what is under it, where else the workbook speaks of it (free)
     python fdd_agent.py ask <databook> "question"                 investigate and answer, sources + states   (model)
     python fdd_agent.py edit <databook> --account KEY "instruction" [--export] [--out DECK]                  (model)
     python fdd_agent.py diff <databook> --baseline-deck DECK      what the sources changed since that deck   (free)
@@ -538,6 +539,37 @@ def cmd_describe(args) -> int:
     return 0
 
 
+def cmd_survey(args) -> int:
+    """The Financials line by line: which tab holds it, what the workbook holds under it, and for a line with no tab, where else the workbook
+    speaks of it. No model is asked and nothing is written. Free."""
+    from tqdm import tqdm
+    from fdd_utils.agent import graph as G
+    session = _session(args)
+    bar = tqdm(total=3 * max(1, len(session.reconciliation[0]) + len(session.reconciliation[1])) if session.reconciliation else 1, desc="lines", leave=False)
+    survey = G.run_survey(session, progress=lambda done, ceiling, name: (bar.update(1), bar.set_postfix_str(name[:24])))
+    bar.close()
+    if args.json:
+        print(json.dumps(survey.to_dict(), ensure_ascii=False, indent=2, default=str))
+        return 0
+    shown = [x for x in survey.lines if x.status != G.SKIPPED]
+    print(f"{os.path.basename(args.databook)}  {len(shown)} Financials lines to report on, {len(survey.unmatched())} with no tab, {survey.steps} steps"
+          + (f"  STOPPED: {survey.stopped}" if survey.stopped else ""))
+    for x in shown:
+        value = "" if x.value is None else f"{x.value / 10000:,.1f}万"
+        detail = (f"{len(x.hits)} hit(s) outside the Financials" if not x.tab else
+                  f"{x.support.get('detail_lines', 0)} schedule / {x.support.get('supporting_lines', 0)} supporting / {x.support.get('notes', 0)} notes")
+        print(f"  {x.statement}  {x.name[:34]:<34} {value:>12}  {x.tab or '(no tab)':<26} {x.status:<10} {detail}")
+    for x in shown:
+        for gap in x.gaps:
+            print(f"  gap  {x.name}: {gap}")
+        for hit in x.hits[:3]:
+            print(f"  hit  {x.name}: {hit['location']} {str(hit.get('text') or '')[:70]!r}")
+    if args.trail:
+        for t in survey.trail:
+            print(f"  step {t['step']:>3} {t['node']:<9} {t['line'][:30]:<30} {t['did'][:60]}  -> {t['gate']}")
+    return 0
+
+
 def cmd_ask(args) -> int:
     if getattr(args, "session", None):
         return cmd_ask_session(args)
@@ -678,6 +710,8 @@ def main(argv=None) -> int:
     ds.add_argument("--shape", action="store_true", help="leave out every text taken from the workbook (headers, labels), so the output names no counterparty")
     ds.add_argument("--propose", default=None, metavar="ITEM[,CATEGORY]", help="the labels with this item (and category) column, e.g. C,B; applies nothing")
     ds.set_defaults(fn=cmd_describe)
+    sv = sub.add_parser("survey"); common(sv); sv.add_argument("--trail", action="store_true", help="every step the graph took, with the check after it")
+    sv.set_defaults(fn=cmd_survey)
     a = sub.add_parser("ask"); common(a); model_args(a); a.add_argument("question"); session_arg(a); a.set_defaults(fn=cmd_ask)
     e = sub.add_parser("edit"); common(e); model_args(e); e.add_argument("instruction")
     e.add_argument("--account", default=None, help="required without --session; with one, the account of the last answer")
