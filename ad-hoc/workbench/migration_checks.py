@@ -64,6 +64,7 @@ SUITES = [
     "test_book",
     "test_app_book",
     "test_review_flow",         # the app's workspace (a tab per account, a chat in each, one OK per step: data, then comments); real-book, skipped without a workbook
+    "test_findings",            # step 4: the key findings of the whole book; each figure is worked out again by Python from the model's expression; no model
     "test_buyside",             # agent.buyside: the buyer's-adviser rule and the team's sentences in the writer's prompt; the prompt without the flag is unchanged
     "test_graph",               # the Financials-first survey: a state graph (inventory, locate, support) with a supervisor and gates, no model; real-book part skips without a workbook
     "test_layout",              # which column of a tab is the item and which the category: describe, propose, apply, take back; real-book parts skip without a workbook

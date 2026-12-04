@@ -75,6 +75,11 @@ def lead_write(config: Optional[Dict[str, Any]] = None) -> bool:
     return bool(_agent_block(config).get("lead_write"))
 
 
+def findings_role(config: Optional[Dict[str, Any]] = None) -> str:
+    """agent.findings_role (default escalation, else the primary): the model that reads the whole book and writes the key findings (step 4 of the page)."""
+    return str(_agent_block(config).get("findings_role") or "escalation")
+
+
 def buyside(config: Optional[Dict[str, Any]] = None) -> bool:
     """agent.buyside (default false): the writer is the buyer's adviser and not a transcriber. It may add, after the facts, what a buyer would
     take from them (what it means for the net assets or the price, a debt or debt-like item, the quality of a balance, a concentration, a

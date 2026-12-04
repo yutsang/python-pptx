@@ -66,8 +66,8 @@ def stage(session_state: Any) -> str:
     return "comments" if session_state.get("ai_results") else "data"
 
 
-def _say(role: str, text: str, account: str = "") -> None:
-    st.session_state.setdefault(THREAD, []).append({"role": role, "text": text, "account": account})
+def _say(role: str, text: str, account: str = "", **extra: Any) -> None:
+    st.session_state.setdefault(THREAD, []).append({"role": role, "text": text, "account": account, **extra})
 
 
 def _turn_text(turn: Any, via: str = "") -> str:
@@ -471,7 +471,11 @@ def _write_beside(work: Any, key: str, instruction: str, session_state: Any) -> 
             return f"The new comment of {key} is next to the previous one. Keep it or abandon it." + "".join(f"\n- {u}" for u in turn.unresolved), False
         return (f"The agent wrote a new comment of {key}, but the verifier objects to {objected} sentence(s), marked red or orange. It is next to the previous "
                 "one: abandon it, or keep it anyway and the deck will mark those sentences." + "".join(f"\n- {u}" for u in turn.unresolved)), False
-    return _turn_text(turn, _via(work)) + "\n\nThe comment stays as it was.", bool((turn.report or {}).get("model_error"))
+    failed = bool((turn.report or {}).get("model_error"))
+    if not failed and turn.ok and before is not None and after is not None and after.claims_digest == before.claims_digest:
+        return ("The agent's answer is the same as the comment you have, so there is nothing to keep. Say what you want changed (a sentence to cut, a point to add, "
+                "a view to give), or write it yourself with ✎ Edit." + "".join(f"\n- {u}" for u in turn.unresolved)), False
+    return _turn_text(turn, _via(work)) + "\n\nThe comment stays as it was.", failed
 
 
 def _reply(work: Any, key: str, text: str, session_state: Any, accounts: Optional[List[str]] = None) -> Any:
@@ -588,6 +592,34 @@ def _answer(work: Any, accounts: List[str], current: str, text: str, waiting: Li
     st.rerun()
 
 
+def _deck_text(result: Dict[str, Any]) -> str:
+    """What the agent says when the deck is made: where it is, and what to check in it, as plain lines (nothing in red: a person may well take the draft
+    and correct it in PowerPoint)."""
+    data = (result or {}).get("data") or {}
+    path = str(data.get("path") or "")
+    if not path or not os.path.exists(path):
+        error = (result or {}).get("error") or {}
+        return "I could not write the deck: " + str(error.get("message") or "no file was made")[:300]
+    points = [f for f in (data.get("delivery") or {}).get("findings") or [] if f.get("severity") in ("blocked", "review") and f.get("code") not in _ADVISORY]
+    lines = [f"The deck is written ({os.path.basename(path)}). Download it below."]
+    if points:
+        lines.append(f"It is a draft, with {len(points)} thing(s) worth checking before it goes out; you can correct them in the deck:")
+        lines += [f"- {f.get('account') or 'deck'}: {str(f.get('message') or '')[:220]}" for f in points[:6]]
+        if len(points) > 6:
+            lines.append(f"- … and {len(points) - 6} more (they are in the .delivery.json beside the deck)")
+    return "\n".join(lines)
+
+
+def _make_deck(work: Any, session_state: Any) -> None:
+    """Make the deck from what is accepted now. The agent says it is done, with the file to download in its own window and what to check as plain lines."""
+    with st.spinner("Writing the deck and checking the slides…"):
+        result = work.export()
+    session_state[EXPORT_KEY] = result
+    path = str(((result or {}).get("data") or {}).get("path") or "")
+    _say("assistant", _deck_text(result), "", deck=path if path and os.path.exists(path) else "")
+    st.rerun()
+
+
 def _chat(work: Any, accounts: List[str], current: str, session_state: Any, height: int = GRID_CHAT_HEIGHT) -> None:
     """The one chat room of step 3, under the comment: the messages in a box that scrolls, a card for each reading the agent proposed (any
     account), one line to type in. It stays as the person moves between accounts. `current` is the account that is open, always known, and
@@ -596,19 +628,22 @@ def _chat(work: Any, accounts: List[str], current: str, session_state: Any, heig
     head.caption(f"Agent · {current}")
     if deck.button("Make the deck", type="primary", key="ws_ok", use_container_width=True,
                    help="Puts the comments that are accepted now into the deck and checks the slides. It can be pressed at any time."):
-        with st.spinner("Writing the deck and checking the slides…"):
-            session_state[EXPORT_KEY] = work.export()
-        st.rerun()
-    _show_export(session_state.get(EXPORT_KEY), reasons=False)
+        _make_deck(work, session_state)
     waiting = [a for a in accounts if a in work.source.proposals and work.source.proposals[a].get("found_by") != FOUND_BY_THE_PAGE]    # the agent's
     box = _box(height)
     text = st.chat_input("yes to apply, or tell the agent what to change" if waiting else "Tell the agent what to change, or ask", key="ws_input")
     with box:                                                # drawn above the line to type in, and what is typed is answered in here
         if not st.session_state.get(THREAD) and not waiting and not text:             # an empty room says what it is for
             st.caption(f"Ask about a figure, or tell me what to change in the comment of {current}. To talk about another account, open it or name it.")
-        for message in st.session_state.get(THREAD, [])[-24:]:
+        shown = st.session_state.get(THREAD, [])[-24:]
+        last_deck = max((i for i, m in enumerate(shown) if m.get("deck")), default=-1)
+        for n, message in enumerate(shown):
             with st.chat_message(message["role"]):
                 st.markdown((f"**{message['account']}** · " if message["role"] == "user" and message.get("account") else "") + message["text"])
+                if n == last_deck and os.path.exists(str(message["deck"])):                        # the newest deck can be taken from here, as the agent's own message
+                    with open(message["deck"], "rb") as fh:
+                        st.download_button("Download the deck", fh.read(), file_name=os.path.basename(message["deck"]), key=f"ws_download_{len(shown)}",
+                                           mime="application/vnd.openxmlformats-officedocument.presentationml.presentation")
         if text:
             _answer(work, accounts, current, text, waiting, session_state)
             return
@@ -823,7 +858,7 @@ def _choose(work: Any, accounts: List[str], session_state: Any, marked: Optional
     return current
 
 
-STEPS = {"1": "1 · Financials", "2": "2 · Supporting", "3": "3 · Comments"}
+STEPS = {"1": "1 · Financials", "2": "2 · Supporting", "3": "3 · Comments", "4": "4 · Key findings"}
 
 
 def _survey_of(work: Any, session_state: Any) -> Any:
@@ -865,6 +900,60 @@ def _step_supporting(survey: Any) -> None:
     rows = [{"Step": t["step"], "Did": t["node"], "Line": t.get("line") or "", "What": str(t.get("did") or "")[:90], "Result": str(t.get("gate") or "")[:120],
              "Saw / kept": str(t.get("seen") or "")[:140]} for t in steps]
     st.dataframe(rows, use_container_width=True, hide_index=True, height=min(640, 42 + 35 * len(rows)))
+
+
+_SEVERITY_ICON = {"high": "🔴", "medium": "🟠", "low": "🟡"}
+
+
+def _figure_line(figure: Dict[str, Any], check: Dict[str, Any]) -> str:
+    """A figure of a finding as the agent wrote it, with what Python made of its expression."""
+    try:
+        value = f"{float(figure.get('value')):,.4g}"
+    except (TypeError, ValueError):
+        value = str(figure.get("value"))
+    mark = {"ok": "✓ recomputed", "off": f"⚠ it works out to {check.get('got')}", "foreign": "⚠ it uses a number that is in no table",
+            "unreadable": "⚠ the expression could not be worked out"}.get(check.get("status"), "")
+    return f"- {figure.get('label') or ''}: {figure.get('expr') or ''} = **{value}{figure.get('unit') or ''}** · {mark}"
+
+
+def _step_findings(work: Any, session_state: Any) -> None:
+    """Step 4: the agent reads the whole book once, as a buyer's adviser, and writes what is worth digging into. Python works each figure out again."""
+    from ..agent import findings as FD
+    from ..agent import flag as F
+    version = getattr(work.source, "source_version", "")
+    stored = session_state.get("ws_findings")
+    stored = stored if stored and stored.get("version") == version else None
+    top = st.columns([5, 2])
+    top[0].caption("What the agent, reading the whole book as the buyer's adviser, would look into. The figures are worked out again by Python; the views are the agent's own.")
+    if top[1].button("Find them again" if stored else "Find the key findings", type="primary", key="ws_findings_go", use_container_width=True,
+                     help="One call to the model, which reads every line of the Financials in every period, the comments and what the survey found."):
+        box: Dict[str, Any] = {}
+
+        def call() -> Any:
+            box["r"] = FD.key_findings(work.source, work._router(), role=F.findings_role(work.config), survey=getattr(work, "survey", None))
+            return (box["r"].get("error") or "ok"), bool(box["r"].get("model_error"))
+        answer, failed = _tries(work, session_state, call, "Reading the whole book…")
+        session_state["ws_findings"] = None if failed else {"version": version, "result": box["r"]}
+        session_state["ws_findings_error"] = answer if failed or not box["r"]["findings"] else ""
+        if not failed and not box["r"]["findings"]:
+            session_state["ws_findings_error"] = "The agent found nothing to put on the list."
+        st.rerun()
+    if session_state.get("ws_findings_error"):
+        st.info(session_state["ws_findings_error"])
+    if not stored:
+        return
+    for finding in stored["result"]["findings"]:
+        with _bordered():
+            st.markdown(f"**{_SEVERITY_ICON.get(finding['severity'], '🟠')} {finding['title']}**")
+            st.markdown(finding["what"])
+            for figure, check in zip(finding["figures"], finding["checks"]):
+                st.markdown(_figure_line(figure, check))
+            if finding["why"]:
+                st.caption("Why it matters · " + finding["why"])
+            if finding["accounts"]:
+                st.caption("Open · " + ", ".join(finding["accounts"]))
+            if finding["ask"]:
+                st.caption("Ask management · " + finding["ask"])
 
 
 def bare_page(session_state: Any) -> bool:
@@ -916,6 +1005,9 @@ def render_workspace(session_state: Any, factory: Optional[Callable[[Any], Any]]
         if session_state["ws_step"] in ("1", "2"):
             survey = _survey_of(work, session_state)
             (_step_financials if session_state["ws_step"] == "1" else _step_supporting)(survey)
+            return
+        if session_state["ws_step"] == "4":
+            _step_findings(work, session_state)
             return
     current = _choose(work, accounts, session_state, marked)
     if comments:

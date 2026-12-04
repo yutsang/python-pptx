@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -353,8 +354,13 @@ class Comments(unittest.TestCase):
         at.button(key="ws_ok").click().run()
         self.assertFalse(at.exception, at.exception)
         export = at.session_state["agent_last_export"]
-        self.assertTrue(export.get("ok"), export)
-        self.assertTrue(any("Deck written" in s.value for s in at.success), [s.value for s in at.success])
+        path = ((export.get("data") or {}).get("path"))
+        self.assertTrue(path and os.path.exists(path), export)
+        last = at.session_state["ws_chat"][-1]
+        self.assertEqual((last["role"], last["deck"]), ("assistant", path), "the agent says the deck is written, in its own window, with the file to take")
+        self.assertTrue(last["text"].startswith("The deck is written"), last["text"])
+        self.assertEqual([e.value for e in at.error], [], "no red box: a draft is a message, and the person may take it and correct it in PowerPoint")
+        self.assertEqual(len(at.get("download_button")), 1, "the deck can be downloaded from the agent's window")
 
     def test_a_statement_in_a_tab_is_an_edit_and_a_question_is_asked(self):
         from unittest import mock
@@ -369,7 +375,7 @@ class Comments(unittest.TestCase):
             ask.assert_called_once()
             self.assertEqual(edit.call_count, 1)
         said = [m["text"] for m in at.session_state["ws_chat"] if m["role"] == "assistant"]
-        self.assertIn("The comment stays as it was.", said[0], "an edit that changed nothing says so")
+        self.assertIn("the same as the comment you have", said[0], "an edit that changed nothing says so, and what to do")
 
     def test_a_question_the_model_did_not_answer_is_asked_again_up_to_three_times(self):
         from unittest import mock
@@ -450,7 +456,7 @@ class Comments(unittest.TestCase):
         from fdd_utils.agent import graph as G
         at = self.run_app()
         self.assertFalse(at.exception, at.exception)
-        self.assertEqual((at.radio(key="ws_step").value, at.radio(key="ws_step").options), ("3", ["1 · Financials", "2 · Supporting", "3 · Comments"]))
+        self.assertEqual((at.radio(key="ws_step").value, at.radio(key="ws_step").options), ("3", ["1 · Financials", "2 · Supporting", "3 · Comments", "4 · Key findings"]))
         self.assertEqual(len(at.chat_input), 1, "the agent chat is in step 3")
         one = self.run_app(step="1")
         self.assertFalse(one.exception, one.exception)
@@ -568,6 +574,33 @@ class Comments(unittest.TestCase):
         self.assertEqual(kept.review["overruled"][0]["verifier"], ["NO_SUCH_FIGURE"])
         found = [f.message for f in EX.review_findings(work.source, [key]) if f.code == "VERIFIER_OVERRULED"]
         self.assertTrue(found and "the person kept it against the verifier" in found[0], found)
+
+    def test_step_four_is_the_key_findings_of_the_whole_book_with_every_figure_worked_out_again(self):
+        import json
+        from unittest import mock
+        reply = {"findings": [{"title": "利息负担", "severity": "high", "what": "财务费用占收入比例高。",
+                               "figures": [{"label": "利息占收入", "expr": "(-5.0)/50.0*100", "value": -10, "unit": "%"},
+                                           {"label": "编的数", "expr": "777/50*100", "value": 1554, "unit": "%"}],
+                               "why": "影响估值", "accounts": ["财务费用"], "ask": "借款条款？"}]}
+
+        class Router:
+            roles = ("primary", "escalation")
+            asked = []
+
+            def call_as(self, role, system, user, max_tokens, label):
+                Router.asked.append((role, label, user))
+                return {"content": json.dumps(reply, ensure_ascii=False)}
+        at = self.run_app(step="4")
+        self.assertFalse(at.exception, at.exception)
+        self.assertEqual(len(at.chat_input), 0, "the chat is in step 3")
+        with mock.patch.object(self.work, "_router", return_value=Router()), mock.patch("fdd_utils.agent.findings.snapshot", return_value=("BS (万元) | p\nX | 5.0\nY | 50.0", [5.0, 50.0])):
+            at.button(key="ws_findings_go").click().run()
+        self.assertFalse(at.exception, at.exception)
+        self.assertEqual(Router.asked[0][:2], ("escalation", "findings"))
+        text = " ".join(m.value for m in at.markdown)
+        self.assertIn("利息负担", text)
+        self.assertIn("✓ recomputed", text, "the figure whose numbers are the tables' recomputes")
+        self.assertIn("a number that is in no table", text, "the figure with a number from nowhere is said so")
 
     def test_the_comment_box_is_the_width_of_the_left_side_the_chat_is_not_counted(self):
         at = self.run_app()
