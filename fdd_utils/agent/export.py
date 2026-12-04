@@ -78,7 +78,8 @@ def review_findings(session: SourceSession, accounts: Iterable[str]) -> List[Fin
         candidate = session.candidates.get(account)
         review = (candidate.review if candidate is not None else {}) or {}
         for o in review.get("overruled") or []:
-            out.append(Finding("VERIFIER_OVERRULED", "review", f"claim {o.get('claim')}: the lead model kept it against the verifier "
+            who = "the person" if review.get("status") == "kept_by_person" else "the lead model"
+            out.append(Finding("VERIFIER_OVERRULED", "review", f"claim {o.get('claim')}: {who} kept it against the verifier "
                                f"({', '.join(o.get('verifier') or [])}): {str(o.get('why') or '')[:160]}", account))
         if review.get("status") == "objected":
             why = "; ".join(o.get("why", "") for o in review.get("objections") or []) or "; ".join(m.get("why", "") for m in review.get("missing") or [])

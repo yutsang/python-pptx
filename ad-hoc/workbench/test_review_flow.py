@@ -533,6 +533,42 @@ class Comments(unittest.TestCase):
         self.assertIn("New", [c.value for c in at.caption])
         self.assertEqual(len(at.text_area), 0, "the box is closed once the agent has it")
 
+    def test_a_new_comment_the_verifier_objects_to_is_shown_beside_the_previous_and_the_person_can_keep_it_anyway(self):
+        import copy
+        from unittest import mock
+        from fdd_utils.agent import export as EX
+        work, key = self.work, self.key
+        previous = work.source.candidates[key]
+        was = previous.accepted
+        self.addCleanup(lambda: (work.source.candidates.__setitem__(key, previous), setattr(previous, "accepted", was)))
+        turn = type("T", (), {"text": "", "unresolved": [], "question": "", "report": {}, "ok": False, "stop_reason": "rejected", "n": 98})()
+
+        def edit(instruction, account="", accept=False, **_k):
+            fresh = copy.deepcopy(work.source.candidates[account])
+            fresh.claims_digest, fresh.accepted, fresh.review = "obj-" + fresh.claims_digest, False, {}
+            fresh.outcome = {"ok": False, "verdicts": [{"text": "余额999万元。", "verdict": "failed",
+                                                        "findings": [{"severity": "failed", "code": "NO_SUCH_FIGURE", "message": "the figure is not in the evidence"}]}]}
+            work.source.candidates[account] = fresh
+            return turn
+        at = self.run_app()
+        with mock.patch.object(work, "edit", side_effect=edit):
+            at.chat_input(key="ws_input").set_value("make it longer").run()
+        self.assertFalse(at.exception, at.exception)
+        self.assertIs(work.source.candidates[key], previous, "nothing is replaced until the person says so")
+        said = [m["text"] for m in at.session_state["ws_chat"] if m["role"] == "assistant"]
+        self.assertIn("the verifier objects to 1 sentence(s)", said[-1])
+        self.assertIn("New", [c.value for c in at.caption])
+        self.assertTrue(any("Refused: 余额999万元。" in w.value for w in at.warning), "what the verifier found is next to the new comment")
+        self.assertEqual(at.button(key=f"ws_keep_{key}").label, "Keep anyway")
+        at.button(key=f"ws_keep_{key}").click().run()
+        kept = work.source.candidates[key]
+        self.assertIsNot(kept, previous)
+        self.assertTrue(kept.validated and kept.accepted, "the person's decision stands")
+        self.assertEqual(kept.review["status"], "kept_by_person")
+        self.assertEqual(kept.review["overruled"][0]["verifier"], ["NO_SUCH_FIGURE"])
+        found = [f.message for f in EX.review_findings(work.source, [key]) if f.code == "VERIFIER_OVERRULED"]
+        self.assertTrue(found and "the person kept it against the verifier" in found[0], found)
+
     def test_the_comment_box_is_the_width_of_the_left_side_the_chat_is_not_counted(self):
         at = self.run_app()
         captions_of = lambda col: [e.value for e in flat(col) if e.type == "caption"]                                 # noqa: E731

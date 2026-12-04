@@ -265,7 +265,12 @@ def _comment(work: Any, key: str) -> None:
     v = view["verification"]
     st.caption(f"{v['verified']} verified, {v['inference']} inference, {v['failed']} failed, {v['unverified']} unverified"
                + (f" · {view['invalid_reason']}" if view["invalid_reason"] else ""))
-    for verdict in (candidate.outcome.get("verdicts") if candidate else None) or []:
+    _refused(candidate)
+
+
+def _refused(candidate: Any) -> None:
+    """Each sentence the verifier refused or could not check, with what it found."""
+    for verdict in ((candidate.outcome.get("verdicts") if candidate else None) or []):
         if verdict.get("verdict") in ("failed", "unverified"):
             finding = next((f for f in verdict.get("findings") or [] if f.get("severity") in ("failed", "review")), {})
             st.warning(f"Refused: {verdict.get('text')}  \n{finding.get('message') or verdict.get('verdict')}")
@@ -278,6 +283,17 @@ def _new_comment(candidate: Any, previous: Any = None) -> None:
     st.markdown(_coloured(cl.render_claims(candidate.claims), candidate))
     n = Counter(v.get("verdict") for v in candidate.outcome.get("verdicts") or [])
     st.caption(f"{n.get('verified', 0)} verified, {n.get('verified_inference', 0)} inference, {n.get('failed', 0)} failed, {n.get('unverified', 0)} unverified")
+    _refused(candidate)
+
+
+def _override(candidate: Any) -> None:
+    """The person keeps a comment the verifier objects to. The record is the one a lead model's overrule leaves (review.lead_accepted and overruled), so the
+    draft can be accepted, the deck marks the sentences and the delivery decision says that the person kept them against which finding."""
+    verdicts = candidate.outcome.get("verdicts") or []
+    overruled = [{"claim": n, "why": "kept by the person", "verifier": sorted({f.get("code") for f in v.get("findings") or [] if f.get("severity") in ("failed", "review")})}
+                 for n, v in enumerate(verdicts) if v.get("verdict") not in ("verified", "verified_inference")]
+    candidate.review = {"status": "kept_by_person", "lead_accepted": True, "overruled": overruled, "human": [], "open": [], "objections": []}
+    candidate.flags = list(candidate.flags or []) + [{"kind": "verifier_overruled", "claim": o["claim"], "why": o["why"], "text": ",".join(o["verifier"])} for o in overruled]
 
 
 def _keep(work: Any, key: str, session_state: Any) -> None:
@@ -285,10 +301,12 @@ def _keep(work: Any, key: str, session_state: Any) -> None:
     pending = (session_state.get(PENDING) or {}).pop(key, None)
     if not pending:
         return
+    if not pending["candidate"].validated:
+        _override(pending["candidate"])
     work.source.candidates[key] = pending["candidate"]
     if work.accept(key):
         session_state["pptx_ready"] = False
-        _say("assistant", f"Kept. The comment of {key} is the new one.", key)
+        _say("assistant", f"Kept. The comment of {key} is the new one." + (" The sentences the verifier objected to stay marked in the deck." if pending["candidate"].review.get("overruled") else ""), key)
         return
     if pending.get("previous") is not None:                              # the workbook was read again since: what was written against the old reading no longer stands
         work.source.candidates[key] = pending["previous"]
@@ -333,7 +351,10 @@ def _comments(work: Any, key: str, session_state: Any) -> None:
     head = st.columns([4, 1, 1.5, 1.5])                    # the half of the left box, then the half of the right one: New, Keep, Abandon
     head[0].caption("Previous")
     head[1].caption("New")
-    if head[2].button("Keep", type="primary", key=f"ws_keep_{key}", use_container_width=True, help="The new comment replaces the previous one and is accepted."):
+    anyway = not pending["candidate"].validated
+    if head[2].button("Keep anyway" if anyway else "Keep", type="primary", key=f"ws_keep_{key}", use_container_width=True,
+                      help=("The verifier objects to sentences of the new comment (red or orange). Keep it all the same: it replaces the previous one, and the deck marks those sentences."
+                            if anyway else "The new comment replaces the previous one and is accepted.")):
         _keep(work, key, session_state)
         st.rerun()
     if head[3].button("Abandon", key=f"ws_abandon_{key}", use_container_width=True, help="The previous comment stays."):
@@ -442,9 +463,14 @@ def _write_beside(work: Any, key: str, instruction: str, session_state: Any) -> 
         work.source.candidates.pop(key, None)
     else:
         work.source.candidates[key] = before
-    if after is not None and after is not before and turn.ok and after.validated and (before is None or after.claims_digest != before.claims_digest):
+    fresh = after is not None and after is not before and bool(after.claims) and (before is None or after.claims_digest != before.claims_digest)
+    if fresh and not (turn.report or {}).get("model_error"):
         session_state.setdefault(PENDING, {})[key] = {"candidate": after, "previous": before}
-        return f"The new comment of {key} is next to the previous one. Keep it or abandon it." + "".join(f"\n- {u}" for u in turn.unresolved), False
+        objected = sum(1 for v in after.outcome.get("verdicts") or [] if v.get("verdict") in ("failed", "unverified"))
+        if turn.ok and after.validated:
+            return f"The new comment of {key} is next to the previous one. Keep it or abandon it." + "".join(f"\n- {u}" for u in turn.unresolved), False
+        return (f"The agent wrote a new comment of {key}, but the verifier objects to {objected} sentence(s), marked red or orange. It is next to the previous "
+                "one: abandon it, or keep it anyway and the deck will mark those sentences." + "".join(f"\n- {u}" for u in turn.unresolved)), False
     return _turn_text(turn, _via(work)) + "\n\nThe comment stays as it was.", bool((turn.report or {}).get("model_error"))
 
 
