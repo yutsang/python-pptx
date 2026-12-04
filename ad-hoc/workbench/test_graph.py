@@ -124,13 +124,29 @@ class Supervisor(unittest.TestCase):
             hits = [{"sheet": "S", "address": "A1", "location": "S!A1", "text": "质押 of x", "match": 1.0}] if args["query"] == "质押" else []
             return SimpleNamespace(ok=True, data={"hits": hits}, error=None)
         line = G.Line(statement="BS", name="长期借款", tab="长期借款")
+        survey = G.Survey(lines=[line])
         with mock.patch("fdd_utils.agent.tools.call_tool", side_effect=call_tool):
-            event = G._do_search(SimpleNamespace(), G.Survey(lines=[line]), line, "质押, 担保, 到期日, 利率", "pledges")
-        self.assertEqual(asked, ["质押", "担保", "到期日", "利率"])
+            event = G._do_search(SimpleNamespace(), survey, line, "质押, 担保, 到期日, 利率", "pledges")
+            again = G._do_search(SimpleNamespace(), survey, line, "质押, 担保", "again")
+        self.assertEqual(asked, ["质押", "担保", "到期日", "利率"], "a word already searched on the line is not searched again")
         self.assertEqual(event["found"], 1)
         self.assertIn("质押: 1", event["gate"])
-        self.assertIn("filed on 长期借款", event["gate"])
-        self.assertEqual([h["location"] for h in line.hits], ["S!A1"])
+        self.assertEqual(survey.to_judge, ["H1"], "nothing is filed yet: the hit goes to the model to judge")
+        self.assertIn("ignored", again["gate"])
+
+    def test_only_the_hits_the_model_kept_are_filed_on_the_tab_as_notes_and_only_ones_it_was_shown(self):
+        contract = SimpleNamespace(notes=[{"sheet": "S", "address": "Z9", "ref": "N1"}])
+        source = SimpleNamespace(contracts={"长期借款": contract})
+        line = G.Line(statement="BS", name="长期借款", tab="长期借款")
+        survey = G.Survey(lines=[line], pool={"H1": {"sheet": "S", "address": "A1", "location": "S!A1", "text": "质押借款", "query": "质押"},
+                                              "H2": {"sheet": "S", "address": "A2", "location": "S!A2", "text": "租赁保证金", "query": "保证"},
+                                              "H9": {"sheet": "T", "address": "B1", "location": "T!B1", "text": "not shown", "query": "x"}},
+                          to_judge=["H1", "H2"], judging="长期借款")
+        event = G._do_keep(source, survey, line, ["H1", "H9"], "the loan is pledged")
+        self.assertEqual(event["found"], 1, "H9 was never shown")
+        self.assertEqual([n["ref"] for n in contract.notes], ["N1", "N2"])
+        self.assertEqual(contract.notes[1]["text"], "质押借款")
+        self.assertEqual((line.kept, survey.to_judge), (["N2"], []), "the one not kept is dropped, and the room is clear for the next search")
 
 
 @unittest.skipUnless(os.path.exists(WORKBOOK), "needs a databook (FDD_FLOW_WORKBOOK)")

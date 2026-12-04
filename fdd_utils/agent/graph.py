@@ -54,6 +54,8 @@ class Line:
     hits: List[Dict[str, Any]] = field(default_factory=list)       # where else the workbook speaks of the line (outside the Financials sheets)
     support: Dict[str, int] = field(default_factory=dict)          # what the matched tab holds: detail_lines, supporting_lines, notes
     gaps: List[str] = field(default_factory=list)                  # what the paragraph will not be able to say, and why
+    words: List[str] = field(default_factory=list)                 # what has been searched for on this line (a word is not searched twice)
+    kept: List[str] = field(default_factory=list)                  # the N refs of the hits the model chose to file on the tab as notes
 
     def to_dict(self) -> Dict[str, Any]:
         return {"statement": self.statement, "name": self.name, "period": self.period, "value": self.value, "tab": self.tab, "match": self.match,
@@ -74,6 +76,9 @@ class Survey:
     steps: int = 0
     stopped: str = ""                  # "" when every line was seen; otherwise why it stopped
     model_calls: int = 0               # the supervising model's replies (supervise)
+    pool: Dict[str, Dict[str, Any]] = field(default_factory=dict)  # every hit a search found, by id (H1, H2, ...), whatever became of it
+    to_judge: List[str] = field(default_factory=list)              # the ids of the last search's hits, until the model keeps some or goes on
+    judging: str = ""                                              # the line they were found for
     error: str = ""                    # why the supervising model's part ended early, when it did
 
     def unmatched(self) -> List[Line]:
@@ -81,7 +86,7 @@ class Survey:
 
     def to_dict(self) -> Dict[str, Any]:
         return {"lines": [x.to_dict() for x in self.lines], "steps": self.steps, "stopped": self.stopped, "model_calls": self.model_calls, "error": self.error,
-                "trail": list(self.trail)}
+                "pool": dict(self.pool), "trail": list(self.trail)}
 
 
 # -- nodes: the state does these, with the tools it already has --------------------------------------------------
@@ -248,23 +253,29 @@ SUPERVISOR_SYSTEM = (
     "You supervise a buy-side financial due diligence survey of ONE workbook, before the paragraphs of the report are written.\n"
     "STATE lists every line of the Financials: its statement, its latest balance (万元), the tab it was matched to, what that tab holds\n"
     "(schedule lines, supporting tables, notes), what is missing, and what has been searched. Python has already read the matched tabs.\n"
-    "Your job is to decide where the workbook holds more than a buyer needs to be told and have it looked up before the writer starts:\n"
-    "an ageing, a counterparty, a maturity or rate, a policy, a related-party item, a restriction, an adjustment, the reason for a movement,\n"
-    "a pledge or guarantee, a commitment. Think as the buyer's adviser does: debt and debt-like items, the quality of receivables, what\n"
-    "the net assets would be after adjustments, what must be confirmed with management.\n"
+    "Your job is to decide where the workbook holds more than a buyer needs to be told, have it looked up, and keep what bears on the line,\n"
+    "before the writer starts: an ageing, a counterparty, a maturity or rate, a policy, a related-party item, a restriction, an adjustment,\n"
+    "the reason for a movement, a pledge or guarantee, a commitment. Think as the buyer's adviser does: debt and debt-like items, the\n"
+    "quality of receivables, what the net assets would be after adjustments, what must be confirmed with management.\n"
     "Each step you choose ONE of:\n"
     "  SEARCH  the whole workbook for words a cell would contain (in the workbook's own language, e.g. 账龄, 质押, 关联方). Give up to six\n"
-    "          alternative words in one query, separated by commas: each is searched on its own and the hits are put together. On a line that\n"
-    "          has a tab, what it finds is filed on that line as notes the writer may cite.\n"
+    "          alternative words in one query, separated by commas: each is searched on its own and the hits are put together. Name the\n"
+    "          line it is for. The hits come back to you as HITS TO JUDGE, each with an id; nothing is filed yet.\n"
+    "  KEEP    the ids of the HITS TO JUDGE that really bear on that line (a word can sit in a cell about something else: 保证 in 租赁保证金 is\n"
+    "          not a guarantee on a loan). Only what you keep is filed on the line's tab as notes the writer may cite and must address.\n"
+    "          Keep nothing when none of them bears on it: send keep with an empty list.\n"
     "  READ    the cells around a row of a sheet (a sheet name and a row number you have seen in a hit), to see what a hit is part of.\n"
     "  DONE    when another look would not change what the buyer is told.\n"
     "Few, specific steps on the lines that matter most (large balances, debt, related parties, adjustments) beat many on small ones.\n"
-    "Do not repeat a search. A step costs money.\n"
-    'Reply with exactly one JSON object: {"action": "search" | "read" | "done", "line": "<name exactly as in STATE>", "query": "<words>", '
-    '"sheet": "<sheet>", "row": <n>, "why": "<a few words>"}. Leave out what the action does not use.'
+    "A word already searched on a line is not searched again. A step costs money.\n"
+    'Reply with exactly one JSON object: {"action": "search" | "keep" | "read" | "done", "line": "<name exactly as in STATE>", "query": "<words>", '
+    '"hits": ["H3", "H5"], "sheet": "<sheet>", "row": <n>, "why": "<a few words>"}. Leave out what the action does not use.'
 )
 MAX_SEARCHES_PER_LINE = 3
 MAX_WORDS_PER_SEARCH = 6
+MAX_KEPT_PER_LINE = 8
+MAX_JUDGED = 12
+WORD_SPLIT = r"[\s,;，；、/|]+"
 
 
 def _state_text(survey: Survey, steps_left: int) -> str:
@@ -276,12 +287,17 @@ def _state_text(survey: Survey, steps_left: int) -> str:
         holds = (f"{x.support.get('detail_lines', 0)} schedule, {x.support.get('supporting_lines', 0)} supporting, {x.support.get('notes', 0)} notes"
                  if x.tab else f"no tab, {len(x.hits)} hit(s) elsewhere")
         rows.append(f"{x.statement} | {x.name} | {value} | tab: {x.tab or '-'} | {holds} | {x.status}"
-                    + (f" | searched {x.attempts.get('search', 0)}x" if x.attempts.get("search") else "")
+                    + (f" | searched: {', '.join(x.words[:8])}" if x.words else "")
+                    + (f" | kept {len(x.kept)}" if x.kept else "")
                     + (f" | missing: {x.gaps[0][:90]}" if x.gaps else ""))
-    recent = [t for t in survey.trail if t.get("node") in ("search", "read")][-8:]
-    seen = [f"step {t['step']} {t['node']} {t['line'] or ''} {t['did']}: {t.get('gate')}" + (f" -> {t['seen']}" if t.get("seen") else "") for t in recent]
+    recent = [t for t in survey.trail if t.get("node") in ("search", "keep", "read")][-8:]
+    seen = [f"step {t['step']} {t['node']} {t['line'] or ''} {t['did']}: {t.get('gate')}" + (f" -> {t['seen']}" if t.get("seen") and t["node"] == "read" else "") for t in recent]
+    judge = ""
+    if survey.to_judge:
+        judge = (f"\n\nHITS TO JUDGE (found for {survey.judging or 'no line in particular'}; keep the ids that bear on it):\n"
+                 + "\n".join(f"{i} | {survey.pool[i].get('location')} | {str(survey.pool[i].get('text') or '')[:110]}" for i in survey.to_judge))
     return ("STATE (statement | line | balance 万元 | tab | what the tab holds | status):\n" + "\n".join(rows)
-            + f"\n\nSTEPS LEFT: {steps_left}\n" + ("RECENT STEPS:\n" + "\n".join(seen) if seen else "RECENT STEPS: none yet"))
+            + f"\n\nSTEPS LEFT: {steps_left}\n" + ("RECENT STEPS:\n" + "\n".join(seen) if seen else "RECENT STEPS: none yet") + judge)
 
 
 def _parse_action(text: str) -> Optional[Dict[str, Any]]:
@@ -292,7 +308,7 @@ def _parse_action(text: str) -> Optional[Dict[str, Any]]:
         data = json.loads(m.group(0)) if m else None
     except ValueError:
         return None
-    return data if isinstance(data, dict) and str(data.get("action") or "").lower() in ("search", "read", "done") else None
+    return data if isinstance(data, dict) and str(data.get("action") or "").lower() in ("search", "keep", "read", "done") else None
 
 
 def _line_named(survey: Survey, name: str) -> Optional[Line]:
@@ -300,22 +316,24 @@ def _line_named(survey: Survey, name: str) -> Optional[Line]:
     return next((x for x in survey.lines if x.status != SKIPPED and x.name.casefold() == wanted), None)
 
 
-def _do_search(source: Any, survey: Survey, line: Line, query: str, why: str) -> Dict[str, Any]:
-    """The state runs the search the model chose. On a line with a tab the hits are filed on it as notes (N refs) the writer can cite."""
+def _do_search(source: Any, survey: Survey, line: Optional[Line], query: str, why: str) -> Dict[str, Any]:
+    """The state runs the search the model chose, one word at a time (search_notes wants most of a query's words in ONE cell, so four alternatives
+    found nothing the first time). A word searched on the line before is not searched again. Nothing is filed: the hits go to the model as HITS TO
+    JUDGE, because a word sits in cells about other things (the first run filed 15 hits on a loan, among them tenants' deposits)."""
     import re
     from . import tools as T
-    line.attempts["search"] = line.attempts.get("search", 0) + 1
-    # search_notes wants most of the words of one query in ONE cell, so a query of four alternatives ("质押, 担保, 到期日, 利率") finds nothing (the
-    # first run with a model: 11 searches, 0 hits). The model's words are alternatives: each is searched alone and the hits are put together.
-    words = [w for w in re.split(r"[\s,;，；、/|]+", query) if w][:MAX_WORDS_PER_SEARCH]
-    found: List[Dict[str, Any]] = []
+    words = [w for w in re.split(WORD_SPLIT, query) if w][:MAX_WORDS_PER_SEARCH]
+    fresh = [w for w in words if line is None or w.casefold() not in {x.casefold() for x in line.words}]
+    if not fresh:
+        return {"node": "search", "line": line.name if line else "", "did": query, "gate": "every word searched on this line before: ignored", "seen": ""}
+    if line is not None:
+        line.attempts["search"] = line.attempts.get("search", 0) + 1
+        line.words.extend(fresh)
+    found: List[str] = []
     counts: List[str] = []
     failed = ""
-    for word in words:
-        args = {"query": word, "max_hits": 5, "skip_financials": True}
-        if line.tab:
-            args["account"] = line.tab
-        result = T.call_tool(source, "search_notes", args)
+    for word in fresh:
+        result = T.call_tool(source, "search_notes", {"query": word, "max_hits": 5, "skip_financials": True})
         if not result.ok:
             failed = (result.error or {}).get("message", "")[:80]
             counts.append(f"{word}: failed")
@@ -323,14 +341,50 @@ def _do_search(source: Any, survey: Survey, line: Line, query: str, why: str) ->
         hits = list((result.data or {}).get("hits") or [])
         counts.append(f"{word}: {len(hits)}")
         for hit in hits:
-            if hit.get("location") not in {h.get("location") for h in line.hits + found}:
-                found.append({k: hit.get(k) for k in ("sheet", "address", "location", "row_label", "text", "match", "ref")} | {"query": word})
-    line.hits.extend(found)
-    gate = ", ".join(counts) + (f" -> {len(found)} new hit(s), filed on {line.tab} as notes" if line.tab else f" -> {len(found)} hit(s), kept in the state (no tab to file them on)")
-    if failed:
-        gate += f" (a search failed: {failed})"
-    return {"node": "search", "line": line.name, "did": f"{query!r}" + (f" ({why[:50]})" if why else ""), "found": len(found), "gate": gate,
-            "seen": " / ".join(f"{h.get('location')}: {str(h.get('text') or '')[:60]}" for h in found[:3])}
+            if hit.get("location") in {survey.pool[i].get("location") for i in found}:
+                continue
+            key = f"H{len(survey.pool) + 1}"
+            survey.pool[key] = {k: hit.get(k) for k in ("sheet", "address", "location", "row_label", "text", "match")} | {"query": word, "line": line.name if line else ""}
+            found.append(key)
+    survey.to_judge, survey.judging = found[:MAX_JUDGED], (line.name if line else "")
+    if line is not None:
+        line.hits.extend(survey.pool[i] for i in survey.to_judge)
+    gate = ", ".join(counts) + f" -> {len(survey.to_judge)} hit(s) to judge" + (f" (a search failed: {failed})" if failed else "")
+    return {"node": "search", "line": line.name if line else "", "did": f"{query!r}" + (f" ({why[:50]})" if why else ""), "found": len(survey.to_judge), "gate": gate,
+            "seen": " / ".join(f"{survey.pool[i].get('location')}: {str(survey.pool[i].get('text') or '')[:60]}" for i in survey.to_judge[:3])}
+
+
+def _file_as_notes(source: Any, line: Line, hits: List[Dict[str, Any]]) -> List[str]:
+    """File the hits the model kept on the line's tab as notes (N refs) the writer can cite: the same note search_notes makes when it is given an account."""
+    from .investigate import MAX_NOTES_PER_ACCOUNT
+    contract = (getattr(source, "contracts", None) or {}).get(line.tab)
+    refs: List[str] = []
+    if contract is None:
+        return refs
+    for hit in hits:
+        existing = next((n for n in contract.notes if (n.get("sheet"), n.get("address")) == (hit.get("sheet"), hit.get("address"))), None)
+        if existing is None and len(contract.notes) < MAX_NOTES_PER_ACCOUNT + 20:
+            number = len(contract.notes) + 1
+            existing = {"id": f"{line.tab}|note|{number}", "kind": "searched_remark", "text": str(hit.get("text") or "")[:400], "period": None,
+                        "sheet": hit.get("sheet"), "address": hit.get("address"), "origin": "search", "query": str(hit.get("query") or "")[:80], "ref": f"N{number}"}
+            contract.notes.append(existing)
+        if existing is not None:
+            refs.append(existing["ref"])
+    return refs
+
+
+def _do_keep(source: Any, survey: Survey, line: Optional[Line], ids: List[str], why: str) -> Dict[str, Any]:
+    """The state files what the model kept. Only ids of the hits it was just shown count; a line with no tab keeps them in the state only."""
+    if line is None:
+        return {"node": "keep", "line": "", "did": "", "gate": "no such line in STATE: ignored", "seen": ""}
+    chosen = [i for i in dict.fromkeys(str(x) for x in ids) if i in survey.to_judge][:MAX_KEPT_PER_LINE - len(line.kept)]
+    refs = _file_as_notes(source, line, [survey.pool[i] for i in chosen]) if line.tab else []
+    line.kept.extend(r for r in refs if r not in line.kept)
+    dropped = len(survey.to_judge) - len(chosen)
+    survey.to_judge, survey.judging = [], ""
+    gate = (f"kept {len(chosen)}, filed on {line.tab} as {', '.join(refs)}" if refs else f"kept {len(chosen)} in the state (no tab to file them on)" if chosen else "kept none") + f"; {dropped} not kept"
+    return {"node": "keep", "line": line.name, "did": ", ".join(chosen) + (f" ({why[:50]})" if why else ""), "found": len(chosen), "gate": gate,
+            "seen": " / ".join(str(survey.pool[i].get("text") or "")[:50] for i in chosen[:3])}
 
 
 def _do_read(source: Any, sheet: str, row: int, why: str) -> Dict[str, Any]:
@@ -344,15 +398,14 @@ def _do_read(source: Any, sheet: str, row: int, why: str) -> Dict[str, Any]:
 
 
 def supervise(source: Any, router: Any, *, role: str = "escalation", max_steps: int = 12, progress: Any = None) -> Survey:
-    """The free pass first (inventory, locate, support), then a model reads the state and chooses the steps (search, read, done) until it says
-    done, the steps are used up, or its replies cannot be read twice in a row. After each step the state checks what it was asked to do (a line
-    that exists, a query not asked before, at most three searches on one line) and puts the result in the state and on the trail, where the
-    model sees it at the next step. Each reply is one model call (about two to three thousand tokens in, a hundred out)."""
+    """The free pass first (inventory, locate, support), then a model reads the state and chooses the steps (search, keep, read, done) until it
+    says done, the steps are used up, or its replies cannot be read twice in a row. After each step the state checks what it was asked (a line
+    that exists, a word not searched on the line before, at most three searches on one line, only ids it was shown) and puts the result in the
+    state and on the trail, where the model sees it at the next step. Each reply is one model call (about two to three thousand tokens in)."""
     survey = run_survey(source)
     if survey.stopped:
         return survey
     role = role if role in getattr(router, "roles", ()) else "primary"
-    asked: set = set()
     unreadable = 0
     for _ in range(max(1, int(max_steps))):
         try:
@@ -364,7 +417,7 @@ def supervise(source: Any, router: Any, *, role: str = "escalation", max_steps: 
         action = _parse_action((reply or {}).get("content"))
         if action is None:
             unreadable += 1
-            survey.trail.append({"step": survey.steps, "node": "model", "line": "", "did": "a reply that is not one of search, read, done", "gate": "ignored"})
+            survey.trail.append({"step": survey.steps, "node": "model", "line": "", "did": "a reply that is not one of search, keep, read, done", "gate": "ignored"})
             if unreadable >= 2:
                 survey.error = "the model's reply could not be read twice in a row"
                 break
@@ -375,6 +428,8 @@ def supervise(source: Any, router: Any, *, role: str = "escalation", max_steps: 
             survey.trail.append({"step": survey.steps, "node": "done", "line": "", "did": why[:80], "gate": "the model is satisfied"})
             break
         survey.steps += 1
+        name = _clean(action.get("line"))
+        line = _line_named(survey, name) if name else None
         if kind == "read":
             try:
                 row = int(action.get("row") or 0)
@@ -382,18 +437,18 @@ def supervise(source: Any, router: Any, *, role: str = "escalation", max_steps: 
                 row = 0
             event = _do_read(source, _clean(action.get("sheet")), row, why) if _clean(action.get("sheet")) and row >= 1 else \
                 {"node": "read", "line": "", "did": "no sheet or row", "gate": "ignored", "seen": ""}
+        elif kind == "keep":
+            ids = action.get("hits") if isinstance(action.get("hits"), list) else []
+            event = _do_keep(source, survey, line, ids, why)
         else:
-            line, query = _line_named(survey, _clean(action.get("line"))), _clean(action.get("query"))[:80]
-            if line is None:
-                event = {"node": "search", "line": _clean(action.get("line")), "did": query, "gate": "no such line in STATE: ignored", "seen": ""}
+            query = _clean(action.get("query"))[:80]
+            if name and line is None:
+                event = {"node": "search", "line": name, "did": query, "gate": "no such line in STATE: ignored", "seen": ""}
             elif not query:
-                event = {"node": "search", "line": line.name, "did": "", "gate": "no query: ignored", "seen": ""}
-            elif (line.name, query.casefold()) in asked:
-                event = {"node": "search", "line": line.name, "did": query, "gate": "asked before: ignored", "seen": ""}
-            elif line.attempts.get("search", 0) >= MAX_SEARCHES_PER_LINE:
+                event = {"node": "search", "line": name, "did": "", "gate": "no query: ignored", "seen": ""}
+            elif line is not None and line.attempts.get("search", 0) >= MAX_SEARCHES_PER_LINE:
                 event = {"node": "search", "line": line.name, "did": query, "gate": f"{MAX_SEARCHES_PER_LINE} searches on this line already: ignored", "seen": ""}
             else:
-                asked.add((line.name, query.casefold()))
                 event = _do_search(source, survey, line, query, why)
         survey.trail.append({"step": survey.steps, **event})
         if progress is not None:

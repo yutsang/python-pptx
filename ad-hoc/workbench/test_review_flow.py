@@ -294,9 +294,11 @@ class Comments(unittest.TestCase):
         import shutil
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
-    def run_app(self, tab=None, decision=None):
+    def run_app(self, tab=None, decision=None, step=None):
         at = AppTest.from_function(app, kwargs={"work": self.work, "path": str(Path(self.tmp) / "book.xlsx")}, default_timeout=120)
         at.session_state["ws_tab"] = tab or self.key        # the tab the person has open
+        if step:
+            at.session_state["ws_step"] = step
         at.session_state["ai_results"] = B.results_for_deck(self.work)
         if decision:
             at.session_state["delivery_decision"] = decision
@@ -441,17 +443,40 @@ class Comments(unittest.TestCase):
         self.assertNotIn("Previous", [c.value for c in at.caption], "back to one box")
         self.assertFalse(at.session_state["pptx_ready"], "a deck made before it has the old comment")
 
+    def test_the_three_steps_are_the_states_of_the_graph_and_the_chat_stays_in_the_third(self):
+        from fdd_utils.agent import graph as G
+        at = self.run_app()
+        self.assertFalse(at.exception, at.exception)
+        self.assertEqual((at.radio(key="ws_step").value, at.radio(key="ws_step").options), ("3", ["1 · Financials", "2 · Supporting", "3 · Comments"]))
+        self.assertEqual(len(at.chat_input), 1, "the agent chat is in step 3")
+        one = self.run_app(step="1")
+        self.assertFalse(one.exception, one.exception)
+        self.assertTrue(any("lines of the Financials to report on" in c.value for c in one.caption))
+        self.assertEqual(len(one.chat_input), 0)
+        self.assertEqual(len(one.dataframe), 1, "the Financials line by line")
+        self.work.survey = None
+        self.addCleanup(lambda: setattr(self.work, "survey", None))
+        two = self.run_app(step="2")
+        self.assertFalse(two.exception, two.exception)
+        self.assertTrue(any("looked at nothing beyond the tabs" in i.value for i in two.info), "no supervising model: said so")
+        line = G.Line(statement="BS", name="X", tab=self.key, kept=["N5"])
+        self.work.survey = G.Survey(lines=[line], model_calls=3, trail=[{"step": 1, "node": "search", "line": "X", "did": "'质押'", "gate": "质押: 2 -> 2 hit(s) to judge"},
+                                                                      {"step": 2, "node": "keep", "line": "X", "did": "H1", "gate": "kept 1", "seen": "质押借款"}])
+        two = self.run_app(step="2")
+        self.assertTrue(any("3 model call(s), 1 search(es), 1 hit(s) kept" in c.value for c in two.caption), [c.value for c in two.caption])
+        self.assertEqual(len(two.dataframe), 1)
+
     def test_what_the_supervising_model_searched_for_is_one_quiet_line_in_the_account(self):
         from fdd_utils.agent import graph as G
-        line = G.Line(statement="BS", name="某科目", tab=self.key)
-        survey = G.Survey(lines=[line], trail=[{"step": 1, "node": "search", "line": "某科目", "did": "'质押, 担保' (pledges)", "found": 2},
-                                              {"step": 2, "node": "search", "line": "other", "did": "'x'", "found": 9}])
+        line = G.Line(statement="BS", name="某科目", tab=self.key, kept=["N31", "N32"])
+        survey = G.Survey(lines=[line], trail=[{"step": 1, "node": "search", "line": "某科目", "did": "'质押, 担保' (pledges)", "found": 6, "gate": "6 hit(s) to judge"},
+                                              {"step": 2, "node": "search", "line": "other", "did": "'x'", "found": 9, "gate": ""}])
         self.work.survey = survey
         self.addCleanup(lambda: setattr(self.work, "survey", None))
         at = self.run_app()
         self.assertFalse(at.exception, at.exception)
         looked = [c.value for c in at.caption if c.value.startswith("🔎")]
-        self.assertEqual(looked, ["🔎 The agent looked: '质押, 担保' → 2 new hit(s)"], "only this account's searches")
+        self.assertEqual(looked, ["🔎 The agent searched '质押, 担保' and kept 2 hit(s) as notes the comment may cite"], "only this account's searches")
         self.work.survey = None
         self.assertFalse([c for c in self.run_app().caption if c.value.startswith("🔎")], "nothing when no survey was made")
 

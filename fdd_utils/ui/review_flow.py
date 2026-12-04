@@ -520,10 +520,13 @@ def _looked(work: Any, key: str) -> None:
     survey = getattr(work, "survey", None)
     if survey is None:
         return
-    names = {x.name for x in survey.lines if x.tab == key}
-    seen = [t for t in survey.trail if t.get("node") == "search" and t.get("line") in names]
+    mine = [x for x in survey.lines if x.tab == key]
+    names = {x.name for x in mine}
+    seen = [t for t in survey.trail if t.get("node") == "search" and t.get("line") in names and "ignored" not in str(t.get("gate"))]
     if seen:
-        st.caption("🔎 The agent looked: " + "; ".join(f"{t['did'].split(' (')[0]} → {t.get('found', 0)} new hit(s)" for t in seen[:4]) + (f"; … {len(seen) - 4} more" if len(seen) > 4 else ""))
+        kept = sum(len(x.kept) for x in mine)
+        st.caption("🔎 The agent searched " + "; ".join(t["did"].split(" (")[0] for t in seen[:4]) + (f"; … {len(seen) - 4} more" if len(seen) > 4 else "")
+                   + f" and kept {kept} hit(s) as notes the comment may cite")
 
 
 def _reasons(found: List[Any], notes: Optional[List[str]] = None) -> None:
@@ -576,7 +579,7 @@ def _statements(work: Any, accounts: List[str]) -> List[Any]:
 
 #: the two rows of radio buttons drawn as tabs: no dot (the first box in a button that holds no text; the buttons differ by Streamlit version), a line under the row, the open one underlined and tinted (st-key-... is the class a
 #: Streamlit that knows widget keys gives the widget's box; where it is not there the rows are plain radios and the 🔴/🟠 on a button still show)
-_TABS = 'div[class*="st-key-ws_stmt"], div[class*="st-key-ws_acct_"]'
+_TABS = 'div[class*="st-key-ws_step"], div[class*="st-key-ws_stmt"], div[class*="st-key-ws_acct_"]'
 _TABS_CSS = f"""<style>
 {_TABS.replace(", ", " [role='radiogroup'], ")} [role='radiogroup'] {{gap: 0.1rem; border-bottom: 1px solid rgba(128, 128, 128, 0.35);}}
 {_TABS.replace(", ", " label, ")} label {{padding: 0.35rem 0.9rem; margin: 0; border-bottom: 3px solid transparent; border-radius: 0.4rem 0.4rem 0 0; cursor: pointer;}}
@@ -660,6 +663,50 @@ def _choose(work: Any, accounts: List[str], session_state: Any, marked: Optional
     return current
 
 
+STEPS = {"1": "1 · Financials", "2": "2 · Supporting", "3": "3 · Comments"}
+
+
+def _survey_of(work: Any, session_state: Any) -> Any:
+    """The state of the survey the steps show: what the supervising model made when agent.survey was on, else the free pass (graph.run_survey),
+    made once for this reading of the workbook."""
+    made = getattr(work, "survey", None)
+    if made is not None:
+        return made
+    cached = session_state.get("ws_survey_free")
+    version = getattr(work.source, "source_version", "")
+    if not cached or cached[0] != version:
+        from ..agent import graph as G
+        with st.spinner("Reading the Financials line by line…"):
+            cached = (version, G.run_survey(work.source))
+        session_state["ws_survey_free"] = cached
+    return cached[1]
+
+
+def _step_financials(survey: Any) -> None:
+    """Step 1: the Financials, line by line: what it is, how much, which tab holds it, what the tab holds, what is missing."""
+    shown = [x for x in survey.lines if x.status != "skipped"]
+    alone = [x for x in shown if not x.tab]
+    st.caption(f"{len(shown)} lines of the Financials to report on, {len(shown) - len(alone)} with a tab" + (f", {len(alone)} with none" if alone else ""))
+    rows = [{"": x.statement, "Line": x.name, "Balance (万元)": None if x.value is None else round(x.value / 10000, 1), "Tab": x.tab or "(no tab)", "Status": x.status,
+             "The tab holds": (f"{x.support.get('detail_lines', 0)} schedule / {x.support.get('supporting_lines', 0)} supporting / {x.support.get('notes', 0)} notes"
+                               if x.tab else f"{len(x.hits)} hit(s) elsewhere"), "Missing": "; ".join(x.gaps)[:140]} for x in shown]
+    st.dataframe(rows, use_container_width=True, hide_index=True, height=min(640, 42 + 35 * len(rows)))
+
+
+def _step_supporting(survey: Any) -> None:
+    """Step 2: what the supervising model looked for beyond the tabs and what it kept: one row a step, in order."""
+    steps = [t for t in survey.trail if t.get("node") in ("search", "keep", "read", "done", "model")]
+    if not steps:
+        st.info("The agent looked at nothing beyond the tabs. With agent.survey on in config.yml, a model chooses what to search for and keep, and it is listed here.")
+        return
+    kept = sum(len(x.kept) for x in survey.lines)
+    st.caption(f"{survey.model_calls} model call(s), {sum(1 for t in steps if t['node'] == 'search' and 'ignored' not in str(t.get('gate')))} search(es), "
+               f"{kept} hit(s) kept as notes the comments may cite" + (f" · it stopped early: {survey.error}" if survey.error else ""))
+    rows = [{"Step": t["step"], "Did": t["node"], "Line": t.get("line") or "", "What": str(t.get("did") or "")[:90], "Result": str(t.get("gate") or "")[:120],
+             "Saw / kept": str(t.get("seen") or "")[:140]} for t in steps]
+    st.dataframe(rows, use_container_width=True, hide_index=True, height=min(640, 42 + 35 * len(rows)))
+
+
 def bare_page(session_state: Any) -> bool:
     """The page of the workspace shows no language selector, no "Detected: ..." line and no processing time: the language is chosen before the
     file is processed, and what the page is for is the comments and the data."""
@@ -708,6 +755,15 @@ def render_workspace(session_state: Any, factory: Optional[Callable[[Any], Any]]
         st.markdown("**Data**")
         marked, notes = {}, {}
 
+    if comments:
+        if session_state.get("ws_step") not in STEPS:
+            session_state["ws_step"] = "3"
+        st.markdown(_TABS_CSS + "</style>", unsafe_allow_html=True)
+        st.radio("Step", list(STEPS), horizontal=True, key="ws_step", label_visibility="collapsed", format_func=lambda k: STEPS[k])
+        if session_state["ws_step"] in ("1", "2"):
+            survey = _survey_of(work, session_state)
+            (_step_financials if session_state["ws_step"] == "1" else _step_supporting)(survey)
+            return
     current = _choose(work, accounts, session_state, marked)
     if comments:
         _tab_grid(work, current, accounts, current, session_state, marked.get(current), notes.get(current))
