@@ -110,7 +110,7 @@ d34e1d085fb1f4f0  ad-hoc/workbench/test_import_audit.py
 490e3b77327daf78  ad-hoc/workbench/test_sheet_visibility.py
 bc182f36fa8b8fe1  ad-hoc/workbench/test_slim_compare.py
 8faddfe0b692c59f  ad-hoc/workbench/test_stale_files.py
-0805abb0c3604258  ad-hoc/workbench/test_state.py
+8d7c974615a1b1ef  ad-hoc/workbench/test_state.py
 e019b0fefebc400e  ad-hoc/workbench/test_text_transfer.py
 c4f388463da35639  ad-hoc/workbench/test_verify_update.py
 34ce76f9c6fb357a  ad-hoc/workbench/test_workbench_connectivity.py
@@ -150,7 +150,7 @@ ac2e2ad1af7b3a8f  fdd_utils/agent/probe.py
 4b0f66a33f6c5010  fdd_utils/agent/session.py
 e530722362a89a8f  fdd_utils/agent/state.py
 6aeb76a49cd8d85c  fdd_utils/agent/summary.py
-a8c002a48aba50a2  fdd_utils/agent/tools.py
+c2d20376937ad283  fdd_utils/agent/tools.py
 7df31f64b2e31af9  fdd_utils/agent/updates.py
 2a6e4c5aeb370464  fdd_utils/agent/workspace.py
 08382465795c3f7e  fdd_utils/ai/__init__.py

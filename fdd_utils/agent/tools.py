@@ -482,6 +482,39 @@ _TOOLS += [
     Tool("code_overview", "The modules of the code, one line each (a package prefix narrows it).",
          {"package": {"type": "str", "required": False, "help": "e.g. 'fdd_utils/pptx'"}}, code_overview, reads_evidence=False, in_prompt=False),
 ]
+# The agent's own hands on the workbook (explore.py, PLAN_agent_state.md S2-S3): not in the controller's prompt; the survey and the key findings list
+# them in their own prompts when agent.explore is on.
+def _x():
+    from . import explore as X
+    return X
+
+
+def _book(session: SourceSession) -> Any:
+    from . import state as S
+    return S.attach(session)
+
+
+_TOOLS += [
+    Tool("map", "The workbook's map: every visible sheet, its kind, title, size, blocks of figures, who reads it; the Financials sheets.",
+         {}, lambda session: _x().book_map(session), reads_evidence=False, in_prompt=False),
+    Tool("grep", "Cells holding every word of a query, or a NUMBER (tried x1, x1,000 and x10,000, within the precision it is written to). Each hit has its "
+         "cell, row and column labels, block, and the stage and period of its column. The Financials sheets are left out unless named.",
+         {"query": {"type": "str", "required": False, "help": "words a cell would contain"},
+          "number": {"type": "str", "required": False, "help": "a figure as you saw it, e.g. '1,234.5'"},
+          "unit": {"type": "str", "required": False, "help": "the unit of the number: yuan (default) | 千元 | 万元"},
+          "sheet": {"type": "str", "required": False, "help": "only this sheet"},
+          "max_hits": {"type": "int", "required": False, "help": "default 20, at most 60"},
+          "include_financials": {"type": "bool", "required": False, "help": "search the Financials sheets too"}},
+         lambda session, **kw: _x().grep(session, **kw), reads_evidence=False, in_prompt=False),
+    Tool("stages", "One sheet's columns, block by block: the stage (audited, management, adjusted...) and the period of each, read as production reads them.",
+         {"sheet": {"type": "str", "required": True, "help": ""}}, lambda session, sheet: _x().stage_columns(session, sheet), reads_evidence=False, in_prompt=False),
+    Tool("read", "The cells of a range (A1, e.g. 'T5:W40'), of a block, or round a row of a visible sheet; no column limit, a limit in cells, and it says what it cut.",
+         {"sheet": {"type": "str", "required": True, "help": ""}, "range": {"type": "str", "required": False, "help": "A1"},
+          "row": {"type": "int", "required": False, "help": "1-based; with around"}, "around": {"type": "int", "required": False, "help": "rows each side, default 8"},
+          "block": {"type": "int", "required": False, "help": "a block id from map/grep"}, "max_cells": {"type": "int", "required": False, "help": "default 600"}},
+         lambda session, sheet, range="", **kw: _x().read_range(session, sheet, cells=range, **kw), reads_evidence=False, in_prompt=False),
+]
+
 TOOLS: Dict[str, Tool] = {t.name: t for t in _TOOLS}
 
 

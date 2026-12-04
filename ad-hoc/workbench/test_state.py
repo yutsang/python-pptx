@@ -154,5 +154,121 @@ class SavedWithTheSession(unittest.TestCase):
         self.assertEqual(self.on.state.lines[0].insight, [], "the state starts again from Python's reading")
 
 
+def fake_source(sheets, hidden=(), financials="Fin"):
+    digest = {"hidden_sheets": list(hidden), "sheets": {name: dict(entry, hidden=name in hidden) for name, entry in sheets.items()}}
+    return SimpleNamespace(digest=digest, workbook_path="", financials_sheet=financials, source_version="v1")
+
+
+def sheet(cells=(), texts=(), status="unmapped", kind="financial_schedule"):
+    return {"kind": kind, "status": status, "cells": {"r": [c[0] for c in cells], "c": [c[1] for c in cells], "v": [c[2] for c in cells], "block": [0] * len(cells)},
+            "texts": [[t[0], t[1], t[2], 0, "label"] for t in texts], "row_labels": {str(t[0]): t[2] for t in texts if t[1] == 0}, "col_labels": {}, "blocks": []}
+
+
+class Grep(unittest.TestCase):
+    """S2: grep a word or a number; a number in another unit is found, the Financials are left out, a hidden sheet is not read."""
+
+    def src(self):
+        return fake_source({"Fin": sheet([(3, 2, 12345678.0)], kind="financial_summary", status="financials"),
+                            "AR": sheet([(5, 3, 12345.678), (6, 3, 99.0)], [(5, 0, "应收账款合计")], status="mapped"),
+                            "Ageing": sheet([(9, 4, 1234.5678)], [(9, 0, "一年以内"), (2, 0, "账龄分析表")]),
+                            "Old": sheet([(1, 1, 12345678.0)])}, hidden=("Old",))
+
+    def test_a_number_is_found_in_a_sheet_in_thousands_and_one_in_ten_thousands_and_not_in_the_financials_or_a_hidden_sheet(self):
+        out = X.grep(self.src(), number="12,345,678", unit="yuan")
+        self.assertEqual(sorted((h["sheet"], h["cell"], h["scale"]) for h in out["hits"]), [("AR", "D6", 1000.0), ("Ageing", "E10", 10000.0)])
+        self.assertEqual(out["left_out"], ["Fin"])
+        self.assertEqual(out["hits"][0]["row_label"] or out["hits"][1]["row_label"], "应收账款合计")
+
+    def test_a_number_written_in_wan_with_one_decimal_matches_within_that_precision_and_a_small_one_is_refused(self):
+        hits = X.grep(self.src(), number="1,234.6", unit="万元")["hits"]
+        self.assertIn(("AR", "D6"), [(h["sheet"], h["cell"]) for h in hits], "1,234.6万 is 12,346,000 yuan, within half a tenth of 万 of 12,345,678")
+        from fdd_utils.agent.tools import ToolError
+        with self.assertRaises(ToolError):
+            X.grep(self.src(), number="12", unit="yuan")
+        with self.assertRaises(ToolError):
+            X.grep(self.src(), number="12345678", unit="lakh")
+
+    def test_words_are_found_in_any_case_every_word_in_one_cell(self):
+        out = X.grep(self.src(), query="账龄 分析")
+        self.assertEqual([(h["sheet"], h["cell"]) for h in out["hits"]], [("Ageing", "A3")])
+        self.assertEqual(X.grep(self.src(), query="账龄 应收")["total"], 0)
+
+    def test_the_tools_are_registered_out_of_the_writers_prompt(self):
+        from fdd_utils.agent import tools as T
+        for name in ("map", "grep", "stages", "read"):
+            self.assertIn(name, T.TOOLS)
+            self.assertFalse(T.TOOLS[name].in_prompt, name)
+        bad = T.call_tool(SimpleNamespace(source_version="v", stale_reason=lambda: None, log=lambda **k: None, digest=None), "read", {"sheet": "Nope"})
+        self.assertEqual(bad.error["code"], "UNKNOWN_SHEET")
+
+
+BOOKS = sorted(p for p in ROOT.glob("*.xlsx") if "databook" in p.name.lower())
+
+
+@unittest.skipUnless(BOOKS, "needs a local databook")
+class OnTheLocalBooks(unittest.TestCase):
+    """S2 on every local book: the adjusted balance of every account is found by a number grep on its own tab, in the stage and the period production
+    projected; the columns `stages` reports for that stage hold every column production projected. A tab with no stage row of its own (a roll-forward
+    production standardizes before it reads it) is the one exception, and it is said to be one."""
+
+    @classmethod
+    def setUpClass(cls):
+        import contextlib
+        import io
+        from fdd_utils.agent.session import SourceSession
+        cls.sources = []
+        for path in BOOKS:
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                cls.sources.append((path.name, SourceSession.load(str(path))))
+
+    def accounts(self, src):
+        from fdd_utils.ai import evidence_contract as ec
+        for key, df in src.dfs.items():
+            c, sheet = src.contracts.get(key), str(df.attrs.get("source_sheet_name") or "")
+            if c is None or not sheet or not c.periods:
+                continue
+            raw = c.total(c.periods[-1], ec.BASIS_RAW)
+            if raw is not None and abs(raw) >= X.MIN_NUMBER:
+                yield key, df.attrs, sheet, c.periods[-1], raw
+
+    def test_a_number_grep_finds_each_adjusted_balance_in_the_stage_and_period_production_projected(self):
+        from fdd_utils.agent import tools as T
+        checked, exceptions = 0, []
+        for name, src in self.sources:
+            for key, attrs, sheet, latest, raw in self.accounts(src):
+                stage = attrs.get("prompt_analysis_stage")
+                hits = (T.call_tool(src, "grep", {"number": f"{raw:.2f}", "sheet": sheet, "max_hits": 60}).data or {}).get("hits") or []
+                if not X.stage_columns(src, sheet)["blocks"]:
+                    exceptions.append((name, key))
+                    continue
+                checked += 1
+                self.assertTrue(any(h["stage"] == stage and h["period"] == latest for h in hits), (name, key, stage, latest, hits[:3]))
+        self.assertGreaterEqual(checked, 60)
+        self.assertLessEqual(len(exceptions), 2, exceptions)
+
+    def test_stages_holds_every_column_production_projected(self):
+        for name, src in self.sources:
+            for key, attrs, sheet, latest, raw in self.accounts(src):
+                blocks = X.stage_columns(src, sheet)["blocks"]
+                if not blocks:
+                    continue
+                stage = attrs.get("prompt_analysis_stage")
+                projected = {int(c["col_idx"]) for c in attrs.get("normalized_columns") or [] if c["stage"] == stage}
+                self.assertTrue(any(projected <= {c["col"] for c in b["columns"] if c["stage"] == stage} for b in blocks), (name, key, projected))
+
+    def test_a_read_shows_the_projected_columns_past_the_tenth(self):
+        from fdd_utils.agent import tools as T
+        name, src = self.sources[0]
+        for key, attrs, sheet, latest, raw in self.accounts(src):
+            stage = attrs.get("prompt_analysis_stage")
+            cols = [int(c["col_idx"]) for c in attrs.get("normalized_columns") or [] if c["stage"] == stage]
+            if cols and max(cols) >= 10:
+                row = int(src.dfs[key]["__source_row_idx"].iloc[-1]) + 1
+                read = T.call_tool(src, "read", {"sheet": sheet, "row": row, "around": 1}).data
+                self.assertTrue(any(cell.startswith(X.letter(max(cols))) for r in read["rows"] for cell in r["cells"]), (key, read["columns"]))
+                return
+        self.skipTest("no account with columns past the tenth on this book")
+
+
 if __name__ == "__main__":
     unittest.main()
