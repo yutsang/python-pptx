@@ -405,5 +405,49 @@ class ExploringFindings(unittest.TestCase):
         self.assertEqual(self.book.findings_calls, first["model_calls"] + second["model_calls"])
 
 
+@unittest.skipUnless(os.path.exists(WORKBOOK), "needs a databook (FDD_FLOW_WORKBOOK)")
+class OnePaidRun(unittest.TestCase):
+    """fdd_agent.py findings --survey --explore prints what the survey bound and confirmed, then the findings: steps 2 and 3 of the acceptance in one
+    run, the survey paid once (2026-12-05, the owner: fewer rounds)."""
+
+    def test_findings_with_the_survey_prints_the_surveys_bindings_then_the_findings_and_keeps_both_in_the_file(self):
+        import tempfile
+        from unittest import mock
+        import fdd_agent
+        from fdd_utils.agent import findings as FD
+        from fdd_utils.agent.workspace import WorkSession
+        writer = BoundWriter()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            work = WorkSession.open(WORKBOOK, model=writer, model_name="scripted", config={"agent": {"explore": True}})
+        survey = [{"actions": [{"action": "bind", "line": REVENUE, "sheet": CROSS_SHEET, "range": CROSS_RANGE, "role": "support", "kind": "breakdown", "why": "by customer"},
+                               {"action": "question", "line": REVENUE, "question": "who are the customers?"}]},
+                  {"actions": [{"action": "done"}]}]
+        findings = [{"actions": [{"action": "area", "area": k, "verdict": "cleared", "why": "looked"} for k, _ in FD.AREAS]}, {"actions": [{"action": "done"}]}]
+        replies = {"survey": iter(survey), "findings": iter(findings)}
+
+        def model(system, user, max_tokens):
+            if system.startswith("You supervise a buy-side"):
+                return {"content": json.dumps(next(replies["survey"], {"actions": [{"action": "done"}]}))}
+            if system.startswith("You are the senior of a financial due diligence team"):
+                return {"content": json.dumps(next(replies["findings"], {"actions": [{"action": "done"}]}))}
+            return writer(system, user, max_tokens)
+        work.model = work.escalation = model
+        tmp = tempfile.mkdtemp(prefix="one_paid_run_")
+        here = os.getcwd()
+        os.chdir(tmp)
+        self.addCleanup(os.chdir, here)
+        out = io.StringIO()
+        with mock.patch.object(fdd_agent, "_work", return_value=work), contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            fdd_agent.main(["findings", WORKBOOK, "--survey", "--explore", "--steps", "4"])
+        text = out.getvalue()
+        self.assertIn("SURVEY (step 2)", text)
+        self.assertRegex(text, rf"bind B\d+ {REVENUE}: support {CROSS_SHEET}!{CROSS_RANGE} .*ties", "the range the survey bound, with its tie")
+        self.assertIn(f"ask  {REVENUE}: who are the customers?", text)
+        self.assertLess(text.index("SURVEY (step 2)"), text.index("FINDINGS (step 4"))
+        self.assertIn("areas: revenue cleared", text)
+        with open(os.path.join(tmp, "findings_run.txt"), encoding="utf-8") as fh:
+            self.assertIn("SURVEY (step 2)", fh.read(), "the file keeps both")
+
+
 if __name__ == "__main__":
     unittest.main()

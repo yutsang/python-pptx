@@ -206,6 +206,37 @@ BOOKS = sorted(p for p in ROOT.glob("*.xlsx") if "databook" in p.name.lower())
 
 
 @unittest.skipUnless(BOOKS, "needs a local databook")
+class ProbePairing(unittest.TestCase):
+    """binding_probe reads a portfolio's entity file with its roll-up, as the app does, and says the roll-up is one (2026-12-05: the first run
+    on the company's folder read seven entity files without their Financials and the roll-up as a databook)."""
+
+    def test_an_entity_file_is_paired_with_the_rollup_sheet_of_its_name_and_the_rollup_is_a_line_that_says_so(self):
+        import contextlib
+        import io
+        import shutil
+        import tempfile
+        from openpyxl import Workbook
+        import binding_probe as BP
+        tmp = Path(tempfile.mkdtemp(prefix="probe_pairing_"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        wb = Workbook()
+        wb.active.title = "AlphaFinancials"
+        wb.create_sheet("BetaFinancials")
+        rollup = tmp / "Demo.Portfolio I.databook. 主表.xlsx"
+        wb.save(rollup)
+        entity = tmp / "Demo.Portfolio I.Alpha.xlsx"
+        Workbook().save(entity)
+        targets, rollups = BP.pairing([rollup, entity])
+        self.assertEqual(targets, {entity: (rollup, "AlphaFinancials")})
+        self.assertEqual(rollups, {rollup})
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            BP.main(["--dir", str(tmp)])
+        text = out.getvalue()
+        self.assertIn("roll-up: its sheets are the Financials of 1 entity file(s) here", text)
+        self.assertIn(f"| {entity.name}", text, "the entity file has its line, with its whole name")
+
+
 class OnTheLocalBooks(unittest.TestCase):
     """S2 on every local book: the adjusted balance of every account is found by a number grep on its own tab, in the stage and the period production
     projected; the columns `stages` reports for that stage hold every column production projected. A tab with no stage row of its own (a roll-forward

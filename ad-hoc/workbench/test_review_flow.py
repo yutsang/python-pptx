@@ -155,10 +155,9 @@ class Page(unittest.TestCase):
         at = self.run_app(self.work)
         self.assertFalse(at.exception, at.exception)
         accounts = [k for k in self.work.source.contracts if k in self.work.source.dfs]
-        stmt = at.session_state["ws_stmt"]
-        shown = at.radio(key=f"ws_acct_{stmt}").options
+        shown = [RF._unmarked(o) for o in at.radio(key="ws_acct").options]
         self.assertTrue(shown and set(shown) <= set(accounts))
-        self.assertEqual(at.radio(key=f"ws_acct_{stmt}").value, self.key, "the account the page was on is the one open")
+        self.assertEqual(at.radio(key="ws_acct").value, self.key, "the account the page was on is the one open")
         self.assertEqual(len(at.chat_input), 0, "the agent is in step 3")
         self.assertEqual(len(at.selectbox) + len(at.expander), 0, "no selector, no folded part")
         self.assertEqual([r.label for r in at.radio if "Language" in str(r.label)], [], "no language selector")
@@ -184,7 +183,8 @@ class Page(unittest.TestCase):
         at.button(key=f"ws_undo_{self.key}").click().run()
         self.assertEqual(self.work.layout_overrides, {})
 
-    def test_the_account_is_chosen_in_two_layers_statement_then_account_and_the_page_always_knows_which_is_open(self):
+    def test_the_account_is_chosen_in_one_row_bs_then_is_the_first_of_each_statement_named_and_the_page_always_knows_which_is_open(self):
+        # 2026-12-05, the owner: the rows of steps, statements and accounts took too much of the page on the server; statements and accounts in one row
         self.clean()
         self.addCleanup(self.clean)
         at = self.run_app(self.work)
@@ -193,14 +193,17 @@ class Page(unittest.TestCase):
         by_statement = dict(RF._statements(self.work, accounts))
         self.assertEqual(sorted(sum(by_statement.values(), [])), sorted(accounts), "every account is in one statement")
         self.assertEqual([k for k in ("BS", "IS", "Other") if k in by_statement], list(by_statement), "BS, then IS")
+        row = at.radio(key="ws_acct")
+        self.assertEqual(row.options, [RF._account_label(a, by_statement, {}) for a in sum(by_statement.values(), [])], "one row, BS then IS")
+        self.assertFalse(any(f"ws_acct_{g}" in at.session_state for g in ("BS", "IS", "Other")), "no second layer")
         if len(by_statement) > 1:
-            self.assertEqual(at.radio(key="ws_stmt").options, list(by_statement))
-        stmt = at.session_state["ws_stmt"]
-        self.assertIn(self.key, by_statement[stmt], "the page opens on the account it was on")
-        self.assertEqual(at.radio(key=f"ws_acct_{stmt}").options, by_statement[stmt])
-        other = next((a for a in by_statement[stmt] if a != self.key), None)
+            firsts = [items[0] for items in by_statement.values()]
+            self.assertTrue(all(any(o == f"{g} · {a}" for o in row.options) for g, a in zip(by_statement, firsts)), "the first account of each statement says which it is")
+        self.assertEqual(row.value, self.key, "the page opens on the account it was on")
+        self.assertEqual(at.session_state["ws_stmt"], next(g for g, items in by_statement.items() if self.key in items), "the statement of the open account is known")
+        other = next((a for a in accounts if a != self.key), None)
         if other:
-            at.radio(key=f"ws_acct_{stmt}").set_value(other).run()
+            row.set_value(other).run()
             self.assertEqual(at.session_state["ws_tab"], other)
             self.assertEqual(sum(1 for c in at.caption if c.value.startswith("Excel ·")), 1, "only the open account is drawn")
 
@@ -397,18 +400,14 @@ class Comments(unittest.TestCase):
             {"code": "i", "severity": "info", "account": self.key, "message": "only information (test)"}]}
         at = self.run_app(decision=decision)
         self.assertFalse(at.exception, at.exception)
-        stmt = at.session_state["ws_stmt"]
-        shown = at.radio(key=f"ws_acct_{stmt}").options
-        self.assertIn(f"🔴 {self.key}", shown, "the account that blocks the deck is marked red on its button")
-        if other in dict(RF._statements(self.work, accounts))[stmt]:
-            self.assertIn(f"🟠 {other}", shown, "and the one to review orange")
-        self.assertTrue(any(o.endswith(" " + stmt) and o[0] in "🔴🟠" for o in at.radio(key="ws_stmt").options) if at.session_state.get("ws_stmt") and len(dict(RF._statements(self.work, accounts))) > 1 else True,
-                        "the statement above it is marked too")
+        shown = at.radio(key="ws_acct").options
+        self.assertTrue(any(o.startswith("🔴 ") and RF._unmarked(o) == self.key for o in shown), "the account that blocks the deck is marked red on its button")
+        self.assertTrue(any(o.startswith("🟠 ") and RF._unmarked(o) == other for o in shown), "and the one to review orange")
         self.assertTrue(any("has no accepted paragraph (test)" in e.value and e.value.lstrip("- ").startswith("Comment: ") for e in at.error),
                         "the reason is inside the account and says where it is")
         self.assertTrue(any("check against the source: 6 deferred note (test)" in c.value and c.value.startswith("ℹ") for c in at.caption),
                         "a note is a quiet line inside the account")
-        self.assertFalse([o for o in at.radio(key=f"ws_acct_{stmt}").options if o.endswith(quiet) and o != quiet], "and an account that has only a note is not marked")
+        self.assertFalse([o for o in at.radio(key="ws_acct").options if RF._unmarked(o) == quiet and o[0] in "🔴🟠"], "and an account that has only a note is not marked")
         self.assertFalse(any("a figure to look at" in e.value for e in list(at.error) + list(at.warning)), "another account's reason is not over this one")
         self.assertFalse(any("only information" in e.value for e in list(at.error) + list(at.warning)))
         self.assertFalse([e.value for e in list(at.error) + list(at.warning) + list(at.info) if "DELIVERY" in e.value], "no line over the page about the delivery")
@@ -535,7 +534,9 @@ class Comments(unittest.TestCase):
         from fdd_utils.agent import graph as G
         at = self.run_app()
         self.assertFalse(at.exception, at.exception)
-        self.assertEqual((at.radio(key="ws_step").value, at.radio(key="ws_step").options), ("3", ["1 · Financials", "2 · Supporting", "3 · Comments", "4 · Key findings"]))
+        self.assertEqual((at.radio(key="ws_step").value, at.radio(key="ws_step").options), ("3", ["Financials", "Supporting", "Comments", "Key findings"]),
+                         "no step numbers (2026-12-05, the owner: the page should give its room to the account)")
+        self.assertNotIn("**Review**", [m.value for m in at.markdown], "and no Review line over the tabs")
         self.assertEqual(len(at.chat_input), 1, "the agent chat is in step 3")
         one = self.run_app(step="1")
         self.assertFalse(one.exception, one.exception)
@@ -783,12 +784,17 @@ class Comments(unittest.TestCase):
                 reply = script[self.i]
                 self.i += 1
                 return {"content": json.dumps(reply, ensure_ascii=False)}
-        at = self.run_app(step="4")
+        # 2026-12-05, the owner: opening step 4 starts it, no Start button; it starts once for the book, then Look again
+        self.assertEqual(len([b for b in self.run_app(step="3").button if b.key == "ws_findings_go"]), 0)
+        with mock.patch.object(self.work, "_router", return_value=Router()):
+            at = self.run_app(step="4")
         self.assertFalse(at.exception, at.exception)
         self.assertEqual(len(at.chat_input), 0, "the chat is in step 3")
+        self.assertEqual(at.button(key="ws_findings_go").label, "Look again")
+        asked = len(Router.asked)
         with mock.patch.object(self.work, "_router", return_value=Router()):
-            at.button(key="ws_findings_go").click().run()
-        self.assertFalse(at.exception, at.exception)
+            at.run()
+        self.assertEqual(len(Router.asked), asked, "shown again, it does not start again")
         self.assertEqual(Router.asked[0], ("escalation", "findings"))
         from fdd_utils.ui import review_flow as RF
         stored = RF._findings_of(self.work.state)["result"]                     # kept on the databook's one state, not on the page

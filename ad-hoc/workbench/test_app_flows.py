@@ -81,7 +81,7 @@ class Flows(unittest.TestCase):
         self.assertFalse(at.exception, [e.value[:300] for e in at.exception])
         # processing the file starts the comments by itself (no OK), and the page that is left is one review: the tabs, the chat, Make the deck
         self.assertIsNotNone(at.session_state["ai_results"], "the commentary was written without anybody saying OK")
-        self.assertTrue(at.session_state["ws_stmt"] in ("BS", "IS", "Other"), "two layers to choose the account: the statement, then the account")
+        self.assertTrue(at.session_state["ws_stmt"] in ("BS", "IS", "Other"), "the statement of the account that is open")
         self.assertEqual(len(at.chat_input), 1, "one chat with the agent, across the accounts")
         self.assertEqual([r.label for r in at.radio if "Language" in str(r.label)], [], "no language selector after processing")
         self.assertFalse(any("Process Data took" in c.value for c in at.caption), "nor how long processing took")
@@ -100,9 +100,9 @@ class Flows(unittest.TestCase):
         accounts = [k for k in state["agent_work"].source.contracts if k in state["agent_work"].source.dfs]
         from fdd_utils.ui import review_flow as RF
         chosen = [name for name, items in RF._statements(state["agent_work"], accounts)]
-        unmarked = lambda opts: [o.lstrip("🔴🟠 ") for o in opts]                                                  # noqa: E731
-        self.assertEqual([unmarked(at.radio(key="ws_stmt").options)] if len(chosen) > 1 else [chosen], [chosen], "the statements of the book, one radio each layer")
-        self.assertIn(at.radio(key=f"ws_acct_{state['ws_stmt']}").value, accounts, "and the account that is open")
+        self.assertEqual(sorted({RF._unmarked(o) for o in at.radio(key="ws_acct").options}), sorted(accounts), "every account of the book in one row")
+        self.assertIn(at.radio(key="ws_acct").value, accounts, "and the account that is open")
+        self.assertTrue(chosen)
         self.assertEqual(at.button(key="ws_ok").label, "Make the deck")
         calls = state["agent_work"].model_calls
         at.run()

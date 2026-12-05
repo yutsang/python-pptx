@@ -879,12 +879,14 @@ def _statements(work: Any, accounts: List[str]) -> List[Any]:
     return [(name, items) for name, items in found.items() if items]
 
 
-#: the two rows of radio buttons drawn as tabs: no dot (the first box in a button that holds no text; the buttons differ by Streamlit version), a line under the row, the open one underlined and tinted (st-key-... is the class a
-#: Streamlit that knows widget keys gives the widget's box; where it is not there the rows are plain radios and the 🔴/🟠 on a button still show)
-_TABS = 'div[class*="st-key-ws_step"], div[class*="st-key-ws_stmt"], div[class*="st-key-ws_acct_"]'
+#: the rows of radio buttons drawn as tabs (the steps, then the accounts): no dot (the first box in a button that holds no text; the buttons differ by
+#: Streamlit version), a line under the row, the open one underlined and tinted (st-key-... is the class a Streamlit that knows widget keys gives the
+#: widget's box; where it is not there the rows are plain radios and the 🔴/🟠 on a button still show). 2026-12-05, the owner: the rows took too much
+#: of the page on the server, so statements and accounts are one row (was two) and the tabs are tighter.
+_TABS = 'div[class*="st-key-ws_step"], div[class*="st-key-ws_acct"]'
 _TABS_CSS = f"""<style>
 {_TABS.replace(", ", " [role='radiogroup'], ")} [role='radiogroup'] {{gap: 0.1rem; border-bottom: 1px solid rgba(128, 128, 128, 0.35);}}
-{_TABS.replace(", ", " label, ")} label {{padding: 0.35rem 0.9rem; margin: 0; border-bottom: 3px solid transparent; border-radius: 0.4rem 0.4rem 0 0; cursor: pointer;}}
+{_TABS.replace(", ", " label, ")} label {{padding: 0.2rem 0.7rem; margin: 0; border-bottom: 3px solid transparent; border-radius: 0.4rem 0.4rem 0 0; cursor: pointer;}}
 {_TABS.replace(", ", " label div:first-of-type:not(:has(p)), ")} label div:first-of-type:not(:has(p)) {{display: none;}}
 {_TABS.replace(", ", " label:has(input:checked), ")} label:has(input:checked) {{border-bottom-color: #ff4b4b; background: rgba(255, 75, 75, 0.10); font-weight: 600;}}
 """
@@ -937,35 +939,41 @@ def _split_findings(decision: Dict[str, Any], accounts: List[str]) -> Any:
     return problems, notes, rest
 
 
+def _account_label(account: str, groups: Dict[str, List[str]], on_button: Dict[str, str]) -> str:
+    """An account's button in the one row: its mark (🔴/🟠), and on the first account of each statement the statement's name (BS · ..., IS · ...),
+    so the row still says where the IS begins when there is more than one statement."""
+    first = next((g for g, items in groups.items() if items and items[0] == account), "") if len(groups) > 1 else ""
+    return " ".join(x for x in (on_button.get(account, ""), f"{first} · {account}" if first else account) if x)
+
+
+def _unmarked(label: str) -> str:
+    """The account of a button's label (_account_label): without its mark and its statement."""
+    text = label.lstrip("🔴🟠 ")
+    head, sep, rest = text.partition(" · ")
+    return rest if sep and head in ("BS", "IS", "Other") else text
+
+
 def _choose(work: Any, accounts: List[str], session_state: Any, marked: Optional[Dict[str, List[Any]]] = None) -> str:
-    """BS or IS, then the account: two rows of radio buttons, the chosen one marked. A radio and not st.tabs, so the page knows which account is
-    open on any Streamlit and the agent never has to ask. What a layer was left on is kept while the person looks at the other one."""
-    groups = _statements(work, accounts)
-    names = [g for g, _ in groups]
+    """The account: one row of radio buttons, BS then IS, the chosen one marked (2026-12-05: it was two rows, the statement and then the account,
+    and the owner asked for the room back). A radio and not st.tabs, so the page knows which account is open on any Streamlit and the agent never
+    has to ask. ws_stmt keeps the statement of the open account."""
+    groups = dict(_statements(work, accounts))
+    ordered = [a for items in groups.values() for a in items]
     marked = marked or {}
-    mark_of = lambda items: next((_MARK[sev] for sev in ("blocked", "review") if any(sev == x[0] for a in items for x in marked.get(a, []))), "")   # noqa: E731
-    on_button = {a: mark_of([a]) for a in accounts}
-    on_statement = {g: mark_of(items) for g, items in groups}
+    on_button = {a: next((_MARK[sev] for sev in ("blocked", "review") if any(sev == x[0] for x in marked.get(a, []))), "") for a in ordered}
     opened = session_state.get("ws_tab")                       # where the person was (a page that was shown before, or a test that says so)
-    opened = opened if opened in accounts else accounts[0]
-    for name, items in groups:
-        if session_state.get(f"ws_acct_{name}") not in items:
-            session_state[f"ws_acct_{name}"] = opened if opened in items else items[0]
-    if session_state.get("ws_stmt") not in names:
-        session_state["ws_stmt"] = next(g for g, items in groups if opened in items)
-    items = dict(groups)[session_state["ws_stmt"]]
-    st.markdown(_TABS_CSS + _tinted("ws_stmt", [on_statement[g] for g in names]) + _tinted(f"ws_acct_{session_state['ws_stmt']}", [on_button[a] for a in items])
-                + "</style>", unsafe_allow_html=True)
-    if len(groups) > 1:
-        st.radio("Statement", names, horizontal=True, key="ws_stmt", label_visibility="collapsed", format_func=lambda g: f"{on_statement[g]} {g}".strip())
-    st.radio("Account", items, horizontal=True, key=f"ws_acct_{session_state['ws_stmt']}", label_visibility="collapsed",
-             format_func=lambda a: f"{on_button[a]} {a}".strip())
-    current = session_state[f"ws_acct_{session_state['ws_stmt']}"]
+    if session_state.get("ws_acct") not in ordered:
+        session_state["ws_acct"] = opened if opened in ordered else ordered[0]
+    st.markdown(_TABS_CSS + _tinted("ws_acct", [on_button[a] for a in ordered]) + "</style>", unsafe_allow_html=True)
+    st.radio("Account", ordered, horizontal=True, key="ws_acct", label_visibility="collapsed", format_func=lambda a: _account_label(a, groups, on_button))
+    current = session_state["ws_acct"]
     session_state["ws_tab"] = current
+    session_state["ws_stmt"] = next(g for g, items in groups.items() if current in items)
     return current
 
 
-STEPS = {"1": "1 · Financials", "2": "2 · Supporting", "3": "3 · Comments", "4": "4 · Key findings"}
+#: the steps of the review; no numbers on the buttons (2026-12-05, the owner: the page should give its room to the account)
+STEPS = {"1": "Financials", "2": "Supporting", "3": "Comments", "4": "Key findings"}
 
 
 def _survey_of(work: Any, session_state: Any) -> Any:
@@ -1187,8 +1195,14 @@ def _step_findings(work: Any, session_state: Any) -> None:
     top = st.columns([5, 2])
     top[0].caption("The agent starts from the Financials, looks where it decides to, and says what a buyer's adviser would dig into. The figures are worked out again by "
                    "Python; the views are the agent's own.")
-    if top[1].button("Look again" if stored else "Start", type="primary", key="ws_findings_go", use_container_width=True,
-                     help="The agent reads what Python worked out from the Financials, opens accounts, searches the workbook, and must answer for every area (revenue, expenses, working capital, debt, equity, cash, related parties, whether the statements tie): a model call for each reply, at most agent.findings_steps."):
+    # opening the step starts it (2026-12-05, the owner: no Start button), once for this book: a run that stopped or found nothing is not started
+    # again by the next rerun of the page (each start is model calls); after it, Look again
+    started = session_state.get("ws_findings_auto") == id(book)
+    again = (stored is not None or started) and top[1].button(
+        "Look again", type="primary", key="ws_findings_go", use_container_width=True,
+        help="The agent reads what Python worked out from the Financials, opens accounts, searches the workbook, and must answer for every area (revenue, expenses, working capital, debt, equity, cash, related parties, whether the statements tie): a model call for each reply, at most agent.findings_steps.")
+    if again or (stored is None and not started):
+        session_state["ws_findings_auto"] = id(book)
         try:
             holder = st.status("The agent is reading the book…", expanded=True)
         except AttributeError:                                              # a Streamlit with no st.status
@@ -1267,8 +1281,7 @@ def render_workspace(session_state: Any, factory: Optional[Callable[[Any], Any]]
         return
 
     comments = stage(session_state) == "comments"
-    if comments:
-        st.markdown("**Review**")
+    if comments:                                                # no Review line over the tabs (2026-12-05, the owner: the room is the account's)
         decision = _decision(session_state)                     # what the run found, until a deck made now replaces it
         marked, notes, _rest = _split_findings(decision, accounts)       # what is about no account (the deck as a whole) is in .delivery.json and not on this page
     else:

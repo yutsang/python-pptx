@@ -543,6 +543,40 @@ def cmd_describe(args) -> int:
     return 0
 
 
+def _survey_lines(survey, name: str, asked: bool) -> List[str]:
+    """What a survey found, as `survey` prints it: a line a Financials line, its gaps and hits, the agent's notes, the ranges it bound, what it asks
+    and which headlines it confirmed. `findings --survey` prints it too, so one paid run shows both steps (2026-12-05)."""
+    from fdd_utils.agent import graph as G
+    out: List[str] = []
+    shown = [x for x in survey.lines if x.status != G.SKIPPED]
+    out.append(f"{name}  {len(shown)} Financials lines to report on, {len(survey.unmatched())} with no tab, {survey.steps} steps"
+               + (f", {survey.model_calls} model call(s)" if asked else "")
+               + (f"  STOPPED: {survey.stopped}" if survey.stopped else "") + (f"  MODEL PART ENDED EARLY: {survey.error}" if survey.error else ""))
+    for x in shown:
+        value = "" if x.value is None else f"{x.value / 10000:,.1f}万"
+        detail = (f"{len(x.hits)} hit(s) outside the Financials" if not x.tab else
+                  f"{x.support.get('detail_lines', 0)} schedule / {x.support.get('supporting_lines', 0)} supporting / {x.support.get('notes', 0)} notes")
+        out.append(f"  {x.statement}  {x.name[:34]:<34} {value:>12}  {x.tab or '(no tab)':<26} {x.status:<10} {detail}")
+    for x in shown:
+        for gap in x.gaps:
+            out.append(f"  gap  {x.name}: {gap}")
+        for hit in x.hits[:3]:
+            out.append(f"  hit  {x.name}: {hit['location']} {str(hit.get('text') or '')[:70]!r}")
+    for x in shown:
+        for note in getattr(x, "insight", []) or []:
+            out.append(f"  note {x.name}: {note[:160]}")
+    for b in getattr(survey, "bindings", {}).values():
+        if b.located_by != "python":
+            out.append(f"  bind {b.id} {b.line}: {b.role} {b.sheet}!{b.range} {b.stage or 'no stage'} [{b.status}] {b.tie_summary()} {len(b.facts)} fact(s)"
+                       + (f" - {b.note}" if b.note else "") + (f" ({b.why[:60]})" if b.why else ""))
+    for x in shown:
+        for q in getattr(x, "questions", []) or []:
+            out.append(f"  ask  {x.name}: {q[:160]}")
+        if getattr(x, "confirmed", ""):
+            out.append(f"  headline of {x.name} confirmed by {x.confirmed}")
+    return out
+
+
 def cmd_survey(args) -> int:
     """The Financials line by line: which tab holds it, what the workbook holds under it, and for a line with no tab, where else the workbook
     speaks of it. No model is asked and nothing is written. Free."""
@@ -564,32 +598,7 @@ def cmd_survey(args) -> int:
     if args.json:
         print(json.dumps(survey.to_dict(), ensure_ascii=False, indent=2, default=str))
         return 0
-    shown = [x for x in survey.lines if x.status != G.SKIPPED]
-    print(f"{os.path.basename(args.databook)}  {len(shown)} Financials lines to report on, {len(survey.unmatched())} with no tab, {survey.steps} steps"
-          + (f", {survey.model_calls} model call(s)" if args.ask else "")
-          + (f"  STOPPED: {survey.stopped}" if survey.stopped else "") + (f"  MODEL PART ENDED EARLY: {survey.error}" if survey.error else ""))
-    for x in shown:
-        value = "" if x.value is None else f"{x.value / 10000:,.1f}万"
-        detail = (f"{len(x.hits)} hit(s) outside the Financials" if not x.tab else
-                  f"{x.support.get('detail_lines', 0)} schedule / {x.support.get('supporting_lines', 0)} supporting / {x.support.get('notes', 0)} notes")
-        print(f"  {x.statement}  {x.name[:34]:<34} {value:>12}  {x.tab or '(no tab)':<26} {x.status:<10} {detail}")
-    for x in shown:
-        for gap in x.gaps:
-            print(f"  gap  {x.name}: {gap}")
-        for hit in x.hits[:3]:
-            print(f"  hit  {x.name}: {hit['location']} {str(hit.get('text') or '')[:70]!r}")
-    for x in shown:
-        for note in getattr(x, "insight", []) or []:
-            print(f"  note {x.name}: {note[:160]}")
-    for b in getattr(survey, "bindings", {}).values():
-        if b.located_by != "python":
-            print(f"  bind {b.id} {b.line}: {b.role} {b.sheet}!{b.range} {b.stage or 'no stage'} [{b.status}] {b.tie_summary()} {len(b.facts)} fact(s)"
-                  + (f" - {b.note}" if b.note else "") + (f" ({b.why[:60]})" if b.why else ""))
-    for x in shown:
-        for q in getattr(x, "questions", []) or []:
-            print(f"  ask  {x.name}: {q[:160]}")
-        if getattr(x, "confirmed", ""):
-            print(f"  headline of {x.name} confirmed by {x.confirmed}")
+    print("\n".join(_survey_lines(survey, os.path.basename(args.databook), asked=bool(args.ask))))
     if args.ask:
         print(f"  usage: {work._router().budget.charged_tokens:,} tokens charged over {work._router().budget.calls} call(s)"
               + (f", cost {work._router().budget.cost}" if work._router().budget.cost is not None else ""))
@@ -654,6 +663,8 @@ def cmd_findings(args) -> int:
     opened = [s["text"] for s in result["steps"] if s["kind"] == "open"]
     lines.append("opened: " + (", ".join(t.replace("Opened ", "").split(":")[0] for t in opened) or "none"))
     lines.append("searched: " + (", ".join(s["text"].replace("Searched ", "") for s in result["steps"] if s["kind"] == "search")[:400] or "none"))
+    if args.survey:                                 # one paid run shows both steps: what the survey bound and confirmed, then the findings
+        lines = ["SURVEY (step 2)"] + _survey_lines(survey, os.path.basename(args.databook), asked=True) + ["", "FINDINGS (step 4; usage counts the survey too)"] + lines
     summary = "\n".join(lines)
     with open("findings_run.txt", "w", encoding="utf-8") as fh:
         fh.write(summary + "\n\nPANEL\n" + (result.get("panel") or "") + "\n\nSTEPS\n" + "\n".join(f"{s['kind']}: {s['text']}" for s in result["steps"]) + "\n")
