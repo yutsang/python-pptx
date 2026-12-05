@@ -208,6 +208,13 @@ agent:
   survey: false
   survey_steps: 32
   survey_role: "escalation"
+  # explore: one state for steps 2, 3 and 4, and the agent's own hands on the workbook (PLAN_agent_state.md): the survey can grep words or
+  # numbers, read stages and ranges with no ten-column limit, and bind a range to a Financials line (a support becomes facts the writer may
+  # cite; a different headline is only proposed to a person); the writer is shown each line's state; a figure on another basis must say its
+  # basis; step 4 works on the same state and Look again carries on; the state is saved with the session. Runs the survey (survey_steps
+  # replies) before the paragraphs even when survey is false. Off: everything is as before. Try it alone first:
+  #   python fdd_agent.py survey <databook> --ask --explore --trail
+  explore: false
   # repair_inference: a draft that passes only as an inference (a reason such as "主要因X所致" with no note behind it) goes back to the
   # writer ONCE, before the deck colours the sentence orange, to cite the note or leave the reason out; what comes back is taken as
   # it is. On (the verifier colours only what the writer could not settle); false restores the colour without the extra call.

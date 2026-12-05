@@ -42,7 +42,7 @@ ce98338a7a501449  ad-hoc/pptx-probes/inspect_template.py
 4b0fa77f1e4a4618  ad-hoc/workbench/agent_acceptance.py
 a99b59104db79adc  ad-hoc/workbench/baseline_pack.py
 9e132f5fcc2bcbf5  ad-hoc/workbench/baseline_snapshot.py
-74a8105e6cd07340  ad-hoc/workbench/binding_probe.py
+ac351de5b4c28332  ad-hoc/workbench/binding_probe.py
 6f0bd70392cbf1b5  ad-hoc/workbench/blind_review.py
 710a34b26eb8cd75  ad-hoc/workbench/claim_eval.py
 e226aef2e9699377  ad-hoc/workbench/claim_shapes.py
@@ -52,7 +52,7 @@ b02b26aecbdfa09a  ad-hoc/workbench/config_report.py
 c802b64742a0fe61  ad-hoc/workbench/contract_report.py
 ea1a879600ccce64  ad-hoc/workbench/databook_dump.py
 1793e861fb54e544  ad-hoc/workbench/deck_peek.py
-080d66f21fd418a7  ad-hoc/workbench/entity_trial.py
+96927a819b4d8bdf  ad-hoc/workbench/entity_trial.py
 caf352fbbf48736d  ad-hoc/workbench/export_calibration_sample.py
 b1889951521900a2  ad-hoc/workbench/extract_private_settings.py
 4e5c332f2f12c73f  ad-hoc/workbench/flow_helpers.py
@@ -163,7 +163,7 @@ a3b444f47d3d7832  fdd_utils/ai/claims.py
 6293b58d622ed656  fdd_utils/ai/facts.py
 d27c5fb6bc59717b  fdd_utils/ai/response_cache.py
 e1efc6fff6a4f606  fdd_utils/ai/validator.py
-4a3cc31a744b4b81  fdd_utils/config.example.yml
+b7222551a6092903  fdd_utils/config.example.yml
 128f32e00c26502e  fdd_utils/delivery.py
 84fd6d8951348874  fdd_utils/financial_common.py
 1381832297693e68  fdd_utils/financial_display_format.py

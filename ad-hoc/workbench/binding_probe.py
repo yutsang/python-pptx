@@ -2,6 +2,7 @@
 
     python ad-hoc/workbench/binding_probe.py                 every .xlsx databook in the repo root
     python ad-hoc/workbench/binding_probe.py --books Gold    only the books whose name contains this
+    python ad-hoc/workbench/binding_probe.py --dir D:\\databooks   every .xlsx in another folder (any name)
 
 One line a book:
     lines         Financials lines to report on, and how many have a tab
@@ -85,8 +86,11 @@ def main(argv=None) -> int:
     from tqdm import tqdm
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--books", default="", help="only books whose file name contains this")
+    ap.add_argument("--dir", default="", help="a folder of databooks (every .xlsx in it); default: the repo root, files with 'databook' in the name")
     args = ap.parse_args(argv)
-    books = sorted(p for p in ROOT.glob("*.xlsx") if "databook" in p.name.lower() and args.books.lower() in p.name.lower())
+    folder = Path(args.dir) if args.dir else ROOT
+    books = sorted(p for p in folder.glob("*.xlsx") if (args.dir or "databook" in p.name.lower()) and args.books.lower() in p.name.lower()
+                   and not p.name.startswith("~$"))
     out = []
     for path in tqdm(books, desc="books", leave=False):
         try:

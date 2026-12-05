@@ -65,7 +65,7 @@ import agent_acceptance as A  # noqa: E402
 OUT_DIR = ROOT / "fdd_utils" / "output" / "agent_trial"
 ISSUE_DIR = ROOT / "fdd_utils" / "output" / "agent_issues"    # one case per account with a refused sentence (fdd_utils/agent/issues.py)
 ARMS = ("pro_lead", "flash_lead", "mixed_lead", "pro", "flash", "mixed", "planned", "routed", "seeded", "reviewed", "checked", "loop",
-        "researched")
+        "researched", "state")
 # the model leads (understands, decides, checks); Python reads, computes and verifies as a tool. pro / flash / mixed are the
 # Python-gated prepared write, kept to compare against; seeded / reviewed were measured 2026-11-08 and dropped
 DEFAULT_ARMS = "pro_lead,flash_lead,mixed_lead"
@@ -108,6 +108,9 @@ def arm_setup(cfg: Dict[str, Any], name: str, args: argparse.Namespace) -> Dict[
         # maturity, receivables' ageing, a depreciation policy, what cash is made of); it may look ONCE, within a cap, with read-only
         # tools, and what it does not find reaches the reader as a source gap (agent.research). Compared with 'flash' on the same books.
         return {"primary": cheap, "escalation": None, "routing": "single", "prepare": True, "research": True}
+    if name == "state":                          # as 'flash', on the databook's one state (agent.explore, PLAN_agent_state.md S5): the survey binds
+        # ranges with its own hands first, and the writer is shown each line's state; compared with 'flash' on the same books
+        return {"primary": cheap, "escalation": None, "routing": "single", "prepare": True, "explore": True}
     if name == "loop":
         return {"primary": cheap, "escalation": strong, "routing": "escalate", "prepare": False}
     raise ValueError(f"unknown arm {name!r} (arms: {', '.join(ARMS)})")
@@ -127,6 +130,7 @@ def arm_config(cfg: Dict[str, Any], setup: Dict[str, Any]) -> Dict[str, Any]:
     agent["lead_write"] = bool(setup.get("lead"))
     agent["plan_first"] = bool(setup.get("plan"))
     agent["research"] = bool(setup.get("research"))
+    agent["explore"] = bool(setup.get("explore"))
     return out
 
 
