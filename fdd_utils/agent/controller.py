@@ -587,8 +587,10 @@ class AgentController:
                  memory: Optional[Memory] = None, prepare: bool = False, seed: bool = False, review: bool = False,
                  lead: bool = False, plan: bool = False, tool_loop_on_repeat: bool = False, review_mark: bool = False,
                  research: bool = False, research_lookups: int = 3, repair_inference: bool = False, judge_binding: bool = False,
-                 buyside: bool = False):
+                 buyside: bool = False, explore: bool = False):
         self.session = session
+        #: agent.explore: the writer is shown the account's line in the databook's one state (state.line_state_text) right after its evidence
+        self.explore = explore
         #: prepared write only (agent.buyside): the writer is the buyer's adviser (BUYSIDE_RULES), may offer a cause the notes do not state as an
         #: inference, and is shown the team's own sentences for the account as the form to follow (style_examples)
         self.buyside = buyside
@@ -1056,6 +1058,11 @@ class AgentController:
                      rejected: Dict[int, List[str]], unresolved: List[str]) -> str:
         # what does not change between a draft and its repairs comes first, so a provider's prompt cache can serve it again
         parts = [f"EVIDENCE for {account} (cite only these refs):\n{_compact(view)}"]
+        if self.explore:
+            from .state import line_state_text
+            line_state = line_state_text(getattr(self.session, "book_state", None), account)
+            if line_state:
+                parts.append(line_state)
         examples = style_examples(self.session, account, self.language) if self.buyside else []
         if examples:
             parts.append("HOUSE STYLE (the team's own sentences for this account; the form only, <AMT>, <DATE> and <ENTITY> stand where EVIDENCE's own go):\n"

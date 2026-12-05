@@ -202,20 +202,21 @@ def confirm_the_largest(book, n=8):
 class BoundWriter:
     """The scripted writer of entity_trial, which also writes one sentence on the first figure of a table the agent bound, when the evidence shows one."""
 
-    def __init__(self):
+    def __init__(self, kind="amount"):
         import entity_trial
-        self.inner, self.cited = entity_trial.ScriptedWriter("flash"), []
+        self.inner, self.cited, self.kind, self.users = entity_trial.ScriptedWriter("flash"), [], kind, []
 
     def __call__(self, system, user, max_tokens):
         import entity_trial
+        self.users.append(user)
         reply = json.loads(self.inner(system, user, max_tokens)["content"])
         view = entity_trial._writer_view(user)
         table = next((t for t in (view or {}).get("supporting_tables") or [] if t.get("binding")), None)
         if table is not None:
-            row = max((r for r in table["rows"] if not r.get("subtotal") and r["refs"][-1]), key=lambda r: abs(r["wan"][-1] or 0))
-            claim = {"account": view["account"], "kind": "amount", "periods": [table["columns"][-1]["period"]], "cites": [row["refs"][-1]],
-                     "text": f"{row['line']}收入{abs(row['wan'][-1]):,.1f}万元"}
-            self.cited.append(row["refs"][-1])
+            rows = sorted((r for r in table["rows"] if not r.get("subtotal") and r["refs"][-1]), key=lambda r: -abs(r["wan"][-1] or 0))[:2 if self.kind == "composition" else 1]
+            claim = {"account": view["account"], "kind": self.kind, "periods": [table["columns"][-1]["period"]], "cites": [r["refs"][-1] for r in rows],
+                     "text": ("收入主要来自" if self.kind == "composition" else "") + "、".join(f"{r['line']}收入{abs(r['wan'][-1]):,.1f}万元" for r in rows)}
+            self.cited.append(rows[0]["refs"][-1])
             if "draft" in reply:
                 reply["draft"]["claims"].append(claim)
             elif "add" in reply:
@@ -287,6 +288,60 @@ class ExploringSurvey(unittest.TestCase):
         self.assertRegex(router.shown[1], rf"\b{last_col}\d+=", "the read shows the last projected column, past the tenth")
         self.assertEqual(self.book.line(REVENUE).questions, ["who are the customers?"])
         self.assertIs(self.work.survey, self.work.source.book_state, "the survey is the session's one state")
+
+
+@unittest.skipUnless(os.path.exists(WORKBOOK), "needs a databook (FDD_FLOW_WORKBOOK)")
+class Basis(unittest.TestCase):
+    """S5: the writer is shown the line's state (agent.explore), and a figure from a range that does not tie is held to its basis."""
+
+    PART = "B2:K10"          # the first customers of the by-customer table, without the rest: it does not tie to the revenue
+
+    def open(self, explore, kind="amount"):
+        from fdd_utils.agent.workspace import WorkSession
+        writer = BoundWriter(kind)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            work = WorkSession.open(WORKBOOK, model=writer, model_name="scripted", config={"agent": {"explore": explore}})
+        return work, writer
+
+    def test_end_to_end_a_range_that_differs_written_as_the_make_up_of_the_balance_is_orange(self):
+        from fdd_utils.agent import tools as T
+        work, writer = self.open(True, kind="composition")
+        work.state                                                                  # Python's reading, then the agent's binding on it
+        bound = T.call_tool(work.source, "bind", {"line": REVENUE, "sheet": CROSS_SHEET, "range": self.PART, "kind": "breakdown"})
+        self.assertEqual({t["status"] for t in bound.data["ties"].values()}, {"differs"})
+        work.edit("重写这段", account=REVENUE_TAB)
+        candidate = work.source.candidates[REVENUE_TAB]
+        verdict = next(v for c, v in zip(candidate.claims, candidate.outcome["verdicts"]) if writer.cited[-1] in c.get("cites", []))
+        self.assertEqual(verdict["verdict"], "unverified", "orange: a person decides")
+        self.assertIn("BASIS_DIFFERS_AS_COMPOSITION", [f["code"] for f in verdict["findings"]])
+        self.assertIn("never as the make-up of the adjusted balance", writer.users[-1], "the writer was told the rule with the table")
+
+    def test_a_sentence_on_a_figure_that_differs_must_say_its_basis(self):
+        from fdd_utils.agent import tools as T
+        from fdd_utils.ai import claims as cl
+        src = load()
+        S.attach(src)
+        T.call_tool(src, "bind", {"line": REVENUE, "sheet": CROSS_SHEET, "range": self.PART})
+        contract = src.contracts[REVENUE_TAB]
+        fact = max((f for f in contract.facts if f.get("binding") and f["period"] == contract.periods[-1]), key=lambda f: abs(f["value"]))
+        plain = {"account": REVENUE_TAB, "kind": "amount", "periods": [fact["period"]], "cites": [fact["ref"]], "text": f"{fact['line']}收入{abs(fact['value']) / 1e4:,.1f}万元"}
+        said = dict(plain, text="管理层口径下，" + plain["text"])
+        v1, v2 = (cl.verify_claim(c, src.contracts, default_account=REVENUE_TAB) for c in (plain, said))
+        self.assertEqual((v1["verdict"], [f["code"] for f in v1["findings"] if f["severity"] == "review"]), ("unverified", ["BASIS_NOT_STATED"]))
+        self.assertEqual(v2["verdict"], "verified")
+
+    def test_the_writer_is_shown_the_line_state_with_the_flag_and_not_without_it(self):
+        from fdd_utils.agent import tools as T
+        for explore in (True, False):
+            work, writer = self.open(explore)
+            work.state.line(REVENUE).insight.append("revenue is concentrated in a few customers")
+            T.call_tool(work.source, "bind", {"line": REVENUE, "sheet": CROSS_SHEET, "range": CROSS_RANGE})
+            work.edit("重写这段", account=REVENUE_TAB)
+            prompt = writer.users[-1]
+            self.assertEqual("LINE STATE" in prompt, explore, explore)
+            if explore:
+                self.assertIn("revenue is concentrated in a few customers", prompt)
+                self.assertLess(prompt.index("EVIDENCE for"), prompt.index("LINE STATE"), "after the evidence, before what changes between repairs")
 
 
 if __name__ == "__main__":

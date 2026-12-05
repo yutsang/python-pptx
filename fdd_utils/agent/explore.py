@@ -295,15 +295,7 @@ def read_range(source: Any, sheet: str, cells: str = "", row: int = 0, around: i
 
 # -- bindings (S3): Python's reading, and a range the agent binds to a line ------------------------------------------------
 
-#: what a writer may do with a support's figures, by how they tie to the adjusted balance (PLAN §2.3); shown beside the table in the evidence
-WRITE_RULE = {
-    "ties": "ties to the adjusted balance: may be written as its make-up",
-    "bridged": "differs from the adjusted balance by the adjustment: may be written as its make-up, naming the adjustment",
-    "differs": "on another basis: cite it with its basis (管理层口径下 / per management accounts / 审定数), never as the make-up of the adjusted balance",
-    "not_comparable": "not comparable with the balance (another period, terms, days, a rate): background only",
-}
-BASIS_WORDS = ("口径", "管理层", "管理層", "审定", "審定", "未经调整", "未审", "调整前", "調整前", "账面", "management", "audited", "unadjusted",
-               "before adjustment", "per the", "basis", "book value")
+from ..ai.evidence_contract import BASIS_WORDS, LOCATED_WRITE_RULE as WRITE_RULE  # noqa: E402  (the rules live with the contract)
 
 
 def _tol(a: float, b: float) -> float:

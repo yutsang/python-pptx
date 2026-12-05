@@ -65,6 +65,16 @@ BASIS_RELATED = "related_total"
 #: ROLE_SUPPORT, so it is citable and the detail check ignores it; each fact carries its binding, its stage and how the range ties to the
 #: adjusted balance (ties | bridged | differs | not_comparable), and the verifier holds a sentence on a `differs` figure to its basis.
 BASIS_LOCATED = "located_support"
+#: what a writer may do with a located figure, by its tie (PLAN_agent_state.md §2.3); shown beside the table in the evidence
+LOCATED_WRITE_RULE = {
+    "ties": "ties to the adjusted balance: may be written as its make-up",
+    "bridged": "differs from the adjusted balance by the adjustment: may be written as its make-up, naming the adjustment",
+    "differs": "on another basis: cite it with its basis (管理层口径下 / per management accounts / 审定数), never as the make-up of the adjusted balance",
+    "not_comparable": "not comparable with the balance (another period, terms, days, a rate): background only",
+}
+#: words that state a figure's basis in a sentence; with the variants of the figure's own stage (inspector.CANONICAL_STAGE_LABELS)
+BASIS_WORDS = ("口径", "管理层", "管理層", "审定", "審定", "未经调整", "未审", "调整前", "調整前", "账面", "management", "audited", "unadjusted",
+               "before adjustment", "per the", "basis", "book value")
 
 CHECK_TOTAL_VS_FINANCIALS = "total_vs_financials"
 CHECK_DETAIL_VS_TOTAL = "detail_vs_total"

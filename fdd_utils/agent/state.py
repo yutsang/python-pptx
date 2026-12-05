@@ -272,3 +272,40 @@ def restore(source: Any, data: Optional[Dict[str, Any]]) -> Optional[str]:
         return f"the saved state was read from source version {saved} and the workbook now reads {now}: dropped, the survey starts again from Python's reading"
     adopt(source, BookState.from_dict(data))
     return None
+
+
+def line_state_text(state: Optional[BookState], account: str) -> str:
+    """The LINE STATE the writer is shown with agent.explore (PLAN S5): where the account's line is read, the ranges bound to it with their basis and
+    tie and what each allows, what the survey understood, what to ask management, and step 4's findings on it. Not evidence: what may be cited is
+    in EVIDENCE; this says how the bound tables may be written and what the agent learnt."""
+    if state is None:
+        return ""
+    line = state.line_of_tab(account)
+    if line is None:
+        return ""
+    from ..ai.evidence_contract import LOCATED_WRITE_RULE
+    out = []
+    head = state.headline_of(line)
+    if head is not None:
+        out.append(f"  headline: {head.sheet}!{head.range} ({head.stage or 'no stage'}), read by {head.located_by}"
+                   + (f", confirmed by {line.confirmed}" if line.confirmed and line.confirmed != "proposed" else ""))
+    for b in state.bindings_of(line.name):
+        if b.id == line.headline:
+            continue
+        if b.status == PROPOSED:
+            out.append(f"  proposed headline (not applied; a person decides): {b.sheet}!{b.range} ({b.stage or 'no stage'})" + (f" - {b.why}" if b.why else ""))
+            continue
+        ties = sorted({str(t.get("status")) for t in b.ties.values()})
+        out.append(f"  support {b.id}: {b.sheet}!{b.range} ({b.stage or 'no stage'}, {b.kind}, by {b.located_by}) {', '.join(ties) or 'no tie'}"
+                   + "".join(f"\n      {LOCATED_WRITE_RULE[t]}" for t in ties if t in LOCATED_WRITE_RULE) + (f"\n      why: {b.why}" if b.why else ""))
+    if line.insight:
+        out.append("  the survey understood: " + " / ".join(line.insight))
+    if line.questions:
+        out.append("  to ask management: " + " / ".join(line.questions))
+    found = state.findings_for(line=line.name, tab=account)
+    if found:
+        out.append("  key findings on it: " + " / ".join(str(f.get("title")) for f in found[:4]))
+    if not out:
+        return ""
+    return ("LINE STATE (the databook's working paper on this line; not evidence: cite only EVIDENCE's refs, and write a bound table as its rule says):\n"
+            + "\n".join(out))

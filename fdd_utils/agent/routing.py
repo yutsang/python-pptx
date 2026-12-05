@@ -60,6 +60,8 @@ CLASS: Dict[str, str] = {
     "WORKBOOK_META": FORMAT, "SUM_STATED": REWRITE, "ADJUSTMENT_AS_MOVEMENT": REWRITE,
     "REST_NOT_REMAINDER": REWRITE, "COMPOSITION_EXCEEDS_BALANCE": REWRITE,
     "DIRECTION_UNBOUND": REWRITE, "DIRECTION_UNSUPPORTED": REWRITE,
+    # a figure from a range the agent bound that does not tie to the adjusted balance: say its basis, never as the balance's make-up
+    "BASIS_DIFFERS_AS_COMPOSITION": REWRITE, "BASIS_NOT_STATED": REWRITE,
     # the permissions say what may be stated; the sentence states more. Say only what is permitted, and name the rest
     "MOVEMENT_NOT_PERMITTED": REWRITE, "DETAIL_NOT_PERMITTED": REWRITE, "NIL_NOT_PERMITTED": REWRITE, "TOTAL_NOT_DESCRIBABLE": REWRITE,
     "DERIVED_NOT_VALID": REWRITE, "ANNUALIZATION_UNSUPPORTED": REWRITE, "ANNUALIZATION_UNLABELLED": REWRITE,
@@ -81,6 +83,9 @@ CLASS: Dict[str, str] = {
     # the paragraph does not fit its slot: shorten it. A candidate that failed its checks: the objections say what to change
     "LAYOUT_PROBLEM": REWRITE, "VALIDATION_FAILED": REWRITE,
     "TOOL_EXCEPTION": SYSTEM, "NO_TEMPLATE": SYSTEM,
+    # the agent's own hands on the workbook (explore.py): a step it can put right, a place that is not there, a file that cannot be read
+    "UNKNOWN_LINE": FORMAT, "FINANCIALS_SHEET": FORMAT, "OVERLAP": FORMAT, "UNKNOWN_BINDING": FORMAT, "NOT_YOURS": FORMAT, "EMPTY_RANGE": FORMAT,
+    "NO_TABLE": EVIDENCE, "UNKNOWN_SHEET": EVIDENCE, "UNREADABLE": SYSTEM,
     # -- recorded, nothing to do ------------------------------------------------------------------------------------------------
     "DETAIL_NESTING_UNKNOWN": INFO, "DETAIL_BEFORE_ADJUSTMENT": INFO, "BINDING_JUDGED": INFO, "CAUSE_NOTE_RELATED_UNCHECKED": INFO, "CAUSE_INFERENCE": INFO, "CAUSE_FROM_NOTE": INFO, "CAUSE_IS_LINE_MOVEMENT": INFO, "NIL_AS_DECK_BALANCE": INFO,
 }

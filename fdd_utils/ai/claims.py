@@ -1451,6 +1451,15 @@ def check_reading(claim: Dict[str, Any], reading: List[Dict[str, Any]], contract
     return True, ""
 
 
+def _states_basis(text: str, stage: str) -> bool:
+    """The sentence names a basis: one of the basis words, or a way of writing the figure's own stage."""
+    from ..workbook.inspector import CANONICAL_STAGE_LABELS
+    from .evidence_contract import BASIS_WORDS
+    low = str(text or "").lower()
+    variants = [v for name, vs in CANONICAL_STAGE_LABELS if name == stage for v in vs]
+    return any(w.lower() in low for w in tuple(BASIS_WORDS) + tuple(variants))
+
+
 def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContract], *, default_account: str = "",
                  index: int = 0) -> Dict[str, Any]:
     claim = normalize_claim(raw_claim, default_account, index)
@@ -1508,6 +1517,20 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
         cited.append(item)
     cited_facts = [c for c in cited if c.get("basis") != BASIS_DERIVED]
     cited_derived = [c for c in cited if c.get("basis") == BASIS_DERIVED]
+    # -- a figure from a range the agent bound that does not tie to the adjusted balance (agent/explore.py): it is on another basis ---------
+    differing = [f for f in cited_facts if f.get("tie") == "differs"]
+    if differing:
+        checked.add("binding")
+        refs = ", ".join(f["ref"] for f in differing[:4])
+        stage = differing[0].get("stage") or "another basis"
+        if claim["kind"] == "composition":
+            review("BASIS_DIFFERS_AS_COMPOSITION", "binding",
+                   f"{refs} come from {differing[0].get('where') or 'a bound range'} ({stage}), which does not tie to the adjusted balance: "
+                   "it may be cited with its basis, not written as the balance's make-up")
+        elif not _states_basis(text, stage):
+            review("BASIS_NOT_STATED", "binding",
+                   f"{refs} come from {differing[0].get('where') or 'a bound range'} ({stage}), which does not tie to the adjusted balance: "
+                   "the sentence must say its basis (管理层口径下, per the management accounts, 审定数...)")
     claim_periods = set(claim["periods"])
     latest_declared = max(claim_periods) if claim_periods else None
 
@@ -2601,7 +2624,7 @@ def _supporting_view(contract: EvidenceContract, totals: Dict[str, float], shown
         bound = [f for f in contract.facts if f.get("table") == tid and f.get("binding")]
         if bound:
             # a range the agent bound (agent/explore.py): its stage and how it ties to the adjusted balance decide how it may be written
-            from ..agent.explore import WRITE_RULE
+            from .evidence_contract import LOCATED_WRITE_RULE as WRITE_RULE
             ties = sorted({str(f.get("tie")) for f in bound})
             entry["binding"] = {"id": bound[0]["binding"], "stage": bound[0].get("stage") or "not stated", "ties": ", ".join(ties),
                                 "rule": " / ".join(WRITE_RULE.get(t, "") for t in ties)}
