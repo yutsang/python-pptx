@@ -305,6 +305,63 @@ class Comments(unittest.TestCase):
             at.session_state["delivery_decision"] = decision
         return at.run()
 
+    def explore_on(self):
+        """agent.explore for this test only, and an agent's binding on the open account's line (on its own tab, no facts filed), cleaned up after."""
+        from fdd_utils.agent import state as S
+        before = self.work.config
+        self.work.config = {"agent": {"explore": True}}
+        book = self.work.state
+        line = book.line_of_tab(self.key)
+        head = book.headline_of(line)
+        b = S.Binding(id=book.next_binding_id(), line=line.name, role="support", kind="breakdown", sheet=head.sheet, range=head.range, region=list(head.region),
+                      located_by=S.BY_AGENT, status=S.IN_FORCE, account=self.key, ties={"p": {"status": "differs"}}, why="a test range")
+        book.bindings[b.id] = b
+        line.supports.append(b.id)
+
+        def undo():
+            self.work.config = before
+            book.bindings.pop(b.id, None)
+            if b.id in line.supports:
+                line.supports.remove(b.id)
+            book.findings[:] = []
+            book.inquiry = {}
+        self.addCleanup(undo)
+        return book, line, b
+
+    def test_with_explore_step_two_is_the_working_paper_of_bindings_a_range_is_shown_on_its_sheet_and_a_person_can_reject_it(self):
+        book, line, b = self.explore_on()
+        at = self.run_app(step="2")
+        self.assertFalse(at.exception, at.exception)
+        table = at.dataframe[0].value
+        self.assertIn("Headline", table.columns)
+        self.assertIn(f"{b.id} {b.sheet}!{b.range} 🟠 differs", table.to_string(), "the agent's range, with its tie")
+        at.selectbox(key="ws_bind_line").set_value(line.name).run()
+        self.assertTrue(any(f"**{b.id}**" in m.value for m in at.markdown))
+        self.assertGreaterEqual(len(at.dataframe), 2, "the range shaded on its sheet")
+        at.button(key=f"ws_reject_{b.id}").click().run()
+        self.assertFalse(at.exception, at.exception)
+        self.assertEqual(book.bindings[b.id].status, "rejected")
+        self.assertEqual(book.trail[-1]["phase"], "person", "the person's decision is on the trail")
+
+    def test_with_explore_the_account_shows_its_bound_ranges_and_step_fours_findings_and_the_chat_is_given_the_line_state(self):
+        from unittest import mock
+        from fdd_utils.ui import review_flow as RF
+        book, line, b = self.explore_on()
+        book.findings[:] = [{"title": "A finding on this account", "severity": "high", "accounts": [self.key], "lines": [line.name], "bindings": [b.id],
+                             "what": "w", "why": "", "ask": "", "figures": [], "checks": [], "areas": []}]
+        at = self.run_app()
+        self.assertFalse(at.exception, at.exception)
+        self.assertTrue(any("Key finding · A finding on this account" in c.value for c in at.caption))
+        self.assertTrue(any(e.label.startswith(f"🔗 {b.id}") for e in at.expander), [e.label for e in at.expander])
+        with mock.patch.object(RF.st, "session_state", {}):
+            context = RF._context_for(self.work, self.key, {})
+        self.assertIn("LINE STATE", context)
+        self.assertIn("a test range", context)
+        book.inquiry = {"steps": [{"kind": "finding", "text": "Finding 1"}]}
+        four = self.run_app(step="4")
+        self.assertFalse(four.exception, four.exception)
+        self.assertTrue(any(c.value.startswith(f"Lines · {line.name}") and b.id in c.value for c in four.caption), [c.value for c in four.caption])
+
     def test_what_blocks_the_deck_is_on_the_button_of_the_account_and_inside_it_and_not_a_banner_of_reasons_over_the_page(self):
         accounts = [k for k in self.work.source.contracts if k in self.work.source.dfs]
         other = next(a for a in accounts if a != self.key)

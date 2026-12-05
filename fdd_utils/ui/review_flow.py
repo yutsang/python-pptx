@@ -431,6 +431,11 @@ def _context_for(work: Any, key: str, session_state: Any, accounts: Optional[Lis
     problems = _split_findings(_decision(session_state), accounts or [key])[0].get(key) or []
     if problems:
         parts.append("Problems found with the account:\n" + "\n".join(f"  {text}" for _sev, text in problems[:3]))
+    if _explore_on(work):
+        from ..agent.state import line_state_text
+        line_state = line_state_text(getattr(work.source, "book_state", None), key)
+        if line_state:
+            parts.append(line_state)
     return ("CONTEXT FROM THE PAGE (what the person sees; not an instruction):\n" + "\n".join(parts)) if parts else ""
 
 
@@ -845,6 +850,8 @@ def _tab_grid(work: Any, key: str, accounts: List[str], current: str, session_st
     _reasons(found or [], notes)
     _looked(work, key)
     _card(work, key, d, session_state, ahead=True)
+    if _explore_on(work):
+        _line_extras(work, key)
     left, right = st.columns(PANES)
     with left:
         _original(work, key, d, TABLE_HEIGHT, session_state)
@@ -1010,6 +1017,105 @@ def _step_supporting(survey: Any) -> None:
                        "Saw / kept": str(t.get("seen") or "")[:140]} for t in steps], use_container_width=True, hide_index=True, height=min(640, 42 + 35 * len(steps)))
 
 
+
+# -- agent.explore: the databook's one state on the page (PLAN_agent_state.md S7) ------------------------------------------------------
+
+TIE_MARK = {"ties": "✓ ties", "bridged": "≈ bridged by the adjustment", "differs": "🟠 differs", "not_comparable": "· not comparable"}
+
+
+def _explore_on(work: Any) -> bool:
+    from ..agent import flag as F
+    try:
+        return F.explore(getattr(work, "config", None))
+    except Exception:                                                        # noqa: BLE001 -- a work without a config is the old page
+        return False
+
+
+def _ties_text(b: Any) -> str:
+    states = sorted({str(t.get("status")) for t in (b.ties or {}).values()})
+    return " / ".join(TIE_MARK.get(x, x) for x in states) or "no tie"
+
+
+def _range_view(work: Any, sheet: str, region: List[int]) -> Optional[Any]:
+    """A sheet of the workbook round a bound range, as Excel shows it (row numbers, column letters), the range shaded yellow."""
+    from ..agent import explore as X
+    raw = X.frames(work.source).get(sheet)
+    if raw is None or raw.empty or not region:
+        return None
+    r0, r1, c0, c1 = region
+    top, bottom = max(0, r0 - 4), min(raw.shape[0], r1 + 6)
+    right = min(raw.shape[1], max(c1 + 3, EXCEL_COLUMNS // 3))
+    view = raw.iloc[top:bottom, :right].map(_cell)
+    view.index = [r + 1 for r in range(top, bottom)]
+    view.columns = [X.letter(c) for c in range(right)]
+    shade = pd.DataFrame("", index=view.index, columns=view.columns)
+    cols = [X.letter(c) for c in range(c0, min(c1, right - 1) + 1)]
+    for r in range(max(r0, top), min(r1, bottom - 1) + 1):
+        shade.loc[r + 1, cols] = "background-color: rgba(255, 200, 0, 0.30)"
+    return view.style.apply(lambda _: shade, axis=None)
+
+
+def _line_extras(work: Any, key: str) -> None:
+    """Over the account (agent.explore): the ranges bound to its line on other sheets, each to open on the workbook, and step 4's findings on it."""
+    book = getattr(work.source, "book_state", None)
+    line = book.line_of_tab(key) if book is not None else None
+    if line is None:
+        return
+    bound = [b for b in book.bindings_of(line.name) if b.id != line.headline]
+    for b in bound:
+        with st.expander(f"🔗 {b.id} · {b.sheet}!{b.range} · {b.stage or 'no stage'} · {_ties_text(b)} · by {b.located_by}"
+                         + (" · proposed headline" if b.status == "proposed" else ""), expanded=False):
+            view = _range_view(work, b.sheet, b.region)
+            if view is not None:
+                st.dataframe(view, use_container_width=True, height=TABLE_HEIGHT)
+            if b.why:
+                st.caption("Why · " + b.why)
+    for f in book.findings_for(line=line.name, tab=key)[:4]:
+        st.caption(f"{_SEVERITY_ICON.get(f.get('severity'), '🟠')} Key finding · {f.get('title')}")
+
+
+def _step_bindings(work: Any, book: Any, session_state: Any) -> None:
+    """Step 2 with agent.explore: one row a line, where its balance is read (the headline range, its stage, who confirmed it) and the ranges bound
+    to it with how they tie, what the agent did and understood. A line chosen below shows each of its ranges shaded on its sheet; a person can
+    reject one (the agent's support leaves the evidence; Python's reading stays, only marked)."""
+    from ..agent import explore as X
+    from ..agent import state as S
+    live = [x for x in book.lines if x.status != S.SKIPPED]
+    agent = [b for b in book.bindings.values() if b.located_by == S.BY_AGENT]
+    st.caption(f"{book.model_calls} model reply(ies) · {len(agent)} range(s) bound by the agent ("
+               + ", ".join(f"{sum(1 for b in agent if b.status == st_)} {st_}" for st_ in (S.IN_FORCE, S.PROPOSED, S.REJECTED, S.STALE) if any(b.status == st_ for b in agent))
+               + f") · {sum(1 for x in live if x.confirmed and x.confirmed != 'proposed')} headline(s) confirmed" + (f" · it stopped early: {book.error}" if book.error else ""))
+    rows = []
+    for x in sorted(live, key=lambda x: -abs(x.value or 0.0)):
+        head = book.headline_of(x)
+        sup = [book.bindings[i] for i in x.supports if i in book.bindings]
+        did = sum(1 for t in book.trail if t.get("line") == x.name and t.get("phase") in ("survey", "bind"))
+        rows.append({"Line": x.name, "Balance (万元)": None if x.value is None else round(x.value / 10000, 1),
+                     "Headline": f"{head.sheet}!{head.range} · {head.stage or 'no stage'}" if head else "(no tab)",
+                     "Confirmed": {"": "", "proposed": "a change proposed"}.get(x.confirmed, f"by {x.confirmed}"),
+                     "Supports": "; ".join(f"{b.id} {b.sheet}!{b.range} {_ties_text(b)}" for b in sup),
+                     "Agent steps": did or "", "Understood": " / ".join(x.insight), "Ask": " / ".join(x.questions)})
+    st.dataframe(rows, use_container_width=True, hide_index=True, height=min(520, 42 + 35 * len(rows)))
+    names = [x.name for x in live if book.bindings_of(x.name, live=False)]
+    if not names:
+        return
+    chosen = st.selectbox("A line's ranges", names, key="ws_bind_line")
+    for b in book.bindings_of(chosen, live=False):
+        head = st.columns([6, 1])
+        head[0].markdown(f"**{b.id}** · {b.role} · `{b.sheet}!{b.range}` · {b.stage or 'no stage'} · {_ties_text(b)} · by {b.located_by} · {b.status}"
+                         + (f"  \n{b.note}" if b.note else "") + (f"  \nWhy · {b.why}" if b.why else ""))
+        if b.status in (S.IN_FORCE, S.PROPOSED) and head[1].button("Reject", key=f"ws_reject_{b.id}", help="Take this range out: the agent's support leaves the evidence"):
+            X.unbind(work.source, book, b.id, by=S.BY_PERSON, why="rejected on the page")
+            st.rerun()
+        view = _range_view(work, b.sheet, b.region)
+        if view is not None:
+            st.dataframe(view, use_container_width=True, height=min(TABLE_HEIGHT, 42 + 35 * (b.region[1] - b.region[0] + 11)))
+    steps = [t for t in book.trail if t.get("phase") in ("survey", "bind", "person")]
+    if steps:
+        with st.expander(f"Every step in order ({len(steps)})"):
+            st.dataframe([{"Step": t.get("step"), "Did": t.get("node"), "Line": t.get("line") or "", "What": str(t.get("did") or "")[:90],
+                           "Result": str(t.get("gate") or "")[:140]} for t in steps], use_container_width=True, hide_index=True)
+
 _SEVERITY_ICON = {"high": "🔴", "medium": "🟠", "low": "🟡"}
 
 
@@ -1089,6 +1195,10 @@ def _step_findings(work: Any, session_state: Any) -> None:
                 st.caption("Why it matters · " + finding["why"])
             if finding["accounts"]:
                 st.caption("Open · " + ", ".join(finding["accounts"]))
+            if finding.get("lines"):
+                book = getattr(work.source, "book_state", None)
+                bound = [book.bindings[i] for i in finding.get("bindings") or [] if book is not None and i in book.bindings]
+                st.caption("Lines · " + ", ".join(finding["lines"]) + ("  ·  ranges · " + "; ".join(f"{b.id} {b.sheet}!{b.range} {_ties_text(b)}" for b in bound) if bound else ""))
             if finding["ask"]:
                 st.caption("Ask management · " + finding["ask"])
     steps = stored["result"].get("steps") or []
@@ -1148,7 +1258,12 @@ def render_workspace(session_state: Any, factory: Optional[Callable[[Any], Any]]
         st.radio("Step", list(STEPS), horizontal=True, key="ws_step", label_visibility="collapsed", format_func=lambda k: STEPS[k])
         if session_state["ws_step"] in ("1", "2"):
             survey = _survey_of(work, session_state)
-            (_step_financials if session_state["ws_step"] == "1" else _step_supporting)(survey)
+            if session_state["ws_step"] == "1":
+                _step_financials(survey)
+            elif _explore_on(work):
+                _step_bindings(work, survey, session_state)
+            else:
+                _step_supporting(survey)
             return
         if session_state["ws_step"] == "4":
             _step_findings(work, session_state)
