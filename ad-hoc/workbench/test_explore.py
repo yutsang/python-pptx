@@ -344,5 +344,66 @@ class Basis(unittest.TestCase):
                 self.assertLess(prompt.index("EVIDENCE for"), prompt.index("LINE STATE"), "after the evidence, before what changes between repairs")
 
 
+@unittest.skipUnless(os.path.exists(WORKBOOK), "needs a databook (FDD_FLOW_WORKBOOK)")
+class ExploringFindings(unittest.TestCase):
+    """S6: step 4 on the same state with the same hands, driven by a scripted model."""
+
+    def setUp(self):
+        self.src = load()
+        self.book = S.attach(self.src)
+
+    def run_findings(self, replies, steps=6):
+        from fdd_utils.agent import findings as FD
+        router = Router(replies)
+        out = FD.investigate(self.src, router, state=self.book, max_steps=steps, explore=True)
+        return out, router
+
+    def clear_all(self):
+        from fdd_utils.agent import findings as FD
+        return [{"action": "area", "area": k, "verdict": "cleared", "why": "looked at the panel and the tables"} for k, _ in FD.AREAS]
+
+    def test_a_figure_read_from_a_sheet_in_its_own_unit_is_a_number_seen_and_the_finding_links_its_lines_and_their_bindings(self):
+        from fdd_utils.agent import tools as T
+        T.call_tool(self.src, "bind", {"line": REVENUE, "sheet": CROSS_SHEET, "range": CROSS_RANGE})
+        read = T.call_tool(self.src, "read", {"sheet": CROSS_SHEET, "range": CROSS_RANGE}).data
+        cell = next(v for r in read["rows"] for k, v in r["cells"].items() if isinstance(v, float) and v > 1000)
+        wan = round(cell * 1000 / 10000, 2)                                     # the tab is in 千元: the same figure in 万元
+        out, router = self.run_findings([
+            {"actions": [{"action": "read", "sheet": CROSS_SHEET, "range": CROSS_RANGE}, {"action": "open", "account": REVENUE}]},
+            {"actions": [{"action": "finding", "area": "revenue", "title": "Customer concentration", "accounts": [REVENUE], "what": "w",
+                          "figures": [{"label": "largest customer", "expr": f"{wan}*1", "value": wan, "unit": "万元"}]}] + self.clear_all()},
+            {"actions": [{"action": "done"}]}])
+        self.assertIn("READ", router.shown[1], "the read came back with every column")
+        self.assertIn("LINE STATE", router.shown[1], "open shows the line's bindings")
+        finding = out["findings"][0]
+        self.assertEqual(finding["checks"][0]["status"], "ok", "a figure read in 千元 is seen in 万元 too")
+        self.assertEqual(finding["lines"], [REVENUE])
+        self.assertTrue(finding["bindings"], "linked to the line's bindings")
+        self.assertIs(self.book.findings, out["findings"], "written back to the state the writer reads")
+        from fdd_utils.agent.state import line_state_text
+        self.assertIn("Customer concentration", line_state_text(self.book, REVENUE_TAB))
+
+    def test_a_figure_sent_back_says_where_each_of_its_numbers_was_seen(self):
+        out, router = self.run_findings([
+            {"actions": [{"action": "finding", "area": "revenue", "title": "T", "accounts": [REVENUE], "what": "w",
+                          "figures": [{"label": "x", "expr": "777777*2", "value": 5, "unit": "万元"}]}]},
+            {"actions": [{"action": "done"}]}], steps=2)
+        self.assertIn("777777 (not seen anywhere)", router.shown[1])
+        self.assertIn("2 (a constant)", router.shown[1])
+
+    def test_look_again_carries_on_from_the_state(self):
+        first, _ = self.run_findings([{"actions": [{"action": "finding", "area": "debt", "title": "First", "what": "w", "figures": []},
+                                                   {"action": "area", "area": "cash", "verdict": "no_data", "why": "no cash line at all"}]},
+                                      {"actions": [{"action": "done"}]}], steps=4)
+        self.assertEqual(self.book.areas["revenue"]["state"], "not_looked")
+        second, router = self.run_findings([{"actions": [{"action": "finding", "area": "revenue", "title": "Second", "what": "w", "figures": []}]},
+                                            {"actions": [{"action": "done"}]}], steps=4)
+        self.assertEqual([f["title"] for f in second["findings"]], ["First", "Second"], "the first run's finding is kept")
+        self.assertEqual(self.book.areas["cash"]["state"], "no_data", "an answered area stays answered")
+        self.assertEqual(self.book.areas["revenue"]["state"], "finding", "an area left unanswered opened again and was answered")
+        self.assertIn("FINDINGS RECORDED (1): First", router.shown[0])
+        self.assertEqual(self.book.findings_calls, first["model_calls"] + second["model_calls"])
+
+
 if __name__ == "__main__":
     unittest.main()

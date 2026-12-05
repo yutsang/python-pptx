@@ -611,11 +611,15 @@ def cmd_findings(args) -> int:
     router = work._router()
     steps = int(args.steps or F.findings_steps(work.config))
     survey = None
+    explore = bool(args.explore or F.explore(work.config))
     if args.survey:                                 # the survey with a model first, as the app does when agent.survey is on
         bar = tqdm(total=int(F.survey_steps(work.config)), desc="survey replies", leave=False)
-        survey = G.supervise(source, router, role=F.survey_role(work.config), max_steps=int(F.survey_steps(work.config)),
+        survey = G.supervise(source, router, role=F.survey_role(work.config), max_steps=int(F.survey_steps(work.config)), explore=explore,
                              progress=lambda done, ceiling, name: (bar.update(1), bar.set_postfix_str(str(name)[:24])))
         bar.close()
+    elif explore:
+        from fdd_utils.agent import state as S
+        survey = S.attach(source)                   # Python's reading and its bindings: the state step 4 works on
     else:
         survey = G.run_survey(source)
     bar = tqdm(total=steps, desc="findings replies", leave=False)
@@ -625,7 +629,7 @@ def cmd_findings(args) -> int:
         bar.update(done - state["done"])
         state["done"] = done
 
-    result = FD.investigate(source, router, role=F.findings_role(work.config), survey=survey, max_steps=steps, state=survey,
+    result = FD.investigate(source, router, role=F.findings_role(work.config), survey=survey, max_steps=steps, state=survey, explore=explore,
                             on_step=lambda s: bar.set_postfix_str(f"{s['kind']}: {s['text']}"[:40]), progress=tick)
     bar.close()
     budget = router.budget
@@ -645,7 +649,8 @@ def cmd_findings(args) -> int:
     for i, f in enumerate(result["findings"], 1):
         bad = sum(1 for c in f.get("checks") or [] if c.get("status") != "ok")
         lines.append(f"  {i}. [{f['severity']}] {f['title']}  areas {','.join(f.get('areas') or []) or '-'}  accounts {','.join(f.get('accounts') or []) or '-'}  "
-                     f"figures {len(f.get('figures') or [])}" + (f" ({bad} not recomputed)" if bad else ""))
+                     f"figures {len(f.get('figures') or [])}" + (f" ({bad} not recomputed)" if bad else "")
+                     + (f"  bindings {','.join(f['bindings'])}" if f.get("bindings") else ""))
     opened = [s["text"] for s in result["steps"] if s["kind"] == "open"]
     lines.append("opened: " + (", ".join(t.replace("Opened ", "").split(":")[0] for t in opened) or "none"))
     lines.append("searched: " + (", ".join(s["text"].replace("Searched ", "") for s in result["steps"] if s["kind"] == "search")[:400] or "none"))
@@ -830,6 +835,7 @@ def main(argv=None) -> int:
     fd = sub.add_parser("findings"); common(fd); model_args(fd)
     fd.add_argument("--steps", type=int, default=None, help="the most replies the agent may take (default agent.findings_steps in config.yml, 24)")
     fd.add_argument("--survey", action="store_true", help="run step 2's survey with a model first (paid), as the app does when agent.survey is on; without it the free survey")
+    fd.add_argument("--explore", action="store_true", help="the agent's own hands on the workbook and the shared state, as agent.explore does")
     fd.set_defaults(fn=cmd_findings)
     a = sub.add_parser("ask"); common(a); model_args(a); a.add_argument("question"); session_arg(a); a.set_defaults(fn=cmd_ask)
     e = sub.add_parser("edit"); common(e); model_args(e); e.add_argument("instruction")

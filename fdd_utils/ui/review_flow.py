@@ -1067,6 +1067,7 @@ def _step_findings(work: Any, session_state: Any) -> None:
             _follow_model_choice(work, session_state)
             ceiling = F.findings_steps(work.config)
             result = FD.investigate(work.source, work._router(), role=F.findings_role(work.config), survey=getattr(work, "survey", None), max_steps=ceiling, state=book,
+                                    explore=F.explore(work.config),
                                     on_step=lambda e: st.write(("✓ " if e["kind"] in ("finding", "area") else "↩ " if e["kind"] in ("sent_back", "gate") else "• ") + e["text"]),
                                     progress=lambda done, total: holder.update(label=f"The agent is reading the book… reply {done} of {total}") if hasattr(holder, "update") else None)
         if hasattr(holder, "update"):

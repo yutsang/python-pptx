@@ -84,6 +84,18 @@ MAX_ACTIONS = 8
 MAX_REFUSALS = 2        # how many times `done` is sent back while an area is open
 SEEN_KEPT = 6           # accounts and reads shown in full; every account it opened stays as a line
 ACTIONS = ("open", "search", "read", "ratio", "finding", "area", "done")
+#: agent.explore: the same hands on the workbook as the survey (graph.explore_survey), on the same state
+EXPLORE_ACTIONS = ACTIONS + ("grep", "stages", "bind", "map")
+EXPLORE_ADDENDUM = (
+    "\nWith the workbook open (agent.explore) you also have, as the survey had:\n"
+    "  grep     {\"action\": \"grep\", \"number\": \"1,234.5\", \"unit\": \"万元\"} or {\"action\": \"grep\", \"query\": \"账龄\"}: where a figure or a word is, with the stage\n"
+    "           and period of each hit's column.\n"
+    "  stages   {\"action\": \"stages\", \"sheet\": \"...\"};  read {\"action\": \"read\", \"sheet\": \"...\", \"range\": \"T5:W40\"} (every column, not only ten).\n"
+    "  bind     {\"action\": \"bind\", \"line\": \"<line>\", \"sheet\": \"...\", \"range\": \"B4:K20\", \"role\": \"support\", \"kind\": \"...\", \"why\": \"...\"}: a table that\n"
+    "           supports a line becomes evidence; it is kept on the state the writer reads.\n"
+    "OPENABLE shows each line's headline range and the ranges bound to it; open shows them in full. A finding names the lines it is about in\n"
+    "\"accounts\". Numbers you read in a sheet's own unit are seen in that unit and in 万元.\n"
+)
 
 
 def _wan(value: Any) -> Optional[float]:
@@ -522,6 +534,44 @@ def _search(source: Any, query: str) -> List[Dict[str, Any]]:
     return list(seen.values())[:10]
 
 
+def S_BASIS() -> str:
+    from .graph import BASIS_POLICY
+    return "\n" + BASIS_POLICY
+
+
+def _explore_tool(source: Any, book: Any, step: Dict[str, Any]) -> str:
+    """grep, stages, read, bind or map for step 4, through the survey's own step (graph._explore_step) on the same state. Every number the result
+    shows becomes a number seen, in the unit it was shown and in 万元."""
+    from . import explore as X
+    from . import graph as G
+    G._explore_step(source, book, step, set())
+    text = book.seen[-1] if book.seen else f"{step.get('action')}: nothing came back"
+    sheet = str(step.get("sheet") or "")
+    scale = X._sheet_multiplier(source, sheet) if sheet else 1.0
+    for v in _numbers_in(text):
+        book.note_number(v, f"{step.get('action')} {sheet}".strip())
+        if scale != 1.0:
+            book.note_number(v * scale / 10000.0, f"{step.get('action')} {sheet} in 万元")
+    for m in re.finditer(r"value (-?[\d.]+) \(x([\d.]+)\)", text):         # a grep hit: the cell as written times its scale is yuan
+        book.note_number(float(m.group(1)) * float(m.group(2)) / 10000.0, "a grep hit in 万元")
+    return text
+
+
+def _origins(expr: Any, book: Any) -> str:
+    """Where each number of an expression was seen, so a figure sent back says it."""
+    done = evaluate(expr)
+    if done is None:
+        return "not arithmetic"
+    out = []
+    for x in done[1]:
+        if abs(x) in FREE_CONSTANTS:
+            out.append(f"{x:g} (a constant)")
+            continue
+        where = next((w for k, w in book.numbers.items() if abs(abs(float(k)) - abs(x)) <= 0.06), None)
+        out.append(f"{x:g} ({where or 'not seen anywhere'})")
+    return ", ".join(out[:6])
+
+
 def _known(book: Any) -> List[float]:
     """The numbers the agent has seen, from the state's record of them (number -> where it was seen)."""
     return [float(k) for k in book.numbers]
@@ -548,20 +598,36 @@ def _ledger_text(ledger: Dict[str, Dict[str, Any]]) -> str:
 
 def investigate(source: Any, router: Any, *, role: str = "escalation", survey: Any = None, max_steps: int = 24,
                 on_step: Optional[Callable[[Dict[str, str]], None]] = None, progress: Optional[Callable[[int, int], None]] = None,
-                state: Any = None) -> Dict[str, Any]:
+                state: Any = None, explore: bool = False) -> Dict[str, Any]:
     """The loop. max_steps counts replies (model calls); a reply carries up to eight steps. Returns {"findings": [...each with "checks"...], "steps": [{"kind",
     "text"}...], "areas": {key: {label, state, why, findings}}, "panel": text, "error": "", "model_calls": n}. A model that fails or a budget that runs out
     ends it with what it has found so far, and an area it never answered for is left "not_looked", not cleared.
 
     Its working memory (what it saw, opened, searched and worked out, the numbers it has seen and where, the ledger, the findings) is kept on `state`,
-    the book's one state (state.BookState), when one is given, and on a state of its own otherwise; it starts empty at each run."""
+    the book's one state (state.BookState), when one is given, and on a state of its own otherwise; it starts empty at each run.
+
+    With `explore` (agent.explore) the state is the session's: the agent has grep, stages, read (every column) and bind as well, sees each line's
+    bindings, a finding is linked to its lines and their bindings, a figure sent back says where each of its numbers was seen, and a run that
+    follows one on the same state carries on from it (Look again): the findings, the ledger and what it saw stay, an area left unanswered opens again."""
     from . import graph as G
     from . import state as S
     book = state if state is not None else S.BookState()
     tables, table_numbers = snapshot(source)
-    ledger: Dict[str, Dict[str, Any]] = {k: {"label": v, "state": "open", "why": "", "findings": []} for k, v in AREAS}
-    book.areas, book.findings, book.computed, book.numbers, book.findings_calls = ledger, [], [], {}, 0
-    book.inquiry = {"seen": [], "opened": {}, "searched": [], "opened_tabs": [], "back": {}, "steps": [], "refused": 0, "panel": "", "error": ""}
+    carry = bool(explore and (book.inquiry or {}).get("steps"))
+    if carry:
+        ledger = book.areas
+        for area in ledger.values():
+            if area["state"] == "not_looked":
+                area["state"] = "open"
+        for k, v in (("seen", []), ("opened", {}), ("searched", []), ("opened_tabs", []), ("back", {}), ("steps", []), ("refused", 0)):
+            book.inquiry.setdefault(k, v)
+        book.inquiry["error"] = ""
+        calls_before = book.findings_calls
+    else:
+        ledger = {k: {"label": v, "state": "open", "why": "", "findings": []} for k, v in AREAS}
+        book.areas, book.findings, book.computed, book.numbers, book.findings_calls = ledger, [], [], {}, 0
+        book.inquiry = {"seen": [], "opened": {}, "searched": [], "opened_tabs": [], "back": {}, "steps": [], "refused": 0, "panel": "", "error": ""}
+        calls_before = 0
     for v in table_numbers:
         book.note_number(v, "TABLES")
     out: Dict[str, Any] = {"findings": book.findings, "steps": book.inquiry["steps"], "error": "", "model_calls": 0, "areas": ledger, "panel": ""}
@@ -575,14 +641,19 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
     role = role if role in getattr(router, "roles", ()) else "primary"
     chinese = str(getattr(source, "language", "") or "") in ("Chi", "Chn")
     names: Dict[str, Tuple[str, str]] = {}
-    lines = [x for x in (getattr(survey, "lines", None) or []) if x.status != "skipped"]
+    lines = [x for x in ((book.lines if explore else None) or getattr(survey, "lines", None) or []) if x.status != "skipped"]
     if not lines:
         lines = [x for x in G.inventory(source) if x.status != "skipped"]
     openable_rows = []
     for x in lines:
         names[x.name.casefold()] = (x.name, x.tab)
         value = "" if getattr(x, "value", None) is None else f" | {x.value / 10000:,.1f}"
-        openable_rows.append(f"{x.name} -> tab {x.tab or '(none)'}{value} | {x.status}")
+        bound = ""
+        if explore:
+            head = book.headline_of(x) if getattr(x, "headline", "") else None
+            sup = [book.bindings[i] for i in getattr(x, "supports", []) if i in book.bindings]
+            bound = (f" | headline {head.sheet}!{head.range} {head.stage or ''}" if head else "") + (f" | supports {', '.join(b.id + ' ' + b.tie_summary() for b in sup)}" if sup else "")
+        openable_rows.append(f"{x.name} -> tab {x.tab or '(none)'}{value} | {x.status}{bound}")
     for tab in getattr(source, "contracts", None) or {}:
         names.setdefault(str(tab).casefold(), (str(tab), str(tab)))
     openable = "\n".join(openable_rows) or "\n".join(f"{n} -> tab {t or '(none)'}" for n, t in names.values())
@@ -622,14 +693,14 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                  + f"\nAREAS:\n{_ledger_text(ledger)}\n"
                  + (f"\nREPLIES LEFT: {left}" + (f". The last replies: give every OPEN area ({', '.join(open_now)}) a finding or a verdict now, then done." if left <= 2 and open_now else "")))
         try:
-            reply = router.call_as(role, INVESTIGATE_SYSTEM, prompt, 3000, "findings")
+            reply = router.call_as(role, INVESTIGATE_SYSTEM + (S_BASIS() + EXPLORE_ADDENDUM if explore else ""), prompt, 3000, "findings")
         except Exception as exc:                                            # noqa: BLE001
             out["error"] = f"{type(exc).__name__}: {str(exc)[:200]}"
             break
         out["model_calls"] += 1
         if progress is not None:
             progress(out["model_calls"], max_steps)
-        steps = G._parse_actions((reply or {}).get("content"), ACTIONS, MAX_ACTIONS)
+        steps = G._parse_actions((reply or {}).get("content"), EXPLORE_ACTIONS if explore else ACTIONS, MAX_ACTIONS)
         if steps is None:
             unreadable += 1
             if unreadable >= 2:
@@ -663,9 +734,13 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                     text, nums = _account_digest(source, hit[1])
                     for v in nums:
                         book.note_number(v, f"opened {hit[1]}")
-                    seen.append("OPEN " + (text or f"{hit[1]}: nothing to show"))
+                    seen.append("OPEN " + (text or f"{hit[1]}: nothing to show") + (("\n" + S.line_state_text(book, hit[1])) if explore and S.line_state_text(book, hit[1]) else ""))
                     opened[hit[0]] = glance(source, hit[1]) or (text.splitlines()[1].strip()[:140] if text.count("\n") else "nothing to show")
                     say("open", f"Opened {hit[0]}" + (f": {str(step.get('why'))[:80]}" if step.get("why") else ""))
+            elif explore and action in ("grep", "stages", "read", "bind", "map"):
+                text = _explore_tool(source, book, step)
+                seen.append(text)
+                say(action, text.split("\n", 1)[0][:110])
             elif action == "search":
                 query = str(step.get("query") or "").strip()[:80]
                 hits = _search(source, query) if query else []
@@ -725,11 +800,16 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                     back[finding["title"]] = tries + 1
                     why = "; ".join(f"{x.get('label')}: " + ("it works out to " + str(c.get("got")) if c["status"] == "off" else
                                                               "uses a number you have not seen (" + str(c.get("foreign")) + ")" if c["status"] == "foreign" else "not arithmetic")
+                                    + (f" [its numbers: {_origins(x.get('expr'), book)}]" if explore and c["status"] in ("off", "foreign") else "")
                                     for x, c in bad)
                     seen.append(f"FINDING SENT BACK: {finding['title']}: {why}. Correct the figures and send it again.")
                     say("sent_back", f"“{finding['title']}” sent back: a figure did not recompute")
                     continue
                 finding["checks"] = checks
+                if explore:
+                    finding["lines"] = sorted({names[a.casefold()][0] for a in finding["accounts"] if a.casefold() in names}
+                                              | {x.name for x in lines if x.tab and x.tab in finding["accounts"]})
+                    finding["bindings"] = sorted({b.id for ln in finding["lines"] for b in book.bindings_of(ln)})
                 out["findings"].append(finding)
                 for key in finding["areas"]:
                     ledger[key]["state"] = "finding"
@@ -742,7 +822,7 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
         if finished:
             break
     book.inquiry.update(refused=refused, opened_tabs=sorted(opened_tabs), error=out["error"])
-    book.findings_calls = out["model_calls"]
+    book.findings_calls = calls_before + out["model_calls"]
     left_open = [k for k, a in ledger.items() if a["state"] == "open"]
     for k in left_open:
         ledger[k]["state"] = "not_looked"
