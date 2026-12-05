@@ -343,6 +343,28 @@ class Comments(unittest.TestCase):
         self.assertEqual(book.bindings[b.id].status, "rejected")
         self.assertEqual(book.trail[-1]["phase"], "person", "the person's decision is on the trail")
 
+    def test_with_explore_step_two_table_is_arrow_clean_and_a_range_shades_the_cells_read_darker_than_the_rest_of_it(self):
+        # seen by eye 2026-12-05 (a local run of the page): 'Agent steps' mixed 1 and '' and pyarrow refused the column (Streamlit patched it and
+        # logged a traceback); a headline's whole block was shaded alike, Audited and Mgt acc as much as the columns Python reads
+        import pyarrow as pa
+        from fdd_utils.agent import explore as X
+        book, line, _ = self.explore_on()
+        book.trail.append({"phase": "survey", "line": line.name, "node": "confirm"})
+        self.addCleanup(book.trail.pop)
+        rows = RF._binding_rows(book)
+        self.assertTrue(any(r["Agent steps"] for r in rows) and any(not r["Agent steps"] for r in rows), "the test needs a line with steps and one without")
+        pa.Table.from_pandas(pd.DataFrame(rows))                          # raises when a column mixes numbers and text
+        head = book.headline_of(line)
+        if not head.period_cols:
+            self.skipTest("the headline has no columns read")
+        r0, r1, c0, c1 = head.region
+        index, columns = list(range(r0 + 1, r1 + 2)), list(range(c0, c1 + 1))
+        shade = RF._range_shade(pd.DataFrame("", index=index, columns=[X.letter(c) for c in columns]), head)
+        read = sorted(set(head.period_cols.values()) | {head.label_col})
+        other = [c for c in columns if c not in read]
+        self.assertTrue(all(shade.loc[r0 + 1, X.letter(c)] == RF.SHADE_READ for c in read))
+        self.assertTrue(other and all(shade.loc[r0 + 1, X.letter(c)] == RF.SHADE_BOUND for c in other), "the rest of the range is shaded, lighter")
+
     def test_with_explore_the_account_shows_its_bound_ranges_and_step_fours_findings_and_the_chat_is_given_the_line_state(self):
         from unittest import mock
         from fdd_utils.ui import review_flow as RF

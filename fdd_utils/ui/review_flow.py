@@ -1036,22 +1036,38 @@ def _ties_text(b: Any) -> str:
     return " / ".join(TIE_MARK.get(x, x) for x in states) or "no tie"
 
 
-def _range_view(work: Any, sheet: str, region: List[int]) -> Optional[Any]:
-    """A sheet of the workbook round a bound range, as Excel shows it (row numbers, column letters), the range shaded yellow."""
+SHADE_READ = "background-color: rgba(255, 200, 0, 0.30)"      # the cells Python reads of a bound range: its label column and its period columns
+SHADE_BOUND = "background-color: rgba(255, 200, 0, 0.10)"     # the rest of the range
+
+
+def _range_shade(shade: Any, b: Any) -> Any:
+    """The styles of a range on its sheet (a frame indexed by Excel row and column letter): the label column and the period columns Python reads
+    darker, the rest of the range lighter. Seen by eye 2026-12-05: a headline shaded alike over its whole block looked as if Audited and Mgt acc
+    were read too; the account's own view (step 3) shades only what was read, and the two now agree. A range with no columns read is shaded alike."""
     from ..agent import explore as X
-    raw = X.frames(work.source).get(sheet)
-    if raw is None or raw.empty or not region:
+    r0, r1, c0, c1 = b.region
+    read = {X.letter(c) for c in set((b.period_cols or {}).values()) | ({b.label_col} if b.label_col is not None and b.period_cols else set())}
+    cols = [X.letter(c) for c in range(c0, c1 + 1) if X.letter(c) in shade.columns]
+    for r in range(r0 + 1, r1 + 2):
+        if r in shade.index:
+            for c in cols:
+                shade.loc[r, c] = SHADE_READ if (c in read or not read) else SHADE_BOUND
+    return shade
+
+
+def _range_view(work: Any, b: Any) -> Optional[Any]:
+    """A sheet of the workbook round a bound range, as Excel shows it (row numbers, column letters), the range shaded yellow (_range_shade)."""
+    from ..agent import explore as X
+    raw = X.frames(work.source).get(b.sheet)
+    if raw is None or raw.empty or not b.region:
         return None
-    r0, r1, c0, c1 = region
+    r0, r1, c0, c1 = b.region
     top, bottom = max(0, r0 - 4), min(raw.shape[0], r1 + 6)
     right = min(raw.shape[1], max(c1 + 3, EXCEL_COLUMNS // 3))
     view = raw.iloc[top:bottom, :right].map(_cell)
     view.index = [r + 1 for r in range(top, bottom)]
     view.columns = [X.letter(c) for c in range(right)]
-    shade = pd.DataFrame("", index=view.index, columns=view.columns)
-    cols = [X.letter(c) for c in range(c0, min(c1, right - 1) + 1)]
-    for r in range(max(r0, top), min(r1, bottom - 1) + 1):
-        shade.loc[r + 1, cols] = "background-color: rgba(255, 200, 0, 0.30)"
+    shade = _range_shade(pd.DataFrame("", index=view.index, columns=view.columns), b)
     return view.style.apply(lambda _: shade, axis=None)
 
 
@@ -1065,13 +1081,30 @@ def _line_extras(work: Any, key: str) -> None:
     for b in bound:
         with st.expander(f"🔗 {b.id} · {b.sheet}!{b.range} · {b.stage or 'no stage'} · {_ties_text(b)} · by {b.located_by}"
                          + (" · proposed headline" if b.status == "proposed" else ""), expanded=False):
-            view = _range_view(work, b.sheet, b.region)
+            view = _range_view(work, b)
             if view is not None:
                 st.dataframe(view, use_container_width=True, height=TABLE_HEIGHT)
             if b.why:
                 st.caption("Why · " + b.why)
     for f in book.findings_for(line=line.name, tab=key)[:4]:
         st.caption(f"{_SEVERITY_ICON.get(f.get('severity'), '🟠')} Key finding · {f.get('title')}")
+
+
+def _binding_rows(book: Any) -> List[Dict[str, Any]]:
+    """Step 2's table, one row a line, largest first. Every column is of one type: 'Agent steps' was 1 on some rows and '' on others and pyarrow
+    refused it (seen 2026-12-05; Streamlit patched the column and logged a traceback, another Streamlit may not), so it is text."""
+    from ..agent import state as S
+    rows = []
+    for x in sorted((x for x in book.lines if x.status != S.SKIPPED), key=lambda x: -abs(x.value or 0.0)):
+        head = book.headline_of(x)
+        sup = [book.bindings[i] for i in x.supports if i in book.bindings]
+        did = sum(1 for t in book.trail if t.get("line") == x.name and t.get("phase") in ("survey", "bind"))
+        rows.append({"Line": x.name, "Balance (万元)": None if x.value is None else round(x.value / 10000, 1),
+                     "Headline": f"{head.sheet}!{head.range} · {head.stage or 'no stage'}" if head else "(no tab)",
+                     "Confirmed": {"": "", "proposed": "a change proposed"}.get(x.confirmed, f"by {x.confirmed}"),
+                     "Supports": "; ".join(f"{b.id} {b.sheet}!{b.range} {_ties_text(b)}" for b in sup),
+                     "Agent steps": str(did) if did else "", "Understood": " / ".join(x.insight), "Ask": " / ".join(x.questions)})
+    return rows
 
 
 def _step_bindings(work: Any, book: Any, session_state: Any) -> None:
@@ -1085,16 +1118,7 @@ def _step_bindings(work: Any, book: Any, session_state: Any) -> None:
     st.caption(f"{book.model_calls} model reply(ies) · {len(agent)} range(s) bound by the agent ("
                + ", ".join(f"{sum(1 for b in agent if b.status == st_)} {st_}" for st_ in (S.IN_FORCE, S.PROPOSED, S.REJECTED, S.STALE) if any(b.status == st_ for b in agent))
                + f") · {sum(1 for x in live if x.confirmed and x.confirmed != 'proposed')} headline(s) confirmed" + (f" · it stopped early: {book.error}" if book.error else ""))
-    rows = []
-    for x in sorted(live, key=lambda x: -abs(x.value or 0.0)):
-        head = book.headline_of(x)
-        sup = [book.bindings[i] for i in x.supports if i in book.bindings]
-        did = sum(1 for t in book.trail if t.get("line") == x.name and t.get("phase") in ("survey", "bind"))
-        rows.append({"Line": x.name, "Balance (万元)": None if x.value is None else round(x.value / 10000, 1),
-                     "Headline": f"{head.sheet}!{head.range} · {head.stage or 'no stage'}" if head else "(no tab)",
-                     "Confirmed": {"": "", "proposed": "a change proposed"}.get(x.confirmed, f"by {x.confirmed}"),
-                     "Supports": "; ".join(f"{b.id} {b.sheet}!{b.range} {_ties_text(b)}" for b in sup),
-                     "Agent steps": did or "", "Understood": " / ".join(x.insight), "Ask": " / ".join(x.questions)})
+    rows = _binding_rows(book)
     st.dataframe(rows, use_container_width=True, hide_index=True, height=min(520, 42 + 35 * len(rows)))
     names = [x.name for x in live if book.bindings_of(x.name, live=False)]
     if not names:
@@ -1107,7 +1131,7 @@ def _step_bindings(work: Any, book: Any, session_state: Any) -> None:
         if b.status in (S.IN_FORCE, S.PROPOSED) and head[1].button("Reject", key=f"ws_reject_{b.id}", help="Take this range out: the agent's support leaves the evidence"):
             X.unbind(work.source, book, b.id, by=S.BY_PERSON, why="rejected on the page")
             st.rerun()
-        view = _range_view(work, b.sheet, b.region)
+        view = _range_view(work, b)
         if view is not None:
             st.dataframe(view, use_container_width=True, height=min(TABLE_HEIGHT, 42 + 35 * (b.region[1] - b.region[0] + 11)))
     steps = [t for t in book.trail if t.get("phase") in ("survey", "bind", "person")]
