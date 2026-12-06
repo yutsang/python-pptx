@@ -550,6 +550,11 @@ class RoutedModel:
         self.role = ROLE_PRIMARY
         self.turn = 0
         self.turn_escalations = 0
+        #: purposes (call_as) whose calls may write past the role's max_output, and how far: with agent.explore the survey and the key findings
+        #: (flag.explore_outputs). 2026-12-06: their replies were cut at a max_output of 1500 whatever the step asked for, and the model was told
+        #: the ceiling was the step's. A call made for one of them gets the ceiling it was given back on its reply ("ceiling").
+        self.purpose_output: Dict[str, int] = {}
+        self._purpose = ""
         self._capability_run = 0
         self.turn_log: List[Dict[str, Any]] = []
         self._after = ""
@@ -578,11 +583,11 @@ class RoutedModel:
         if role not in self.roles:
             raise KeyError(f"no {role} model configured")
         current, before = self.role, self.budget.calls
-        self.role = role
+        self.role, self._purpose = role, purpose
         try:
             return self(system, user, max_tokens)
         finally:
-            self.role = current
+            self.role, self._purpose = current, ""
             if self.budget.calls > before:
                 self.budget.records[-1].purpose = purpose       # a failed call keeps its purpose too
 
@@ -596,8 +601,10 @@ class RoutedModel:
 
     def __call__(self, system: str, user: str, max_tokens: int) -> Dict[str, Any]:
         spec = self.roles[self.role]
-        if spec.max_output:
-            max_tokens = min(int(max_tokens), int(spec.max_output))
+        wider = self.purpose_output.get(self._purpose) if self._purpose else None
+        cap = max(int(spec.max_output or 0), int(wider)) if wider else spec.max_output
+        if cap:
+            max_tokens = min(int(max_tokens), int(cap))
         prompt_est = estimate_tokens(system) + estimate_tokens(user)
         self.budget.check(prompt_est, max_tokens, spec.price)
         started = time.perf_counter()
@@ -612,6 +619,8 @@ class RoutedModel:
                             usage_source="estimate", prompt_est=prompt_est, thinking=thinking, max_output=int(max_tokens), after=after)
         try:
             reply = spec.call(system, user, max_tokens) or {}
+            if wider and isinstance(reply, dict):
+                reply["ceiling"] = int(max_tokens)
         except Exception as exc:                                    # noqa: BLE001
             record.ok, record.usage_source = False, "failed"
             record.error = f"{type(exc).__name__}: {_ADDRESS.sub('<address>', str(exc))[:160]}"     # a gateway address is not for a file that gets pasted around

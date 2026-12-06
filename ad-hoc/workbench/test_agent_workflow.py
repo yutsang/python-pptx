@@ -90,6 +90,29 @@ class Books(unittest.TestCase):
         self.assertEqual(router.budget.summary()["retries"], {"after_failed_call": 1, "after_discarded_reply": 1, "after_rejection": 1})
         self.assertNotIn("gw.example", json.dumps(router.budget.to_dict()))
 
+    def test_a_purpose_given_a_wider_output_passes_the_role_cap_and_its_reply_says_the_ceiling(self):
+        # 2026-12-06: with agent.explore the survey's and the findings' replies were cut at a role max_output of 1500 whatever the step asked
+        call = reply("x")
+        router = R.RoutedModel(spec("primary", call, max_output=1500))
+        router.purpose_output = {"findings": 6000}
+        out = router.call_as("primary", "s", "u", 6000, "findings")
+        self.assertEqual((call.max_tokens, out["ceiling"]), (6000, 6000))
+        out = router.call_as("primary", "s", "u", 6000, "writer")
+        self.assertEqual(call.max_tokens, 1500, "every other purpose keeps the role's cap")
+        self.assertNotIn("ceiling", out)
+        router.call_as("primary", "s", "u", 3000, "findings")
+        self.assertEqual(call.max_tokens, 3000, "the step's own ask still holds under the wider cap")
+
+    def test_the_session_router_widens_the_survey_and_findings_only_with_explore(self):
+        from fdd_utils.agent.workspace import WorkSession
+        work = WorkSession.__new__(WorkSession)
+        work.model, work.escalation, work.model_type, work.model_name = reply("x"), None, "", "m"
+        work.policy, work.shared = R.Policy(), R.SharedBudget()
+        work.config = {"agent": {"explore": True, "explore_max_output": 5000}}
+        self.assertEqual(work._router().purpose_output, {"survey": 5000, "findings": 5000})
+        work.config = {"agent": {}}
+        self.assertEqual(work._router().purpose_output, {})
+
     def test_a_role_output_allowance_caps_the_call_and_is_what_the_cap_reserves(self):
         call = reply("x")
         router = R.RoutedModel(spec("primary", call, max_output=300), budget=R.SharedBudget(R.Limits(max_tokens=400)))

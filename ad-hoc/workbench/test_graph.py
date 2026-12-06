@@ -114,6 +114,16 @@ class Graph(unittest.TestCase):
         self.assertEqual(sv.steps, 0)
 
 
+class Notes(unittest.TestCase):
+    def test_the_same_words_noted_twice_on_a_line_are_kept_once(self):
+        # 2026-12-06, the first real run with agent.explore: the same note twice on one line
+        from fdd_utils.agent import graph as G
+        line = G.Line(name="L", statement="BS", value=1.0)
+        G._do_note(line, "the headline is the adjusted balance")
+        event = G._do_note(line, "the headline is the adjusted balance")
+        self.assertEqual((line.insight, event["gate"]), (["the headline is the adjusted balance"], "already noted on the line"))
+
+
 class Supervisor(unittest.TestCase):
     def test_a_query_of_alternatives_is_searched_one_word_at_a_time_and_the_hits_are_put_together(self):
         """The first run with a model sent '质押, 担保, 到期日, 利率' eleven times and every search found nothing: the tool wants most of a query's

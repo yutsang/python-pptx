@@ -82,6 +82,15 @@ class Replies(unittest.TestCase):
         self.assertEqual(G._read_reply(thinking, G.EXPLORE_ACTIONS)[1], "", "a thought written into the answer is left out")
         self.assertEqual(G._parse_actions(cut, G.EXPLORE_ACTIONS), [{"action": "grep", "number": "1"}])
 
+    def test_a_step_whose_own_json_is_broken_is_skipped_and_the_steps_after_it_are_kept(self):
+        text = ('```json\n{"actions": [{"action": "finding", "title": "A", "figures": [{"expr": 1/2}]}, '
+                '{"action": "area", "area": "cash", "verdict": "cleared", "why": "w"}, {"action": "finding", "title": "B", "what": "cut he')
+        steps, note = G._read_reply(text, ("finding", "area", "done"))
+        self.assertEqual(([x["action"] for x in steps], note), (["area"], "cut"))
+
+    def test_the_ceiling_told_is_the_one_the_router_allowed(self):
+        self.assertIn("(ceiling 1500 tokens)", G._reply_problem({"content": "{", "ceiling": 1500}, "cut", 6000))
+
     def test_what_the_model_is_told_about_a_reply_it_could_not_read_has_its_size_tokens_and_ends(self):
         text = G._reply_problem({"content": "Sure! " + "x" * 400 + " the end", "completion_tokens": 3000}, "unreadable", 3000)
         self.assertIn("3000 of 3000 tokens", text)
@@ -456,6 +465,14 @@ class ExploringFindings(unittest.TestCase):
         self.assertIn("Your last reply was cut off", router.shown[1])
         self.assertIn("the same search as before", router.shown[1])
 
+    def test_a_search_of_the_same_words_in_another_order_is_said_and_a_reply_not_read_is_kept_whole(self):
+        from fdd_utils.agent import findings as FD
+        router = RawRouter([{"actions": [{"action": "search", "query": "股东协议, 投资协议"}, {"action": "search", "query": "投资协议、股东协议"}]},
+                            "I think the answer is {not json", {"actions": [{"action": "done"}]}])
+        out = FD.investigate(self.src, router, state=self.book, max_steps=3, explore=True)
+        self.assertIn("again: the same as before", [x for x in out["steps"] if x["kind"] == "search"][1]["text"])
+        self.assertEqual(out["problem_replies"], ["I think the answer is {not json"])
+
     def test_look_again_carries_on_from_the_state(self):
         first, _ = self.run_findings([{"actions": [{"action": "finding", "area": "debt", "title": "First", "what": "w", "figures": []},
                                                    {"action": "area", "area": "cash", "verdict": "no_data", "why": "no cash line at all"}]},
@@ -516,6 +533,7 @@ class OnePaidRun(unittest.TestCase):
             kept = fh.read()
         self.assertIn("SURVEY (step 2)", kept, "the file keeps both")
         self.assertIn("SURVEY TRAIL", kept)
+        self.assertNotIn("REPLIES CUT OR NOT READ", kept, "none here")
 
 
 if __name__ == "__main__":

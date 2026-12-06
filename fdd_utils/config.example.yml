@@ -215,6 +215,11 @@ agent:
   # replies) before the paragraphs even when survey is false. Off: everything is as before. Try it alone first:
   #   python fdd_agent.py survey <databook> --ask --explore --trail
   explore: false
+  # explore_max_output: with agent.explore on, a reply of the survey or of the key findings may write up to this many tokens even when the
+  # role's max_output (agent.models.<role>.max_output) is lower; every other call (the writer's) keeps its max_output. The first real runs
+  # (2026-12-06) were cut at a max_output of 1500: a findings reply with its figures runs to about 3,500 characters. A reply is billed for
+  # what it writes, not for the ceiling.
+  explore_max_output: 6000
   # repair_inference: a draft that passes only as an inference (a reason such as "主要因X所致" with no note behind it) goes back to the
   # writer ONCE, before the deck colours the sentence orange, to cite the note or leave the reason out; what comes back is taken as
   # it is. On (the verifier colours only what the writer could not settle); false restores the colour without the extra call.

@@ -612,7 +612,10 @@ def cmd_survey(args) -> int:
         work = _work(args)
         session, steps = work.source, int(args.steps or F.survey_steps(work.config))
         bar = tqdm(total=steps, desc="supervisor replies", leave=False)
-        survey = G.supervise(session, work._router(), role=F.survey_role(work.config), max_steps=steps, explore=bool(args.explore or F.explore(work.config)),
+        router = work._router()
+        if args.explore:                            # --explore on a config with agent.explore off: the replies get the explore ceiling too
+            router.purpose_output = F.explore_outputs(work.config)
+        survey = G.supervise(session, router, role=F.survey_role(work.config), max_steps=steps, explore=bool(args.explore or F.explore(work.config)),
                              progress=lambda done, ceiling, name: (bar.update(1), bar.set_postfix_str(str(name)[:24])))
         bar.close()
     else:
@@ -646,6 +649,8 @@ def cmd_findings(args) -> int:
     steps = int(args.steps or F.findings_steps(work.config))
     survey = None
     explore = bool(args.explore or F.explore(work.config))
+    if explore:                                     # the survey's and the findings' replies may write past the role's max_output (agent.explore_max_output)
+        router.purpose_output = F.explore_outputs(work.config)
     if args.survey:                                 # the survey with a model first, as the app does when agent.survey is on
         bar = tqdm(total=int(F.survey_steps(work.config)), desc="survey replies", leave=False)
         survey = G.supervise(source, router, role=F.survey_role(work.config), max_steps=int(F.survey_steps(work.config)), explore=explore,
@@ -694,7 +699,9 @@ def cmd_findings(args) -> int:
     lines += [f"  reply problem: {s['text'][:400]}" for s in result["steps"] if s["kind"] in ("cut", "unreadable")][:3]
     summary = "\n".join(lines)
     with open("findings_run.txt", "w", encoding="utf-8") as fh:
-        fh.write(summary + ("\n\nSURVEY TRAIL\n" + "\n".join(_survey_trail(survey)) if args.survey else "") + "\n\nPANEL\n" + (result.get("panel") or "") + "\n\nSTEPS\n" + "\n".join(f"{s['kind']}: {s['text']}" for s in result["steps"]) + "\n")
+        raw = [t.get("raw") for t in (survey.trail if survey is not None else []) if t.get("node") == "model" and t.get("raw")] + list(result.get("problem_replies") or [])
+        fh.write(summary + ("\n\nSURVEY TRAIL\n" + "\n".join(_survey_trail(survey)) if args.survey else "")
+                 + ("\n\nREPLIES CUT OR NOT READ (whole)\n" + "\n\n----\n".join(raw) if raw else "") + "\n\nPANEL\n" + (result.get("panel") or "") + "\n\nSTEPS\n" + "\n".join(f"{s['kind']}: {s['text']}" for s in result["steps"]) + "\n")
     print(summary)
     print("whole run: findings_run.txt and findings_run.json (paste the summary above; send the .txt when asked)")
     return 0 if not result["error"] else 2

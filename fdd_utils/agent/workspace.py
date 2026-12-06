@@ -286,7 +286,10 @@ class WorkSession:
                 if not choice.get("provider"):
                     raise ValueError("routing is 'escalate' but no escalation model is set (agent.models.escalation, or --escalation-model provider::model)")
                 escalation = self._spec(R.ROLE_ESCALATION, choice)
-        return R.RoutedModel(primary, escalation, policy=self.policy, budget=self.shared)
+        router = R.RoutedModel(primary, escalation, policy=self.policy, budget=self.shared)
+        if F.explore(self.config):
+            router.purpose_output = F.explore_outputs(self.config)
+        return router
 
     # -- turns -----------------------------------------------------------------------------------
 

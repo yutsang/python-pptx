@@ -126,6 +126,21 @@ def explore(config: Optional[Dict[str, Any]] = None) -> bool:
     return bool(_agent_block(config).get("explore"))
 
 
+def explore_max_output(config: Optional[Dict[str, Any]] = None) -> int:
+    """agent.explore_max_output (default 6000, between 1500 and 16000): with agent.explore, the most a survey or key-findings reply may write,
+    past the role's max_output (2026-12-06: the first real runs were cut at a max_output of 1500)."""
+    try:
+        return max(1500, min(int(_agent_block(config).get("explore_max_output") or 6000), 16000))
+    except (TypeError, ValueError):
+        return 6000
+
+
+def explore_outputs(config: Optional[Dict[str, Any]] = None) -> Dict[str, int]:
+    """The purposes whose calls may pass the role's max_output, and how far (RoutedModel.purpose_output): the explore survey and key findings."""
+    n = explore_max_output(config)
+    return {"survey": n, "findings": n}
+
+
 def plan_first(config: Optional[Dict[str, Any]] = None) -> bool:
     """agent.plan_first (default false): in a prepared write the escalation model reads the evidence once and writes a short plan
     (the points to make and the traps to avoid); the primary model writes from it, the verifier decides, and a paragraph the

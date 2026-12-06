@@ -91,6 +91,12 @@ EXPLORE_ACTIONS = ACTIONS + ("grep", "stages", "bind", "map")
 #: a reply is billed for what it writes, not for the ceiling
 EXPLORE_REPLY_TOKENS = 6000
 
+
+def _words(query: str) -> frozenset:
+    """A search's words in any order (2026-12-06: the same three words were searched again in another order)."""
+    import re
+    return frozenset(w for w in re.split(r"[,，、;；\s]+", query.casefold()) if w)
+
 EXPLORE_ADDENDUM = (
     "\nWith the workbook open (agent.explore) you also have, as the survey had:\n"
     "  grep     {\"action\": \"grep\", \"number\": \"1,234.5\", \"unit\": \"万元\"} or {\"action\": \"grep\", \"query\": \"账龄\"}: where a figure or a word is, with the stage\n"
@@ -671,6 +677,7 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
     from_survey_text = "\n".join(from_survey[:30])
 
     ceiling = EXPLORE_REPLY_TOKENS if explore else 3000
+    searched_words: List[Any] = []                                          # the words of each search, in any order (a repeat is said, with agent.explore)
 
     def say(kind: str, text: str) -> None:
         out["steps"].append({"kind": kind, "text": text})
@@ -712,6 +719,7 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
             problem = G._reply_problem(reply, note, ceiling)
             seen.append(problem[0].upper() + problem[1:] + ".")
             say(note, problem)
+            out.setdefault("problem_replies", []).append(str((reply or {}).get("content") or "")[:8000])
         if steps is None:
             unreadable += 1
             if unreadable >= 2:
@@ -752,7 +760,7 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                 text = _explore_tool(source, book, step)
                 seen.append(text)
                 say(action, text.split("\n", 1)[0][:110])
-            elif action == "search" and explore and any(x.startswith(repr(str(step.get("query") or "").strip()[:80]) + ":") for x in searched):
+            elif action == "search" and explore and _words(str(step.get("query") or "").strip()[:80]) in searched_words:
                 query = str(step.get("query") or "").strip()[:80]       # 2026-12-06: the first real run searched the same words three times
                 seen.append(f"SEARCH {query!r}: the same search as before, nothing new (see SEARCHED SO FAR). Open an account or read a range instead.")
                 say("search", f"Searched {query!r} again: the same as before")
@@ -765,6 +773,7 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                 seen.append(f"SEARCH {query!r}: " + ("; ".join(f"{h.get('location')}: {str(h.get('text') or '')[:110]}" for h in hits) or "nothing"))
                 searched.append(f"{query!r}: {len(hits)} hit(s)" + (f", e.g. {str(hits[0].get('text') or '')[:70]}" if hits else ""))
                 say("search", f"Searched {query!r}: {len(hits)} hit(s)")
+                searched_words.append(_words(query))
             elif action == "read":
                 from . import tools as T
                 try:

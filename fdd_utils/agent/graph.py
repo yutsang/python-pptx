@@ -283,28 +283,24 @@ def _state_text(survey: Survey, steps_left: int, glances: Optional[Dict[str, str
 
 
 def _salvage(text: str) -> List[Any]:
-    """The complete steps at the head of a reply whose JSON does not close: the objects of its "actions" list (or of the first list in it) up to
-    the first one that was cut. 2026-12-06, the first real run with agent.explore: step 4 stopped on two replies in a row that could not be read
-    (0 findings, every area not looked at) when the model began to write its findings, most likely cut at the token ceiling; whatever came whole
-    before the cut is used."""
+    """The steps of a reply whose JSON does not hold together: every {"action": ...} object in it that reads on its own, in order. 2026-12-06,
+    the first real runs with agent.explore: replies were cut (at a role's max_output of 1500) when the model began to write its findings, and one
+    could not be read although it held a whole finding before the cut; a step whose own JSON is broken (a figure written as an expression, an
+    unescaped quote) is skipped and the steps after it are kept."""
     import json
+    import re
     decoder = json.JSONDecoder()
-    key = text.find('"actions"')
-    j = text.find("[", key if key >= 0 else 0)
     items: List[Any] = []
-    if j < 0:
-        return items
-    j += 1
-    while j < len(text):
-        while j < len(text) and text[j] in " \t\r\n,":
-            j += 1
-        if j >= len(text) or text[j] != "{":
-            break
+    end = 0
+    for m in re.finditer(r'\{\s*"action"\s*:', text):
+        if m.start() < end:                                                  # inside a step already read
+            continue
         try:
-            obj, j = decoder.raw_decode(text, j)
+            obj, stop = decoder.raw_decode(text, m.start())
         except ValueError:
-            break
+            continue
         items.append(obj)
+        end = stop
     return items
 
 
@@ -348,6 +344,7 @@ def _reply_problem(reply: Any, note: str, ceiling: int) -> str:
     """What the model is told, and the trail keeps, about a reply that was cut or could not be read: its length, its tokens against the ceiling,
     how it began and ended (2026-12-06: the first real run kept nothing of the replies it could not read)."""
     text = str((reply or {}).get("content") or "")
+    ceiling = int((reply or {}).get("ceiling") or ceiling)                 # what the router allowed (a role's max_output can be lower than the ask)
     tokens = (reply or {}).get("completion_tokens")
     size = f"{len(text)} characters" + (f", {tokens} of {ceiling} tokens" if tokens is not None else f" (ceiling {ceiling} tokens)")
     head, tail = " ".join(text[:160].split()), " ".join(text[-120:].split())
@@ -492,6 +489,8 @@ def _do_note(line: Optional[Line], note: str) -> Dict[str, Any]:
     if line is None or not note:
         return {"node": "note", "line": line.name if line else "", "did": "", "gate": "no line or no words: ignored", "seen": ""}
     line.looked += 1
+    if note[:260] in line.insight:                                         # 2026-12-06: the first real run noted the same words twice on a line
+        return {"node": "note", "line": line.name, "did": note[:90], "gate": "already noted on the line", "seen": ""}
     if len(line.insight) >= MAX_INSIGHTS_PER_LINE:
         line.insight.pop(0)
     line.insight.append(note[:260])
@@ -809,7 +808,8 @@ def explore_survey(source: Any, router: Any, *, role: str = "escalation", max_st
         actions, note = _read_reply((reply or {}).get("content"), EXPLORE_ACTIONS)
         if note:                                                            # the model reads it in its next state (the recent trail)
             survey.trail.append({"step": survey.steps, "phase": "survey", "node": "model", "line": "",
-                                 "did": "a reply cut off" if note == "cut" else "a reply with no step in it", "gate": _reply_problem(reply, note, EXPLORE_REPLY_TOKENS)})
+                                 "did": "a reply cut off" if note == "cut" else "a reply with no step in it", "gate": _reply_problem(reply, note, EXPLORE_REPLY_TOKENS),
+                                 "raw": str((reply or {}).get("content") or "")[:8000]})
         if actions is None:
             unreadable += 1
             if unreadable >= 2:
