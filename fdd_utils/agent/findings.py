@@ -86,11 +86,13 @@ MAX_REFUSALS = 2        # how many times `done` is sent back while an area is op
 SEEN_KEPT = 6           # accounts and reads shown in full; every account it opened stays as a line
 ACTIONS = ("open", "search", "read", "ratio", "finding", "area", "done")
 #: agent.explore: the same hands on the workbook as the survey (graph.explore_survey), on the same state
-EXPLORE_ACTIONS = ACTIONS + ("grep", "stages", "bind", "map")
+EXPLORE_ACTIONS = ACTIONS + ("grep", "stages", "bind", "map", "lookup")
 #: the ceiling of a findings reply with agent.explore (3000 without): a reply of eight steps that writes findings with their figures, or a model
 #: that thinks inside its answer, was most likely cut there (2026-12-06, the first real run: two replies in a row not read, 0 findings);
 #: a reply is billed for what it writes, not for the ceiling
 EXPLORE_REPLY_TOKENS = 6000
+#: with agent.explore, the steps that are the survey's tools, run through graph._explore_step on the same state
+TOOL_ACTIONS = ("grep", "stages", "read", "bind", "map", "lookup")
 
 
 def _words(query: str) -> frozenset:
@@ -105,6 +107,10 @@ EXPLORE_ADDENDUM = (
     "  stages   {\"action\": \"stages\", \"sheet\": \"...\"};  read {\"action\": \"read\", \"sheet\": \"...\", \"range\": \"T5:W40\"} (every column, not only ten).\n"
     "  bind     {\"action\": \"bind\", \"line\": \"<line>\", \"sheet\": \"...\", \"range\": \"B4:K20\", \"role\": \"support\", \"kind\": \"...\", \"why\": \"...\"}: a table that\n"
     "           supports a line becomes evidence; it is kept on the state the writer reads.\n"
+    "  lookup   {\"action\": \"lookup\", \"sheet\": \"...\", \"where\": {\"<column>\": \"<value>\", ...}, \"sum\": \"<column>\", \"by\": \"<column>\", \"line\": \"<line>\"}:\n"
+    "           a long table (one row per company, year and account, as a trial balance of a whole portfolio): the rows whose cells hold every value\n"
+    "           (\"=value\" for the whole cell), the total of the sum column by the by column, and how it compares with the line. A column is its letter\n"
+    "           or its header. A ledger repeats a parent account's amount in its sub-accounts: keep one level (a leaf flag, a code length).\n"
     "OPENABLE shows each line's headline range and the ranges bound to it; open shows them in full. A finding names the lines it is about in\n"
     "\"accounts\". Numbers you read in a sheet's own unit are seen in that unit and in 万元.\n"
 )
@@ -805,13 +811,24 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
     pushed_back: set = set()                                                # areas whose verdict was sent back once
     updates: Dict[int, int] = {}                                            # how many times each recorded finding was replaced
     basis = period_basis(source) if explore else {}                         # what each income statement amount is the amount of
-    stalled, stale = 0, 0                                                   # replies in a row that did nothing new; this reply's steps that did nothing
+    stalled = 0                                                             # replies in a row that did nothing new (every step a repeat), with agent.explore
+    last_call = False                                                       # with agent.explore: after them, one last reply to write the findings
+    sent: set = set()                                                       # every step sent (graph._step_key): a ratio or a step not taken sent again is a repeat
+    marks = {"ignored": False}                                              # this reply had a step not taken
     flags = [ln.strip() for ln in panel_text.splitlines() if "differ by" in ln or "(gap " in ln]     # what the PANEL says does not tie
 
     def say(kind: str, text: str) -> None:
         out["steps"].append({"kind": kind, "text": text})
         if on_step is not None:
             on_step({"kind": kind, "text": text})
+
+    def not_taken(told: str, trail: str) -> None:
+        # 2026-12-06, the sixth run: both books ended with no finding and every area not looked at; the replies before the stop held steps
+        # that were set aside without a word to the model or the trail (a finding with no title, an area that is not a key, a reply's ninth
+        # step). With agent.explore each is said, the model is told why, and the reply is kept whole.
+        seen.append("NOT TAKEN: " + told)
+        say("ignored", trail)
+        marks["ignored"] = True
 
     seen: List[str] = book.inquiry["seen"]
     opened: Dict[str, str] = book.inquiry["opened"]
@@ -822,7 +839,7 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
     unreadable = 0
     refused = 0
     for n in range(max(1, int(max_steps))):
-        left = max_steps - n
+        left = 1 if last_call else max_steps - n
         open_now = [k for k, a in ledger.items() if a["state"] == "open"]
         prompt = (f"WRITE IN {'简体中文' if chinese else 'English'}.\n\nTABLES:\n{tables}\n"
                  + (f"\nPANEL (worked out by Python from the tables, in 万元; the numbers in it are numbers you have seen):\n{panel_text}\n" if panel_text else "")
@@ -836,7 +853,9 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                  + f"\nAREAS:\n{_ledger_text(ledger)}\n"
                  + (f"\nREPLIES LEFT: {left}" + (f". The last replies: give every OPEN area ({', '.join(open_now)}) a finding or a verdict now, then done." if left <= 2 and open_now else ""))
                  + (f"\n\nYOUR LAST REPLY REPEATED {len(repeated)} STEP(S) ALREADY DONE (not done again; they show nothing new): " + "; ".join(repeated)
-                    + ". Do something not done yet." if repeated else ""))
+                    + ". Do something not done yet." if repeated else "")
+                 + (f"\n\nYOUR LAST {G.STALLED_REPLIES} REPLIES DID NOTHING NEW, SO THIS IS YOUR LAST REPLY. Write the findings that what you have seen "
+                    "supports, give every OPEN area a finding or a verdict, then done." if last_call else ""))
         try:
             reply = router.call_as(role, INVESTIGATE_SYSTEM + (S_BASIS() + EXPLORE_ADDENDUM if explore else ""), prompt, ceiling, "findings")
         except Exception as exc:                                            # noqa: BLE001
@@ -845,7 +864,10 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
         out["model_calls"] += 1
         if progress is not None:
             progress(out["model_calls"], max_steps)
-        steps, note = G._read_reply((reply or {}).get("content"), EXPLORE_ACTIONS if explore else ACTIONS, MAX_ACTIONS)
+        content = (reply or {}).get("content")
+        steps, note = G._read_reply(content, EXPLORE_ACTIONS if explore else ACTIONS, 99 if explore else MAX_ACTIONS)
+        if explore:
+            out.setdefault("replies", []).append(str(content or "")[:8000])
         if note and explore:                                                # the model reads it with what its last steps showed; the run keeps it
             problem = G._reply_problem(reply, note, ceiling)
             seen.append(problem[0].upper() + problem[1:] + ".")
@@ -859,9 +881,26 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
             continue
         unreadable = 0
         finished = False
-        repeated, stale = [], 0
+        repeated = []
+        marks["ignored"] = False
+        if explore:
+            other = [str(x.get("action") or "no action") if isinstance(x, dict) else type(x).__name__
+                     for x in G._reply_items(content)[0] or [] if not (isinstance(x, dict) and str(x.get("action") or "").lower() in EXPLORE_ACTIONS)]
+            if other:
+                not_taken(f"{len(other)} item(s) of your reply are not a step here ({', '.join(dict.fromkeys(other))}); the steps are "
+                          + ", ".join(EXPLORE_ACTIONS) + ".", f"{len(other)} item(s) not a step of step 4: {', '.join(dict.fromkeys(other))}"[:160])
+            if len(steps) > MAX_ACTIONS:
+                extra = [str(x["action"]) for x in steps[MAX_ACTIONS:]]
+                steps = steps[:MAX_ACTIONS]
+                not_taken(f"{len(extra)} step(s) after the eighth ({', '.join(extra)}): a reply carries {MAX_ACTIONS} steps. Send them again.",
+                          f"{len(extra)} step(s) past the eighth: {', '.join(extra)}"[:160])
         for step in steps:
             action = str(step["action"]).lower()
+            if explore and action == "finding" and isinstance(step.get("finding"), dict):
+                step = {**{k: v for k, v in step.items() if k != "finding"}, **step["finding"]}
+            step_key = G._step_key(step) if explore else ""
+            again = bool(step_key) and step_key in sent
+            sent.add(step_key)
             if action == "done":
                 open_now = [k for k, a in ledger.items() if a["state"] == "open"]
                 if open_now and refused < MAX_REFUSALS and left > 1:
@@ -909,12 +948,12 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                     seen.append("OPEN " + (text or f"{hit[1]}: nothing to show") + (("\n" + S.line_state_text(book, hit[1])) if explore and S.line_state_text(book, hit[1]) else ""))
                     opened[hit[0]] = glance(source, hit[1]) or (text.splitlines()[1].strip()[:140] if text.count("\n") else "nothing to show")
                     say("open", f"Opened {hit[0]}" + (f": {str(step.get('why'))[:80]}" if step.get("why") else ""))
-            elif explore and action in ("grep", "stages", "read", "bind", "map") and G._step_key(step) in tool_steps:
+            elif explore and action in TOOL_ACTIONS and G._step_key(step) in tool_steps:
                 did = ", ".join(f"{k}={v}" for k, v in step.items() if k not in ("action", "why"))[:90]
                 seen.append(f"{action.upper()} {did}: done before, not run again (the same as before)")
                 say(action, f"{action} {did} again: the same as before")
                 repeated.append(f"{action} {did}")
-            elif explore and action in ("grep", "stages", "read", "bind", "map"):
+            elif explore and action in TOOL_ACTIONS:
                 tool_steps.add(G._step_key(step))
                 text = _explore_tool(source, book, step)
                 seen.append(text)
@@ -947,6 +986,11 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                     book.note_number(v, f"read {step.get('sheet')}!{row}")
                 seen.append(f"READ {step.get('sheet')}!{row}: {text or 'could not read it'}")
                 say("read", f"Read {step.get('sheet')} row {row}")
+            elif explore and action == "ratio" and again:
+                label = str(step.get("label") or "ratio")[:40]
+                seen.append(f"RATIO {label}: worked out before (see WORKED OUT); not again")
+                say("ratio", f"{label} again: worked out before")
+                repeated.append(f"ratio {label}")
             elif action == "ratio":
                 done = evaluate(step.get("expr"))
                 label = str(step.get("label") or "ratio")[:40]
@@ -964,11 +1008,21 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                 key = str(step.get("area") or "").strip()
                 verdict = str(step.get("verdict") or "").strip().lower()
                 why = str(step.get("why") or "").strip()
-                if key not in ledger or verdict not in ("cleared", "no_data"):
+                if explore:                                     # an area named by its label, "no data" written as the ledger shows it
+                    key = next((k for k, label in AREAS if key.casefold() in (k, label.casefold())), key)
+                    verdict = re.sub(r"[\s-]+", "_", verdict)
+                if (key not in ledger or verdict not in ("cleared", "no_data")) and explore:
+                    not_taken(f"AREA {key!r} {verdict!r}: the area is one of the keys in AREAS ({', '.join(ledger)}) and the verdict cleared or no_data; an area "
+                              "with something to say gets a finding instead.", f"area {key!r} with verdict {verdict!r}: not an area key or a verdict"[:160])
+                    if again:
+                        repeated.append(f"area {key}")
+                elif key not in ledger or verdict not in ("cleared", "no_data"):
                     seen.append(f"AREA {key!r}: not an area key or not a verdict (cleared | no_data): ignored")
-                    stale += 1
                 elif len(why) < 6:
                     seen.append(f"AREA {key}: a verdict needs the reason: what you looked at and why nothing needs the buyer's attention")
+                    if explore:
+                        say("ignored", f"area {key}: a verdict with no reason")
+                        marks["ignored"] = True
                 elif explore and key == "consistency" and verdict == "cleared" and flags and key not in pushed_back:
                     # 2026-12-06, the fourth run: consistency was cleared as "retained earnings move with net profit" while the PANEL said they
                     # differ by 45.8. A verdict against what the panel flags is sent back once; sent again, it stands, with its reason.
@@ -982,8 +1036,15 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                     say("area", f"{ledger[key]['label']}: {'cleared' if verdict == 'cleared' else 'no data'}: {why[:90]}")
             elif action == "finding":
                 finding = _clean_finding(step)
+                if not finding["title"] and explore:
+                    keys = ", ".join(k for k in step if k != "action")[:120] or "nothing"
+                    not_taken(f"a finding with no \"title\" (it came with: {keys}). A finding is {{\"action\": \"finding\", \"area\": ..., \"title\": ..., "
+                              "\"severity\": ..., \"what\": ..., \"figures\": [...], \"why\": ..., \"accounts\": [...], \"ask\": ...}: send it again with its title.",
+                              f"a finding with no title (it came with: {keys})"[:160])
+                    if again:
+                        repeated.append("a finding with no title")
+                    continue
                 if not finding["title"]:
-                    stale += 1
                     continue
                 checks = [check_figure(x, _known(book)) for x in finding["figures"]]
                 wording: List[str] = []
@@ -993,7 +1054,8 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                     wording = wrong_directions(finding["what"])
                 bad = [(x, c) for x, c in zip(finding["figures"], checks) if c["status"] != "ok"]
                 tries = back.get(finding["title"], 0)
-                if (bad or wording) and tries < MAX_BACK:
+                # with agent.explore, the last reply's finding is kept with its checks: it could not be sent again (2026-12-06, the sixth run)
+                if (bad or wording) and tries < MAX_BACK and not (explore and left <= 1):
                     back[finding["title"]] = tries + 1
                     why = "; ".join([f"{x.get('label')}: " + ("it works out to " + str(c.get("got")) if c["status"] == "off" else
                                                                "uses a number you have not seen (" + str(c.get("foreign")) + ")" if c["status"] == "foreign" else
@@ -1044,12 +1106,22 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                     say("done", "enough findings")
                     finished = True
                     break
+        if marks["ignored"]:
+            out.setdefault("not_taken_replies", []).append(str(content or "")[:8000])
         if finished:
+            break
+        if last_call:
+            say("stop", "the last reply after replies that did nothing new: stopped")
             break
         # 2026-12-06, the fifth run: replies after the last area was answered, or spent on one finding sent again and again, did nothing; with
         # agent.explore two replies in a row that did nothing new end the run (an area still open is left not_looked, as at the ceiling)
-        stalled = stalled + 1 if explore and steps and len(repeated) + stale >= len(steps) else 0
-        if stalled >= G.STALLED_REPLIES:
+        # 2026-12-06, the sixth run: that rule ended both books with no finding. A step set aside for its form (counted as nothing new then) is
+        # now said and is not a repeat unless it is sent again; and while an area is open the model is given one last reply to write.
+        stalled = stalled + 1 if explore and steps and len(repeated) >= len(steps) else 0
+        if stalled >= G.STALLED_REPLIES and any(a["state"] == "open" for a in ledger.values()) and n + 1 < max_steps:
+            last_call = True
+            say("gate", f"{stalled} replies in a row did nothing new: one last reply to write the findings and answer the open areas")
+        elif stalled >= G.STALLED_REPLIES:
             say("stop", f"{stalled} replies in a row did nothing new: stopped")
             break
     book.inquiry.update(refused=refused, opened_tabs=sorted(opened_tabs), error=out["error"])

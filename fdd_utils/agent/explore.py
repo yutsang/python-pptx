@@ -293,6 +293,123 @@ def read_range(source: Any, sheet: str, cells: str = "", row: int = 0, around: i
 
 
 
+# -- lookup: a long table, filtered and summed as the agent asks ---------------------------------------------------------
+# 2026-12-06, the fourth to sixth real runs: a Portfolio I book's trial balance is one row per company, year and account for every company of the
+# portfolio, its header in row 1 and the rows of one company hundreds of rows below. No range of it is a table of one line (bind refuses it,
+# rightly: the rows the survey tried belonged to another company). The agent says which columns hold what it wants and which column to add up;
+# Python only reads the rows and adds. Python picks nothing by itself (the owner, the same day: a line with no tab matters little, so only the
+# agent's own call is worth having).
+
+LOOKUP_ROWS = 12                                # matched rows shown; the totals count every one
+
+
+def _plain(value: Any) -> str:
+    """A cell as text to match: a whole number without its '.0' (a year), a date as YYYY-MM-DD."""
+    from ..financial_common import cell_text, coerce_numeric
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        number = coerce_numeric(value)
+        if number is not None and float(number).is_integer():
+            return str(int(number))
+    return cell_text(value).strip()
+
+
+def _header_row(frame: Any, first: int = 15) -> Optional[int]:
+    """The row (0-based) of the first rows with the most text cells, three at least: a long table's header."""
+    best, at = 2, None
+    for r in range(min(first, frame.shape[0])):
+        n = sum(1 for c in range(frame.shape[1]) if isinstance(_cell(frame.iat[r, c]), str))
+        if n > best:
+            best, at = n, r
+    return at
+
+
+def _lookup_column(spec: Any, headers: Dict[int, str], width: int) -> int:
+    """A column named by its header (the whole header, then a part of one header) or by its letter."""
+    text = str(spec or "").strip()
+    low = text.casefold()
+    exact = [c for c, h in headers.items() if h.casefold() == low]
+    if text and len(exact) == 1:
+        return exact[0]
+    if re.fullmatch(r"[A-Za-z]{1,3}", text):
+        region = parse_a1(f"{text}1")
+        if region is not None and region[2] < width:
+            return region[2]
+    part = [c for c, h in headers.items() if low and low in h.casefold()]
+    if len(part) == 1:
+        return part[0]
+    raise _err("UNKNOWN_COLUMN", f"no column {text!r}: name it by its letter or its header (" + ", ".join(f"{letter(c)} {h}" for c, h in list(headers.items())[:30]) + ")",
+               {"headers": {letter(c): h for c, h in list(headers.items())[:40]}})
+
+
+def _cell_matches(text: str, wanted: Any) -> bool:
+    low = text.casefold()
+    for w in wanted if isinstance(wanted, list) else [wanted]:
+        w = _plain(w) if isinstance(w, (int, float)) and not isinstance(w, bool) else str(w or "").strip()
+        if w.startswith("=") and low == w[1:].strip().casefold():
+            return True
+        if w and not w.startswith("=") and w.casefold() in low:
+            return True
+    return False
+
+
+def lookup(source: Any, state: Any, sheet: str, where: Dict[str, Any], total: str = "", by: str = "", line: str = "") -> Dict[str, Any]:
+    """The rows of a long table whose cells hold every value of `where` (column -> a value or a list of values; '=value' for the whole cell, else a
+    part of it), the total of the `total` column, by the `by` column, and with `line` how the total of the line's latest year compares with its
+    balance. The header is the row of the first fifteen with the most text cells. Nothing is bound or filed: the agent notes what it understood."""
+    from ..financial_common import coerce_numeric
+    frame = _sheet_or_fail(source, sheet)
+    if not isinstance(where, dict) or not where:
+        raise _err("BAD_ARGS", "give where: {column: value, ...}, a column by its letter or its header")
+    target = state.line(line) if line else None
+    if line and target is None:
+        raise _err("UNKNOWN_LINE", f"no Financials line '{line}' in the state")
+    height, width = frame.shape
+    head = _header_row(frame)
+    headers = {c: str(_cell(frame.iat[head, c]))[:40] for c in range(width) if head is not None and isinstance(_cell(frame.iat[head, c]), str)}
+    named = lambda c: f"{letter(c)} {headers.get(c, '')}".strip()             # noqa: E731
+    conditions = [(_lookup_column(k, headers, width), v) for k, v in where.items()]
+    sum_col = _lookup_column(total, headers, width) if total else None
+    by_col = _lookup_column(by, headers, width) if by else None
+    shown_cols = list(dict.fromkeys([c for c, _ in conditions] + [x for x in (by_col, sum_col) if x is not None]))
+    mult = _sheet_multiplier(source, sheet)
+    rows, groups, distinct = [], {}, {c: {} for c, _ in conditions}
+    grand, matched = 0.0, 0
+    for r in range((head + 1) if head is not None else 0, height):
+        texts = {c: _plain(frame.iat[r, c]) for c, _ in conditions}
+        if not all(_cell_matches(texts[c], v) for c, v in conditions):
+            continue
+        matched += 1
+        for c, _ in conditions:
+            distinct[c][texts[c]] = distinct[c].get(texts[c], 0) + 1
+        amount = coerce_numeric(frame.iat[r, sum_col]) if sum_col is not None else None
+        key = _plain(frame.iat[r, by_col]) or "(blank)" if by_col is not None else ""
+        if by_col is not None:
+            g = groups.setdefault(key, {"rows": 0, "total": 0.0})
+            g["rows"] += 1
+            g["total"] += amount or 0.0
+        grand += amount or 0.0
+        if len(rows) < LOOKUP_ROWS:
+            rows.append({"row": r + 1, "cells": {named(c): v for c in shown_cols if (v := _cell(frame.iat[r, c])) is not None}})
+    out: Dict[str, Any] = {"sheet": sheet, "header_row": None if head is None else head + 1, "where": {named(c): v for c, v in conditions},
+                           "matched": matched, "rows": rows, "cut": f"{matched - len(rows)} more row(s) not shown" if matched > len(rows) else "",
+                           "distinct": {named(c): dict(list(d.items())[:8]) for c, d in distinct.items() if len(d) > 1}, "unit_to_yuan": mult}
+    if sum_col is not None:
+        out["sum"] = {"column": named(sum_col), "total": round(grand, 2), "total_wan": round(grand * mult / 10000.0, 1),
+                      "by": {k: {"rows": g["rows"], "total": round(g["total"], 2), "total_wan": round(g["total"] * mult / 10000.0, 1)} for k, g in groups.items()}}
+    if not matched:                                 # what each column does hold, so the next lookup can name a value that is there
+        out["values"] = {named(c): list(dict.fromkeys(t for r in range((head + 1) if head is not None else 0, height)
+                                                      if (t := _plain(frame.iat[r, c]))))[:8] for c, _ in conditions}
+    if matched and target is not None and sum_col is not None and target.value is not None:
+        year = str(target.period or "")[:4]
+        keys = [k for k in groups if year and year in k]
+        amount, what = ((groups[keys[0]]["total"], f"the {keys[0]} total") if len(keys) == 1 else (grand, "the total"))
+        tie = tie_status(amount * mult, float(target.value))
+        out["tie"] = {"line": target.name, "period": target.period, "balance_wan": round(float(target.value) / 10000.0, 1), "against": what,
+                      "status": tie["status"], "gap_wan": None if tie["gap"] is None else round(tie["gap"] / 10000.0, 1),
+                      "sign": "same" if (amount * mult >= 0) == (float(target.value) >= 0) else "opposite"}
+    return out
+
+
 # -- bindings (S3): Python's reading, and a range the agent binds to a line ------------------------------------------------
 
 from ..ai.evidence_contract import BASIS_WORDS, LOCATED_WRITE_RULE as WRITE_RULE  # noqa: E402  (the rules live with the contract)

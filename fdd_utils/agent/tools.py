@@ -522,6 +522,15 @@ _TOOLS += [
           "why": {"type": "str", "required": False, "help": "one sentence: why this is it"}},
          lambda session, line, sheet, range, role="support", kind="other", why="": _x().bind(session, _book(session), line, sheet, range, role, kind, why),
          in_prompt=False),
+    Tool("lookup", "A long table (one row per company, year and account, as a trial balance of a whole portfolio): the rows whose cells hold every "
+         "value of where (column -> value; '=value' for the whole cell), the total of the sum column by the by column, and with line how that total "
+         "compares with the line's balance. A column is its letter or its header. A ledger repeats a parent account's amount in its sub-accounts: "
+         "keep one level (a leaf flag, a code length). Nothing is bound.",
+         {"sheet": {"type": "str", "required": True, "help": ""},
+          "where": {"type": "dict", "required": True, "help": "column -> value (or a list of values), e.g. {'B': '<company>', 'M': '=<account>'}"},
+          "sum": {"type": "str", "required": False, "help": "the column to add up"}, "by": {"type": "str", "required": False, "help": "the column to total by, e.g. the year"},
+          "line": {"type": "str", "required": False, "help": "a Financials line to compare the total with"}},
+         lambda session, sheet, where, sum="", by="", line="": _x().lookup(session, _book(session), sheet, where, sum, by, line), reads_evidence=False, in_prompt=False),
     Tool("unbind", "Take back a binding you made (a B id).", {"id": {"type": "str", "required": True, "help": "B id"}},
          lambda session, id: _x().unbind(session, _book(session), id), in_prompt=False),
 ]

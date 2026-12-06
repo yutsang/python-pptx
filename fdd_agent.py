@@ -699,11 +699,15 @@ def cmd_findings(args) -> int:
         lines = (["SURVEY (step 2)"] + _survey_lines(survey, os.path.basename(args.databook), asked=True) + _survey_did(survey)
                  + ["", "FINDINGS (step 4; usage counts the survey too)"] + lines)
     lines += [f"  reply problem: {s['text'][:400]}" for s in result["steps"] if s["kind"] in ("cut", "unreadable")][:3]
+    lines += [f"  not taken: {s['text'][:200]}" for s in result["steps"] if s["kind"] == "ignored"][:4]
     summary = "\n".join(lines)
     with open("findings_run.txt", "w", encoding="utf-8") as fh:
         raw = [t.get("raw") for t in (survey.trail if survey is not None else []) if t.get("node") == "model" and t.get("raw")] + list(result.get("problem_replies") or [])
         fh.write(summary + ("\n\nSURVEY TRAIL\n" + "\n".join(_survey_trail(survey)) if args.survey else "")
-                 + ("\n\nREPLIES CUT OR NOT READ (whole)\n" + "\n\n----\n".join(raw) if raw else "") + "\n\nFINDINGS WITH THEIR FIGURES\n" + _finding_figures(result["findings"]) + "\n\nPANEL\n" + (result.get("panel") or "") + "\n\nSTEPS\n" + "\n".join(f"{s['kind']}: {s['text']}" for s in result["steps"]) + "\n")
+                 + ("\n\nREPLIES CUT OR NOT READ (whole)\n" + "\n\n----\n".join(raw) if raw else "")
+                 # 2026-12-06, the sixth run: no finding, and what the model had sent in its last replies was not kept anywhere
+                 + ("\n\nFINDINGS REPLIES WITH A STEP NOT TAKEN (whole, the first three)\n" + "\n\n----\n".join(result["not_taken_replies"][:3])
+                    if result.get("not_taken_replies") else "") + "\n\nFINDINGS WITH THEIR FIGURES\n" + _finding_figures(result["findings"]) + "\n\nPANEL\n" + (result.get("panel") or "") + "\n\nSTEPS\n" + "\n".join(f"{s['kind']}: {s['text']}" for s in result["steps"]) + "\n")
     print(summary)
     print("whole run: findings_run.txt and findings_run.json (paste the summary above; send the .txt when asked)")
     return 0 if not result["error"] else 2

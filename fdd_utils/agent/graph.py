@@ -308,6 +308,16 @@ def _read_reply(text: str, allowed: Tuple[str, ...] = ACTIONS, limit: int = MAX_
     """(the steps of a reply, what was wrong with it): "" when it read whole, "cut" when only the steps before a cut were read (_salvage), "unreadable"
     when nothing in it is a step. A model's thinking written into the answer (<think>...</think>) is left out first: its braces would be taken for
     the reply's."""
+    items, note = _reply_items(text)
+    if items is None:
+        return None, "unreadable"
+    steps = [x for x in items if isinstance(x, dict) and str(x.get("action") or "").lower() in allowed][:limit]
+    return (steps, note) if steps else (None, "unreadable")
+
+
+def _reply_items(text: str) -> Tuple[Optional[List[Any]], str]:
+    """Every item of a reply, whatever its action, and "" or "cut" as _read_reply says; None when nothing in it is read. Step 4 says what it did
+    not take (2026-12-06, the sixth run: no finding, and replies whose steps were set aside without a word)."""
     import json
     import re
     text = re.sub(r"<think>.*?(</think>|$)", "", str(text or ""), flags=re.S)
@@ -326,13 +336,10 @@ def _read_reply(text: str, allowed: Tuple[str, ...] = ACTIONS, limit: int = MAX_
         salvaged = _salvage(text)
         data, note = (salvaged, "cut") if salvaged else (None, "")
     if isinstance(data, dict):
-        items = data.get("actions") if isinstance(data.get("actions"), list) else [data]
-    elif isinstance(data, list):
-        items = data
-    else:
-        return None, "unreadable"
-    steps = [x for x in items if isinstance(x, dict) and str(x.get("action") or "").lower() in allowed][:limit]
-    return (steps, note) if steps else (None, "unreadable")
+        return (data.get("actions") if isinstance(data.get("actions"), list) else [data]), note
+    if isinstance(data, list):
+        return data, note
+    return None, "unreadable"
 
 
 def _parse_actions(text: str, allowed: Tuple[str, ...] = ACTIONS, limit: int = MAX_ACTIONS_PER_REPLY) -> Optional[List[Dict[str, Any]]]:
@@ -611,6 +618,11 @@ EXPLORE_SYSTEM = (
     "  bind     {\"action\": \"bind\", \"line\": \"<line>\", \"sheet\": \"...\", \"range\": \"B4:K20\", \"role\": \"support\" | \"headline\", \"kind\": \"breakdown\" | \"ageing\" |\n"
     "           \"movement\" | \"terms\" | \"list\" | \"other\", \"why\": \"...\"}: the whole table, with its header row and its label column. A support becomes evidence\n"
     "           the writer may cite. A headline other than the one in STATE is only proposed to a person.\n"
+    "  lookup   {\"action\": \"lookup\", \"sheet\": \"...\", \"where\": {\"<column>\": \"<value>\", ...}, \"sum\": \"<column>\", \"by\": \"<column>\", \"line\": \"<line>\"}:\n"
+    "           a long table no range can bind (one row per company, year and account, as a trial balance of a whole portfolio): the rows whose cells\n"
+    "           hold every value (\"=value\" for the whole cell), the sum column totalled by the by column, and how it compares with the line. A column\n"
+    "           is its letter or its header. A ledger repeats a parent account's amount in its sub-accounts: keep one level (a leaf flag, a code\n"
+    "           length). Note what it shows: nothing is bound.\n"
     "  confirm  {\"action\": \"confirm\", \"line\": \"<line>\"}: you looked, and the HEADLINE in STATE is the right range.\n"
     "  unbind   {\"action\": \"unbind\", \"id\": \"B7\"}: take back a range you bound.\n"
     "  open     {\"action\": \"open\", \"line\": \"<line>\"}: Python's reading of the line's tab (balance by period, main lines, notes).\n"
@@ -623,7 +635,7 @@ EXPLORE_SYSTEM = (
     "Commit as you go: when a read shows you the right range, bind or confirm it in the same reply.\n"
     'Reply with exactly one JSON object: {"actions": [...]}.'
 )
-EXPLORE_ACTIONS = ("map", "grep", "stages", "read", "bind", "confirm", "unbind", "open", "search", "keep", "note", "question", "done")
+EXPLORE_ACTIONS = ("map", "grep", "stages", "read", "bind", "confirm", "unbind", "open", "search", "keep", "note", "question", "done", "lookup")
 
 
 def _binding_text(b: Any) -> str:
@@ -730,7 +742,23 @@ def _tool_text(name: str, args: Dict[str, Any], result: Any) -> str:
                 + (f"; {b.get('note')}" if b.get("note") else ""))
     if name == "map":
         return f"MAP: {len(d.get('sheets') or [])} visible sheets (they are in MAP), {d.get('hidden_sheets_not_read', 0)} hidden not read"
+    if name == "lookup":
+        total, tie = d.get("sum") or {}, d.get("tie") or {}
+        return (f"LOOKUP {d.get('sheet')} (header row {d.get('header_row') or 'not found'}) where "
+                + ", ".join(f"{k} ~ {v}" for k, v in (d.get("where") or {}).items()) + f": {d.get('matched', 0)} row(s)"
+                + "".join(f"\n  {k} holds: " + "; ".join(f"{v} ({n})" for v, n in vals.items()) for k, vals in (d.get("distinct") or {}).items())
+                + "".join(f"\n  no row: {k} holds e.g. " + "; ".join(str(v)[:30] for v in vals) for k, vals in (d.get("values") or {}).items())
+                + (f"\n  sum of {total['column']}: {total['total']:,.2f} ({total['total_wan']:,.1f}万)" if total else "")
+                + ("; by " + ", ".join(f"{k} {g['total']:,.2f} ({g['total_wan']:,.1f}万, {g['rows']} row(s))" for k, g in list(total["by"].items())[:12]) if total.get("by") else "")
+                + (f"\n  line {tie['line']} at {tie['period']} {tie['balance_wan']:,.1f}万: {tie['against']} {tie['status']}"
+                   + (f" (gap {tie['gap_wan']:,.1f}万)" if tie.get("gap_wan") else "") + (", opposite sign" if tie.get("sign") == "opposite" else "") if tie else "")
+                + "".join("\n  r{}: {}".format(r["row"], ", ".join(f"{k}={str(v)[:24]}" for k, v in r["cells"].items())[:240]) for r in (d.get("rows") or [])[:LOOKUP_SHOWN])
+                + (f"\n  ({d['cut']})" if d.get("cut") else ""))
     return f"{name.upper()}: " + str(d)[:200]
+
+
+#: matched rows of a lookup the model is shown (the totals count every row)
+LOOKUP_SHOWN = 8
 
 
 class SimpleResult:
@@ -744,10 +772,10 @@ def _explore_step(source: Any, survey: Survey, action: Dict[str, Any], shown_bef
     kind, why = str(action["action"]).lower(), _clean(action.get("why"))
     name = _clean(action.get("line"))
     line = _line_named(survey, name) if name else None
-    if kind in ("map", "grep", "stages", "read", "bind", "unbind"):
+    if kind in ("map", "grep", "stages", "read", "bind", "unbind", "lookup"):
         args = {k: action[k] for k in {"map": (), "grep": ("query", "number", "unit", "sheet", "max_hits"), "stages": ("sheet",),
                                        "read": ("sheet", "range", "row", "around", "block"), "bind": ("line", "sheet", "range", "role", "kind", "why"),
-                                       "unbind": ("id",)}[kind] if action.get(k) not in (None, "")}
+                                       "unbind": ("id",), "lookup": ("sheet", "where", "sum", "by", "line")}[kind] if action.get(k) not in (None, "")}
         if "number" in args:
             args["number"] = str(args["number"])
         for k in ("row", "around", "block", "max_hits"):

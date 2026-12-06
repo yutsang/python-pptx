@@ -572,9 +572,64 @@ class ExploringFindings(unittest.TestCase):
                           "Finding 1 updated: Retained earnings do not tie (medium)", "Finding 1 updated: Retained earnings do not tie (medium)",
                           "Finding 1 again: updated 2 times already: it stands"])
         self.assertEqual(out["findings"][0]["what"], "w3")
-        self.assertIn({"kind": "stop", "text": "2 replies in a row did nothing new: stopped"}, out["steps"])
-        self.assertEqual(out["model_calls"], 6, "the reply after two idle ones is not asked for")
+        # 2026-12-06, the sixth run: with an area open, two idle replies give one last reply to write in, then the run ends
+        self.assertIn({"kind": "gate", "text": "2 replies in a row did nothing new: one last reply to write the findings and answer the open areas"}, out["steps"])
+        self.assertIn("THIS IS YOUR LAST REPLY", router.shown[6])
+        self.assertIn("REPLIES LEFT: 1", router.shown[6])
+        self.assertEqual(out["model_calls"], 7)
+        self.assertIn({"kind": "done", "text": "enough"}, out["steps"], "the last reply's done is let through")
         self.assertEqual(self.book.areas["debt"]["state"], "not_looked")
+
+    def test_a_finding_in_the_last_reply_is_kept_with_its_checks_not_sent_back(self):
+        off = {"action": "finding", "area": "revenue", "title": "Off", "accounts": [REVENUE], "what": "w",
+               "figures": [{"label": "x", "expr": "10/4", "value": 3, "unit": "x"}]}
+        out, router = self.run_findings([{"actions": [off]}], steps=1)
+        self.assertEqual([(f["title"], [c["status"] for c in f["checks"]]) for f in out["findings"]], [("Off", ["off"])])
+
+    def test_two_idle_replies_with_every_area_answered_stop_the_run(self):
+        grep = {"action": "grep", "query": "customer"}
+        again = {"action": "area", "area": "consistency", "verdict": "cleared", "why": "what the panel flags is answered in the tables"}
+        out, router = self.run_findings([{"actions": self.clear_all()}, {"actions": [again, grep]}, {"actions": [grep]}, {"actions": [grep]},
+                                         {"actions": [{"action": "done"}]}], steps=6)
+        self.assertEqual(out["steps"][-1], {"kind": "stop", "text": "2 replies in a row did nothing new: stopped"})
+        self.assertEqual(out["model_calls"], 4)
+
+    def test_steps_set_aside_are_said_told_and_kept_and_a_finding_or_area_in_another_form_is_taken(self):
+        # 2026-12-06, the sixth run: both books ended with no finding and every area not looked at, and nothing said what the model had sent
+        untitled = {"action": "finding", "area": "revenue", "what": "no title here"}
+        label = {"action": "area", "area": "Debt and debt-like items", "verdict": "no data", "why": "there is no borrowing in the book"}
+        nested = {"action": "finding", "finding": {"title": "Nested", "area": "cash", "what": "w", "figures": []}}
+        ratios = [{"action": "ratio", "label": f"r{i}", "expr": f"{i}+1"} for i in range(8)]
+        out, router = self.run_findings([{"actions": [untitled, label, {"action": "note", "line": REVENUE, "note": "x"}]},
+                                         {"actions": [nested] + ratios}, {"actions": [untitled, {"action": "done"}]}], steps=3)
+        ignored = [x["text"] for x in out["steps"] if x["kind"] == "ignored"]
+        self.assertEqual(ignored, ["1 item(s) not a step of step 4: note", "a finding with no title (it came with: area, what)",
+                                   "1 step(s) past the eighth: ratio", "a finding with no title (it came with: area, what)"])
+        self.assertIn('NOT TAKEN: a finding with no "title" (it came with: area, what)', router.shown[1])
+        self.assertIn("NOT TAKEN: 1 item(s) of your reply are not a step here (note)", router.shown[1])
+        self.assertIn("NOT TAKEN: 1 step(s) after the eighth (ratio): a reply carries 8 steps", router.shown[2])
+        self.assertEqual(self.book.areas["debt"]["state"], "no_data", "an area named by its label, 'no data' as the ledger writes it")
+        self.assertEqual([(f["title"], f["areas"]) for f in out["findings"]], [("Nested", ["cash"])], "a finding sent inside 'finding' is read")
+        self.assertEqual(len(out["replies"]), 3)
+        self.assertEqual(len(out["not_taken_replies"]), 3, "each reply with a step not taken is kept whole")
+        self.assertNotIn({"kind": "gate", "text": "2 replies in a row did nothing new: one last reply to write the findings and answer the open areas"},
+                         out["steps"], "a step set aside for its form is not a repeat")
+
+    def test_a_long_table_is_looked_up_by_the_agents_columns_and_its_totals_are_numbers_seen(self):
+        # 2026-12-06: a trial balance of a whole portfolio, one row per company, year and account; no range of it binds
+        line = self.book.line(REVENUE)
+        frame = long_table(line.period, line.value)
+        wan = round(line.value / 10000.0, 1)
+        look = {"action": "lookup", "sheet": "TB", "where": {"项目简称": "Target", "D": "=实收资本"}, "sum": "FDD金额", "by": "年份", "line": REVENUE}
+        cite = {"action": "finding", "area": "equity", "title": "Capital", "accounts": [REVENUE], "what": "w",
+                "figures": [{"label": "twice", "expr": f"{wan} * 2", "value": wan * 2, "unit": "万元"}]}
+        with on_a_long_table(frame):
+            out, router = self.run_findings([{"actions": [look]}, {"actions": [cite]}, {"actions": [{"action": "done"}]}], steps=3)
+        shown = router.shown[1]
+        self.assertIn(f"LOOKUP TB (header row 1) where B 项目简称 ~ Target, D 科目 ~ =实收资本: 2 row(s)", shown)
+        self.assertIn(f"line {REVENUE} at {line.period} {wan:,.1f}万: the {line.period[:4]} total ties, opposite sign", shown)
+        self.assertNotIn("Other", shown.split("LOOKUP TB")[1].split("WORKED OUT")[0], "another company's rows are not read")
+        self.assertEqual([c["status"] for c in out["findings"][0]["checks"]], ["ok"], "a total the lookup showed is a number seen")
 
     def test_a_figure_mixing_a_part_year_with_a_full_year_and_words_rising_the_wrong_way_are_sent_back(self):
         from fdd_utils.agent import findings as FD
@@ -607,6 +662,68 @@ class ExploringFindings(unittest.TestCase):
 
 
 @unittest.skipUnless(os.path.exists(WORKBOOK), "needs a databook (FDD_FLOW_WORKBOOK)")
+def long_table(period, value):
+    """A trial balance as a long table: one row per company, year and account, a target company and another, a detail account under the target's."""
+    import pandas as pd
+    year = int(str(period)[:4])
+    rows = [["Portfolio", "项目简称", "年份", "科目", "FDD金额"]]
+    for y in (year - 1, year):
+        rows += [["P", "Target", y, "实收资本", -float(value)], ["P", "Other", y, "实收资本", -3.0 * float(value)]]
+    rows.append(["P", "Target", year, "实收资本-股东甲", -1000.0])
+    return pd.DataFrame(rows)
+
+
+@contextlib.contextmanager
+def on_a_long_table(frame, sheet="TB"):
+    """The book with one more visible sheet, the long table (explore reads the sheets through frames and visible)."""
+    real_frames, real_visible = X.frames, X.visible
+    with mock.patch.object(X, "frames", lambda source: {**real_frames(source), sheet: frame}), \
+            mock.patch.object(X, "visible", lambda source: {**real_visible(source), sheet: {"unit_markers": []}}):
+        yield
+
+
+class LongTable(unittest.TestCase):
+    """lookup: the agent names the columns and the values; Python reads the rows and adds them up."""
+
+    def setUp(self):
+        self.src = load()
+        self.book = S.attach(self.src)
+        self.line = self.book.line(REVENUE)
+        self.frame = long_table(self.line.period, self.line.value)
+
+    def test_the_rows_of_one_company_and_account_by_year_and_how_the_latest_year_compares(self):
+        with on_a_long_table(self.frame):
+            d = X.lookup(self.src, self.book, "TB", {"B": "Target", "科目": "=实收资本"}, "E", "C", REVENUE)
+            loose = X.lookup(self.src, self.book, "TB", {"项目简称": "Target", "科目": "实收资本"}, "FDD金额")
+        year = str(self.line.period)[:4]
+        self.assertEqual((d["header_row"], d["matched"]), (1, 2))
+        self.assertEqual(d["sum"]["by"][year]["total"], -round(float(self.line.value), 2))
+        self.assertEqual(sorted(d["sum"]["by"]), [str(int(year) - 1), year])
+        self.assertEqual((d["tie"]["status"], d["tie"]["sign"], d["tie"]["against"]), ("ties", "opposite", f"the {year} total"))
+        self.assertEqual(loose["matched"], 3, "a part of the cell: the detail account too")
+        self.assertEqual(loose["distinct"], {"D 科目": {"实收资本": 2, "实收资本-股东甲": 1}}, "and the model is shown that the account column holds two")
+
+    def test_a_column_that_is_not_there_says_which_are(self):
+        with on_a_long_table(self.frame):
+            with self.assertRaises(Exception) as caught:
+                X.lookup(self.src, self.book, "TB", {"公司": "Target"})
+        self.assertEqual(getattr(caught.exception, "code", ""), "UNKNOWN_COLUMN")
+        self.assertIn("B 项目简称", str(caught.exception))
+        with on_a_long_table(self.frame):
+            none = X.lookup(self.src, self.book, "TB", {"B": "Targat"}, "E", line=REVENUE)
+        self.assertEqual((none["matched"], none["values"], "tie" in none), (0, {"B 项目简称": ["Target", "Other"]}, False),
+                         "no row: what the column holds, and no comparison of nothing with the line")
+
+    def test_the_survey_runs_it_as_a_step_and_the_model_reads_what_it_found(self):
+        from fdd_utils.agent import tools as T
+        with on_a_long_table(self.frame):
+            event = G._explore_step(self.src, self.book, {"action": "lookup", "sheet": "TB", "where": {"B": "Target"}, "sum": "E", "line": REVENUE}, set())
+            refused = T.call_tool(self.src, "lookup", {"sheet": "TB", "where": "B=Target"})
+        self.assertTrue(event["gate"].startswith("LOOKUP TB (header row 1) where B 项目简称 ~ Target: 3 row(s)"), event["gate"])
+        self.assertIn("sum of E FDD金额", self.book.seen[-1])
+        self.assertEqual(refused.error["code"], "BAD_ARGS")
+
+
 class OnePaidRun(unittest.TestCase):
     """fdd_agent.py findings --survey --explore prints what the survey bound and confirmed, then the findings: steps 2 and 3 of the acceptance in one
     run, the survey paid once (2026-12-05, the owner: fewer rounds)."""
@@ -625,7 +742,7 @@ class OnePaidRun(unittest.TestCase):
                   {"actions": [{"action": "done"}]}]
         margin = {"action": "finding", "area": "revenue", "title": "Margin fell", "accounts": [REVENUE], "what": "the margin fell",
                   "figures": [{"label": "gross margin", "expr": "(10-12)/10*100", "value": -20, "unit": "%"}]}
-        findings = [{"actions": [margin] + [{"action": "area", "area": k, "verdict": "cleared", "why": "looked"} for k, _ in FD.AREAS]},
+        findings = [{"actions": [margin, {"action": "note", "line": REVENUE, "note": "x"}] + [{"action": "area", "area": k, "verdict": "cleared", "why": "looked"} for k, _ in FD.AREAS]},
                     {"actions": [{"action": "done"}]}]
         replies = {"survey": iter(survey), "findings": iter(findings)}
 
@@ -658,6 +775,8 @@ class OnePaidRun(unittest.TestCase):
         self.assertNotIn("REPLIES CUT OR NOT READ", kept, "none here")
         self.assertIn("1. [medium] Margin fell  areas revenue", kept)
         self.assertIn("figure gross margin = (10-12)/10*100 = -20 %  [ok, Python got -20.0]", kept, "each figure as written and as Python worked it out")
+        self.assertIn("  not taken: 1 item(s) not a step of step 4: note", text, "a step set aside is in the summary")
+        self.assertIn("FINDINGS REPLIES WITH A STEP NOT TAKEN (whole, the first three)\n{\"actions\": [{\"action\": \"finding\"", kept, "with the reply whole")
 
 
 if __name__ == "__main__":
