@@ -95,7 +95,7 @@ abf0a649725fb5b9  ad-hoc/workbench/test_codemap.py
 5cd6129431f72c6d  ad-hoc/workbench/test_deck_peek.py
 f85bfb788a5ef6b9  ad-hoc/workbench/test_delivery_decision.py
 16bbce6433cc306b  ad-hoc/workbench/test_evidence_contract.py
-3d1f05a79dcd407e  ad-hoc/workbench/test_explore.py
+a49661cbc895250f  ad-hoc/workbench/test_explore.py
 b70d3cc8c2f3db92  ad-hoc/workbench/test_extract_private_settings.py
 4269f153350e6343  ad-hoc/workbench/test_findings.py
 c00b78eef047e6a1  ad-hoc/workbench/test_graph.py
@@ -127,7 +127,7 @@ c631f436b6f4c19d  apply_private_settings.py
 727817ba1e46cdb2  deploy_check.py
 c9ce4e3cff2da97c  diagnose_capacity_gap.py
 9eb5d768f194fd76  diagnose_summary.py
-106c291ffd302190  fdd_agent.py
+a2f675edf5f143c5  fdd_agent.py
 ea7606dad5f8d502  fdd_app.py
 5768771098a63e93  fdd_utils/__init__.py
 0b8891bce3cd7fc9  fdd_utils/agent/__init__.py

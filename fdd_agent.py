@@ -701,10 +701,23 @@ def cmd_findings(args) -> int:
     with open("findings_run.txt", "w", encoding="utf-8") as fh:
         raw = [t.get("raw") for t in (survey.trail if survey is not None else []) if t.get("node") == "model" and t.get("raw")] + list(result.get("problem_replies") or [])
         fh.write(summary + ("\n\nSURVEY TRAIL\n" + "\n".join(_survey_trail(survey)) if args.survey else "")
-                 + ("\n\nREPLIES CUT OR NOT READ (whole)\n" + "\n\n----\n".join(raw) if raw else "") + "\n\nPANEL\n" + (result.get("panel") or "") + "\n\nSTEPS\n" + "\n".join(f"{s['kind']}: {s['text']}" for s in result["steps"]) + "\n")
+                 + ("\n\nREPLIES CUT OR NOT READ (whole)\n" + "\n\n----\n".join(raw) if raw else "") + "\n\nFINDINGS WITH THEIR FIGURES\n" + _finding_figures(result["findings"]) + "\n\nPANEL\n" + (result.get("panel") or "") + "\n\nSTEPS\n" + "\n".join(f"{s['kind']}: {s['text']}" for s in result["steps"]) + "\n")
     print(summary)
     print("whole run: findings_run.txt and findings_run.json (paste the summary above; send the .txt when asked)")
     return 0 if not result["error"] else 2
+
+
+def _finding_figures(findings) -> str:
+    """Each finding with what it says and every figure as the model wrote it (label = expression = value) and what Python made of it. 2026-12-06:
+    a finding said a gross margin of -5.33% on a revenue of 327.3 and a cost of 336.8 (about -2.9%), and only findings_run.json held the expression."""
+    out = []
+    for i, f in enumerate(findings, 1):
+        out.append(f"{i}. [{f.get('severity')}] {f.get('title')}  areas {','.join(f.get('areas') or []) or '-'}  accounts {','.join(f.get('accounts') or []) or '-'}")
+        out += [f"   {k}: {' '.join(str(f.get(k)).split())[:400]}" for k in ("what", "why", "ask") if f.get(k)]
+        for x, c in zip(f.get("figures") or [], (f.get("checks") or []) + [{}] * len(f.get("figures") or [])):
+            out.append(f"   figure {x.get('label')} = {x.get('expr')} = {x.get('value')} {x.get('unit') or ''}  [{c.get('status', '-')}"
+                       + (f", Python got {c.get('got')}" if c.get("got") is not None else "") + (f", not seen: {c.get('foreign')}" if c.get("foreign") else "") + "]")
+    return "\n".join(out) or "(none)"
 
 
 def cmd_state(args) -> int:

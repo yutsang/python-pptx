@@ -536,7 +536,10 @@ class OnePaidRun(unittest.TestCase):
         survey = [{"actions": [{"action": "bind", "line": REVENUE, "sheet": CROSS_SHEET, "range": CROSS_RANGE, "role": "support", "kind": "breakdown", "why": "by customer"},
                                {"action": "question", "line": REVENUE, "question": "who are the customers?"}]},
                   {"actions": [{"action": "done"}]}]
-        findings = [{"actions": [{"action": "area", "area": k, "verdict": "cleared", "why": "looked"} for k, _ in FD.AREAS]}, {"actions": [{"action": "done"}]}]
+        margin = {"action": "finding", "area": "revenue", "title": "Margin fell", "accounts": [REVENUE], "what": "the margin fell",
+                  "figures": [{"label": "gross margin", "expr": "(10-12)/10*100", "value": -20, "unit": "%"}]}
+        findings = [{"actions": [margin] + [{"action": "area", "area": k, "verdict": "cleared", "why": "looked"} for k, _ in FD.AREAS]},
+                    {"actions": [{"action": "done"}]}]
         replies = {"survey": iter(survey), "findings": iter(findings)}
 
         def model(system, user, max_tokens):
@@ -558,7 +561,7 @@ class OnePaidRun(unittest.TestCase):
         self.assertRegex(text, rf"bind B\d+ {REVENUE}: support {CROSS_SHEET}!{CROSS_RANGE} .*ties", "the range the survey bound, with its tie")
         self.assertIn(f"ask  {REVENUE}: who are the customers?", text)
         self.assertLess(text.index("SURVEY (step 2)"), text.index("FINDINGS (step 4"))
-        self.assertIn("areas: revenue cleared", text)
+        self.assertIn("areas: revenue finding", text)
         self.assertRegex(text, r"survey did: \d+ reply\(ies\); steps .*bind 1, question 1", "what the model did in the survey, counted once each")
         self.assertIn("refused/ignored x2  done: sent back:", text)
         with open(os.path.join(tmp, "findings_run.txt"), encoding="utf-8") as fh:
@@ -566,6 +569,8 @@ class OnePaidRun(unittest.TestCase):
         self.assertIn("SURVEY (step 2)", kept, "the file keeps both")
         self.assertIn("SURVEY TRAIL", kept)
         self.assertNotIn("REPLIES CUT OR NOT READ", kept, "none here")
+        self.assertIn("1. [medium] Margin fell  areas revenue", kept)
+        self.assertIn("figure gross margin = (10-12)/10*100 = -20 %  [ok, Python got -20.0]", kept, "each figure as written and as Python worked it out")
 
 
 if __name__ == "__main__":
