@@ -361,8 +361,7 @@ def _parse_action(text: str) -> Optional[Dict[str, Any]]:
 
 
 def _line_named(survey: Survey, name: str) -> Optional[Line]:
-    wanted = _clean(name).casefold()
-    return next((x for x in survey.lines if _active(x) and x.name.casefold() == wanted), None)
+    return survey.line(_clean(name))            # a row of STATE copied whole, or "BS 固定资产", finds the line too (state.name_candidates)
 
 
 def _do_search(source: Any, survey: Survey, line: Optional[Line], query: str, why: str) -> Dict[str, Any]:

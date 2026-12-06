@@ -103,6 +103,31 @@ class Books(unittest.TestCase):
         router.call_as("primary", "s", "u", 3000, "findings")
         self.assertEqual(call.max_tokens, 3000, "the step's own ask still holds under the wider cap")
 
+    def test_the_widened_ceiling_reaches_the_provider_request_through_the_sessions_own_client(self):
+        # 2026-12-06, the third real run: the router widened findings to 6000 and the client clamped it back to the role's 1500. The test above
+        # stopped at the role's call; this one goes through WorkSession._spec and AIClientModel to what get_response is asked for.
+        sent = []
+
+        class Client:
+            def __init__(self, model_type="", agent_name="", language="", model_name=None):
+                self.model_type, self.config_details = model_type, {"chat_model": "m"}
+
+            def get_response(self, user, system, temperature=0.1, max_tokens=None, **kw):
+                sent.append(max_tokens)
+                return {"content": "x"}
+
+        from fdd_utils.agent.workspace import WorkSession
+        work = WorkSession.__new__(WorkSession)
+        work._clients, work.source, work.config = {}, SimpleNamespace(language="Chi"), {"agent": {"explore": True}}
+        with mock.patch("fdd_utils.ai.client.AIClient", Client):
+            role = work._spec("primary", {"provider": "dashscope", "model": "m", "max_output": 1500})
+        router = R.RoutedModel(role)
+        router.purpose_output = {"findings": 6000, "survey": 6000}
+        router.call_as("primary", "s", "u", 6000, "findings")
+        router.call_as("primary", "s", "u", 3000, "survey")
+        router.call_as("primary", "s", "u", 6000, "writer")
+        self.assertEqual(sent, [6000, 3000, 1500], "the provider is asked for the widened ceiling; the writer keeps the role's cap")
+
     def test_the_session_router_widens_the_survey_and_findings_only_with_explore(self):
         from fdd_utils.agent.workspace import WorkSession
         work = WorkSession.__new__(WorkSession)

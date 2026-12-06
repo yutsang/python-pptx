@@ -599,6 +599,25 @@ def _clean_finding(step: Dict[str, Any]) -> Dict[str, Any]:
             "figures": [x for x in (step.get("figures") or []) if isinstance(x, dict)][:6] if isinstance(step.get("figures"), list) else []}
 
 
+def _title_key(title: str) -> str:
+    import re
+    return re.sub(r"[\s\W_]+", "", str(title or "")).casefold()
+
+
+def _same_finding(finding: Dict[str, Any], recorded: List[Dict[str, Any]]) -> Optional[int]:
+    """The index of a recorded finding this one repeats: the same title once spaces and punctuation are left out, or one title inside the other
+    about the same account ("未分配利润与净利润不一致" and "未分配利润与净利润不一致，可能存在股利分配或调整"). None: it is new."""
+    key = _title_key(finding.get("title"))
+    accounts = {str(a).casefold() for a in finding.get("accounts") or []}
+    for i, f in enumerate(recorded):
+        other = _title_key(f.get("title"))
+        if key and other == key:
+            return i
+        if key and other and (key in other or other in key) and accounts & {str(a).casefold() for a in f.get("accounts") or []}:
+            return i
+    return None
+
+
 def _ledger_text(ledger: Dict[str, Dict[str, Any]]) -> str:
     lines = []
     for key, a in ledger.items():
@@ -678,6 +697,7 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
 
     ceiling = EXPLORE_REPLY_TOKENS if explore else 3000
     searched_words: List[Any] = []                                          # the words of each search, in any order (a repeat is said, with agent.explore)
+    no_tab: set = set()                                                     # lines with no tab it asked to open (a second ask is a repeat, with agent.explore)
 
     def say(kind: str, text: str) -> None:
         out["steps"].append({"kind": kind, "text": text})
@@ -742,8 +762,23 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                 break
             if action == "open":
                 name = str(step.get("account") or "").strip()
-                hit = names.get(name.casefold())
-                if hit is None or not hit[1]:
+                hit = next((names[c] for c in S.name_candidates(name) if c in names), None)
+                if (hit is None or not hit[1]) and explore:
+                    # 2026-12-06: a Portfolio I book's run opened 营业外收入, a line with no tab, 19 times in 24 replies; each time it read the
+                    # same "no tab". It is told where the workbook speaks of the line and which tools reach it, and a second ask is a repeat.
+                    key = (hit[0] if hit else name).casefold()
+                    if key in no_tab:
+                        seen.append(f"OPEN {name}: asked before, and it still has no tab. Do not open it again: grep its name or a number, or read a range.")
+                        say("open", f"{name} again: no tab behind it")
+                        continue
+                    no_tab.add(key)
+                    line = next((x for x in lines if x.name.casefold() == key), None)
+                    where = ", ".join(str(h.get("location") or f"{h.get('sheet')}!{h.get('address')}") for h in (getattr(line, "hits", None) or [])[:6])
+                    seen.append(f"OPEN {name}: no tab behind it; the Financials line is all OPEN can show."
+                                + (f" The workbook speaks of it at {where}: read one of those ranges, or grep its name or its balance." if where
+                                   else " grep its name or its balance to find it elsewhere in the workbook."))
+                    say("open", f"{name}: no tab behind it")
+                elif hit is None or not hit[1]:
                     seen.append(f"OPEN {name}: no tab to open for it (a line with no tab is only the Financials)")
                     say("open", f"{name}: no tab behind it")
                 elif hit[1] in opened_tabs:
@@ -834,6 +869,21 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                     finding["lines"] = sorted({names[a.casefold()][0] for a in finding["accounts"] if a.casefold() in names}
                                               | {x.name for x in lines if x.tab and x.tab in finding["accounts"]})
                     finding["bindings"] = sorted({b.id for ln in finding["lines"] for b in book.bindings_of(ln)})
+                    same = _same_finding(finding, out["findings"])
+                    if same is not None:
+                        # 2026-12-06: the second real run recorded 15 findings, about six of them different: the model sent the same title
+                        # again with one figure more. The later one replaces the earlier, in its place, with the areas of both.
+                        old = out["findings"][same]
+                        finding["areas"] = list(dict.fromkeys(old["areas"] + finding["areas"]))
+                        out["findings"][same] = finding
+                        for key in finding["areas"]:
+                            ledger[key]["state"] = "finding"
+                            titles = [t for t in ledger[key]["findings"] if t != old["title"]]
+                            ledger[key]["findings"] = titles + [finding["title"]]
+                        seen.append(f"FINDING {same + 1} UPDATED: “{finding['title']}” was recorded already (as “{old['title']}”); this one replaces it. "
+                                    "Send a finding again only to correct it; a new finding is about something not in FINDINGS RECORDED.")
+                        say("finding", f"Finding {same + 1} updated: {finding['title']} ({finding['severity']})")
+                        continue
                 out["findings"].append(finding)
                 for key in finding["areas"]:
                     ledger[key]["state"] = "finding"

@@ -60,6 +60,16 @@ class Refusals(unittest.TestCase):
             return exc.code
         return "bound"
 
+    def test_a_line_is_found_by_a_row_of_the_state_copied_whole_or_with_its_statement_in_front(self):
+        # 2026-12-06: a Portfolio I book's survey had 21 of its 61 steps refused for "BS | 固定资产 | 5,510.9 | ..." as the line
+        book = S.BookState(lines=[S.LineState(name="固定资产", statement="BS"), S.LineState(name="Operating income", statement="IS")])
+        fixed = book.line("固定资产")
+        for said in ("BS | 固定资产 | 5,510.9 | tab: 固定资产 | supported", "BS 固定资产", "BS · 固定资产", "固定资产 ", "bs｜固定资产｜1.0"):
+            self.assertIs(book.line(said), fixed, said)
+        self.assertIs(book.line("IS: operating income"), book.line("Operating income"))
+        for said in ("tab: 固定资产", "BS", "", None, "固定资产 note"):
+            self.assertIsNone(book.line(said), said)
+
     def test_each_refusal_says_why(self):
         self.assertEqual(self.code(sheet="Old"), "HIDDEN_SHEET")
         self.assertEqual(self.code(line="No such line"), "UNKNOWN_LINE")
@@ -472,6 +482,28 @@ class ExploringFindings(unittest.TestCase):
         out = FD.investigate(self.src, router, state=self.book, max_steps=3, explore=True)
         self.assertIn("again: the same as before", [x for x in out["steps"] if x["kind"] == "search"][1]["text"])
         self.assertEqual(out["problem_replies"], ["I think the answer is {not json"])
+
+    def test_a_finding_sent_again_replaces_the_one_recorded_and_a_line_with_no_tab_opened_twice_is_a_repeat(self):
+        # 2026-12-06, the third real run: 15 findings of which about six differed (the same title again with a figure more), and a line with no
+        # tab opened 19 times in 24 replies.
+        first = {"action": "finding", "area": "equity", "title": "Retained earnings do not tie to net profit", "accounts": ["Retained earnings"],
+                 "what": "w", "figures": []}
+        longer = dict(first, area="consistency", title="Retained earnings do not tie to net profit, possibly a dividend")
+        again = dict(first, title="retained earnings do NOT tie to net profit.")
+        other = {"action": "finding", "area": "revenue", "title": "Revenue grew", "accounts": [REVENUE], "what": "w", "figures": []}
+        out, router = self.run_findings([
+            {"actions": [first, {"action": "open", "account": "Other non-current assets"},
+                         {"action": "open", "account": "BS | Other non-current assets | 12.0 | tab: (none)"}]},
+            {"actions": [longer, again, other]},
+            {"actions": [{"action": "done"}]}], steps=3)
+        self.assertEqual([f["title"] for f in out["findings"]], [again["title"], "Revenue grew"], "the later one in the earlier one's place")
+        self.assertEqual(out["findings"][0]["areas"], ["equity", "consistency"])
+        self.assertEqual(self.book.areas["consistency"]["findings"], [again["title"]])
+        self.assertIn("speaks of it at", router.shown[1], "a line with no tab says where the workbook speaks of it")
+        self.assertIn("asked before, and it still has no tab", router.shown[1], "the second open, as a row of the state, is the same line")
+        self.assertIn("FINDING 1 UPDATED", router.shown[2])
+        self.assertEqual([x["text"] for x in out["steps"] if x["kind"] == "finding"][1:3],
+                         [f"Finding 1 updated: {longer['title']} (medium)", f"Finding 1 updated: {again['title']} (medium)"])
 
     def test_look_again_carries_on_from_the_state(self):
         first, _ = self.run_findings([{"actions": [{"action": "finding", "area": "debt", "title": "First", "what": "w", "figures": []},

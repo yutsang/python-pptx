@@ -249,8 +249,11 @@ class WorkSession:
         effort, max_output = selection.get("reasoning_effort") or "", selection.get("max_output")
         key = (role, provider, model, thinking, effort, max_output)
         if key not in self._clients:
+            # The role's max_output is applied once, by the router (RoleSpec.max_output below), which may widen it for one purpose
+            # (agent.explore_max_output). 2026-12-06: the client was given it too and clamped again, so the survey's and the findings'
+            # replies were still cut at 1500 after the router had widened them to 6000 (the second real run: 3478 characters, "ceiling 6000").
             self._clients[key] = AIClientModel(model_type=provider, model_name=model or None, language=self.source.language,
-                                               thinking=thinking, ledger_stage=f"agent_{role}", reasoning_effort=effort, max_output=max_output)
+                                               thinking=thinking, ledger_stage=f"agent_{role}", reasoning_effort=effort)
         call = self._clients[key]
         if call.provider_fallback and not bool((F._agent_block(self.config).get("allow_provider_fallback"))):
             # AIClient quietly answers from another configured provider when the requested one is not configured. For the agent

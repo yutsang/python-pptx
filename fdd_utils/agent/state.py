@@ -45,6 +45,20 @@ STALE = "stale"            # the range read differently after a refresh: not use
 TIES, BRIDGED, DIFFERS, NOT_COMPARABLE = "ties", "bridged", "differs", "not_comparable"
 
 
+def name_candidates(text: Any) -> List[str]:
+    """What a model may have meant by `text` as a line's name, casefolded, most literal first: the text itself, each cell of a state row it
+    copied whole ("BS | 固定资产 | 5,510.9 | tab: 固定资产"), and the text without its statement in front ("BS 固定资产", "IS · 营业收入")."""
+    import re
+    whole = str(text or "").strip()
+    out = [whole] + [c.strip() for c in re.split(r"[|｜]", whole)]
+    out += [re.sub(r"^(?:BS|IS)\s*[·:：\-]?\s*", "", c, flags=re.I) for c in list(out)]
+    seen: List[str] = []
+    for c in (x.casefold() for x in out):
+        if c and c not in seen:
+            seen.append(c)
+    return seen
+
+
 def _from(cls: Any, data: Dict[str, Any]) -> Any:
     names = {f.name for f in fields(cls)}
     return cls(**{k: v for k, v in (data or {}).items() if k in names})
@@ -157,8 +171,10 @@ class BookState:
         return [x for x in self.lines if x.status != SKIPPED and not x.tab]
 
     def line(self, name: str) -> Optional[LineState]:
-        wanted = str(name or "").strip().casefold()
-        return next((x for x in self.lines if x.status != SKIPPED and x.name.casefold() == wanted), None)
+        """The line by its name. A model also sends a row of the state copied whole ("BS | 固定资产 | 5,510.9 | tab: ...") or the name after its
+        statement ("BS 固定资产"): 2026-12-06, the second real run on a Portfolio I book had 21 of its 61 survey steps refused for that."""
+        active = {x.name.casefold(): x for x in self.lines if x.status != SKIPPED}
+        return next((active[c] for c in name_candidates(name) if c in active), None)
 
     def line_of_tab(self, tab: str) -> Optional[LineState]:
         return next((x for x in self.lines if x.status != SKIPPED and x.tab == tab), None)
