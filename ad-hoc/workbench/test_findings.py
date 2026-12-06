@@ -173,6 +173,18 @@ class Ledger(unittest.TestCase):
         self.assertIn("from 95.1万元 to 126.7万元 is a rise, not “下降”", got[0])
         self.assertIn("from 19.1% to 7.0% is a fall, not “上升”", got[1])
 
+    def test_numbers_in_the_words_that_no_figure_or_table_gives_and_a_sign_put_on_a_balance_are_told(self):
+        # 2026-12-07, the seventh run
+        figures = [{"value": 74.2}, {"value": 76.5}, {"value": 76.3}]
+        got = FD.words_not_seen("长期借款占总负债的比例分别为77.3%、76.7%和76.3%，周转天数120天，余额3,715.0万元，降幅达22.0%", [3715.0, 76.33], figures)
+        self.assertEqual([g.split(" ")[0] for g in got], ["77.3%", "76.7%", "22.0%"], got)
+        self.assertEqual(FD.words_not_seen("周转天数49%", [48.68], []), [], "49 is 48.68 rounded")
+        signed = FD.words_not_seen("应交税费从-44.9万元变为-490.7万元，管理费用80.2万元", [44.9, -490.7, -80.2], [])
+        self.assertEqual(signed, ["-44.9万元 was seen only as 44.9万元: check its sign"], "an expense written as its size is left alone")
+        self.assertEqual(FD.wrong_signs({"expr": "-490.7 - (-44.9)"}, [44.9, -490.7]), "-44.9 was seen only as 44.9: check its sign")
+        self.assertEqual(FD.wrong_signs({"expr": "-1628.7 - (-1560.0)"}, [-1628.7, -1560.0, 1560.0]), "", "seen with both signs")
+        self.assertEqual(FD.wrong_signs({"expr": "327.3 - 336.8"}, [327.3, -336.8]), "", "a cost written as its size")
+
     def test_the_panel_says_what_it_could_not_find_and_is_empty_without_statements(self):
         self.assertEqual(FD.panel(SimpleNamespace(bs_is_results={})), ("", []))
         text, _ = FD.panel(self.src())

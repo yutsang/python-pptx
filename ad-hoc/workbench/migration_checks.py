@@ -66,6 +66,7 @@ SUITES = [
     "test_review_flow",         # the app's workspace (a tab per account, a chat in each, one OK per step: data, then comments); real-book, skipped without a workbook
     "test_findings",            # step 4: the key findings of the whole book; each figure is worked out again by Python from the model's expression; no model
     "test_buyside",             # agent.buyside: the buyer's-adviser rule and the team's sentences in the writer's prompt; the prompt without the flag is unchanged
+    "test_acceptance_findings", # the acceptance run of step 4: which books it picks and the line it reads off each run; a stub run
     "test_state",               # the one state of a databook and the agent's raw moves on the workbook (map, grep, stages, read, bind); no model
     "test_explore",             # bindings: Python's reading, a range the agent binds, the gates, the facts, the survey and findings with the new tools; scripted
     "test_graph",               # the Financials-first survey: a state graph (inventory, locate, support) with a supervisor and gates, no model; real-book part skips without a workbook

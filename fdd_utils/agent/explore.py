@@ -401,7 +401,7 @@ def lookup(source: Any, state: Any, sheet: str, where: Dict[str, Any], total: st
                                                       if (t := _plain(frame.iat[r, c]))))[:8] for c, _ in conditions}
     if matched and target is not None and sum_col is not None and target.value is not None:
         year = str(target.period or "")[:4]
-        keys = [k for k in groups if year and year in k]
+        keys = [k for k in groups if year and year in k] or [k for k in groups if year and re.search(rf"(?<!\d){year[2:]}$", k)]   # '6M26' (2026-12-07)
         amount, what = ((groups[keys[0]]["total"], f"the {keys[0]} total") if len(keys) == 1 else (grand, "the total"))
         tie = tie_status(amount * mult, float(target.value))
         out["tie"] = {"line": target.name, "period": target.period, "balance_wan": round(float(target.value) / 10000.0, 1), "against": what,

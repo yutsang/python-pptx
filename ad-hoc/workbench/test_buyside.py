@@ -33,6 +33,39 @@ class Buyside(unittest.TestCase):
         self.assertIn('"inference": false}', adviser, "the claim schema is still there")
         self.assertTrue(adviser.rstrip().endswith("Keep a sentence to one period or one line and at most six figures; a longer list is two sentences."))
 
+    def test_the_adviser_writes_one_paragraph_and_not_a_list_of_dated_figures(self):
+        # 2026-12-07, the owner: the comments read as a template, restate the figures and are worded stiffly
+        adviser, plain = C.writer_system_prompt("Chi", True), C.writer_system_prompt("Chi")
+        self.assertIn("9. ONE PARAGRAPH, AS A PERSON WRITES IT", adviser)
+        self.assertIn("do not open every sentence with a date", adviser)
+        self.assertLess(adviser.index("8. You are the buyer's adviser"), adviser.index("9. ONE PARAGRAPH"))
+        self.assertNotIn("ONE PARAGRAPH", plain, "without agent.buyside the writer's prompt is unchanged")
+
+    def test_book_buyside_turns_the_adviser_on_for_the_run_and_paragraphs_writes_each_accounts_text(self):
+        import contextlib
+        import io
+        import fdd_agent
+        from unittest import mock
+        seen = {}
+
+        def open_book(*a, **kw):
+            seen["config"] = kw.get("config")
+            raise SystemExit(0)
+        with mock.patch("fdd_utils.agent.book.open_book", open_book), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                fdd_agent.main(["book", "x.xlsx", "--buyside", "--no-deck", "--model", "local"])
+        self.assertTrue(F.buyside(seen["config"]))
+        with mock.patch("fdd_utils.agent.book.open_book", open_book), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                fdd_agent.main(["book", "x.xlsx", "--no-deck", "--model", "local"])
+        self.assertIsNone(seen["config"], "without the flag config.yml decides, as before")
+        cand = SimpleNamespace(claims=[{"text": "货币资金余额648.7万元，"}, {"text": "均为银行存款。"}],
+                               outcome={"verdicts": [{"verdict": "verified"}, {"verdict": "inference"}]})
+        work = SimpleNamespace(source=SimpleNamespace(candidates={"Cash": cand}))
+        text = fdd_agent._paragraphs(work, ["Cash", "AR"])
+        self.assertIn("== Cash (verified 1, inference 1)\n货币资金余额648.7万元，均为银行存款。", text)
+        self.assertIn("== AR: no paragraph", text)
+
     def test_the_teams_sentences_for_an_account_are_picked_by_the_alias_and_the_language_of_the_report(self):
         session = SimpleNamespace(mappings=load_mappings())
         chinese = C.style_examples(session, "货币资金", "Chi")

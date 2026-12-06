@@ -41,6 +41,7 @@ ad-hoc/pptx-probes/remerge_without_rollup.py
 ad-hoc/pptx-probes/tally_packing_passes.py
 ad-hoc/pptx-probes/tie_details_to_pl.py
 ad-hoc/pptx-probes/trace_report_tables.py
+ad-hoc/workbench/acceptance_findings.py
 ad-hoc/workbench/agent_acceptance.py
 ad-hoc/workbench/baseline_pack.py
 ad-hoc/workbench/baseline_snapshot.py
@@ -78,6 +79,7 @@ ad-hoc/workbench/score_reference.py
 ad-hoc/workbench/score_review.py
 ad-hoc/workbench/slim_compare.py
 ad-hoc/workbench/stale_files.py
+ad-hoc/workbench/test_acceptance_findings.py
 ad-hoc/workbench/test_agent_controller.py
 ad-hoc/workbench/test_agent_flows.py
 ad-hoc/workbench/test_agent_panel.py

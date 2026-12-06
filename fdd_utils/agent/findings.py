@@ -262,6 +262,66 @@ def wrong_directions(text: str) -> List[str]:
     return out
 
 
+def _tolerance(written: str) -> float:
+    """How far a number written with this many decimals may be from the one it rounds: 49 for 48.68, 52.8 for 52.85."""
+    m = re.search(r"\.(\d+)", str(written or ""))
+    return max(0.06, 0.5 * 10 ** -(len(m.group(1)) if m else 0)) + 1e-9
+
+
+def _signed_literals(expr: Any) -> List[float]:
+    """The numbers of an expression with the sign written in front of each (evaluate gives them without): '-490.7 - (-44.9)' -> [-490.7, -44.9]."""
+    try:
+        tree = ast.parse(str(expr or "").replace("×", "*").replace("÷", "/").replace(",", "").replace("%", "").strip(), mode="eval")
+    except SyntaxError:
+        return []
+    out: List[float] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub) and isinstance(node.operand, ast.Constant) \
+                and isinstance(node.operand.value, (int, float)) and not isinstance(node.operand.value, bool):
+            out.append(-float(node.operand.value))
+    return out
+
+
+def _sign_flip(value: float, known: List[float], written: str = "") -> bool:
+    """A negative number whose size was seen only as a positive one: the sign was put on by the writer (2026-12-07, the seventh run: 应交税费
+    '从-44.9万元变为-490.7万元', the balance being 44.9). A positive written for a negative seen is left alone: an expense is written as its size."""
+    tol = _tolerance(written or f"{value}")
+    return value < 0 and any(k > 0 and abs(k - abs(value)) <= tol for k in known) and not any(k < 0 and abs(k - value) <= tol for k in known)
+
+
+def wrong_signs(figure: Dict[str, Any], known: List[float]) -> str:
+    """Why a figure's expression gives a number the other sign from the one seen, or ""."""
+    flipped = [x for x in _signed_literals(figure.get("expr")) if _sign_flip(x, known)]
+    return f"{flipped[0]:g} was seen only as {-flipped[0]:g}: check its sign" if flipped else ""
+
+
+def words_not_seen(text: str, known: List[float], figures: List[Dict[str, Any]]) -> List[str]:
+    """Each amount or percentage in a finding's words that is neither a number seen nor one of its figures, and each written negative whose size
+    was seen only as a positive. 2026-12-07, the seventh run: '占总负债的比例分别为77.3%、76.7%' over figures of 74.2% and 76.5%, '降幅达22.0%'
+    worked out nowhere, and '从-44.9万元' for a balance of 44.9."""
+    from ..ai import claims as cl
+    values = []
+    for f in figures or []:
+        try:
+            values.append(float(f.get("value")))
+        except (TypeError, ValueError):
+            continue
+    signed = list(known) + values
+    pool = [abs(x) for x in signed] + [float(c) for c in FREE_CONSTANTS]
+    out: List[str] = []
+    for a in cl.text_amounts(str(text or "")):
+        size = abs(float(a["value"])) / 10000.0                     # 万元, as the tables and the panel give them
+        tol = _tolerance(a["written"])
+        if not any(abs(size - k) <= tol for k in pool) and not any(abs(abs(float(a["value"])) - k) <= tol for k in pool):
+            out.append(f"{a['written']} is not a number you saw or worked out (a figure, the PANEL, a table): work it out as a figure or leave it out")
+        elif a.get("sign") == "-" and _sign_flip(-size, signed, a["written"]):
+            out.append(f"-{a['written']} was seen only as {a['written']}: check its sign")
+    for x in cl.text_percents(str(text or "")):
+        if not any(abs(abs(float(x["value"])) - k) <= _tolerance(x["written"]) for k in pool):
+            out.append(f"{x['written']} is not a number you saw or worked out (a figure, the PANEL, a table): work it out as a figure or leave it out")
+    return list(dict.fromkeys(out))
+
+
 # -- the panel: what Python works out before the model is asked anything ---------------------------------------------
 
 _PATTERNS: Dict[str, str] = {
@@ -726,6 +786,15 @@ def _same_finding(finding: Dict[str, Any], recorded: List[Dict[str, Any]]) -> Op
     return None
 
 
+def _contradicts(why: str, findings: List[Dict[str, Any]]) -> Optional[Tuple[int, str]]:
+    """(the index of a recorded finding, its account) when a verdict's reason names an account that finding is about; None otherwise."""
+    for i, f in enumerate(findings):
+        for account in list(f.get("accounts") or []) + list(f.get("lines") or []):
+            if len(str(account)) >= 2 and str(account) in str(why or ""):
+                return i, str(account)
+    return None
+
+
 def _ledger_text(ledger: Dict[str, Dict[str, Any]]) -> str:
     lines = []
     for key, a in ledger.items():
@@ -865,7 +934,7 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
         if progress is not None:
             progress(out["model_calls"], max_steps)
         content = (reply or {}).get("content")
-        steps, note = G._read_reply(content, EXPLORE_ACTIONS if explore else ACTIONS, 99 if explore else MAX_ACTIONS)
+        steps, note = G._read_reply(content, EXPLORE_ACTIONS if explore else ACTIONS, 99 if explore else MAX_ACTIONS, repair=explore)
         if explore:
             out.setdefault("replies", []).append(str(content or "")[:8000])
         if note and explore:                                                # the model reads it with what its last steps showed; the run keeps it
@@ -885,7 +954,7 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
         marks["ignored"] = False
         if explore:
             other = [str(x.get("action") or "no action") if isinstance(x, dict) else type(x).__name__
-                     for x in G._reply_items(content)[0] or [] if not (isinstance(x, dict) and str(x.get("action") or "").lower() in EXPLORE_ACTIONS)]
+                     for x in G._reply_items(content, repair=True)[0] or [] if not (isinstance(x, dict) and str(x.get("action") or "").lower() in EXPLORE_ACTIONS)]
             if other:
                 not_taken(f"{len(other)} item(s) of your reply are not a step here ({', '.join(dict.fromkeys(other))}); the steps are "
                           + ", ".join(EXPLORE_ACTIONS) + ".", f"{len(other)} item(s) not a step of step 4: {', '.join(dict.fromkeys(other))}"[:160])
@@ -1023,6 +1092,14 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                     if explore:
                         say("ignored", f"area {key}: a verdict with no reason")
                         marks["ignored"] = True
+                elif explore and verdict == "cleared" and key not in pushed_back and ledger[key]["state"] != "finding" and _contradicts(why, out["findings"]):
+                    # 2026-12-07, the seventh run: equity was cleared as "未分配利润与净利润差异已通过利润分配表解释" while a recorded finding said the
+                    # 45.8 was not explained. A verdict that calls fine an account a finding is about is sent back once; sent again, it stands.
+                    pushed_back.add(key)
+                    i, account = _contradicts(why, out["findings"])
+                    seen.append(f"AREA {key} NOT CLEARED: finding {i + 1} “{out['findings'][i]['title']}” is about {account}, which your reason calls fine. "
+                                "Send that finding again with this area as well, or clear the area again with a reason that squares with it.")
+                    say("gate", f"{ledger[key]['label']} not cleared: finding {i + 1} is about {account}")
                 elif explore and key == "consistency" and verdict == "cleared" and flags and key not in pushed_back:
                     # 2026-12-06, the fourth run: consistency was cleared as "retained earnings move with net profit" while the PANEL said they
                     # differ by 45.8. A verdict against what the panel flags is sent back once; sent again, it stands, with its reason.
@@ -1051,7 +1128,10 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                 if explore:                                     # 2026-12-06: a right sum of a half-year and a full year, and "从95.1下降至126.7", passed
                     mixed = [mixed_periods(x, basis) if c["status"] == "ok" else "" for x, c in zip(finding["figures"], checks)]
                     checks = [dict(c, status="mixed", why=m) if m else c for c, m in zip(checks, mixed)]
-                    wording = wrong_directions(finding["what"])
+                    # 2026-12-07, the seventh run: a sign put on a balance, and numbers in the words that no figure gives
+                    signs = [wrong_signs(x, _known(book)) if c["status"] == "ok" else "" for x, c in zip(finding["figures"], checks)]
+                    checks = [dict(c, status="sign", why=m) if m else c for c, m in zip(checks, signs)]
+                    wording = wrong_directions(finding["what"]) + words_not_seen(finding["what"], _known(book), finding["figures"])
                 bad = [(x, c) for x, c in zip(finding["figures"], checks) if c["status"] != "ok"]
                 tries = back.get(finding["title"], 0)
                 # with agent.explore, the last reply's finding is kept with its checks: it could not be sent again (2026-12-06, the sixth run)
@@ -1059,13 +1139,18 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                     back[finding["title"]] = tries + 1
                     why = "; ".join([f"{x.get('label')}: " + ("it works out to " + str(c.get("got")) if c["status"] == "off" else
                                                                "uses a number you have not seen (" + str(c.get("foreign")) + ")" if c["status"] == "foreign" else
-                                                               str(c.get("why")) if c["status"] == "mixed" else "not arithmetic")
+                                                               str(c.get("why")) if c["status"] in ("mixed", "sign") else "not arithmetic")
                                      + (f" [its numbers: {_origins(x.get('expr'), book)}]" if explore and c["status"] in ("off", "foreign") else "")
                                      for x, c in bad] + [f"its words: {w}" for w in wording])
                     seen.append(f"FINDING SENT BACK: {finding['title']}: {why}. Correct it and send it again.")
-                    say("sent_back", f"“{finding['title']}” sent back: " + ("a figure did not recompute" if any(c["status"] != "mixed" for _, c in bad) else
-                                                                             "a figure mixes a part-year amount with a full-year one" if bad else
-                                                                             "its words say a rise or a fall the other way"))
+                    kinds = {c["status"] for _, c in bad}
+                    reasons = (["a figure did not recompute"] if kinds - {"mixed", "sign"} else []) \
+                        + (["a figure mixes a part-year amount with a full-year one"] if "mixed" in kinds else []) \
+                        + (["a figure gives a number the other sign"] if "sign" in kinds else []) \
+                        + (["its words say a rise or a fall the other way"] if any(" is a fall, not " in w or " is a rise, not " in w for w in wording) else []) \
+                        + (["its words give a number not worked out"] if any("is not a number you saw" in w for w in wording) else []) \
+                        + (["its words give a number the other sign"] if any("check its sign" in w for w in wording) else [])
+                    say("sent_back", f"“{finding['title']}” sent back: " + "; ".join(reasons))
                     continue
                 finding["checks"] = checks
                 if wording:

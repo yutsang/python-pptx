@@ -460,7 +460,7 @@ class ExploringFindings(unittest.TestCase):
 
     def run_findings(self, replies, steps=6):
         from fdd_utils.agent import findings as FD
-        router = Router(replies)
+        router = RawRouter(replies)                 # a reply given as a string is sent as written
         out = FD.investigate(self.src, router, state=self.book, max_steps=steps, explore=True)
         return out, router
 
@@ -586,6 +586,19 @@ class ExploringFindings(unittest.TestCase):
         out, router = self.run_findings([{"actions": [off]}], steps=1)
         self.assertEqual([(f["title"], [c["status"] for c in f["checks"]]) for f in out["findings"]], [("Off", ["off"])])
 
+    def test_a_verdict_calling_fine_an_account_a_finding_is_about_is_sent_back_once_and_numbers_with_commas_are_read(self):
+        # 2026-12-07, the seventh run: equity cleared as explained while a finding said the gap was not; a reply read as cut for "value": 8,426.1
+        f = {"action": "finding", "area": "consistency", "title": "Retained earnings do not tie", "accounts": ["Retained earnings"], "what": "w", "figures": []}
+        clear = {"action": "area", "area": "equity", "verdict": "cleared", "why": "Paid-in capital and Retained earnings are stable"}
+        raw = ('```json\n{"actions": [{"action": "ratio", "label": "big", "expr": "11,067.9 * 1", "value": 11,067.9, "unit": "万元"}, '
+               + json.dumps(clear) + "]}\n```")
+        out, router = self.run_findings([{"actions": [f, clear]}, raw, {"actions": [{"action": "done"}]}], steps=3)
+        self.assertIn({"kind": "gate", "text": "Equity and net assets not cleared: finding 1 is about Retained earnings"}, out["steps"])
+        self.assertIn("AREA equity NOT CLEARED: finding 1 “Retained earnings do not tie” is about Retained earnings", router.shown[1])
+        self.assertIn({"kind": "ratio", "text": "big = 11,067.9万元"}, out["steps"], "the reply with 11,067.9 as a value is read whole")
+        self.assertEqual(self.book.areas["equity"]["state"], "cleared", "sent again, it stands")
+        self.assertNotIn("cut", [x["kind"] for x in out["steps"]])
+
     def test_two_idle_replies_with_every_area_answered_stop_the_run(self):
         grep = {"action": "grep", "query": "customer"}
         again = {"action": "area", "area": "consistency", "verdict": "cleared", "why": "what the panel flags is answered in the tables"}
@@ -644,7 +657,7 @@ class ExploringFindings(unittest.TestCase):
         self.assertIn("its words: “费用从95.1万元下降至126.7万元”: from 95.1万元 to 126.7万元 is a rise", router.shown[1])
         self.assertEqual([x["text"] for x in out["steps"] if x["kind"] == "sent_back"],
                          ["“Revenue fell” sent back: a figure mixes a part-year amount with a full-year one",
-                          "“Costs” sent back: its words say a rise or a fall the other way"])
+                          "“Costs” sent back: its words say a rise or a fall the other way; its words give a number not worked out"])
 
 
     def test_look_again_carries_on_from_the_state(self):
@@ -701,6 +714,11 @@ class LongTable(unittest.TestCase):
         self.assertEqual(sorted(d["sum"]["by"]), [str(int(year) - 1), year])
         self.assertEqual((d["tie"]["status"], d["tie"]["sign"], d["tie"]["against"]), ("ties", "opposite", f"the {year} total"))
         self.assertEqual(loose["matched"], 3, "a part of the cell: the detail account too")
+        labelled = long_table(self.line.period, self.line.value)
+        labelled[2] = labelled[2].map(lambda y: f"6M{str(y)[2:]}" if str(y) == year else y)
+        with on_a_long_table(labelled):
+            d6 = X.lookup(self.src, self.book, "TB", {"B": "Target", "科目": "=实收资本"}, "E", "C", REVENUE)
+        self.assertEqual(d6["tie"]["against"], f"the 6M{year[2:]} total", "a year written 6M26 is the period's year (2026-12-07)")
         self.assertEqual(loose["distinct"], {"D 科目": {"实收资本": 2, "实收资本-股东甲": 1}}, "and the model is shown that the account column holds two")
 
     def test_a_column_that_is_not_there_says_which_are(self):

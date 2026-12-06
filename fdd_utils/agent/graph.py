@@ -304,18 +304,25 @@ def _salvage(text: str) -> List[Any]:
     return items
 
 
-def _read_reply(text: str, allowed: Tuple[str, ...] = ACTIONS, limit: int = MAX_ACTIONS_PER_REPLY) -> Tuple[Optional[List[Dict[str, Any]]], str]:
+def _read_reply(text: str, allowed: Tuple[str, ...] = ACTIONS, limit: int = MAX_ACTIONS_PER_REPLY, repair: bool = False) -> Tuple[Optional[List[Dict[str, Any]]], str]:
     """(the steps of a reply, what was wrong with it): "" when it read whole, "cut" when only the steps before a cut were read (_salvage), "unreadable"
     when nothing in it is a step. A model's thinking written into the answer (<think>...</think>) is left out first: its braces would be taken for
     the reply's."""
-    items, note = _reply_items(text)
+    items, note = _reply_items(text, repair)
     if items is None:
         return None, "unreadable"
     steps = [x for x in items if isinstance(x, dict) and str(x.get("action") or "").lower() in allowed][:limit]
     return (steps, note) if steps else (None, "unreadable")
 
 
-def _reply_items(text: str) -> Tuple[Optional[List[Any]], str]:
+def _json_numbers(text: str) -> str:
+    """A number written with thousands separators where JSON wants a number ('"value": 8,426.1,') without them. 2026-12-07, the seventh run: a
+    whole reply of three findings was read as cut off for one such value, and the model was told to write less."""
+    import re
+    return re.sub(r'(:\s*-?)(\d{1,3}(?:,\d{3})+(?:\.\d+)?)(?=\s*[,}\]\n])', lambda m: m.group(1) + m.group(2).replace(",", ""), text)
+
+
+def _reply_items(text: str, repair: bool = False) -> Tuple[Optional[List[Any]], str]:
     """Every item of a reply, whatever its action, and "" or "cut" as _read_reply says; None when nothing in it is read. Step 4 says what it did
     not take (2026-12-06, the sixth run: no finding, and replies whose steps were set aside without a word)."""
     import json
@@ -329,7 +336,12 @@ def _reply_items(text: str) -> Tuple[Optional[List[Any]], str]:
         try:
             data = json.loads(m.group(0))
         except ValueError:
-            continue
+            if not repair:
+                continue
+            try:                                    # with agent.explore: numbers written with thousands separators
+                data = json.loads(_json_numbers(m.group(0)))
+            except ValueError:
+                continue
         break
     note = ""
     if data is None:
@@ -355,6 +367,11 @@ def _reply_problem(reply: Any, note: str, ceiling: int) -> str:
     tokens = (reply or {}).get("completion_tokens")
     size = f"{len(text)} characters" + (f", {tokens} of {ceiling} tokens" if tokens is not None else f" (ceiling {ceiling} tokens)")
     head, tail = " ".join(text[:160].split()), " ".join(text[-120:].split())
+    ended = text.rstrip().endswith(("}", "]", "```"))
+    if note == "cut" and ended:
+        # 2026-12-07, the seventh run: a whole reply, under its ceiling, was called cut for one value written 8,426.1
+        return (f"your last reply was not valid JSON ({size}; it ended {tail!r}); only the steps that could be read were done. Write numbers "
+                "without thousands separators and quote every text")
     if note == "cut":
         return f"your last reply was cut off ({size}); only the steps before the cut were done. Send fewer steps and shorter text"
     return (f"your last reply could not be read ({size}; it began {head!r} and ended {tail!r}). Reply with the JSON object only, fewer steps, "
@@ -858,7 +875,7 @@ def explore_survey(source: Any, router: Any, *, role: str = "escalation", max_st
             survey.error = f"{type(exc).__name__}: {str(exc)[:160]}"
             break
         survey.model_calls += 1
-        actions, note = _read_reply((reply or {}).get("content"), EXPLORE_ACTIONS)
+        actions, note = _read_reply((reply or {}).get("content"), EXPLORE_ACTIONS, repair=True)
         if note:                                                            # the model reads it in its next state (the recent trail)
             survey.trail.append({"step": survey.steps, "phase": "survey", "node": "model", "line": "",
                                  "did": "a reply cut off" if note == "cut" else "a reply with no step in it", "gate": _reply_problem(reply, note, EXPLORE_REPLY_TOKENS),

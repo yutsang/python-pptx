@@ -443,6 +443,16 @@ BUYSIDE_RULES = (
     "   filler, no generic risk language, no view the figures do not make likely.\n"
     "   HOUSE STYLE, when shown, is how the team writes this account. Follow its order, its wording and its habit of naming what it did and what\n"
     "   management said; take every fact, name and figure from EVIDENCE only, never from it.\n"
+    # 2026-12-07, the owner: the comments read as a template, restate the figures and are worded stiffly ("2026年1-3月营业收入为918.6万元。
+    # 2026年1-3月财务费用为366.1万元。..." in the 2026-11-09 trial). The claims are one sentence each, so the writer is told they are one text.
+    "9. ONE PARAGRAPH, AS A PERSON WRITES IT. The claims are read one after another as the paragraph: write them as one text. Say a period\n"
+    "   where it starts to apply and let the next sentences follow from it (同期, 其中, 较上年末): do not open every sentence with a date or the\n"
+    "   account's name (a claim that declares one period needs no date in its text; a movement that ends before the latest period names its\n"
+    "   end). Put what belongs together in one sentence (a balance and what it is made of; a change and its reason). A figure is there to make\n"
+    "   a point, not because EVIDENCE has it. Rule 7 says what to cover, not a sentence pattern: what matters to the buyer (an unusual balance,\n"
+    "   a large change, a related party, a debt-like item) comes first. Write as a Chinese FDD report does (主要为, 系, 其中, 主要由于,\n"
+    "   较上年末增加/减少, 占比): plain words, no translated phrasing (该公司, 进行了…的操作, 值得注意的是, 综上所述), no stock phrase\n"
+    "   repeated from account to account.\n"
 )
 
 

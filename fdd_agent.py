@@ -438,11 +438,17 @@ def cmd_book(args) -> int:
             model = ScriptedModel(json.load(fh))
     overrides = dict(x.split("=", 1) for x in (args.mapping_override or []) if "=" in x) or None
     model_type, model_name = (args.model or "", args.model_name) if model is not None else _default_choice(args)
+    config = None
+    if args.buyside:                                # 2026-12-07: the owner tries the adviser's writer on a few accounts without editing config.yml
+        import copy
+        from fdd_utils.agent import flag as F
+        config = copy.deepcopy(F._config(None))
+        config.setdefault("agent", {})["buyside"] = True
     work = B.open_book(args.databook, entity=args.entity or "", sheet=args.sheet, financials_from=args.financials_from,
                        financials_sheet=args.financials_sheet, mapping_overrides=overrides, model_type=model_type,
                        model_name=model_name, model=model,
                        escalation=parse_role(args.escalation_model) if args.escalation_model else None,
-                       policy=agent_policy(mode=args.routing), thinking=args.thinking or "", session_path=args.session)
+                       policy=agent_policy(mode=args.routing), thinking=args.thinking or "", session_path=args.session, config=config)
     accounts = work.entity_accounts()
     if args.limit:
         accounts = accounts[:args.limit]
@@ -466,7 +472,26 @@ def cmd_book(args) -> int:
                         on_survey=lambda e: bar.set_postfix_str(("survey " + e["text"])[:60]) if bar is not None else None)
     if bar is not None:
         bar.close()
+    if args.paragraphs:
+        with open(args.paragraphs, "w", encoding="utf-8") as fh:
+            fh.write(_paragraphs(work, accounts))
+        print(f"paragraphs: {args.paragraphs}")
     return _print_book(result, args)
+
+
+def _paragraphs(work, accounts) -> str:
+    """Each account's paragraph as the deck would print it, with how its sentences were judged: what a person reads to judge the writing."""
+    out = []
+    for key in accounts:
+        c = work.source.candidates.get(key)
+        if c is None:
+            out.append(f"== {key}: no paragraph\n")
+            continue
+        verdicts: Dict[str, int] = {}
+        for v in (c.outcome or {}).get("verdicts") or []:
+            verdicts[v.get("verdict")] = verdicts.get(v.get("verdict"), 0) + 1
+        out.append(f"== {key} ({', '.join(f'{k} {n}' for k, n in verdicts.items()) or 'not judged'})\n" + "".join(str(x.get("text") or "") for x in c.claims or []) + "\n")
+    return "\n".join(out)
 
 
 def _print_book(result, args) -> int:
@@ -686,11 +711,12 @@ def cmd_findings(args) -> int:
         if a["state"] in ("cleared", "no_data") and a["why"]:
             lines.append(f"  {k} {a['state']}: {a['why'][:120]}")
     for i, f in enumerate(result["findings"], 1):
-        bad = sum(1 for c in f.get("checks") or [] if c.get("status") not in ("ok", "mixed"))
+        bad = sum(1 for c in f.get("checks") or [] if c.get("status") not in ("ok", "mixed", "sign"))
         mixed = sum(1 for c in f.get("checks") or [] if c.get("status") == "mixed")
+        signs = sum(1 for c in f.get("checks") or [] if c.get("status") == "sign")
         lines.append(f"  {i}. [{f['severity']}] {f['title']}  areas {','.join(f.get('areas') or []) or '-'}  accounts {','.join(f.get('accounts') or []) or '-'}  "
                      f"figures {len(f.get('figures') or [])}" + (f" ({bad} not recomputed)" if bad else "") + (f" ({mixed} mixing a part-year with a full year)" if mixed else "")
-                     + (f" (words: {len(f['wording'])} rise/fall the wrong way)" if f.get("wording") else "")
+                     + (f" ({signs} giving a number the other sign)" if signs else "") + (f" (words: {len(f['wording'])} flagged)" if f.get("wording") else "")
                      + (f"  bindings {','.join(f['bindings'])}" if f.get("bindings") else ""))
     opened = [s["text"] for s in result["steps"] if s["kind"] == "open"]
     lines.append("opened: " + (", ".join(t.replace("Opened ", "").split(":")[0] for t in opened) or "none"))
@@ -893,6 +919,8 @@ def main(argv=None) -> int:
     b.add_argument("--dry-run", action="store_true", help="say which model would write, the ceilings and what they allow at its price, then stop: no model call")
     b.add_argument("--ping", action="store_true", help="like --dry-run, plus one tiny call to the model (a few tokens) to see that the key and gateway answer; writes nothing")
     b.add_argument("--out", default=None, metavar="DECK")
+    b.add_argument("--buyside", action="store_true", help="the writer as the buyer's adviser for this run (agent.buyside), whatever config.yml says")
+    b.add_argument("--paragraphs", default=None, metavar="FILE", help="also write each account's paragraph, with how its sentences were judged, to FILE")
     b.add_argument("--mapping-override", action="append", default=None, metavar="ACCOUNT=SHEET", help="read ACCOUNT from SHEET (yours to set; repeatable)")
     b.add_argument("--session", default=None, metavar="FILE", help="keep the session in this file (figures and commentary: a path git does not track), "
                                                                    "to ask, edit and export from it afterwards")
