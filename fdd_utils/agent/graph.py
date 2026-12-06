@@ -641,6 +641,11 @@ def _to_answer_for(survey: Survey, steps_left: int) -> str:
     return text
 
 
+#: with agent.explore, replies in a row that did nothing new (every step a repeat, a note or question already kept, a refusal of a done) that end
+#: the survey and step 4 (2026-12-06: the fifth run's last replies repeated one step ten times running)
+STALLED_REPLIES = 2
+
+
 def _step_key(action: Dict[str, Any]) -> str:
     """A step as what it asks for, whatever the model said about why: two steps with the same key show the same thing."""
     import json
@@ -770,6 +775,8 @@ def _explore_step(source: Any, survey: Survey, action: Dict[str, Any], shown_bef
         q = _clean(action.get("question") or action.get("why"))
         if line is None or not q:
             return {"node": "question", "line": name, "did": "", "gate": "no line or no question: ignored", "seen": ""}
+        if " ".join(q[:240].split()).casefold() in {" ".join(x.split()).casefold() for x in line.questions}:     # the fifth run asked one five times
+            return {"node": "question", "line": line.name, "did": q[:90], "gate": "already asked on the line: nothing new", "seen": ""}
         line.questions.append(q[:240])
         line.looked += 1
         return {"node": "question", "line": line.name, "did": q[:90], "gate": "kept for management", "seen": ""}
@@ -812,6 +819,7 @@ def explore_survey(source: Any, router: Any, *, role: str = "escalation", max_st
     # next state ends with what its last reply repeated.
     done_steps: Dict[str, int] = {}
     repeated: List[str] = []
+    stalled = 0
     # the notes and questions are read by the writer and by a person: in the book's language (the fourth run noted a Chinese book in English)
     write_in = f"WRITE NOTES AND QUESTIONS IN {'简体中文' if str(getattr(source, 'language', '') or '') in ('Chi', 'Chn') else 'English'}.\n\n"
     while survey.model_calls - start < max(1, int(max_steps)):
@@ -836,7 +844,7 @@ def explore_survey(source: Any, router: Any, *, role: str = "escalation", max_st
         unreadable = 0
         shown_before = set(survey.to_judge)
         finished = False
-        repeated = []
+        repeated, fresh = [], 0
         for action in actions:
             kind = str(action["action"]).lower()
             key = _step_key(action) if kind not in ("done", "note", "question", "keep") else ""
@@ -857,12 +865,15 @@ def explore_survey(source: Any, router: Any, *, role: str = "escalation", max_st
                 else:
                     event = {"node": "done", "line": "", "did": _clean(action.get("why"))[:80], "gate": "the model is satisfied"}
                     finished = True
+                fresh += 1                                  # a done is a decision; the gate on it has its own limit (MAX_REFUSALS)
             else:
                 survey.steps += 1
                 event = _explore_step(source, survey, action, shown_before)
                 focus = event.get("line") or focus
                 if key:
                     done_steps[key] = survey.steps
+                gate = str(event.get("gate") or "")
+                fresh += int(not any(w in gate for w in ("already", "nothing new", "ignored")))
             survey.trail.append({"step": survey.steps, "phase": "survey", **event})
             if on_step is not None:
                 on_step({"kind": event["node"], "text": f"{event['node']} {event.get('line') or ''} {str(event.get('did') or '')[:50]}: {str(event.get('gate') or '')[:80]}".strip()})
@@ -872,6 +883,13 @@ def explore_survey(source: Any, router: Any, *, role: str = "escalation", max_st
         if progress is not None:
             progress(survey.model_calls - start, max_steps, focus)
         if finished:
+            break
+        # 2026-12-06, the fifth run: the last replies opened one line ten times running, or noted and asked the same thing over and over. Two
+        # replies in a row that did nothing new end the survey; what it kept stays.
+        stalled = stalled + 1 if not fresh else 0
+        if stalled >= STALLED_REPLIES:
+            survey.trail.append({"step": survey.steps, "phase": "survey", "node": "stop", "line": "", "did": "",
+                                 "gate": f"stopped: {stalled} replies in a row did nothing new"})
             break
     _publish_insights(source, survey)
     return survey

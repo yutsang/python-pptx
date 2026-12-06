@@ -587,7 +587,7 @@ def _survey_did(survey) -> List[str]:
     problems = Counter(t.get("did") for t in mine if t.get("node") == "model")
     kinds = Counter(t.get("node") for t in mine if t.get("node") != "model")
     bad = Counter(f"{t.get('node')}: {' '.join(str(t.get('gate') or '').split())[:70]}" for t in mine
-                  if t.get("node") != "model" and any(w in str(t.get("gate") or "").lower() for w in ("refused", "ignored", "sent back", "no such", "not ")))
+                  if t.get("node") != "model" and any(w in str(t.get("gate") or "").lower() for w in ("refused", "ignored", "sent back", "no such", "not ", "already", "stopped")))
     out = [f"survey did: {survey.model_calls} reply(ies)" + ("".join(f", {n} {k}" for k, n in problems.items()) if problems else "")
            + "; steps " + (", ".join(f"{k} {n}" for k, n in kinds.most_common()) or "none")]
     out += [f"  refused/ignored x{n}  {k}" for k, n in bad.most_common(10)]
@@ -686,9 +686,11 @@ def cmd_findings(args) -> int:
         if a["state"] in ("cleared", "no_data") and a["why"]:
             lines.append(f"  {k} {a['state']}: {a['why'][:120]}")
     for i, f in enumerate(result["findings"], 1):
-        bad = sum(1 for c in f.get("checks") or [] if c.get("status") != "ok")
+        bad = sum(1 for c in f.get("checks") or [] if c.get("status") not in ("ok", "mixed"))
+        mixed = sum(1 for c in f.get("checks") or [] if c.get("status") == "mixed")
         lines.append(f"  {i}. [{f['severity']}] {f['title']}  areas {','.join(f.get('areas') or []) or '-'}  accounts {','.join(f.get('accounts') or []) or '-'}  "
-                     f"figures {len(f.get('figures') or [])}" + (f" ({bad} not recomputed)" if bad else "")
+                     f"figures {len(f.get('figures') or [])}" + (f" ({bad} not recomputed)" if bad else "") + (f" ({mixed} mixing a part-year with a full year)" if mixed else "")
+                     + (f" (words: {len(f['wording'])} rise/fall the wrong way)" if f.get("wording") else "")
                      + (f"  bindings {','.join(f['bindings'])}" if f.get("bindings") else ""))
     opened = [s["text"] for s in result["steps"] if s["kind"] == "open"]
     lines.append("opened: " + (", ".join(t.replace("Opened ", "").split(":")[0] for t in opened) or "none"))
@@ -716,7 +718,9 @@ def _finding_figures(findings) -> str:
         out += [f"   {k}: {' '.join(str(f.get(k)).split())[:400]}" for k in ("what", "why", "ask") if f.get(k)]
         for x, c in zip(f.get("figures") or [], (f.get("checks") or []) + [{}] * len(f.get("figures") or [])):
             out.append(f"   figure {x.get('label')} = {x.get('expr')} = {x.get('value')} {x.get('unit') or ''}  [{c.get('status', '-')}"
-                       + (f", Python got {c.get('got')}" if c.get("got") is not None else "") + (f", not seen: {c.get('foreign')}" if c.get("foreign") else "") + "]")
+                       + (f", Python got {c.get('got')}" if c.get("got") is not None else "") + (f", not seen: {c.get('foreign')}" if c.get("foreign") else "")
+                       + (f": {c.get('why')}" if c.get("why") else "") + "]")
+        out += [f"   words: {w}" for w in f.get("wording") or []]
     return "\n".join(out) or "(none)"
 
 

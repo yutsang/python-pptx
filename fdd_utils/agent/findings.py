@@ -80,6 +80,7 @@ INVESTIGATE_SYSTEM = (
 FREE_CONSTANTS = {0, 1, 2, 3, 4, 5, 6, 9, 10, 12, 100, 360, 365, 1000, 10000}
 MAX_FINDINGS = 16
 MAX_BACK = 2
+MAX_UPDATES = 2         # with agent.explore: how many times a recorded finding may be replaced by one sent again
 MAX_ACTIONS = 8
 MAX_REFUSALS = 2        # how many times `done` is sent back while an area is open
 SEEN_KEPT = 6           # accounts and reads shown in full; every account it opened stays as a line
@@ -184,6 +185,75 @@ def check_figure(figure: Dict[str, Any], known: List[float]) -> Dict[str, Any]:
     if abs(got - claimed) <= max(0.06, abs(claimed) * 0.006):
         return {"status": "ok", "got": round(got, 2)}
     return {"status": "off", "got": round(got, 2)}
+
+
+def period_basis(source: Any) -> Dict[float, set]:
+    """Each income statement amount (万元, one decimal, its size) -> what it is the amount of: "part" (a part-year period), "year" (twelve months) or
+    "annualised" (the panel's annualised revenue). A number that is also a balance sheet amount, or below 0.1, is left out: it cannot be told apart."""
+    frames = getattr(source, "bs_is_results", None) or {}
+    is_rows = _rows_of(frames.get("income_statement"))
+    months = _months(sorted({p for _, vals in is_rows for p in vals}))
+    out: Dict[float, set] = {}
+    for _, vals in is_rows:
+        for p, v in vals.items():
+            if p in months and abs(v) >= 0.1:
+                out.setdefault(round(abs(v), 1), set()).add("part" if months[p] < 11.5 else "year")
+    rev = _find(is_rows, "rev")
+    for p, v in (rev[1] if rev else {}).items():
+        if p in months and months[p] < 11.5 and abs(v) >= 0.1:
+            out.setdefault(round(abs(v * 12.0 / months[p]), 1), set()).add("annualised")
+    balances = {round(abs(v), 1) for _, vals in _rows_of(frames.get("balance_sheet")) for v in vals.values()}
+    return {k: v for k, v in out.items() if k not in balances}
+
+
+def mixed_periods(figure: Dict[str, Any], basis: Dict[float, set]) -> str:
+    """Why a figure puts a part-year amount with a full-year or annualised one, or "" when it does not. 2026-12-06: -34.9 / 654.6 (a half-year gross
+    profit over an annualised revenue) and 1145.2 - 1993.9 (a half-year revenue less a full year's) passed the check, the arithmetic being right.
+    An expression with 12 or 2 in it is taken to annualise what it needs to."""
+    done = evaluate(figure.get("expr"))
+    if done is None or not basis:
+        return ""
+    literals = done[1]
+    if any(abs(x) in (12, 2) for x in literals):
+        return ""
+    kinds = {}
+    for x in literals:
+        got = basis.get(round(abs(x), 1))
+        if got and len(got) == 1:
+            kinds.setdefault(next(iter(got)), []).append(x)
+    if "part" in kinds and ("year" in kinds or "annualised" in kinds):
+        other = (kinds.get("year") or kinds.get("annualised"))[0]
+        return (f"{kinds['part'][0]:g} is a part-year amount and {other:g} {'a full-year' if 'year' in kinds else 'an annualised'} one: "
+                "annualise the part-year amount (x 12 / its months) or compare like with like")
+    return ""
+
+
+def wrong_directions(text: str) -> List[str]:
+    """Each "从 X ... <rise or fall word> 至 Y" whose Y is on the other side of X: "财务费用从95.1万元下降至126.7万元" (2026-12-06, the fifth run, with
+    "管理费用占比从19.1%上升至7.0%" in the same finding). Amounts against amounts, percentages against percentages."""
+    from ..ai import claims as cl
+    out: List[str] = []
+    for clause in re.split(r"[，。；;]", str(text or "")):
+        at = clause.find("从")
+        if at < 0:
+            continue
+        nums = sorted([(a["start"], -abs(a["value"]) if a.get("sign") == "-" else a["value"], "amount", ("-" if a.get("sign") == "-" else "") + a["written"])
+                       for a in cl.text_amounts(clause)]
+                      + [(x["start"], x["value"], "percent", x["written"]) for x in cl.text_percents(clause)])
+        nums = [n for n in nums if n[0] > at]
+        for w in cl.direction_words(clause):
+            if not (w["word"].endswith("至") or clause[w["end"]:w["end"] + 1] in ("至", "到")):
+                continue
+            before = [n for n in nums if n[0] < w["start"]]
+            after = [n for n in nums if n[0] >= w["end"]]
+            if not before or not after or before[0][2] != after[0][2]:
+                continue
+            x, y = before[0], after[0]
+            if x[1] < 0 and y[1] < 0:                   # "亏损从-100减少至-50" speaks of the size, "未分配利润从-1,396下降至-1,628" of the value: either
+                continue
+            if (w["sign"] > 0 and y[1] < x[1]) or (w["sign"] < 0 and y[1] > x[1]):
+                out.append(f"“{clause.strip()[:70]}”: from {x[3]} to {y[3]} is a {'fall' if y[1] < x[1] else 'rise'}, not “{w['word']}”")
+    return out
 
 
 # -- the panel: what Python works out before the model is asked anything ---------------------------------------------
@@ -630,6 +700,12 @@ def _title_key(title: str) -> str:
     return re.sub(r"[\s\W_]+", "", str(title or "")).casefold()
 
 
+def _finding_sig(finding: Dict[str, Any]) -> Tuple[str, str, Tuple[str, ...]]:
+    """A finding as what it says: its title, its words and its figures' expressions, spaces and punctuation left out."""
+    return (_title_key(finding.get("title")), _title_key(finding.get("what")),
+            tuple(_title_key(str(x.get("expr"))) for x in finding.get("figures") or []))
+
+
 def _same_finding(finding: Dict[str, Any], recorded: List[Dict[str, Any]]) -> Optional[int]:
     """The index of a recorded finding this one repeats: the same title once spaces and punctuation are left out, or one title inside the other
     about the same account ("未分配利润与净利润不一致" and "未分配利润与净利润不一致，可能存在股利分配或调整"). None: it is new."""
@@ -727,6 +803,9 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
     tool_steps: set = set()                                                 # grep, read, stages, bind, map already run (graph._step_key), with agent.explore
     repeated: List[str] = []                                                # what the last reply asked for again, told at the end of the next prompt
     pushed_back: set = set()                                                # areas whose verdict was sent back once
+    updates: Dict[int, int] = {}                                            # how many times each recorded finding was replaced
+    basis = period_basis(source) if explore else {}                         # what each income statement amount is the amount of
+    stalled, stale = 0, 0                                                   # replies in a row that did nothing new; this reply's steps that did nothing
     flags = [ln.strip() for ln in panel_text.splitlines() if "differ by" in ln or "(gap " in ln]     # what the PANEL says does not tie
 
     def say(kind: str, text: str) -> None:
@@ -780,7 +859,7 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
             continue
         unreadable = 0
         finished = False
-        repeated = []
+        repeated, stale = [], 0
         for step in steps:
             action = str(step["action"]).lower()
             if action == "done":
@@ -820,6 +899,7 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                 elif hit[1] in opened_tabs:
                     seen.append(f"OPEN {name}: already opened (see OPENED SO FAR)")
                     if explore:
+                        say("open", f"{name} again: opened before")
                         repeated.append(f"open {name}")
                 else:
                     opened_tabs.add(hit[1])
@@ -886,6 +966,7 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                 why = str(step.get("why") or "").strip()
                 if key not in ledger or verdict not in ("cleared", "no_data"):
                     seen.append(f"AREA {key!r}: not an area key or not a verdict (cleared | no_data): ignored")
+                    stale += 1
                 elif len(why) < 6:
                     seen.append(f"AREA {key}: a verdict needs the reason: what you looked at and why nothing needs the buyer's attention")
                 elif explore and key == "consistency" and verdict == "cleared" and flags and key not in pushed_back:
@@ -902,26 +983,45 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
             elif action == "finding":
                 finding = _clean_finding(step)
                 if not finding["title"]:
+                    stale += 1
                     continue
                 checks = [check_figure(x, _known(book)) for x in finding["figures"]]
+                wording: List[str] = []
+                if explore:                                     # 2026-12-06: a right sum of a half-year and a full year, and "从95.1下降至126.7", passed
+                    mixed = [mixed_periods(x, basis) if c["status"] == "ok" else "" for x, c in zip(finding["figures"], checks)]
+                    checks = [dict(c, status="mixed", why=m) if m else c for c, m in zip(checks, mixed)]
+                    wording = wrong_directions(finding["what"])
                 bad = [(x, c) for x, c in zip(finding["figures"], checks) if c["status"] != "ok"]
                 tries = back.get(finding["title"], 0)
-                if bad and tries < MAX_BACK:
+                if (bad or wording) and tries < MAX_BACK:
                     back[finding["title"]] = tries + 1
-                    why = "; ".join(f"{x.get('label')}: " + ("it works out to " + str(c.get("got")) if c["status"] == "off" else
-                                                              "uses a number you have not seen (" + str(c.get("foreign")) + ")" if c["status"] == "foreign" else "not arithmetic")
-                                    + (f" [its numbers: {_origins(x.get('expr'), book)}]" if explore and c["status"] in ("off", "foreign") else "")
-                                    for x, c in bad)
-                    seen.append(f"FINDING SENT BACK: {finding['title']}: {why}. Correct the figures and send it again.")
-                    say("sent_back", f"“{finding['title']}” sent back: a figure did not recompute")
+                    why = "; ".join([f"{x.get('label')}: " + ("it works out to " + str(c.get("got")) if c["status"] == "off" else
+                                                               "uses a number you have not seen (" + str(c.get("foreign")) + ")" if c["status"] == "foreign" else
+                                                               str(c.get("why")) if c["status"] == "mixed" else "not arithmetic")
+                                     + (f" [its numbers: {_origins(x.get('expr'), book)}]" if explore and c["status"] in ("off", "foreign") else "")
+                                     for x, c in bad] + [f"its words: {w}" for w in wording])
+                    seen.append(f"FINDING SENT BACK: {finding['title']}: {why}. Correct it and send it again.")
+                    say("sent_back", f"“{finding['title']}” sent back: " + ("a figure did not recompute" if any(c["status"] != "mixed" for _, c in bad) else
+                                                                             "a figure mixes a part-year amount with a full-year one" if bad else
+                                                                             "its words say a rise or a fall the other way"))
                     continue
                 finding["checks"] = checks
+                if wording:
+                    finding["wording"] = wording
                 if explore:
                     finding["lines"] = sorted({names[a.casefold()][0] for a in finding["accounts"] if a.casefold() in names}
                                               | {x.name for x in lines if x.tab and x.tab in finding["accounts"]})
                     finding["bindings"] = sorted({b.id for ln in finding["lines"] for b in book.bindings_of(ln)})
                     same = _same_finding(finding, out["findings"])
+                    if same is not None and (_finding_sig(out["findings"][same]) == _finding_sig(finding) or updates.get(same, 0) >= MAX_UPDATES):
+                        # 2026-12-06, the fifth run: one finding sent fifteen times, each an update, until the replies ran out
+                        reason = "the same as recorded" if _finding_sig(out["findings"][same]) == _finding_sig(finding) else f"updated {MAX_UPDATES} times already: it stands"
+                        seen.append(f"FINDING {same + 1} NOT CHANGED: “{finding['title']}” is {reason}. Do not send it again; answer an OPEN area or say done.")
+                        say("finding", f"Finding {same + 1} again: {reason}")
+                        repeated.append(f"finding {finding['title']!r}")
+                        continue
                     if same is not None:
+                        updates[same] = updates.get(same, 0) + 1
                         # 2026-12-06: the second real run recorded 15 findings, about six of them different: the model sent the same title
                         # again with one figure more. The later one replaces the earlier, in its place, with the areas of both.
                         old = out["findings"][same]
@@ -945,6 +1045,12 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                     finished = True
                     break
         if finished:
+            break
+        # 2026-12-06, the fifth run: replies after the last area was answered, or spent on one finding sent again and again, did nothing; with
+        # agent.explore two replies in a row that did nothing new end the run (an area still open is left not_looked, as at the ceiling)
+        stalled = stalled + 1 if explore and steps and len(repeated) + stale >= len(steps) else 0
+        if stalled >= G.STALLED_REPLIES:
+            say("stop", f"{stalled} replies in a row did nothing new: stopped")
             break
     book.inquiry.update(refused=refused, opened_tabs=sorted(opened_tabs), error=out["error"])
     book.findings_calls = calls_before + out["model_calls"]

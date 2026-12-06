@@ -152,6 +152,27 @@ class Ledger(unittest.TestCase):
         self.assertIn("Gross margin (gross profit / revenue): 2020-12-31: 12.5% | 2021-12-31: 9.3%", FD.panel(src)[0], "without agent.explore, as it was")
         self.assertNotIn("Gross margin on revenue less", FD.panel(self.src(), explore=True)[0], "one margin when the line is revenue less cost")
 
+    def test_a_part_year_amount_put_with_a_full_year_or_annualised_one_is_told_and_annualising_it_is_not(self):
+        # 2026-12-06: -34.9 / 654.6 (a half-year gross profit over an annualised revenue) and 1145.2 - 1993.9 passed, their arithmetic right
+        inc = pd.DataFrame({"Description": ["Operating income", "Operating costs", "Net profit/(loss)"],
+                            "2020-12-31": [14000000, -12500000, 400000], "2021-12-31": [15000000, -13000000, 500000],
+                            "2022-06-30": [6000000, -5100000, 210000]})        # two periods alone are read as two half-years (facts._period_lengths)
+        src = SimpleNamespace(bs_is_results={"balance_sheet": None, "income_statement": inc}, candidates={}, contracts={}, language="Eng")
+        basis = FD.period_basis(src)
+        self.assertEqual((basis[600.0], basis[1500.0], basis[1200.0]), ({"part"}, {"year"}, {"annualised"}))
+        self.assertIn("600 is a part-year amount and 1500 a full-year one", FD.mixed_periods({"expr": "600 - 1500"}, basis))
+        self.assertIn("an annualised one", FD.mixed_periods({"expr": "90 / 1200 * 100"}, basis | {90.0: {"part"}}))
+        for fine in ("600 * 2 - 1500", "(600 * 12 / 6) / 1500", "90 / 600 * 100", "1500 - 1300", "not arithmetic"):
+            self.assertEqual(FD.mixed_periods({"expr": fine}, basis | {90.0: {"part"}}), "", fine)
+
+    def test_a_rise_or_fall_word_the_other_way_from_its_two_figures_is_told(self):
+        text = ("财务费用从2023年的95.1万元下降至2026年上半年的126.7万元，但管理费用占比从2023年的19.1%上升至2026年上半年的7.0%。"
+                "货币资金从2024年的511.0万元增加到2025年的705.6万元，但2026年又下降到694.4万元。毛利率从-31.7%提升至45.8%。亏损从-100万元减少至-50万元")
+        got = FD.wrong_directions(text)
+        self.assertEqual(len(got), 2, got)
+        self.assertIn("from 95.1万元 to 126.7万元 is a rise, not “下降”", got[0])
+        self.assertIn("from 19.1% to 7.0% is a fall, not “上升”", got[1])
+
     def test_the_panel_says_what_it_could_not_find_and_is_empty_without_statements(self):
         self.assertEqual(FD.panel(SimpleNamespace(bs_is_results={})), ("", []))
         text, _ = FD.panel(self.src())

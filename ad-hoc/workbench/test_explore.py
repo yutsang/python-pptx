@@ -365,6 +365,16 @@ class ExploringSurvey(unittest.TestCase):
         self.assertNotIn("YOUR LAST REPLY REPEATED", router.shown[0])
         self.assertTrue(router.shown[0].startswith("WRITE NOTES AND QUESTIONS IN English."))
 
+    def test_a_question_asked_again_is_kept_once_and_two_idle_replies_stop_the_survey(self):
+        # 2026-12-06, the fifth run: one question asked five times; one line opened ten times running at the end
+        ask = {"action": "question", "line": REVENUE, "question": "who are the customers?"}
+        router, _ = self.survey([{"actions": [ask, dict(ask, question=" who are  the customers? ")]}, {"actions": [{"action": "open", "line": REVENUE}]},
+                                 {"actions": [{"action": "open", "line": REVENUE}, ask]}, {"actions": [{"action": "open", "line": REVENUE}]},
+                                 {"actions": [{"action": "done"}]}], steps=8)
+        self.assertEqual(self.book.line(REVENUE).questions, ["who are the customers?"])
+        self.assertEqual(router.i, 4, "replies 3 and 4 did nothing new: the fifth is not asked for")
+        self.assertEqual(self.book.trail[-1]["gate"], "stopped: 2 replies in a row did nothing new")
+
     def test_done_is_sent_back_while_a_large_headline_is_unconfirmed_and_let_through_after_two(self):
         router, _ = self.survey([{"actions": [{"action": "done"}]}] * 3)
         gates = [t["gate"] for t in self.work.survey.trail if t.get("node") == "done"]
@@ -550,6 +560,37 @@ class ExploringFindings(unittest.TestCase):
         self.assertIn("AREA consistency NOT CLEARED: the PANEL flags Retained earnings against net profit", router.shown[1])
         self.assertEqual(self.book.areas["consistency"]["state"], "cleared", "sent again, it stands with its reason")
         self.assertEqual([x["kind"] for x in out["steps"]][:2], ["gate", "area"])
+
+    def test_a_finding_sent_again_unchanged_or_past_two_updates_is_not_taken_and_two_idle_replies_stop_the_run(self):
+        # 2026-12-06, the fifth run: one finding sent fifteen times, each an update; the replies after the last area did nothing
+        f = {"action": "finding", "area": "equity", "title": "Retained earnings do not tie", "accounts": ["Retained earnings"], "what": "w1", "figures": []}
+        grep = {"action": "grep", "query": "customer"}
+        out, router = self.run_findings([{"actions": [f, grep]}, {"actions": [f]}, {"actions": [dict(f, what="w2")]}, {"actions": [dict(f, what="w3")]},
+                                         {"actions": [dict(f, what="w4"), grep]}, {"actions": [grep]}, {"actions": [{"action": "done"}]}], steps=7)
+        self.assertEqual([x["text"] for x in out["steps"] if x["kind"] == "finding"],
+                         ["Finding 1: Retained earnings do not tie (medium)", "Finding 1 again: the same as recorded",
+                          "Finding 1 updated: Retained earnings do not tie (medium)", "Finding 1 updated: Retained earnings do not tie (medium)",
+                          "Finding 1 again: updated 2 times already: it stands"])
+        self.assertEqual(out["findings"][0]["what"], "w3")
+        self.assertIn({"kind": "stop", "text": "2 replies in a row did nothing new: stopped"}, out["steps"])
+        self.assertEqual(out["model_calls"], 6, "the reply after two idle ones is not asked for")
+        self.assertEqual(self.book.areas["debt"]["state"], "not_looked")
+
+    def test_a_figure_mixing_a_part_year_with_a_full_year_and_words_rising_the_wrong_way_are_sent_back(self):
+        from fdd_utils.agent import findings as FD
+        basis = FD.period_basis(self.src)
+        part = next(k for k, v in basis.items() if v == {"part"} and k > 100)
+        year = next(k for k, v in basis.items() if v == {"year"} and k > 100)
+        mixed = {"action": "finding", "area": "revenue", "title": "Revenue fell", "accounts": [REVENUE], "what": "w",
+                 "figures": [{"label": "change", "expr": f"{part} - {year}", "value": round(part - year, 2), "unit": "万元"}]}
+        worded = {"action": "finding", "area": "expenses", "title": "Costs", "accounts": [REVENUE], "what": "费用从95.1万元下降至126.7万元", "figures": []}
+        out, router = self.run_findings([{"actions": [mixed, worded]}, {"actions": [{"action": "done"}]}], steps=2)
+        self.assertIn(f"{part:g} is a part-year amount and {year:g} a full-year one", router.shown[1])
+        self.assertIn("its words: “费用从95.1万元下降至126.7万元”: from 95.1万元 to 126.7万元 is a rise", router.shown[1])
+        self.assertEqual([x["text"] for x in out["steps"] if x["kind"] == "sent_back"],
+                         ["“Revenue fell” sent back: a figure mixes a part-year amount with a full-year one",
+                          "“Costs” sent back: its words say a rise or a fall the other way"])
+
 
     def test_look_again_carries_on_from_the_state(self):
         first, _ = self.run_findings([{"actions": [{"action": "finding", "area": "debt", "title": "First", "what": "w", "figures": []},
