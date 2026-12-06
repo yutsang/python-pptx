@@ -70,6 +70,7 @@ ad-hoc/workbench/period_audit.py
 ad-hoc/workbench/ping_model.py
 ad-hoc/workbench/portfolio_trial.py
 ad-hoc/workbench/probe_unresolved_reasons.py
+ad-hoc/workbench/range_probe.py
 ad-hoc/workbench/recheck_session.py
 ad-hoc/workbench/repair_pack.py
 ad-hoc/workbench/report_lengths.py

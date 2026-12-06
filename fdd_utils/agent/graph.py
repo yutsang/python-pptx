@@ -22,7 +22,7 @@ a line with a tab files what it finds on that line as notes, which is the one wa
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 NODE_INVENTORY, NODE_LOCATE, NODE_SUPPORT = "inventory", "locate", "support"
 
@@ -641,7 +641,14 @@ def _to_answer_for(survey: Survey, steps_left: int) -> str:
     return text
 
 
-def _explore_state_text(survey: Survey, steps_left: int, glances: Dict[str, str], focus: str) -> str:
+def _step_key(action: Dict[str, Any]) -> str:
+    """A step as what it asks for, whatever the model said about why: two steps with the same key show the same thing."""
+    import json
+    return json.dumps({str(k): (" ".join(str(v).split()).casefold() if isinstance(v, str) else v) for k, v in action.items()
+                       if k not in ("why", "note", "question")}, sort_keys=True, ensure_ascii=False, default=str)
+
+
+def _explore_state_text(survey: Survey, steps_left: int, glances: Dict[str, str], focus: str, repeated: Sequence[str] = ()) -> str:
     rows = []
     for x in survey.lines:
         if not _active(x):
@@ -678,7 +685,9 @@ def _explore_state_text(survey: Survey, steps_left: int, glances: Dict[str, str]
     return ("STATE (statement | line | balance 万元 | tab | headline | supports | glance):\n" + "\n".join(rows)
             + "\n\nMAP (sheet | kind | read for | blocks | numbers):\n" + "\n".join(sheets) + focus_text
             + _to_answer_for(survey, steps_left)
-            + f"\n\nSTEPS LEFT: {steps_left}\n" + ("RECENT STEPS:\n" + "\n".join(seen) if seen else "RECENT STEPS: none yet") + shown + judge)
+            + f"\n\nSTEPS LEFT: {steps_left}\n" + ("RECENT STEPS:\n" + "\n".join(seen) if seen else "RECENT STEPS: none yet") + shown + judge
+            + (f"\n\nYOUR LAST REPLY REPEATED {len(repeated)} STEP(S) ALREADY DONE (not run again; they show nothing new): " + "; ".join(repeated)
+               + ". Do something not done yet: another line, another sheet, bind, confirm, note, question or done." if repeated else ""))
 
 
 def _unconfirmed_material(survey: Survey) -> List[Line]:
@@ -753,7 +762,9 @@ def _explore_step(source: Any, survey: Survey, action: Dict[str, Any], shown_bef
     if kind == "confirm":
         if line is None or not line.headline:
             return {"node": "confirm", "line": name, "did": "", "gate": "no such line, or it has no headline to confirm: ignored", "seen": ""}
-        line.confirmed, line.looked = line.confirmed or "agent", line.looked + 1
+        if line.confirmed:
+            return {"node": "confirm", "line": line.name, "did": why[:60], "gate": f"headline {line.headline} was confirmed already ({line.confirmed}): nothing new", "seen": ""}
+        line.confirmed, line.looked = "agent", line.looked + 1
         return {"node": "confirm", "line": line.name, "did": why[:60], "gate": f"headline {line.headline} confirmed", "seen": ""}
     if kind == "question":
         q = _clean(action.get("question") or action.get("why"))
@@ -796,10 +807,17 @@ def explore_survey(source: Any, router: Any, *, role: str = "escalation", max_st
     glances = {k: v for k, v in glances.items() if v}
     start, unreadable, refused = survey.model_calls, 0, 0
     focus = ""
+    # 2026-12-06, the fourth real run: the survey grepped the same number on the same sheet four times running, and the same name on the same sheet
+    # five times. A step asked for again (the same tool, the same arguments, whatever the reason given) is not run again; the model is told, and the
+    # next state ends with what its last reply repeated.
+    done_steps: Dict[str, int] = {}
+    repeated: List[str] = []
+    # the notes and questions are read by the writer and by a person: in the book's language (the fourth run noted a Chinese book in English)
+    write_in = f"WRITE NOTES AND QUESTIONS IN {'简体中文' if str(getattr(source, 'language', '') or '') in ('Chi', 'Chn') else 'English'}.\n\n"
     while survey.model_calls - start < max(1, int(max_steps)):
         left = max_steps - (survey.model_calls - start)
         try:
-            reply = router.call_as(role, EXPLORE_SYSTEM, _explore_state_text(survey, left, glances, focus), EXPLORE_REPLY_TOKENS, "survey")
+            reply = router.call_as(role, EXPLORE_SYSTEM, write_in + _explore_state_text(survey, left, glances, focus, repeated), EXPLORE_REPLY_TOKENS, "survey")
         except Exception as exc:                                            # noqa: BLE001 -- a budget that ran out or a model that did not answer ends the survey, not the run
             survey.error = f"{type(exc).__name__}: {str(exc)[:160]}"
             break
@@ -818,7 +836,17 @@ def explore_survey(source: Any, router: Any, *, role: str = "escalation", max_st
         unreadable = 0
         shown_before = set(survey.to_judge)
         finished = False
+        repeated = []
         for action in actions:
+            kind = str(action["action"]).lower()
+            key = _step_key(action) if kind not in ("done", "note", "question", "keep") else ""
+            if key and key in done_steps:
+                survey.steps += 1
+                did = ", ".join(f"{k}={v}" for k, v in action.items() if k not in ("action", "why"))[:90]
+                event = {"node": kind, "line": _clean(action.get("line")), "did": f"{did} (as step {done_steps[key]})", "gate": "a repeat, not run again: nothing new"}
+                repeated.append(f"{kind} {did}")
+                survey.trail.append({"step": survey.steps, "phase": "survey", **event})
+                continue
             if str(action["action"]).lower() == "done":
                 late = _unconfirmed_material(survey)
                 if late and refused < MAX_REFUSALS and survey.model_calls - start < max_steps:
@@ -833,6 +861,8 @@ def explore_survey(source: Any, router: Any, *, role: str = "escalation", max_st
                 survey.steps += 1
                 event = _explore_step(source, survey, action, shown_before)
                 focus = event.get("line") or focus
+                if key:
+                    done_steps[key] = survey.steps
             survey.trail.append({"step": survey.steps, "phase": "survey", **event})
             if on_step is not None:
                 on_step({"kind": event["node"], "text": f"{event['node']} {event.get('line') or ''} {str(event.get('did') or '')[:50]}: {str(event.get('gate') or '')[:80]}".strip()})

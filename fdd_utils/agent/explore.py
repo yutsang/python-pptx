@@ -392,6 +392,31 @@ def _read_table(source: Any, sheet: str, region: Tuple[int, int, int, int], peri
     return table
 
 
+def _why_no_table(source: Any, sheet: str, region: Tuple[int, int, int, int]) -> str:
+    """Which of read_block's conditions a range fails, as far as can be told from its cells. 2026-12-06, the fourth run: four binds of one or
+    three rows of a trial balance (its header hundreds of rows above) came back with every reason at once, and the model could not tell which."""
+    frame = frames(source).get(sheet)
+    r0, r1, c0, c1 = region
+    if frame is not None:
+        r1, c1 = min(r1, frame.shape[0] - 1), min(c1, frame.shape[1] - 1)
+    if frame is None or r0 > r1 or c0 > c1:
+        return "the range is outside the sheet"
+    cells = [[_cell(frame.iat[r, c]) for c in range(c0, c1 + 1)] for r in range(r0, r1 + 1)]
+    numbers = sum(1 for row in cells for v in row if isinstance(v, (int, float)) and not isinstance(v, bool))
+    labels = max((sum(1 for row in cells if isinstance(row[i], str) and row[i].strip()) for i in range(c1 - c0 + 1)), default=0)
+    if numbers + labels == 0:
+        return "every cell is empty"
+    out = []
+    if labels < 2:
+        out.append("no label column (a column with two labels or more) inside the range")
+    if r1 - r0 < 1:
+        out.append("one row: a table is bound with its header row (what each column is) and its label column, inside the range")
+    if numbers < 3:
+        out.append(f"{numbers} figure(s); a table has three or more")
+    return "; ".join(out) or ("no header row Python can read inside the range (a row naming the columns above the figures), or only rates, "
+                              "counts or a tie-out")
+
+
 def _overlaps(a: Sequence[int], b: Sequence[int]) -> bool:
     return bool(a) and bool(b) and a[0] <= b[1] and b[0] <= a[1] and a[2] <= b[3] and b[2] <= a[3]
 
@@ -520,8 +545,7 @@ def bind(source: Any, state: Any, line: str, sheet: str, cells: str, role: str =
     periods = list(getattr(contract, "periods", None) or ([target.period] if target.period else []))
     table = _read_table(source, sheet, region, periods)
     if table is None:
-        raise _err("NO_TABLE", f"Python could not read a table of amounts from {sheet}!{range_text(region)}: it is empty, or has no label column, "
-                               "fewer than three figures, only rates or counts, or is a tie-out")
+        raise _err("NO_TABLE", f"Python could not read a table of amounts from {sheet}!{range_text(region)}: {_why_no_table(source, sheet, region)}")
     stages = sorted({str(c.get("stage")) for c in table["columns"] if c.get("stage")})
     binding = S.Binding(id=state.next_binding_id(), line=target.name, role=role, kind=kind or "other", sheet=sheet, range=range_text(region),
                         header_row=table["header_row"], label_col=table["label_col"],

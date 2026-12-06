@@ -286,7 +286,7 @@ def _across(periods: List[str], fn: Callable[[str], str]) -> str:
     return " | ".join(f"{p}: {fn(p)}" for p in periods)
 
 
-def panel(source: Any) -> Tuple[str, List[float]]:
+def panel(source: Any, explore: bool = False) -> Tuple[str, List[float]]:
     """(the panel as text, every number in it). What a reader works out first from the Financials, in 万元, by name where a line can be found by its name
     and from the position of the totals where it cannot (the liabilities are the rows between Total assets and Total liabilities). A line the panel
     cannot find is said not to have been found, so the model reads it from the tables."""
@@ -346,8 +346,19 @@ def panel(source: Any) -> Tuple[str, List[float]]:
             gross = gp or {p: rev[p] + cost[p] for p in rev if p in cost}           # costs carry their sign in the tables; a positive cost is taken as it stands
             if cost and not gp and cost and all(v > 0 for v in cost.values()):
                 gross = {p: rev[p] - cost[p] for p in rev if p in cost}
-            if gross:
+            plain = {p: (rev[p] - cost[p]) if all(v > 0 for v in cost.values()) else (rev[p] + cost[p]) for p in rev if p in cost}
+            wider = explore and gp and any(p in gp and abs(gp[p] - plain[p]) > max(TIE_TOLERANCE, abs(rev[p]) * 0.005) for p in plain)
+            if gross and wider:
+                # 2026-12-06, the fourth run: the Financials' 毛利 took off 税金及附加 as well, the panel gave its margin, the model worked out revenue
+                # less cost, and one finding quoted the one in its words and the other in its figures. Both are given, each named.
+                out.append("Gross margin (the Financials' gross profit line / revenue; that line takes off more than operating cost, e.g. taxes and "
+                           "surcharges): " + _across([p for p in is_ok if p in gross], lambda p: margin(gross, p)))
+                out.append("Gross margin on revenue less operating cost only: " + _across([p for p in is_ok if p in plain], lambda p: margin(plain, p)))
+            elif gross:
                 out.append("Gross margin (gross profit / revenue): " + _across([p for p in is_ok if p in gross], lambda p: margin(gross, p)))
+            if gross and explore and part:
+                out.append("A margin is one period's amount over the same period's revenue: a part-year's margin needs no annualising, and a part-year "
+                           "amount is never divided by an annualised revenue.")
             if op:
                 out.append("Operating margin: " + _across([p for p in is_ok if p in op], lambda p: margin(op, p)))
             if np_:
@@ -568,6 +579,21 @@ def _explore_tool(source: Any, book: Any, step: Dict[str, Any]) -> str:
     return text
 
 
+def _hit_rows(source: Any, book: Any, line: Any, limit: int = 3) -> List[str]:
+    """The rows where the workbook speaks of a line with no tab (its hits from the survey), read with every column: what OPEN shows for it."""
+    out: List[str] = []
+    done: set = set()
+    for h in getattr(line, "hits", None) or []:
+        sheet, m = str(h.get("sheet") or ""), re.search(r"(\d+)$", str(h.get("address") or ""))
+        if not sheet or m is None or (sheet, m.group(1)) in done:
+            continue
+        done.add((sheet, m.group(1)))
+        out.append(_explore_tool(source, book, {"action": "read", "sheet": sheet, "row": int(m.group(1)), "around": 0}))
+        if len(done) >= limit:
+            break
+    return out
+
+
 def _origins(expr: Any, book: Any) -> str:
     """Where each number of an expression was seen, so a figure sent back says it."""
     done = evaluate(expr)
@@ -664,7 +690,7 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
     if not tables:
         out["error"] = book.inquiry["error"] = "the Financials gave no statement to read"
         return out
-    panel_text, panel_numbers = panel(source)
+    panel_text, panel_numbers = panel(source, explore=explore)
     for v in panel_numbers:
         book.note_number(v, "PANEL")
     out["panel"] = book.inquiry["panel"] = panel_text
@@ -698,6 +724,10 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
     ceiling = EXPLORE_REPLY_TOKENS if explore else 3000
     searched_words: List[Any] = []                                          # the words of each search, in any order (a repeat is said, with agent.explore)
     no_tab: set = set()                                                     # lines with no tab it asked to open (a second ask is a repeat, with agent.explore)
+    tool_steps: set = set()                                                 # grep, read, stages, bind, map already run (graph._step_key), with agent.explore
+    repeated: List[str] = []                                                # what the last reply asked for again, told at the end of the next prompt
+    pushed_back: set = set()                                                # areas whose verdict was sent back once
+    flags = [ln.strip() for ln in panel_text.splitlines() if "differ by" in ln or "(gap " in ln]     # what the PANEL says does not tie
 
     def say(kind: str, text: str) -> None:
         out["steps"].append({"kind": kind, "text": text})
@@ -725,7 +755,9 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                  + ("\nWORKED OUT:\n" + "\n".join(computed[-30:]) + "\n" if computed else "")
                  + (f"\nFINDINGS RECORDED ({len(out['findings'])}): " + "; ".join(f["title"] for f in out["findings"]) + "\n" if out["findings"] else "")
                  + f"\nAREAS:\n{_ledger_text(ledger)}\n"
-                 + (f"\nREPLIES LEFT: {left}" + (f". The last replies: give every OPEN area ({', '.join(open_now)}) a finding or a verdict now, then done." if left <= 2 and open_now else "")))
+                 + (f"\nREPLIES LEFT: {left}" + (f". The last replies: give every OPEN area ({', '.join(open_now)}) a finding or a verdict now, then done." if left <= 2 and open_now else ""))
+                 + (f"\n\nYOUR LAST REPLY REPEATED {len(repeated)} STEP(S) ALREADY DONE (not done again; they show nothing new): " + "; ".join(repeated)
+                    + ". Do something not done yet." if repeated else ""))
         try:
             reply = router.call_as(role, INVESTIGATE_SYSTEM + (S_BASIS() + EXPLORE_ADDENDUM if explore else ""), prompt, ceiling, "findings")
         except Exception as exc:                                            # noqa: BLE001
@@ -748,6 +780,7 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
             continue
         unreadable = 0
         finished = False
+        repeated = []
         for step in steps:
             action = str(step["action"]).lower()
             if action == "done":
@@ -770,19 +803,24 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                     if key in no_tab:
                         seen.append(f"OPEN {name}: asked before, and it still has no tab. Do not open it again: grep its name or a number, or read a range.")
                         say("open", f"{name} again: no tab behind it")
+                        repeated.append(f"open {name}")
                         continue
                     no_tab.add(key)
                     line = next((x for x in lines if x.name.casefold() == key), None)
                     where = ", ".join(str(h.get("location") or f"{h.get('sheet')}!{h.get('address')}") for h in (getattr(line, "hits", None) or [])[:6])
-                    seen.append(f"OPEN {name}: no tab behind it; the Financials line is all OPEN can show."
-                                + (f" The workbook speaks of it at {where}: read one of those ranges, or grep its name or its balance." if where
-                                   else " grep its name or its balance to find it elsewhere in the workbook."))
-                    say("open", f"{name}: no tab behind it")
+                    # 2026-12-06, the fourth run: told where the line is spoken of, it opened it seven times more. The open now reads those rows.
+                    rows = _hit_rows(source, book, line)
+                    seen.append(f"OPEN {name}: no tab behind it; the Financials line is all the tabs give."
+                                + (f" The workbook speaks of it at {where}." if where else " grep its name or its balance to find it elsewhere in the workbook.")
+                                + ("".join("\n" + r for r in rows) + "\nRead the header of a sheet above (its first rows) to know what its columns are." if rows else ""))
+                    say("open", f"{name}: no tab behind it" + (f"; read {len(rows)} row(s) where the workbook speaks of it" if rows else ""))
                 elif hit is None or not hit[1]:
                     seen.append(f"OPEN {name}: no tab to open for it (a line with no tab is only the Financials)")
                     say("open", f"{name}: no tab behind it")
                 elif hit[1] in opened_tabs:
                     seen.append(f"OPEN {name}: already opened (see OPENED SO FAR)")
+                    if explore:
+                        repeated.append(f"open {name}")
                 else:
                     opened_tabs.add(hit[1])
                     text, nums = _account_digest(source, hit[1])
@@ -791,13 +829,20 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                     seen.append("OPEN " + (text or f"{hit[1]}: nothing to show") + (("\n" + S.line_state_text(book, hit[1])) if explore and S.line_state_text(book, hit[1]) else ""))
                     opened[hit[0]] = glance(source, hit[1]) or (text.splitlines()[1].strip()[:140] if text.count("\n") else "nothing to show")
                     say("open", f"Opened {hit[0]}" + (f": {str(step.get('why'))[:80]}" if step.get("why") else ""))
+            elif explore and action in ("grep", "stages", "read", "bind", "map") and G._step_key(step) in tool_steps:
+                did = ", ".join(f"{k}={v}" for k, v in step.items() if k not in ("action", "why"))[:90]
+                seen.append(f"{action.upper()} {did}: done before, not run again (the same as before)")
+                say(action, f"{action} {did} again: the same as before")
+                repeated.append(f"{action} {did}")
             elif explore and action in ("grep", "stages", "read", "bind", "map"):
+                tool_steps.add(G._step_key(step))
                 text = _explore_tool(source, book, step)
                 seen.append(text)
                 say(action, text.split("\n", 1)[0][:110])
             elif action == "search" and explore and _words(str(step.get("query") or "").strip()[:80]) in searched_words:
                 query = str(step.get("query") or "").strip()[:80]       # 2026-12-06: the first real run searched the same words three times
                 seen.append(f"SEARCH {query!r}: the same search as before, nothing new (see SEARCHED SO FAR). Open an account or read a range instead.")
+                repeated.append(f"search {query!r}")
                 say("search", f"Searched {query!r} again: the same as before")
             elif action == "search":
                 query = str(step.get("query") or "").strip()[:80]
@@ -843,6 +888,12 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                     seen.append(f"AREA {key!r}: not an area key or not a verdict (cleared | no_data): ignored")
                 elif len(why) < 6:
                     seen.append(f"AREA {key}: a verdict needs the reason: what you looked at and why nothing needs the buyer's attention")
+                elif explore and key == "consistency" and verdict == "cleared" and flags and key not in pushed_back:
+                    # 2026-12-06, the fourth run: consistency was cleared as "retained earnings move with net profit" while the PANEL said they
+                    # differ by 45.8. A verdict against what the panel flags is sent back once; sent again, it stands, with its reason.
+                    pushed_back.add(key)
+                    seen.append(f"AREA consistency NOT CLEARED: the PANEL flags {' / '.join(flags)}. Record a finding on it, or clear the area again with a reason that answers it.")
+                    say("gate", "Consistency not cleared: the panel flags " + flags[0][:90])
                 else:
                     if ledger[key]["state"] != "finding":
                         ledger[key]["state"] = verdict

@@ -139,6 +139,19 @@ class Ledger(unittest.TestCase):
         self.assertIn("Retained earnings against net profit: 2021-12-31: retained earnings moved -50.0, net profit 50.0 (differ by -100.0", text, "a movement that is not the profit is said")
         self.assertIn(25.0, numbers)
 
+    def test_with_explore_the_panel_names_both_gross_margins_when_the_financials_line_takes_off_more_than_cost(self):
+        # 2026-12-06, the fourth run: the Financials' 毛利 took off 税金及附加 too; a finding quoted that margin in its words and revenue less cost
+        # in its figures
+        src = self.src()
+        inc = src.bs_is_results["income_statement"]
+        inc.loc[inc["Description"] == "Gross profit", ["2020-12-31", "2021-12-31"]] = [1500000, 1400000]
+        text, _ = FD.panel(src, explore=True)
+        self.assertIn("Gross margin (the Financials' gross profit line / revenue; that line takes off more than operating cost, e.g. taxes and surcharges): "
+                      "2020-12-31: 12.5% | 2021-12-31: 9.3%", text)
+        self.assertIn("Gross margin on revenue less operating cost only: 2020-12-31: 16.7% | 2021-12-31: 13.3%", text)
+        self.assertIn("Gross margin (gross profit / revenue): 2020-12-31: 12.5% | 2021-12-31: 9.3%", FD.panel(src)[0], "without agent.explore, as it was")
+        self.assertNotIn("Gross margin on revenue less", FD.panel(self.src(), explore=True)[0], "one margin when the line is revenue less cost")
+
     def test_the_panel_says_what_it_could_not_find_and_is_empty_without_statements(self):
         self.assertEqual(FD.panel(SimpleNamespace(bs_is_results={})), ("", []))
         text, _ = FD.panel(self.src())

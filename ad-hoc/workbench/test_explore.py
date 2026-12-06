@@ -15,6 +15,7 @@ import json
 import os
 import sys
 import unittest
+from unittest import mock
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -172,6 +173,14 @@ class OnABook(unittest.TestCase):
         self.assertEqual(cl.verify_claim(claim, self.src.contracts, default_account=REVENUE_TAB)["verdict"], "verified")
         for name, good, _ok in CE.correct_claims(contract, cl):
             self.assertEqual(cl.verify_claim(good, self.src.contracts, default_account=REVENUE_TAB)["verdict"], "verified", name)
+
+    def test_a_range_that_is_not_a_table_says_which_condition_it_fails(self):
+        # 2026-12-06, the fourth run: one row of a trial balance (its header far above) came back with every reason at once
+        from fdd_utils.agent import tools as T
+        res = T.call_tool(self.src, "bind", {"line": REVENUE, "sheet": CROSS_SHEET, "range": "C5:K5"})
+        self.assertFalse(res.ok)
+        self.assertIn("one row: a table is bound with its header row", res.error["message"])
+        self.assertNotIn("is a tie-out", res.error["message"], "only the reasons that apply")
 
     def test_an_empty_range_and_one_that_overlaps_what_the_line_already_has_are_refused(self):
         from fdd_utils.agent import tools as T
@@ -341,6 +350,21 @@ class ExploringSurvey(unittest.TestCase):
         self.assertIn("began 'not json at all'", router.shown[2], "with how it began")
         self.assertEqual([t["did"] for t in self.book.trail if t.get("node") == "model"], ["a reply cut off", "a reply with no step in it"])
 
+    def test_a_step_asked_again_is_not_run_the_next_state_ends_with_it_and_notes_are_asked_in_the_books_language(self):
+        # 2026-12-06, the fourth real run: the same grep on the same sheet four times running; a Chinese book noted in English
+        head = self.book.headline_of(self.book.line(REVENUE))
+        grep = {"action": "grep", "query": "customer", "sheet": head.sheet}
+        router, _ = self.survey([{"actions": [grep, dict(grep, why="look again"), {"action": "confirm", "line": REVENUE}]},
+                                 {"actions": [grep, {"action": "confirm", "line": REVENUE}]}, {"actions": [{"action": "done"}]}], steps=3)
+        greps = [t for t in self.book.trail if t.get("node") == "grep"]
+        self.assertEqual([t["gate"].startswith("GREP") for t in greps], [True, False, False], "run once, then not again")
+        self.assertEqual(greps[1]["gate"], "a repeat, not run again: nothing new")
+        self.assertIn("YOUR LAST REPLY REPEATED 1 STEP(S)", router.shown[1])
+        self.assertTrue(router.shown[1].rstrip().endswith("bind, confirm, note, question or done."), "it is the last thing the model reads")
+        self.assertIn("YOUR LAST REPLY REPEATED 2 STEP(S)", router.shown[2], "the repeated confirm too")
+        self.assertNotIn("YOUR LAST REPLY REPEATED", router.shown[0])
+        self.assertTrue(router.shown[0].startswith("WRITE NOTES AND QUESTIONS IN English."))
+
     def test_done_is_sent_back_while_a_large_headline_is_unconfirmed_and_let_through_after_two(self):
         router, _ = self.survey([{"actions": [{"action": "done"}]}] * 3)
         gates = [t["gate"] for t in self.work.survey.trail if t.get("node") == "done"]
@@ -500,10 +524,32 @@ class ExploringFindings(unittest.TestCase):
         self.assertEqual(out["findings"][0]["areas"], ["equity", "consistency"])
         self.assertEqual(self.book.areas["consistency"]["findings"], [again["title"]])
         self.assertIn("speaks of it at", router.shown[1], "a line with no tab says where the workbook speaks of it")
+        self.assertIn("\nREAD ", router.shown[1], "and shows those rows")
         self.assertIn("asked before, and it still has no tab", router.shown[1], "the second open, as a row of the state, is the same line")
         self.assertIn("FINDING 1 UPDATED", router.shown[2])
         self.assertEqual([x["text"] for x in out["steps"] if x["kind"] == "finding"][1:3],
                          [f"Finding 1 updated: {longer['title']} (medium)", f"Finding 1 updated: {again['title']} (medium)"])
+
+    def test_a_tool_step_asked_again_is_not_run_and_the_next_prompt_ends_with_what_was_repeated(self):
+        grep = {"action": "grep", "query": "customer"}
+        out, router = self.run_findings([{"actions": [grep, dict(grep, why="again")]}, {"actions": [grep]}, {"actions": [{"action": "done"}]}], steps=3)
+        texts = [x["text"] for x in out["steps"] if x["kind"] == "grep"]
+        self.assertEqual(len(texts), 3)
+        self.assertTrue(texts[0].startswith("GREP") and texts[1].endswith("again: the same as before") and texts[2].endswith("again: the same as before"))
+        self.assertTrue(router.shown[1].rstrip().endswith("YOUR LAST REPLY REPEATED 1 STEP(S) ALREADY DONE (not done again; they show nothing new): "
+                                                          "grep query=customer. Do something not done yet."))
+        self.assertIn("YOUR LAST REPLY REPEATED 1 STEP(S)", router.shown[2])
+
+    def test_consistency_cleared_against_what_the_panel_flags_is_sent_back_once(self):
+        # 2026-12-06, the fourth run: "retained earnings move with net profit" while the panel said they differ by 45.8
+        from fdd_utils.agent import findings as FD
+        flagged = "Retained earnings against net profit: 2026-06-30: retained earnings moved -68.7, net profit -114.5 (differ by 45.8: a dividend, ...)"
+        clear = {"action": "area", "area": "consistency", "verdict": "cleared", "why": "the statements tie and retained earnings move with profit"}
+        with mock.patch.object(FD, "panel", return_value=(flagged, [])):
+            out, router = self.run_findings([{"actions": [clear]}, {"actions": [clear]}, {"actions": [{"action": "done"}]}], steps=3)
+        self.assertIn("AREA consistency NOT CLEARED: the PANEL flags Retained earnings against net profit", router.shown[1])
+        self.assertEqual(self.book.areas["consistency"]["state"], "cleared", "sent again, it stands with its reason")
+        self.assertEqual([x["kind"] for x in out["steps"]][:2], ["gate", "area"])
 
     def test_look_again_carries_on_from_the_state(self):
         first, _ = self.run_findings([{"actions": [{"action": "finding", "area": "debt", "title": "First", "what": "w", "figures": []},
