@@ -188,7 +188,9 @@ def check_figure(figure: Dict[str, Any], known: List[float]) -> Dict[str, Any]:
         return {"status": "unreadable", "got": round(got, 2)}
     if foreign:
         return {"status": "foreign", "got": round(got, 2), "foreign": foreign[:3]}
-    if abs(got - claimed) <= max(0.06, abs(claimed) * 0.006):
+    # 2026-12-07, the acceptance run: "34.7 / 213.0 * 365 = 59 天" came out 59.46 and was called off; a value written with no decimals
+    # stands for its rounding to the unit (_tolerance), as a figure written 59.5 would stand for 59.46
+    if abs(got - claimed) <= max(0.06, abs(claimed) * 0.006, _tolerance(str(figure.get("value")))):
         return {"status": "ok", "got": round(got, 2)}
     return {"status": "off", "got": round(got, 2)}
 

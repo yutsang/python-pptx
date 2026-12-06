@@ -1198,6 +1198,21 @@ class PreparedWrite(unittest.TestCase):
         self.assertEqual(final[0]["text"], GOOD, "a fix aimed at a kept claim is ignored")
         self.assertEqual(len(writer.users), 2)
 
+    def test_the_adviser_says_the_balance_once_a_later_sentence_that_only_repeats_it_goes(self):
+        # the acceptance run, 2026-12-07: three paragraphs of twelve ended with the balance again ("……余额为343.7万元。"), the answer
+        # the writer had to REQUIRED_NOT_STATED as it may not change a verified sentence. With agent.buyside Python keeps it once.
+        again = "截至2025年12月31日，应收账款余额为130.0万元。"
+
+        def fn(system, user, n):
+            view = writer_view(user)
+            return {"draft": {"claims": [amount_claim(view, P2, GOOD), amount_claim(view, P2, again)], "unresolved": []}}
+        for buyside, texts in ((True, [GOOD]), (False, [GOOD, again])):
+            work = self._work(Writer(fn), config={"agent": {"buyside": buyside, "repair_inference": False}})
+            turn = work.edit("撰写应收账款的段落", ACCOUNT)
+            self.assertTrue(turn.ok, turn.report)
+            self.assertEqual([c["text"] for c in work.source.candidates[ACCOUNT].claims], texts, buyside)
+            self.assertEqual(work.source.candidates[ACCOUNT].outcome.get("failed"), 0)
+
     def test_a_draft_that_leaves_out_the_latest_balance_is_sent_back_until_it_states_it(self):
         def fn(system, user, n):
             view = writer_view(user)

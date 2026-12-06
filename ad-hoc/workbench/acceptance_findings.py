@@ -18,6 +18,10 @@ step 4 with agent.explore is turned on; fail, and it stays off and the work stop
 --comments N also writes the first N accounts of the first book with the adviser's writer (book --buyside --no-deck), each paragraph with how its
 sentences were judged, to acceptance_comments.txt: the owner reads them for whether they still read as a template, restate the figures or are
 worded stiffly (2026-12-07). The files hold the workbooks' text: they stay on the machine that ran them.
+
+--only-comments skips the findings; --before also writes the same accounts with the writer as it is, without --buyside, to
+acceptance_comments_before.txt, so the two are read side by side on one book read the same way (2026-12-07, after the acceptance:
+three paragraphs of twelve ended with their balance again, fixed in the controller).
 """
 from __future__ import annotations
 
@@ -78,6 +82,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--exclude", action="append", default=[], help="leave out a book whose name holds this (repeatable)")
     ap.add_argument("--books", action="append", default=[], help="run the books whose names hold this instead of picking (repeatable)")
     ap.add_argument("--comments", type=int, default=0, metavar="N", help="also write the first N accounts of the first book with the adviser's writer")
+    ap.add_argument("--only-comments", action="store_true", help="no findings: only the comments of --comments")
+    ap.add_argument("--before", action="store_true", help="also write the same accounts with the writer as it is (no --buyside), for comparison")
     args = ap.parse_args(argv)
     every = sorted(p for p in Path(args.dir).glob("*.xlsx") if not p.name.startswith("~$"))
     targets, rollups = pairing(every)
@@ -87,7 +93,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 2
     print("books: " + "; ".join(f"{n}. {p.name}" for n, p in enumerate(books, 1)))
     lines = []
-    for n, path in enumerate(tqdm(books, desc="acceptance books"), 1):
+    for n, path in enumerate(tqdm([] if args.only_comments else books, desc="acceptance books"), 1):
         financials_from, sheet = targets.get(path, (None, ""))
         pair = ["--financials-from", str(financials_from), "--financials-sheet", sheet] if financials_from else []
         for ext in ("txt", "json"):                 # an earlier run's file is never read as this book's
@@ -113,14 +119,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         lines.append(f"{n}. {path.name}: {'PASS' if passed else 'FAIL'} (Python's part)  findings {len(result.get('findings') or [])}, "
                      f"replies {result.get('model_calls')}" + (f", tokens {usage:,}" if isinstance(usage, int) else ""))
         lines += [f"   {x}" for x in failed]
-    lines.append("Your part: read the findings in acceptance_1.txt to acceptance_%d.txt and count those that could go into the report as they stand "
-                 "(at least half passes)." % len(books))
+    if not args.only_comments:
+        lines.append("Your part: read the findings in acceptance_1.txt to acceptance_%d.txt and count those that could go into the report as they stand "
+                     "(at least half passes)." % len(books))
     if args.comments:
         path = books[0]
         financials_from, sheet = targets.get(path, (None, ""))
         pair = ["--financials-from", str(financials_from), "--financials-sheet", sheet] if financials_from else []
-        _run(["book", str(path), "--buyside", "--no-deck", "--limit", str(args.comments), "--paragraphs", "acceptance_comments.txt"] + pair)
-        lines.append(f"Comments: acceptance_comments.txt, the first {args.comments} accounts of {path.name} with the adviser's writer.")
+        runs = [("acceptance_comments.txt", ["--buyside"], "the adviser's writer")] + ([("acceptance_comments_before.txt", [], "the writer as it is")] if args.before else [])
+        for name, flag, who in runs:
+            _run(["book", str(path)] + flag + ["--no-deck", "--limit", str(args.comments), "--paragraphs", name] + pair)
+            lines.append(f"Comments: {name}, the first {args.comments} accounts of {path.name} with {who}" + (f" (Financials from {financials_from.name})" if financials_from else "") + ".")
     with open("acceptance_summary.txt", "w", encoding="utf-8") as fh:
         fh.write("\n".join(lines) + "\n")
     print("\nACCEPTANCE\n" + "\n".join(lines))

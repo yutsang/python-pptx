@@ -592,6 +592,10 @@ _ADJUST_WORDS = ("调增", "调减")
 _ORG = re.compile(r"[一-鿿A-Za-z（）()·]{2,40}?(?:股份有限公司|有限责任公司|有限公司|分公司|公司|银行|事务所|集团)")
 _ORG_END = re.compile(r"(?:股份有限公司|有限责任公司|有限公司|分公司|公司|银行|事务所|集团)$")
 _ORG_GENERIC = re.compile(r"^(?:目标|本|该|母|子|关联|项目|总|分|上市|贵|我|其|一家|两家|多家|各|上述|以上|该等)?(?:公司|银行|集团|事务所)$")
+# "我方认为，该转回可能反映目标公司将……", "可能反映目标公司对主要承包商的依赖": the sentence's own words ending in a word for the
+# target (or for a related party in general) read as one company name, refused NAME_NOT_IN_EVIDENCE (a client file 2026-12-04, and
+# the acceptance run 2026-12-07, written as the adviser). A match that ends in such a word names no company.
+_ORG_GENERIC_TAIL = re.compile(r"(?:目标|本|该|我|贵|上述|该等|关联|非关联)(?:公司|集团)$")
 
 
 def _org_core(name: str) -> str:
@@ -617,7 +621,7 @@ def names_not_in_evidence(text: str, contract: Any) -> List[str]:
         raw = re.split(r"支付给|付给|支付|应付|应收|预付|预收|系|为|含|包括|其中|主要|向|对|与|和|及|给|自|由|于|在|的|、|，|,|（含|\(含|(?<=[金款产债入本用税益项])中",
                        m.group(0))[-1]
         name = _org_core(raw)
-        if len(name) < 6 or _ORG_GENERIC.match(name):
+        if len(name) < 6 or _ORG_GENERIC.match(name) or _ORG_GENERIC_TAIL.search(name):
             continue
         if name in pool or any(k in name for k in known):
             continue

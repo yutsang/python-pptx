@@ -92,6 +92,28 @@ class Main(unittest.TestCase):
         self.assertIn("   no finding", summary)
         self.assertEqual(kept, [f"acceptance_{n}.{e}" for n in (1, 2, 3) for e in ("json", "txt")] + ["acceptance_summary.txt"])
 
+    def test_only_comments_runs_the_book_twice_with_and_without_the_adviser_and_no_findings(self):
+        import os
+        import tempfile
+        calls = []
+        here, real = os.getcwd(), A._run
+        with tempfile.TemporaryDirectory() as tmp:
+            for n in ("Project X Portfolio II.databook.Alpha.xlsx", "Project X Portfolio II.databook.Beta.xlsx"):
+                Path(tmp, n).write_bytes(b"")
+            os.chdir(tmp)
+            A._run = lambda argv: calls.append(argv) or 0
+            try:
+                self.assertEqual(A.main(["--dir", tmp, "--books", "Beta", "--only-comments", "--comments", "12", "--before"]), 0)
+                summary = Path("acceptance_summary.txt").read_text(encoding="utf-8")
+            finally:
+                A._run = real
+                os.chdir(here)
+        self.assertEqual([(c[0], "--buyside" in c, c[c.index("--paragraphs") + 1]) for c in calls],
+                         [("book", True, "acceptance_comments.txt"), ("book", False, "acceptance_comments_before.txt")])
+        self.assertTrue(all("Beta" in c[1] and "--no-deck" in c and "12" in c for c in calls))
+        self.assertNotIn("Your part", summary)
+        self.assertIn("acceptance_comments_before.txt, the first 12 accounts of Project X Portfolio II.databook.Beta.xlsx with the writer as it is.", summary)
+
 
 if __name__ == "__main__":
     unittest.main()

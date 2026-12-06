@@ -1430,6 +1430,15 @@ class FalseRejects20261109(unittest.TestCase):
         self.assertEqual(cl.names_not_in_evidence("原值系支付给上海甲企业管理有限公司的租赁管理费", c), [])
         self.assertEqual(cl.names_not_in_evidence("原值系支付给上海乙企业管理有限公司的租赁管理费", c), ["上海乙企业管理有限公司"])
 
+    def test_words_ending_in_a_word_for_the_target_name_no_company(self):
+        # a client file 2026-12-04 and the acceptance run 2026-12-07: '可能反映目标公司' refused as a name the evidence does not carry
+        c = build(notes=["原值为支付给上海甲企业管理有限公司的租赁管理费"])
+        self.assertEqual(cl.names_not_in_evidence("我方认为，该转回可能反映目标公司将投资性房地产重新分类为固定资产", c), [])
+        self.assertEqual(cl.names_not_in_evidence("应付账款集中于单一供应商，可能反映目标公司对主要承包商的依赖", c), [])
+        self.assertEqual(cl.names_not_in_evidence("该款项可能涉及关联公司", c), [])
+        self.assertEqual(cl.names_not_in_evidence("可能反映目标公司对上海乙企业管理有限公司的依赖", c), ["上海乙企业管理有限公司"],
+                         "a name after the word for the target is still read")
+
     def test_one_unit_after_a_list_of_figures_covers_each(self):
         figures = cl.note_figures({"text": "包括2025年审计费183,600+2026年一季度40,000元", "period": None}, [P1, P2])["amounts"]
         self.assertIn(183600.0, [a["value"] for a in figures])

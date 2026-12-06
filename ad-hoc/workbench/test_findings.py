@@ -37,6 +37,11 @@ class Figures(unittest.TestCase):
         self.assertEqual(check("500/918.6*100", 54.4), "foreign", "500 is in no table")
         self.assertEqual(check("918.6/12*4", 306.2), "ok", "12 and 4 are plain constants")
         self.assertEqual(check("not a sum", 1), "unreadable")
+        # the acceptance run, 2026-12-07: 59 days for 59.46 was called off. A whole number stands for its rounding to the unit (27 for 27.26);
+        # 27.0 claims a tenth and is off, as is 26
+        self.assertEqual(check("918.6/12300.8*365", 27), "ok")
+        self.assertEqual(check("918.6/12300.8*365", 27.0), "off")
+        self.assertEqual(check("918.6/12300.8*365", 26), "off")
 
     def test_the_tables_are_every_line_of_the_financials_in_every_period_in_wan(self):
         bs = pd.DataFrame({"Description": ["Cash", "Total"], "2024-12-31": [123008000, 5], "2025-12-31": [100000, None]})

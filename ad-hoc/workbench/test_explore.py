@@ -582,7 +582,7 @@ class ExploringFindings(unittest.TestCase):
 
     def test_a_finding_in_the_last_reply_is_kept_with_its_checks_not_sent_back(self):
         off = {"action": "finding", "area": "revenue", "title": "Off", "accounts": [REVENUE], "what": "w",
-               "figures": [{"label": "x", "expr": "10/4", "value": 3, "unit": "x"}]}
+               "figures": [{"label": "x", "expr": "10/4", "value": 4, "unit": "x"}]}   # 2.5 written 3 is its rounding (2026-12-07)
         out, router = self.run_findings([{"actions": [off]}], steps=1)
         self.assertEqual([(f["title"], [c["status"] for c in f["checks"]]) for f in out["findings"]], [("Off", ["off"])])
 

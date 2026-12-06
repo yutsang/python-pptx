@@ -1440,6 +1440,54 @@ class AgentController:
                 out.append(ref)
         return out
 
+    def _settle_balance(self, account: str, required: List[str], claims: List[Dict[str, Any]], outcome: Dict[str, Any],
+                        view: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], List[str]]:
+        """(the claims, what Python did) for agent.buyside: the latest balance said once. A later verified claim that writes nothing but a
+        required balance an earlier verified claim of its period writes already is dropped, and the earlier claim takes the cite when no
+        claim cites it; so does a verified claim that writes the balance when no claim cites it at all. Kept only if every claim left keeps
+        its verdict and nothing more is refused. The writer may not change a verified claim, so told to state the balance it wrote it again."""
+        totals = {t["ref"]: t for t in view.get("totals") or []}
+        verdicts = outcome.get("verdicts") or []
+        passed = ("verified", "verified_inference")
+        trial = [dict(c) for c in claims]
+        drop: set = set()
+        did: List[str] = []
+
+        def writes(c: Dict[str, Any], value: float, only: bool) -> bool:
+            spans = cl.text_amounts(str(c.get("text") or ""))
+            hits = [abs(abs(sp["value"]) - value) <= sp["tolerance"] for sp in spans]
+            return bool(hits) and (all(hits) if only else any(hits))
+
+        for ref in required:
+            total = totals.get(ref)
+            if total is None or total.get("yuan") is None:
+                continue
+            value = abs(float(total["yuan"]))
+            stating = [n for n, c in enumerate(trial) if n not in drop and n < len(verdicts) and verdicts[n].get("verdict") in passed
+                       and (not total.get("period") or total["period"] in (c.get("periods") or [])) and writes(c, value, False)]
+            if not stating:
+                continue
+            for n in stating[1:]:
+                if writes(trial[n], value, True):
+                    drop.add(n)
+                    did.append(f"dropped claim {n}, the balance {ref} again")
+            if not any(ref in (c.get("cites") or []) for n, c in enumerate(trial) if n not in drop):
+                first = stating[0]
+                trial[first] = dict(trial[first], cites=list(trial[first].get("cites") or []) + [ref])
+                did.append(f"{ref} cited by claim {first}")
+        if not did:
+            return claims, []
+        keep = [n for n in range(len(trial)) if n not in drop]
+        trial = [trial[n] for n in keep]
+        stamped = [dict(c, account=account, source_version=self.session.source_version) for c in trial]
+        check = cl.verify_candidate(stamped, self.session.contracts, default_account=account)
+        after = check.get("verdicts") or []
+        same = len(after) == len(keep) and all((after[i].get("verdict") in passed) == (n < len(verdicts) and verdicts[n].get("verdict") in passed)
+                                               for i, n in enumerate(keep))
+        if not same or int(check.get("failed") or 0) > int(outcome.get("failed") or 0):
+            return claims, []
+        return trial, did
+
     def _cites_same_figure(self, account: Optional[str], ref: str, value: Any, claim: Dict[str, Any], view: Dict[str, Any]) -> bool:
         """The claim cites the required figure's twin: a fact of the same period with the same value (the tab's own total where the deck's
         is the adjusted one, a line equal to the difference). A required figure written and verified was refused three rounds running
@@ -1837,6 +1885,18 @@ class AgentController:
                     self._absorb("validate_candidate", {"account": account, "claims": claims}, result)
                     outcome = (result.data or {}).get("outcome") or {}
                     missing = self._required_unstated(required, claims, outcome, view, account)
+                    if self.buyside:
+                        # 2026-12-07, the acceptance run: told to add a claim for the balance (it may not change a verified one), the writer wrote
+                        # the balance again at the end of three paragraphs of twelve. The balance is said once: a verified sentence that writes it
+                        # takes the cite, and a later sentence that only repeats it goes.
+                        trial, attached = self._settle_balance(account, required, claims, outcome, view)
+                        if attached:
+                            claims = trial
+                            result = T.call_tool(self.session, "validate_candidate", {"account": account, "claims": claims})
+                            self._absorb("validate_candidate", {"account": account, "claims": claims}, result)
+                            outcome = (result.data or {}).get("outcome") or {}
+                            missing = self._required_unstated(required, claims, outcome, view, account)
+                            record["balance_settled"] = attached
                     unaddressed = self._unaddressed(self._must, claims, outcome, unresolved)
                     record.update(claims=len(claims), verified=outcome.get("verified"), failed=outcome.get("failed"),
                                   unverified=outcome.get("unverified"))
