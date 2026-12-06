@@ -577,6 +577,31 @@ def _survey_lines(survey, name: str, asked: bool) -> List[str]:
     return out
 
 
+def _survey_did(survey) -> List[str]:
+    """What the model did in the survey, counted: its replies (and those cut off or not read), its steps by kind, what came back refused or
+    ignored. 2026-12-06: the first real run printed 32 replies and 140 steps and nothing bound, confirmed or asked, and nothing said why."""
+    from collections import Counter
+    from fdd_utils.agent import graph as G
+    # the model's own steps: Python's reading is left out, and so is the record a bind or a confirm also writes on its own (phase "bind")
+    mine = [t for t in survey.trail if t.get("node") not in (G.NODE_INVENTORY, G.NODE_LOCATE, G.NODE_SUPPORT) and t.get("phase") != "bind"]
+    problems = Counter(t.get("did") for t in mine if t.get("node") == "model")
+    kinds = Counter(t.get("node") for t in mine if t.get("node") != "model")
+    bad = Counter(f"{t.get('node')}: {' '.join(str(t.get('gate') or '').split())[:70]}" for t in mine
+                  if t.get("node") != "model" and any(w in str(t.get("gate") or "").lower() for w in ("refused", "ignored", "sent back", "no such", "not ")))
+    out = [f"survey did: {survey.model_calls} reply(ies)" + ("".join(f", {n} {k}" for k, n in problems.items()) if problems else "")
+           + "; steps " + (", ".join(f"{k} {n}" for k, n in kinds.most_common()) or "none")]
+    out += [f"  refused/ignored x{n}  {k}" for k, n in bad.most_common(10)]
+    for t in [t for t in mine if t.get("node") == "model"][:3]:
+        out.append(f"  reply problem: {str(t.get('gate') or '')[:400]}")
+    return out
+
+
+def _survey_trail(survey) -> List[str]:
+    from fdd_utils.agent import graph as G
+    return [f"step {t.get('step', ''):>3} {t.get('node', ''):<9} {str(t.get('line') or '')[:30]:<30} {str(t.get('did') or '')[:80]}  -> {str(t.get('gate') or '')[:400]}"
+            for t in survey.trail if t.get("node") not in (G.NODE_INVENTORY, G.NODE_LOCATE, G.NODE_SUPPORT)]
+
+
 def cmd_survey(args) -> int:
     """The Financials line by line: which tab holds it, what the workbook holds under it, and for a line with no tab, where else the workbook
     speaks of it. No model is asked and nothing is written. Free."""
@@ -664,10 +689,12 @@ def cmd_findings(args) -> int:
     lines.append("opened: " + (", ".join(t.replace("Opened ", "").split(":")[0] for t in opened) or "none"))
     lines.append("searched: " + (", ".join(s["text"].replace("Searched ", "") for s in result["steps"] if s["kind"] == "search")[:400] or "none"))
     if args.survey:                                 # one paid run shows both steps: what the survey bound and confirmed, then the findings
-        lines = ["SURVEY (step 2)"] + _survey_lines(survey, os.path.basename(args.databook), asked=True) + ["", "FINDINGS (step 4; usage counts the survey too)"] + lines
+        lines = (["SURVEY (step 2)"] + _survey_lines(survey, os.path.basename(args.databook), asked=True) + _survey_did(survey)
+                 + ["", "FINDINGS (step 4; usage counts the survey too)"] + lines)
+    lines += [f"  reply problem: {s['text'][:400]}" for s in result["steps"] if s["kind"] in ("cut", "unreadable")][:3]
     summary = "\n".join(lines)
     with open("findings_run.txt", "w", encoding="utf-8") as fh:
-        fh.write(summary + "\n\nPANEL\n" + (result.get("panel") or "") + "\n\nSTEPS\n" + "\n".join(f"{s['kind']}: {s['text']}" for s in result["steps"]) + "\n")
+        fh.write(summary + ("\n\nSURVEY TRAIL\n" + "\n".join(_survey_trail(survey)) if args.survey else "") + "\n\nPANEL\n" + (result.get("panel") or "") + "\n\nSTEPS\n" + "\n".join(f"{s['kind']}: {s['text']}" for s in result["steps"]) + "\n")
     print(summary)
     print("whole run: findings_run.txt and findings_run.json (paste the summary above; send the .txt when asked)")
     return 0 if not result["error"] else 2
@@ -781,7 +808,18 @@ def cmd_strip(args) -> int:
     return 0
 
 
+def _utf8_out() -> None:
+    """Chinese names to a file: on Windows a redirected stdout is the locale's code page (cp1252), and the first Chinese name raised
+    UnicodeEncodeError (2026-12-06, binding_probe ... > probe_lines.txt). A console is UTF-8 already; this only changes a file or a pipe."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
+
 def main(argv=None) -> int:
+    _utf8_out()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
 

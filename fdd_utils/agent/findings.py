@@ -86,6 +86,11 @@ SEEN_KEPT = 6           # accounts and reads shown in full; every account it ope
 ACTIONS = ("open", "search", "read", "ratio", "finding", "area", "done")
 #: agent.explore: the same hands on the workbook as the survey (graph.explore_survey), on the same state
 EXPLORE_ACTIONS = ACTIONS + ("grep", "stages", "bind", "map")
+#: the ceiling of a findings reply with agent.explore (3000 without): a reply of eight steps that writes findings with their figures, or a model
+#: that thinks inside its answer, was most likely cut there (2026-12-06, the first real run: two replies in a row not read, 0 findings);
+#: a reply is billed for what it writes, not for the ceiling
+EXPLORE_REPLY_TOKENS = 6000
+
 EXPLORE_ADDENDUM = (
     "\nWith the workbook open (agent.explore) you also have, as the survey had:\n"
     "  grep     {\"action\": \"grep\", \"number\": \"1,234.5\", \"unit\": \"万元\"} or {\"action\": \"grep\", \"query\": \"账龄\"}: where a figure or a word is, with the stage\n"
@@ -665,6 +670,8 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
             from_survey.append(f"{x.name}: " + "; ".join(parts))
     from_survey_text = "\n".join(from_survey[:30])
 
+    ceiling = EXPLORE_REPLY_TOKENS if explore else 3000
+
     def say(kind: str, text: str) -> None:
         out["steps"].append({"kind": kind, "text": text})
         if on_step is not None:
@@ -693,14 +700,18 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                  + f"\nAREAS:\n{_ledger_text(ledger)}\n"
                  + (f"\nREPLIES LEFT: {left}" + (f". The last replies: give every OPEN area ({', '.join(open_now)}) a finding or a verdict now, then done." if left <= 2 and open_now else "")))
         try:
-            reply = router.call_as(role, INVESTIGATE_SYSTEM + (S_BASIS() + EXPLORE_ADDENDUM if explore else ""), prompt, 3000, "findings")
+            reply = router.call_as(role, INVESTIGATE_SYSTEM + (S_BASIS() + EXPLORE_ADDENDUM if explore else ""), prompt, ceiling, "findings")
         except Exception as exc:                                            # noqa: BLE001
             out["error"] = f"{type(exc).__name__}: {str(exc)[:200]}"
             break
         out["model_calls"] += 1
         if progress is not None:
             progress(out["model_calls"], max_steps)
-        steps = G._parse_actions((reply or {}).get("content"), EXPLORE_ACTIONS if explore else ACTIONS, MAX_ACTIONS)
+        steps, note = G._read_reply((reply or {}).get("content"), EXPLORE_ACTIONS if explore else ACTIONS, MAX_ACTIONS)
+        if note and explore:                                                # the model reads it with what its last steps showed; the run keeps it
+            problem = G._reply_problem(reply, note, ceiling)
+            seen.append(problem[0].upper() + problem[1:] + ".")
+            say(note, problem)
         if steps is None:
             unreadable += 1
             if unreadable >= 2:
@@ -741,6 +752,10 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                 text = _explore_tool(source, book, step)
                 seen.append(text)
                 say(action, text.split("\n", 1)[0][:110])
+            elif action == "search" and explore and any(x.startswith(repr(str(step.get("query") or "").strip()[:80]) + ":") for x in searched):
+                query = str(step.get("query") or "").strip()[:80]       # 2026-12-06: the first real run searched the same words three times
+                seen.append(f"SEARCH {query!r}: the same search as before, nothing new (see SEARCHED SO FAR). Open an account or read a range instead.")
+                say("search", f"Searched {query!r} again: the same as before")
             elif action == "search":
                 query = str(step.get("query") or "").strip()[:80]
                 hits = _search(source, query) if query else []

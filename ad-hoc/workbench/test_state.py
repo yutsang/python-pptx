@@ -236,6 +236,19 @@ class ProbePairing(unittest.TestCase):
         self.assertIn("roll-up: its sheets are the Financials of 1 entity file(s) here", text)
         self.assertIn(f"| {entity.name}", text, "the entity file has its line, with its whole name")
 
+    def test_chinese_names_go_to_a_file_on_windows(self):
+        # 2026-12-06: binding_probe ... --lines > probe_lines.txt raised UnicodeEncodeError (a redirected stdout is cp1252 there)
+        import io
+        from unittest import mock
+        import binding_probe as BP
+        raw = io.BytesIO()
+        stream = io.TextIOWrapper(raw, encoding="cp1252")
+        with mock.patch.object(sys, "stdout", stream):
+            BP._utf8_out()
+            print("甲公司 Financials")
+            sys.stdout.flush()
+        self.assertEqual(raw.getvalue().decode("utf-8").strip(), "甲公司 Financials")
+
 
 class OnTheLocalBooks(unittest.TestCase):
     """S2 on every local book: the adjusted balance of every account is found by a number grep on its own tab, in the stage and the period production

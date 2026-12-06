@@ -282,11 +282,39 @@ def _state_text(survey: Survey, steps_left: int, glances: Optional[Dict[str, str
             + f"\n\nSTEPS LEFT: {steps_left}\n" + ("RECENT STEPS:\n" + "\n".join(seen) if seen else "RECENT STEPS: none yet") + shown + judge)
 
 
-def _parse_actions(text: str, allowed: Tuple[str, ...] = ACTIONS, limit: int = MAX_ACTIONS_PER_REPLY) -> Optional[List[Dict[str, Any]]]:
-    """The steps of a reply: {"actions": [...]}, a bare list, or one step as an object. None when nothing in it is a step."""
+def _salvage(text: str) -> List[Any]:
+    """The complete steps at the head of a reply whose JSON does not close: the objects of its "actions" list (or of the first list in it) up to
+    the first one that was cut. 2026-12-06, the first real run with agent.explore: step 4 stopped on two replies in a row that could not be read
+    (0 findings, every area not looked at) when the model began to write its findings, most likely cut at the token ceiling; whatever came whole
+    before the cut is used."""
+    import json
+    decoder = json.JSONDecoder()
+    key = text.find('"actions"')
+    j = text.find("[", key if key >= 0 else 0)
+    items: List[Any] = []
+    if j < 0:
+        return items
+    j += 1
+    while j < len(text):
+        while j < len(text) and text[j] in " \t\r\n,":
+            j += 1
+        if j >= len(text) or text[j] != "{":
+            break
+        try:
+            obj, j = decoder.raw_decode(text, j)
+        except ValueError:
+            break
+        items.append(obj)
+    return items
+
+
+def _read_reply(text: str, allowed: Tuple[str, ...] = ACTIONS, limit: int = MAX_ACTIONS_PER_REPLY) -> Tuple[Optional[List[Dict[str, Any]]], str]:
+    """(the steps of a reply, what was wrong with it): "" when it read whole, "cut" when only the steps before a cut were read (_salvage), "unreadable"
+    when nothing in it is a step. A model's thinking written into the answer (<think>...</think>) is left out first: its braces would be taken for
+    the reply's."""
     import json
     import re
-    text = str(text or "")
+    text = re.sub(r"<think>.*?(</think>|$)", "", str(text or ""), flags=re.S)
     data: Any = None
     for pattern in (r"\{.*\}", r"\[.*\]"):
         m = re.search(pattern, text, re.S)
@@ -297,14 +325,36 @@ def _parse_actions(text: str, allowed: Tuple[str, ...] = ACTIONS, limit: int = M
         except ValueError:
             continue
         break
+    note = ""
+    if data is None:
+        salvaged = _salvage(text)
+        data, note = (salvaged, "cut") if salvaged else (None, "")
     if isinstance(data, dict):
         items = data.get("actions") if isinstance(data.get("actions"), list) else [data]
     elif isinstance(data, list):
         items = data
     else:
-        return None
-    steps = [x for x in items if isinstance(x, dict) and str(x.get("action") or "").lower() in allowed]
-    return steps[:limit] or None
+        return None, "unreadable"
+    steps = [x for x in items if isinstance(x, dict) and str(x.get("action") or "").lower() in allowed][:limit]
+    return (steps, note) if steps else (None, "unreadable")
+
+
+def _parse_actions(text: str, allowed: Tuple[str, ...] = ACTIONS, limit: int = MAX_ACTIONS_PER_REPLY) -> Optional[List[Dict[str, Any]]]:
+    """The steps of a reply: {"actions": [...]}, a bare list, or one step as an object. None when nothing in it is a step (_read_reply)."""
+    return _read_reply(text, allowed, limit)[0]
+
+
+def _reply_problem(reply: Any, note: str, ceiling: int) -> str:
+    """What the model is told, and the trail keeps, about a reply that was cut or could not be read: its length, its tokens against the ceiling,
+    how it began and ended (2026-12-06: the first real run kept nothing of the replies it could not read)."""
+    text = str((reply or {}).get("content") or "")
+    tokens = (reply or {}).get("completion_tokens")
+    size = f"{len(text)} characters" + (f", {tokens} of {ceiling} tokens" if tokens is not None else f" (ceiling {ceiling} tokens)")
+    head, tail = " ".join(text[:160].split()), " ".join(text[-120:].split())
+    if note == "cut":
+        return f"your last reply was cut off ({size}); only the steps before the cut were done. Send fewer steps and shorter text"
+    return (f"your last reply could not be read ({size}; it began {head!r} and ended {tail!r}). Reply with the JSON object only, fewer steps, "
+            "shorter text")
 
 
 def _parse_action(text: str) -> Optional[Dict[str, Any]]:
@@ -544,6 +594,10 @@ BASIS_POLICY = (
     "differs can still be used, but the writer must state its basis and may not present it as the make-up of the adjusted balance.\n"
 )
 
+#: the ceiling of a survey reply with agent.explore: 1500 (as the old survey's 1200) and a reply of six steps with their reasons, or a model that
+#: thinks inside its answer, can be cut off (2026-12-06, the first real run); a reply is billed for what it writes, not for the ceiling
+EXPLORE_REPLY_TOKENS = 3000
+
 EXPLORE_SYSTEM = (
     "You supervise a buy-side financial due diligence survey of ONE workbook, before the paragraphs of the report are written. You have the workbook open:\n"
     "you find where each line's figures are, and the ranges that explain them, and you bind them to the line. You never type a figure: you point at a\n"
@@ -567,6 +621,8 @@ EXPLORE_SYSTEM = (
     "  done     when another look would not change what the buyer is told. You may not finish while one of the largest lines has a headline nobody\n"
     "           confirmed.\n"
     "Spend steps where the money is: the large balances, debt, related parties, adjustments, a line whose tab is thin or that has no tab.\n"
+    "Only what you bind, confirm, note or question is kept for the report; what grep, stages, read and open show you is gone after a few replies.\n"
+    "Commit as you go: when a read shows you the right range, bind or confirm it in the same reply.\n"
     'Reply with exactly one JSON object: {"actions": [...]}.'
 )
 EXPLORE_ACTIONS = ("map", "grep", "stages", "read", "bind", "confirm", "unbind", "open", "search", "keep", "note", "question", "done")
@@ -574,6 +630,17 @@ EXPLORE_ACTIONS = ("map", "grep", "stages", "read", "bind", "confirm", "unbind",
 
 def _binding_text(b: Any) -> str:
     return f"{b.id} {b.sheet}!{b.range} {b.stage or 'no stage'} [{b.status}{', ' + b.tie_summary() if b.tie_summary() else ''}]"
+
+
+def _to_answer_for(survey: Survey, steps_left: int) -> str:
+    """What the done gate will ask for, said before it is asked, and at the last replies what is lost if nothing is committed. 2026-12-06, the first
+    real run: 32 replies and about a hundred steps of grep, read and open, and not one range bound, headline confirmed, note or question kept."""
+    late = _unconfirmed_material(survey)
+    text = ("\n\nTO ANSWER FOR BEFORE done (large lines whose headline nobody confirmed, or with no tab and no look): " + ", ".join(x.name for x in late)) if late else ""
+    if steps_left <= 3:
+        text += ("\nTHE LAST REPLIES: what you grepped and read is not kept. Confirm or bind for the lines above, note what you understood, ask what "
+                 "management must answer, then done.")
+    return text
 
 
 def _explore_state_text(survey: Survey, steps_left: int, glances: Dict[str, str], focus: str) -> str:
@@ -603,7 +670,8 @@ def _explore_state_text(survey: Survey, steps_left: int, glances: Dict[str, str]
                       + (f"\n  noted: {' / '.join(line.insight)}" if line.insight else "") + (f"\n  questions: {' / '.join(line.questions)}" if line.questions else "")
                       + (f"\n  missing: {'; '.join(line.gaps)}" if line.gaps else ""))
     recent = [t for t in survey.trail if t.get("node") not in (NODE_INVENTORY, NODE_LOCATE, NODE_SUPPORT)][-14:]
-    seen = [f"step {t['step']} {t['node']} {t.get('line') or ''} {str(t.get('did') or '')[:60]}: {str(t.get('gate') or '')[:160]}" for t in recent]
+    seen = [f"step {t['step']} {t['node']} {t.get('line') or ''} {str(t.get('did') or '')[:60]}: {str(t.get('gate') or '')[:420 if t['node'] == 'model' else 160]}"
+            for t in recent]
     judge = ""
     if survey.to_judge:
         judge = ("\n\nHITS TO JUDGE (keep the ids that bear on the line each was found for):\n"
@@ -611,6 +679,7 @@ def _explore_state_text(survey: Survey, steps_left: int, glances: Dict[str, str]
     shown = ("\n\nWHAT THE LAST STEPS SHOWED:\n" + "\n\n".join(survey.seen[-4:])) if survey.seen else ""
     return ("STATE (statement | line | balance 万元 | tab | headline | supports | glance):\n" + "\n".join(rows)
             + "\n\nMAP (sheet | kind | read for | blocks | numbers):\n" + "\n".join(sheets) + focus_text
+            + _to_answer_for(survey, steps_left)
             + f"\n\nSTEPS LEFT: {steps_left}\n" + ("RECENT STEPS:\n" + "\n".join(seen) if seen else "RECENT STEPS: none yet") + shown + judge)
 
 
@@ -732,15 +801,17 @@ def explore_survey(source: Any, router: Any, *, role: str = "escalation", max_st
     while survey.model_calls - start < max(1, int(max_steps)):
         left = max_steps - (survey.model_calls - start)
         try:
-            reply = router.call_as(role, EXPLORE_SYSTEM, _explore_state_text(survey, left, glances, focus), 1500, "survey")
+            reply = router.call_as(role, EXPLORE_SYSTEM, _explore_state_text(survey, left, glances, focus), EXPLORE_REPLY_TOKENS, "survey")
         except Exception as exc:                                            # noqa: BLE001 -- a budget that ran out or a model that did not answer ends the survey, not the run
             survey.error = f"{type(exc).__name__}: {str(exc)[:160]}"
             break
         survey.model_calls += 1
-        actions = _parse_actions((reply or {}).get("content"), EXPLORE_ACTIONS)
+        actions, note = _read_reply((reply or {}).get("content"), EXPLORE_ACTIONS)
+        if note:                                                            # the model reads it in its next state (the recent trail)
+            survey.trail.append({"step": survey.steps, "phase": "survey", "node": "model", "line": "",
+                                 "did": "a reply cut off" if note == "cut" else "a reply with no step in it", "gate": _reply_problem(reply, note, EXPLORE_REPLY_TOKENS)})
         if actions is None:
             unreadable += 1
-            survey.trail.append({"step": survey.steps, "phase": "survey", "node": "model", "line": "", "did": "a reply with no step in it", "gate": "ignored"})
             if unreadable >= 2:
                 survey.error = "the model's reply could not be read twice in a row"
                 break

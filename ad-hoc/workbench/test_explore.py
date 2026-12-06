@@ -24,6 +24,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT))
 
 from fdd_utils.agent import explore as X  # noqa: E402
+from fdd_utils.agent import graph as G  # noqa: E402
 from fdd_utils.agent import state as S  # noqa: E402
 
 WORKBOOK = os.environ.get("FDD_FLOW_WORKBOOK") or str(ROOT / "databook.xlsx")
@@ -65,6 +66,28 @@ class Refusals(unittest.TestCase):
         self.assertEqual(self.code(role="total"), "BAD_ARGS")
         with mock_frames({"Fin": None, "AR": None}):
             self.assertEqual(self.code(sheet="Fin"), "FINANCIALS_SHEET")
+
+
+class Replies(unittest.TestCase):
+    """2026-12-06, the first real run with agent.explore: step 4 stopped on two replies in a row it could not read, and nothing of them was kept."""
+
+    def test_a_cut_reply_gives_the_steps_before_the_cut_and_says_it_was_cut(self):
+        whole = json.dumps({"actions": [{"action": "grep", "number": "1"}, {"action": "read", "sheet": "A", "range": "A1:B2"}]})
+        self.assertEqual(G._read_reply(whole, G.EXPLORE_ACTIONS), (json.loads(whole)["actions"], ""))
+        cut = whole[:whole.index('{"action": "read"') + 30]
+        steps, note = G._read_reply(cut, G.EXPLORE_ACTIONS)
+        self.assertEqual((steps, note), ([{"action": "grep", "number": "1"}], "cut"))
+        self.assertEqual(G._read_reply('```json\n{"actions": [{"action": "gre', G.EXPLORE_ACTIONS), (None, "unreadable"))
+        thinking = '<think>the {braces} of a thought</think>' + whole
+        self.assertEqual(G._read_reply(thinking, G.EXPLORE_ACTIONS)[1], "", "a thought written into the answer is left out")
+        self.assertEqual(G._parse_actions(cut, G.EXPLORE_ACTIONS), [{"action": "grep", "number": "1"}])
+
+    def test_what_the_model_is_told_about_a_reply_it_could_not_read_has_its_size_tokens_and_ends(self):
+        text = G._reply_problem({"content": "Sure! " + "x" * 400 + " the end", "completion_tokens": 3000}, "unreadable", 3000)
+        self.assertIn("3000 of 3000 tokens", text)
+        self.assertIn("began 'Sure!", text)
+        self.assertIn("the end'", text)
+        self.assertIn("cut off", G._reply_problem({"content": "{"}, "cut", 3000))
 
 
 @contextlib.contextmanager
@@ -193,6 +216,16 @@ class Router:
         return {"content": json.dumps(self.replies[min(self.i, len(self.replies)) - 1], ensure_ascii=False)}
 
 
+class RawRouter(Router):
+    """As Router, and a reply that is a string is sent as it is (a reply that was cut, or that is not JSON)."""
+
+    def call_as(self, role, system, user, max_tokens, label):
+        self.shown.append(user)
+        self.i += 1
+        reply = self.replies[min(self.i, len(self.replies)) - 1]
+        return {"content": reply if isinstance(reply, str) else json.dumps(reply, ensure_ascii=False), "completion_tokens": 3000}
+
+
 def confirm_the_largest(book, n=8):
     """The steps that answer the gate on done: confirm the largest lines' headlines, note the ones with no tab."""
     ranked = sorted((x for x in book.lines if x.status != S.SKIPPED and x.value is not None), key=lambda x: -abs(x.value))[:n]
@@ -268,6 +301,26 @@ class ExploringSurvey(unittest.TestCase):
 
     def src_contract(self):
         return self.work.source.contracts[REVENUE_TAB]
+
+    def test_the_state_says_what_done_will_ask_for_and_at_the_last_replies_that_reading_is_not_kept(self):
+        # 2026-12-06, the first real run: 32 replies of grep, read and open, and nothing bound, confirmed, noted or asked
+        router, _ = self.survey([{"actions": [{"action": "map"}]}] * 4, steps=4)
+        self.assertIn("TO ANSWER FOR BEFORE done", router.shown[0])
+        self.assertNotIn("THE LAST REPLIES", router.shown[0])
+        self.assertIn("THE LAST REPLIES: what you grepped and read is not kept", router.shown[-1])
+
+    def test_a_reply_cut_off_runs_the_steps_before_the_cut_and_the_model_reads_that_it_was_cut(self):
+        from fdd_utils.agent import graph as G
+        head = self.book.headline_of(self.book.line(REVENUE))
+        whole = json.dumps({"actions": [{"action": "question", "line": REVENUE, "question": "who are the customers?"},
+                                        {"action": "read", "sheet": head.sheet, "range": head.range}]}, ensure_ascii=False)
+        router = RawRouter([whole[:whole.index('{"action": "read"') + 20], "not json at all", {"actions": [{"action": "done"}]}])
+        self.work.survey = G.supervise(self.work.source, router, max_steps=3, explore=True)
+        self.assertEqual(self.book.line(REVENUE).questions, ["who are the customers?"], "the step before the cut was done")
+        self.assertIn("your last reply was cut off", router.shown[1])
+        self.assertIn("your last reply could not be read", router.shown[2])
+        self.assertIn("began 'not json at all'", router.shown[2], "with how it began")
+        self.assertEqual([t["did"] for t in self.book.trail if t.get("node") == "model"], ["a reply cut off", "a reply with no step in it"])
 
     def test_done_is_sent_back_while_a_large_headline_is_unconfirmed_and_let_through_after_two(self):
         router, _ = self.survey([{"actions": [{"action": "done"}]}] * 3)
@@ -391,6 +444,18 @@ class ExploringFindings(unittest.TestCase):
         self.assertIn("777777 (not seen anywhere)", router.shown[1])
         self.assertIn("2 (a constant)", router.shown[1])
 
+    def test_a_cut_reply_in_step_four_keeps_its_steps_says_so_and_a_repeated_search_is_said_for_what_it_is(self):
+        from fdd_utils.agent import findings as FD
+        whole = json.dumps({"actions": [{"action": "search", "query": "股东借款"}, {"action": "search", "query": "股东借款"},
+                                        {"action": "finding", "area": "debt", "title": "T", "what": "w", "figures": []}]}, ensure_ascii=False)
+        router = RawRouter([whole[:whole.index('{"action": "finding"') + 25], {"actions": [{"action": "done"}]}])
+        out = FD.investigate(self.src, router, state=self.book, max_steps=2, explore=True)
+        kinds = [x["kind"] for x in out["steps"]]
+        self.assertEqual(kinds[:3], ["cut", "search", "search"])
+        self.assertIn("again: the same as before", out["steps"][2]["text"])
+        self.assertIn("Your last reply was cut off", router.shown[1])
+        self.assertIn("the same search as before", router.shown[1])
+
     def test_look_again_carries_on_from_the_state(self):
         first, _ = self.run_findings([{"actions": [{"action": "finding", "area": "debt", "title": "First", "what": "w", "figures": []},
                                                    {"action": "area", "area": "cash", "verdict": "no_data", "why": "no cash line at all"}]},
@@ -445,8 +510,12 @@ class OnePaidRun(unittest.TestCase):
         self.assertIn(f"ask  {REVENUE}: who are the customers?", text)
         self.assertLess(text.index("SURVEY (step 2)"), text.index("FINDINGS (step 4"))
         self.assertIn("areas: revenue cleared", text)
+        self.assertRegex(text, r"survey did: \d+ reply\(ies\); steps .*bind 1, question 1", "what the model did in the survey, counted once each")
+        self.assertIn("refused/ignored x2  done: sent back:", text)
         with open(os.path.join(tmp, "findings_run.txt"), encoding="utf-8") as fh:
-            self.assertIn("SURVEY (step 2)", fh.read(), "the file keeps both")
+            kept = fh.read()
+        self.assertIn("SURVEY (step 2)", kept, "the file keeps both")
+        self.assertIn("SURVEY TRAIL", kept)
 
 
 if __name__ == "__main__":

@@ -158,7 +158,18 @@ def pairing(books):
         return {}, set()
 
 
+def _utf8_out() -> None:
+    """Chinese names to a file: on Windows a redirected stdout is the locale's code page (cp1252), and the first Chinese name raised
+    UnicodeEncodeError (2026-12-06, binding_probe ... > probe_lines.txt). A console is UTF-8 already; this only changes a file or a pipe."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
+
 def main(argv=None) -> int:
+    _utf8_out()
     from tqdm import tqdm
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--books", default="", help="only books whose file name contains this")
