@@ -879,16 +879,23 @@ def _statements(work: Any, accounts: List[str]) -> List[Any]:
     return [(name, items) for name, items in found.items() if items]
 
 
-#: the rows of radio buttons drawn as tabs (the steps, then the accounts): no dot (the first box in a button that holds no text; the buttons differ by
-#: Streamlit version), a line under the row, the open one underlined and tinted (st-key-... is the class a Streamlit that knows widget keys gives the
-#: widget's box; where it is not there the rows are plain radios and the 🔴/🟠 on a button still show). 2026-12-05, the owner: the rows took too much
-#: of the page on the server, so statements and accounts are one row (was two) and the tabs are tighter.
-_TABS = 'div[class*="st-key-ws_step"], div[class*="st-key-ws_acct"]'
+#: the rows of radio buttons drawn as tabs (the steps, the statements, then the accounts): no dot (the first box in a button that holds no text; the
+#: buttons differ by Streamlit version), a line under the row, the open one underlined and tinted (st-key-... is the class a Streamlit that knows widget
+#: keys gives the widget's box; where it is not there the rows are plain radios and the 🔴/🟠 on a button still show). 2026-12-05, the owner: the rows
+#: took too much of the page on the server, so statements and accounts were put in one row and the tabs made tighter. 2026-12-07, the owner, with a
+#: photo of the page: that one row wrapped to five lines on a book of 30 accounts. The statement is a row again (BS | IS), and its accounts are one
+#: line that scrolls sideways (_ONE_LINE), not wrapped.
+_TABS = 'div[class*="st-key-ws_step"], div[class*="st-key-ws_stmt"], div[class*="st-key-ws_acct"]'
 _TABS_CSS = f"""<style>
 {_TABS.replace(", ", " [role='radiogroup'], ")} [role='radiogroup'] {{gap: 0.1rem; border-bottom: 1px solid rgba(128, 128, 128, 0.35);}}
 {_TABS.replace(", ", " label, ")} label {{padding: 0.2rem 0.7rem; margin: 0; border-bottom: 3px solid transparent; border-radius: 0.4rem 0.4rem 0 0; cursor: pointer;}}
 {_TABS.replace(", ", " label div:first-of-type:not(:has(p)), ")} label div:first-of-type:not(:has(p)) {{display: none;}}
 {_TABS.replace(", ", " label:has(input:checked), ")} label:has(input:checked) {{border-bottom-color: #ff4b4b; background: rgba(255, 75, 75, 0.10); font-weight: 600;}}
+"""
+#: the accounts of a statement on one line: the row scrolls sideways instead of wrapping, and no button is squeezed or broken over two lines
+_ONE_LINE = """div[class*="st-key-ws_acct"] [role='radiogroup'] {flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; padding-bottom: 2px;}
+div[class*="st-key-ws_acct"] [role='radiogroup'] > * {flex: 0 0 auto;}
+div[class*="st-key-ws_acct"] label, div[class*="st-key-ws_acct"] label p {white-space: nowrap;}
 """
 _TINT = {"🔴": "rgba(255, 75, 75, 0.30)", "🟠": "rgba(255, 170, 0, 0.30)"}
 
@@ -939,36 +946,39 @@ def _split_findings(decision: Dict[str, Any], accounts: List[str]) -> Any:
     return problems, notes, rest
 
 
-def _account_label(account: str, groups: Dict[str, List[str]], on_button: Dict[str, str]) -> str:
-    """An account's button in the one row: its mark (🔴/🟠), and on the first account of each statement the statement's name (BS · ..., IS · ...),
-    so the row still says where the IS begins when there is more than one statement."""
-    first = next((g for g, items in groups.items() if items and items[0] == account), "") if len(groups) > 1 else ""
-    return " ".join(x for x in (on_button.get(account, ""), f"{first} · {account}" if first else account) if x)
-
-
 def _unmarked(label: str) -> str:
-    """The account of a button's label (_account_label): without its mark and its statement."""
-    text = label.lstrip("🔴🟠 ")
-    head, sep, rest = text.partition(" · ")
-    return rest if sep and head in ("BS", "IS", "Other") else text
+    """The name on a button without its mark (🔴/🟠)."""
+    return label.lstrip("🔴🟠 ")
 
 
 def _choose(work: Any, accounts: List[str], session_state: Any, marked: Optional[Dict[str, List[Any]]] = None) -> str:
-    """The account: one row of radio buttons, BS then IS, the chosen one marked (2026-12-05: it was two rows, the statement and then the account,
-    and the owner asked for the room back). A radio and not st.tabs, so the page knows which account is open on any Streamlit and the agent never
-    has to ask. ws_stmt keeps the statement of the open account."""
-    groups = dict(_statements(work, accounts))
-    ordered = [a for items in groups.values() for a in items]
+    """BS or IS, then the account: two rows of radio buttons, the chosen one marked, the accounts on one line that scrolls sideways (_ONE_LINE).
+    A statement's button carries the worst mark of its accounts. A radio and not st.tabs, so the page knows which account is open on any Streamlit
+    and the agent never has to ask. What a statement's row was left on is kept while the person looks at the other one (ws_acct_<statement>).
+    2026-12-05 to 12-07 it was one row of every account, the statement named on the first of each; on a book of 30 accounts it wrapped to five
+    lines (the owner's photo), and the owner asked for the two layers back."""
+    groups = _statements(work, accounts)
+    names = [g for g, _ in groups]
     marked = marked or {}
-    on_button = {a: next((_MARK[sev] for sev in ("blocked", "review") if any(sev == x[0] for x in marked.get(a, []))), "") for a in ordered}
+    mark_of = lambda items: next((_MARK[sev] for sev in ("blocked", "review") if any(sev == x[0] for a in items for x in marked.get(a, []))), "")   # noqa: E731
+    on_button = {a: mark_of([a]) for a in accounts}
+    on_statement = {g: mark_of(items) for g, items in groups}
     opened = session_state.get("ws_tab")                       # where the person was (a page that was shown before, or a test that says so)
-    if session_state.get("ws_acct") not in ordered:
-        session_state["ws_acct"] = opened if opened in ordered else ordered[0]
-    st.markdown(_TABS_CSS + _tinted("ws_acct", [on_button[a] for a in ordered]) + "</style>", unsafe_allow_html=True)
-    st.radio("Account", ordered, horizontal=True, key="ws_acct", label_visibility="collapsed", format_func=lambda a: _account_label(a, groups, on_button))
-    current = session_state["ws_acct"]
+    opened = opened if opened in accounts else accounts[0]
+    for name, items in groups:
+        if session_state.get(f"ws_acct_{name}") not in items:
+            session_state[f"ws_acct_{name}"] = opened if opened in items else items[0]
+    if session_state.get("ws_stmt") not in names:
+        session_state["ws_stmt"] = next(g for g, items in groups if opened in items)
+    items = dict(groups)[session_state["ws_stmt"]]
+    row = f"ws_acct_{session_state['ws_stmt']}"
+    st.markdown(_TABS_CSS + _ONE_LINE + _tinted("ws_stmt", [on_statement[g] for g in names]) + _tinted(row, [on_button[a] for a in items])
+                + "</style>", unsafe_allow_html=True)
+    if len(groups) > 1:
+        st.radio("Statement", names, horizontal=True, key="ws_stmt", label_visibility="collapsed", format_func=lambda g: f"{on_statement[g]} {g}".strip())
+    st.radio("Account", items, horizontal=True, key=row, label_visibility="collapsed", format_func=lambda a: f"{on_button[a]} {a}".strip())
+    current = session_state[row]
     session_state["ws_tab"] = current
-    session_state["ws_stmt"] = next(g for g, items in groups.items() if current in items)
     return current
 
 
@@ -1154,11 +1164,15 @@ _SEVERITY_ICON = {"high": "🔴", "medium": "🟠", "low": "🟡"}
 def _figure_line(figure: Dict[str, Any], check: Dict[str, Any]) -> str:
     """A figure of a finding as the agent wrote it, with what Python made of its expression."""
     try:
-        value = f"{float(figure.get('value')):,.4g}"
+        # four significant figures, and an amount of a thousand or more with its one decimal: ,.4g wrote 36,279.4 as 3.628e+04 (a book's
+        # borrowings on the page, 2026-12-07)
+        number = float(figure.get("value"))
+        value = f"{number:,.1f}" if abs(number) >= 1000 else f"{number:,.4g}"
     except (TypeError, ValueError):
         value = str(figure.get("value"))
     mark = {"ok": "✓ recomputed", "off": f"⚠ it works out to {check.get('got')}", "foreign": "⚠ it uses a number that is in no table",
-            "unreadable": "⚠ the expression could not be worked out"}.get(check.get("status"), "")
+            "unreadable": "⚠ the expression could not be worked out", "mixed": "⚠ it puts a part-year amount with a full-year one",
+            "sign": "⚠ it gives a number the other sign"}.get(check.get("status"), "")
     return f"- {figure.get('label') or ''}: {figure.get('expr') or ''} = **{value}{figure.get('unit') or ''}** · {mark}"
 
 
@@ -1229,6 +1243,8 @@ def _step_findings(work: Any, session_state: Any) -> None:
             st.markdown(finding["what"])
             for figure, check in zip(finding["figures"], finding["checks"]):
                 st.markdown(_figure_line(figure, check))
+            for w in finding.get("wording") or []:          # what Python found in its words, kept after the agent was asked to correct it
+                st.caption("⚠ Python · " + w)
             if finding["why"]:
                 st.caption("Why it matters · " + finding["why"])
             if finding["accounts"]:

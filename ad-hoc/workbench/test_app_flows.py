@@ -100,8 +100,12 @@ class Flows(unittest.TestCase):
         accounts = [k for k in state["agent_work"].source.contracts if k in state["agent_work"].source.dfs]
         from fdd_utils.ui import review_flow as RF
         chosen = [name for name, items in RF._statements(state["agent_work"], accounts)]
-        self.assertEqual(sorted({RF._unmarked(o) for o in at.radio(key="ws_acct").options}), sorted(accounts), "every account of the book in one row")
-        self.assertIn(at.radio(key="ws_acct").value, accounts, "and the account that is open")
+        by_statement = dict(RF._statements(state["agent_work"], accounts))
+        if len(chosen) > 1:
+            self.assertEqual([RF._unmarked(o) for o in at.radio(key="ws_stmt").options], chosen, "the statements of the book, the first layer")
+        row = at.radio(key=f"ws_acct_{at.session_state['ws_stmt']}")
+        self.assertEqual([RF._unmarked(o) for o in row.options], by_statement[at.session_state["ws_stmt"]], "that statement's accounts, the second")
+        self.assertIn(row.value, accounts, "and the account that is open")
         self.assertTrue(chosen)
         self.assertEqual(at.button(key="ws_ok").label, "Make the deck")
         calls = state["agent_work"].model_calls

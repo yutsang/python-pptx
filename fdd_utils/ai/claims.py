@@ -239,8 +239,20 @@ def period_mentions(text: str) -> List[Dict[str, Any]]:
                 found.append({"kind": "year", "year": int(g[0]), **where})
             return " " * len(m.group(0))
         work = pattern.sub(take, work)
+    # "2023及2024年末…分别为614.5万元和826.9万元": a bare year joined to a year written with 年 (and 末) is that kind of period too. Without it
+    # the first year was no period and both amounts went under 2024年末 (a right sentence refused WRONG_PERIOD, a book in the app, 2026-12-07)
+    for m in _SHARED_SUFFIX.finditer(str(text or "")):
+        last = next((f for f in found if f["start"] == m.start(2)), None)
+        if last is None:
+            continue
+        for y in re.finditer(r"\d{4}", m.group(1)):
+            where = {"text": y.group(0), "start": m.start(1) + y.start(), "end": m.start(1) + y.end()}
+            found.append({k: v for k, v in last.items() if k not in ("text", "start", "end", "year")} | {"year": int(y.group(0)), **where})
     found.sort(key=lambda m: m["start"])
     return found
+
+
+_SHARED_SUFFIX = re.compile(r"((?:(?<![\d年])\d{4}\s*(?:及|和|与|、)\s*)+)(\d{4}\s*年\s*(?:末|底|年末|年底|度)?)")
 
 
 _RUN_JOIN = re.compile(r"^\s*(?:[、，,]|和|及|与|以及)\s*$")
@@ -508,8 +520,14 @@ _ADJUSTMENT_CAUSE_RE = re.compile(r"(?P<why>主要系|主要因|主要由于|由
 _MOVE_WORD_RE = re.compile(r"(?:增加|减少|上升|下降|增长|下滑)\s*(?:了|约)?\s*$")
 
 #: what a reason clause may hold besides the name of a line and its figure: the words of a movement and of a balance
-_DRIVER_FILLER = re.compile(r"新增|增加|增长|上升|上涨|减少|下降|下滑|降低|余额|金额|账面|本期|当期|期末|年末|较上年|较上期|所致|导致|合计|共计|约为?|为|了|的|万元|亿元|元|主要|其中|其|及|和|与|、")
+_DRIVER_FILLER = re.compile(r"新增|增加|增长|上升|上涨|减少|下降|下滑|降低|余额|金额|账面|本期|当期|期末|年末|较上年|较上期|所致|导致|合计|共计|约为?|为|了|的|万元|亿元|元|主要|其中|其|及|和|与|、|应付|应交|应收|预付|预收")
 _BARE_SYSTEM_RE = re.compile(r"[，,]\s*(?:主要)?系(?![统列])")
+
+
+def _line_names(label: str) -> set:
+    """How a sentence may name a line of the tab: as written, its last part after "-", and without 应付/应交/应收/预付/预收 in front ("应付土地使用税"
+    is written 土地使用税)."""
+    return {label, label.split("-")[-1], re.sub(r"^(?:应付|应交|应收|预付|预收)", "", label.split("-")[-1])}
 
 
 def _line_driver_only(text: str, contract: EvidenceContract, account: str, claim_periods: Iterable[str]) -> Optional[str]:
@@ -531,23 +549,27 @@ def _line_driver_only(text: str, contract: EvidenceContract, account: str, claim
     for at in marks:
         end = next((i for i in range(at, len(text)) if text[i] in "，,。；;"), len(text))
         clause = text[at:end]
-        found = [lab for lab in lines if lab != account and any(len(n) >= 2 and n in clause for n in {lab, lab.split("-")[-1]})]
+        found = [lab for lab in lines if lab != account and any(len(n) >= 2 and n in clause for n in _line_names(lab))]
+        # a clause may name several of the tab's lines, each with its figure: "主要系应付房产税106.6万元及土地使用税36.8万元" is the make-up of
+        # the balance (refused as an unsupported cause, two accounts of a book in the app, 2026-12-07); a line inside another's name is the longer
+        found = [lab for lab in found if not any(o != lab and lab in o for o in found)]
         if not found:
             return None
-        lab = max(found, key=len)
         spans = text_amounts(clause)
         if not spans:
             return None
-        series = lines[lab]
-        ordered = sorted(series)
-        allowed = [(abs(v), 0.0) for v in series.values()] + [(abs(b - a), 0.0) for a, b in zip((series[p] for p in ordered), (series[p] for p in ordered[1:]))]
+        allowed = []
+        for lab in found:
+            series = lines[lab]
+            ordered = sorted(series)
+            allowed += [(abs(v), 0.0) for v in series.values()] + [(abs(b - a), 0.0) for a, b in zip((series[p] for p in ordered), (series[p] for p in ordered[1:]))]
         for sp in spans:
             if not any(abs(sp["value"] - v) <= sp["tolerance"] for v, _ in allowed):
                 return None
         rest = clause
         for sp in sorted(spans, key=lambda x: -x["start"]):
             rest = rest[:sp["start"]] + rest[sp["end"]:]
-        for n in {lab, lab.split("-")[-1]}:
+        for n in sorted({x for lab in found for x in _line_names(lab)}, key=len, reverse=True):
             rest = rest.replace(n, "")
         if len(re.findall(r"[\u4e00-\u9fff]", _DRIVER_FILLER.sub("", rest))) > 1:
             return None
@@ -555,10 +577,10 @@ def _line_driver_only(text: str, contract: EvidenceContract, account: str, claim
             periods = sorted(p for p in claim_periods if p in contract.periods)[-2:]
             if len(periods) == 2 and contract.total(periods[0]) is not None and contract.total(periods[1]) is not None:
                 whole = contract.total(periods[1]) - contract.total(periods[0])
-                part = series.get(periods[1], 0.0) - series.get(periods[0], 0.0)
+                part = sum(lines[lab].get(periods[1], 0.0) - lines[lab].get(periods[0], 0.0) for lab in found)
                 if whole and abs(part) < 0.5 * abs(whole):
                     return None
-        named = lab
+        named = "、".join(found)
     return named
 
 
@@ -904,8 +926,14 @@ def direction_words(text: str) -> List[Dict[str, Any]]:
     """Every direction word in the sentence: {start, end, sign (+1 rise / -1 fall), word}."""
     # "无新增投入", "未增加": a negated direction word says nothing moved (a sentence saying capital had no new contribution was
     # refused as claiming an increase, 2026-11-09 review)
+    # "同期新增租赁面积仅53,975平方米": a word whose first number is an area or a count speaks of that, not of an amount (a right sentence on a
+    # revenue fall was marked DIRECTION_UNBOUND for this 新增, a book in the app, 2026-12-07)
     return [{"start": m.start(), "end": m.end(), "sign": _DIRECTION_WORDS[m.group(0).lower()], "word": m.group(0)}
-            for m in _DIRECTION_RE.finditer(text) if not re.search(r"(?:无|未|没有|并无|尚无|不)\s*$", text[max(0, m.start() - 3):m.start()])]
+            for m in _DIRECTION_RE.finditer(text) if not re.search(r"(?:无|未|没有|并无|尚无|不)\s*$", text[max(0, m.start() - 3):m.start()])
+            and not _COUNT_AFTER.match(text[m.end():])]
+
+
+_COUNT_AFTER = re.compile(r"[^，,。；;\d%元]{0,12}?\d[\d,]*(?:\.\d+)?\s*(?:平方米|平米|㎡|亩|家|户|人|名|间|套|台|辆|吨|笔|份|张|个(?!百分点))")
 
 
 def _clause_of(text: str, pos: int) -> Tuple[int, int]:
@@ -1952,6 +1980,12 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
         if any(mention_matches(mention, p) for p in src_periods):
             continue
         between = text[mention["end"]:span["start"]]
+        if (source.get("annualised") or source.get("kind") == KIND_ANNUALIZED) and _has(between, _ANNUAL_WORD) and (
+                re.search(r"[，,；;]", between) or any(mention["end"] <= sp2["start"] < span["start"] for sp2 in text_amounts(text))):
+            # "高于2025年度4,003.5万元，可能主要因折旧摊销年化3,499.5万元": 年化 after the year's own amount labels this one the part-year's annualised
+            # figure, which is what it matched (a right sentence refused WRONG_PERIOD, a book in the app, 2026-12-07). "2025年度年化…" with
+            # nothing between still puts it under 2025.
+            continue
         if re.search(r"[至达]", between) and source.get("period") == latest_declared:
             continue                                    # "由2024年末的100万元增至130万元": the amount after 至 is the later period
         if re.search(r"[由从]\s*(?:的)?\s*$", text[max(0, span["start"] - 4):span["start"]]) and \

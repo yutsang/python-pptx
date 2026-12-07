@@ -63,7 +63,18 @@ def reading_policy(key):
     return Policy(fn)
 
 
+def _row(at):
+    """The second layer: the accounts of the statement that is open."""
+    return at.radio(key=f"ws_acct_{at.session_state['ws_stmt']}")
+
+
 class Rows(unittest.TestCase):
+    def test_a_findings_figure_of_a_thousand_or_more_is_written_with_its_decimal_not_as_a_power_of_ten(self):
+        # 2026-12-07: 32574.7+3704.7 came out on the page as 3.628e+04万元
+        line = RF._figure_line({"label": "有息负债", "expr": "32574.7+3704.7", "value": 36279.4, "unit": "万元"}, {"status": "ok"})
+        self.assertIn("**36,279.4万元**", line)
+        self.assertIn("**-0.93x**", RF._figure_line({"label": "cover", "expr": "(-705.7+366.1)/366.1", "value": -0.93, "unit": "x"}, {"status": "ok"}))
+
     def test_cells_read_like_excel_shows_them(self):
         self.assertEqual([RF._cell(v) for v in (None, float("nan"), 1234.5, 3.0, 12, "text")], ["", "", "1,234.5", "3", "12", "text"])
 
@@ -155,9 +166,9 @@ class Page(unittest.TestCase):
         at = self.run_app(self.work)
         self.assertFalse(at.exception, at.exception)
         accounts = [k for k in self.work.source.contracts if k in self.work.source.dfs]
-        shown = [RF._unmarked(o) for o in at.radio(key="ws_acct").options]
+        shown = [RF._unmarked(o) for o in _row(at).options]
         self.assertTrue(shown and set(shown) <= set(accounts))
-        self.assertEqual(at.radio(key="ws_acct").value, self.key, "the account the page was on is the one open")
+        self.assertEqual(_row(at).value, self.key, "the account the page was on is the one open")
         self.assertEqual(len(at.chat_input), 0, "the agent is in step 3")
         self.assertEqual(len(at.selectbox) + len(at.expander), 0, "no selector, no folded part")
         self.assertEqual([r.label for r in at.radio if "Language" in str(r.label)], [], "no language selector")
@@ -183,8 +194,9 @@ class Page(unittest.TestCase):
         at.button(key=f"ws_undo_{self.key}").click().run()
         self.assertEqual(self.work.layout_overrides, {})
 
-    def test_the_account_is_chosen_in_one_row_bs_then_is_the_first_of_each_statement_named_and_the_page_always_knows_which_is_open(self):
-        # 2026-12-05, the owner: the rows of steps, statements and accounts took too much of the page on the server; statements and accounts in one row
+    def test_the_statement_then_its_accounts_on_one_line_and_the_page_always_knows_which_is_open(self):
+        # 2026-12-05, the owner: the rows took too much of the page, and statements and accounts became one row; 2026-12-07, the owner's photo:
+        # that row wrapped to five lines on a book of 30 accounts. BS | IS, then the statement's accounts on one line that scrolls sideways.
         self.clean()
         self.addCleanup(self.clean)
         at = self.run_app(self.work)
@@ -193,17 +205,17 @@ class Page(unittest.TestCase):
         by_statement = dict(RF._statements(self.work, accounts))
         self.assertEqual(sorted(sum(by_statement.values(), [])), sorted(accounts), "every account is in one statement")
         self.assertEqual([k for k in ("BS", "IS", "Other") if k in by_statement], list(by_statement), "BS, then IS")
-        row = at.radio(key="ws_acct")
-        self.assertEqual(row.options, [RF._account_label(a, by_statement, {}) for a in sum(by_statement.values(), [])], "one row, BS then IS")
-        self.assertFalse(any(f"ws_acct_{g}" in at.session_state for g in ("BS", "IS", "Other")), "no second layer")
         if len(by_statement) > 1:
-            firsts = [items[0] for items in by_statement.values()]
-            self.assertTrue(all(any(o == f"{g} · {a}" for o in row.options) for g, a in zip(by_statement, firsts)), "the first account of each statement says which it is")
-        self.assertEqual(row.value, self.key, "the page opens on the account it was on")
-        self.assertEqual(at.session_state["ws_stmt"], next(g for g, items in by_statement.items() if self.key in items), "the statement of the open account is known")
-        other = next((a for a in accounts if a != self.key), None)
+            self.assertEqual(at.radio(key="ws_stmt").options, list(by_statement), "the first layer is the statements")
+        stmt = at.session_state["ws_stmt"]
+        self.assertEqual(stmt, next(g for g, items in by_statement.items() if self.key in items), "the statement of the open account")
+        self.assertEqual(_row(at).options, by_statement[stmt], "the second layer is that statement's accounts only")
+        self.assertEqual(_row(at).value, self.key, "the page opens on the account it was on")
+        css = " ".join(m.value for m in at.markdown)
+        self.assertIn("flex-wrap: nowrap; overflow-x: auto", css, "the accounts are one line that scrolls sideways")
+        other = next((a for a in by_statement[stmt] if a != self.key), None)
         if other:
-            row.set_value(other).run()
+            _row(at).set_value(other).run()
             self.assertEqual(at.session_state["ws_tab"], other)
             self.assertEqual(sum(1 for c in at.caption if c.value.startswith("Excel ·")), 1, "only the open account is drawn")
 
@@ -400,14 +412,22 @@ class Comments(unittest.TestCase):
             {"code": "i", "severity": "info", "account": self.key, "message": "only information (test)"}]}
         at = self.run_app(decision=decision)
         self.assertFalse(at.exception, at.exception)
-        shown = at.radio(key="ws_acct").options
+        accounts = [k for k in self.work.source.contracts if k in self.work.source.dfs]
+        by_statement = dict(RF._statements(self.work, accounts))
+        shown = _row(at).options
         self.assertTrue(any(o.startswith("🔴 ") and RF._unmarked(o) == self.key for o in shown), "the account that blocks the deck is marked red on its button")
-        self.assertTrue(any(o.startswith("🟠 ") and RF._unmarked(o) == other for o in shown), "and the one to review orange")
+        if other in by_statement[at.session_state["ws_stmt"]]:
+            self.assertTrue(any(o.startswith("🟠 ") and RF._unmarked(o) == other for o in shown), "and the one to review orange")
+        else:
+            self.assertTrue(any(o.startswith("🟠 ") and RF._unmarked(o) == next(g for g, items in by_statement.items() if other in items)
+                                for o in at.radio(key="ws_stmt").options), "and the statement of the one to review orange")
+        if len(by_statement) > 1:
+            self.assertTrue(any(o == "🔴 " + at.session_state["ws_stmt"] for o in at.radio(key="ws_stmt").options), "a statement carries its accounts' worst mark")
         self.assertTrue(any("has no accepted paragraph (test)" in e.value and e.value.lstrip("- ").startswith("Comment: ") for e in at.error),
                         "the reason is inside the account and says where it is")
         self.assertTrue(any("check against the source: 6 deferred note (test)" in c.value and c.value.startswith("ℹ") for c in at.caption),
                         "a note is a quiet line inside the account")
-        self.assertFalse([o for o in at.radio(key="ws_acct").options if RF._unmarked(o) == quiet and o[0] in "🔴🟠"], "and an account that has only a note is not marked")
+        self.assertFalse([o for o in _row(at).options if RF._unmarked(o) == quiet and o[0] in "🔴🟠"], "and an account that has only a note is not marked")
         self.assertFalse(any("a figure to look at" in e.value for e in list(at.error) + list(at.warning)), "another account's reason is not over this one")
         self.assertFalse(any("only information" in e.value for e in list(at.error) + list(at.warning)))
         self.assertFalse([e.value for e in list(at.error) + list(at.warning) + list(at.info) if "DELIVERY" in e.value], "no line over the page about the delivery")

@@ -74,6 +74,57 @@ def codes(v):
     return {f["code"] for f in v["findings"] if f["severity"] == "failed"}
 
 
+class RightSentencesOfABookInTheApp20261207(unittest.TestCase):
+    """Four right sentences a book's run in the app (2026-12-07) ended with marked, each next to the wrong one that must stay refused."""
+
+    def test_the_lines_that_make_up_a_balance_after_zhuyaoxi_are_not_a_cause(self):
+        rows = [("房产税", "detail", {"2025-12-31": 1066000, "2026-03-31": 1066000}), ("应付土地使用税", "detail", {"2025-12-31": 368000, "2026-03-31": 368000}),
+                ("印花税", "detail", {"2025-12-31": 3000, "2026-03-31": 3000}), ("Total", "total", {"2025-12-31": 1437000, "2026-03-31": 1437000})]
+        c = build(rows, periods=("2025-12-31", "2026-03-31"), account="应交税费", sheet="Tax", notes=None)
+        cites = [ref(c, "2026-03-31", "房产税"), ref(c, "2026-03-31", "应付土地使用税")]
+        v = verdict("主要系应付房产税106.6万元及土地使用税36.8万元。", c, cites, ["2026-03-31"])
+        self.assertEqual(v["verdict"], "verified", v["findings"])
+        self.assertIn("CAUSE_UNSUPPORTED", codes(verdict("主要系房产税106.6万元及土地使用税36.8万元未及时缴纳所致。", c, cites, ["2026-03-31"])),
+                      "a reason beyond the lines is still a cause")
+        self.assertNotEqual(verdict("主要系房产税116.6万元及土地使用税36.8万元。", c, cites, ["2026-03-31"])["verdict"], "verified", "a figure that is not the line's")
+
+    def test_a_bare_year_joined_to_a_year_end_is_a_year_end_too(self):
+        P = ("2023-12-31", "2024-12-31", "2025-12-31")
+        rows = [("租户保证金", "detail", {P[0]: 6145000, P[1]: 8269000, P[2]: 10343000}), ("Total", "total", {P[0]: 6145000, P[1]: 8269000, P[2]: 10343000})]
+        c = build(rows, periods=P, account="长期应付款", sheet="LTP", notes=None)
+        cites = [ref(c, P[0], "租户保证金"), ref(c, P[1], "租户保证金")]
+        self.assertEqual(verdict("2023及2024年末租户保证金分别为614.5万元和826.9万元。", c, cites, [P[0], P[1]])["verdict"], "verified")
+        self.assertIn("WRONG_PERIOD", codes(verdict("2023及2024年末租户保证金分别为826.9万元和614.5万元。", c, cites, [P[0], P[1]])), "the other way round")
+        self.assertEqual([(m["year"], m["month"], m["day"]) for m in cl.period_mentions("2023、2024及2025年末")], [(2023, 12, 31), (2024, 12, 31), (2025, 12, 31)])
+
+    def test_an_annualised_figure_labelled_after_the_years_own_amount_is_the_part_years(self):
+        P = ("2024-12-31", "2025-12-31", "2026-03-31")
+        rows = [("折旧与摊销", "detail", {P[0]: 29687000, P[1]: 34983000, P[2]: 8749000}), ("其他", "detail", {P[0]: 4002000, P[1]: 5052000, P[2]: 1580000}),
+                ("Total", "total", {P[0]: 33689000, P[1]: 40035000, P[2]: 10329000})]
+        c = build(rows, statement="IS", periods=P, account="营业成本", sheet="COS", notes=["折旧与摊销 2026-03-31 annualised: 34996000.0"])
+        a = cl.derive_annualized(c, P[2])
+        kw = dict(inference=True, cause_cites=[c.notes[0]["ref"]])
+        v = verdict("2026年1-3月营业成本年化后为4,131.6万元，高于2025年度4,003.5万元，可能主要因折旧摊销年化3,499.6万元。", c, [a["ref"], ref(c, P[1])], [P[1], P[2]], "annualized", **kw)
+        self.assertIn(v["verdict"], ("verified", "verified_inference"), v["findings"])
+        self.assertIn("WRONG_PERIOD", codes(verdict("2025年度年化营业成本为4,131.6万元。", c, [a["ref"]], [P[1], P[2]], "annualized")),
+                      "a part-year's annualised figure written as the year's")
+
+    def test_a_rise_word_about_an_area_is_not_about_the_amount(self):
+        P = ("2023-12-31", "2024-12-31")
+        rows = [("租金收入", "detail", {P[0]: 25844700, P[1]: 16552200}), ("物业管理费收入", "detail", {P[0]: 11076300, P[1]: 7093800}),
+                ("Total", "total", {P[0]: 36921000, P[1]: 23646000})]
+        c = build(rows, statement="IS", periods=P, account="营业收入", sheet="Rev",
+                  notes=["2023年四季度至2024年末到期租赁面积96,989平方米，同期新增租赁面积53,975平方米，平均出租率下降"])
+        mv = cl.derive_movement(c, P[0], P[1])
+        text = ("2024年度收入较2023年度下降1,327.5万元，降幅36.0%，主要系2023年四季度至2024年末到期租赁面积96,989平方米，同期新增租赁面积仅53,975平方米，"
+                "拉低了平均出租率所致。")
+        v = verdict(text, c, [ref(c, P[0]), ref(c, P[1]), mv["ref"]], list(P), "movement", cause_cites=[c.notes[0]["ref"]])
+        self.assertNotIn("DIRECTION_UNBOUND", {f["code"] for f in v["findings"]}, v["findings"])
+        self.assertEqual([w["word"] for w in cl.direction_words("新增租赁面积53,975平方米，收入新增100.0万元，增加2个百分点")], ["新增", "增加"],
+                         "a word about money or about percentage points is still read")
+        self.assertIn("SIGN_ERROR", codes(verdict("2024年度收入较2023年度增加1,327.5万元。", c, [ref(c, P[0]), ref(c, P[1]), mv["ref"]], list(P), "movement")))
+
+
 class MovementsOverPeriods(unittest.TestCase):
     """A sentence giving a total's movement over several periods: each direction word is bound by the amount written beside
     it. Refused before as unbound (client file, 2026-11-09), so a correct sentence came out marked for a person."""

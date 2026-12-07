@@ -103,7 +103,9 @@ class Figures(unittest.TestCase):
             out = FD.investigate(src, Router(), survey=survey)
         self.assertEqual(calls, ["应收账款"], "an account is opened once")
         self.assertEqual(out["findings"][0]["checks"][0]["status"], "ok", "674.5 was seen when the account was opened")
-        self.assertEqual([s["kind"] for s in out["steps"]], ["open", "open", "finding", "gate", "gate", "done", "gap"])
+        # the second open of the same account is said as a repeat (on the default path since 2026-12-07)
+        self.assertEqual([s["kind"] for s in out["steps"]], ["open", "open", "open", "finding", "gate", "gate", "done", "gap"])
+        self.assertEqual(out["steps"][1]["text"], "应收账款 again: opened before")
 
     def test_nothing_to_read_and_a_model_that_fails_end_it_with_what_there_is(self):
         self.assertEqual(FD.investigate(SimpleNamespace(bs_is_results={}), SimpleNamespace(roles=("primary",)))["error"], "the Financials gave no statement to read")
@@ -144,7 +146,7 @@ class Ledger(unittest.TestCase):
         self.assertIn("Retained earnings against net profit: 2021-12-31: retained earnings moved -50.0, net profit 50.0 (differ by -100.0", text, "a movement that is not the profit is said")
         self.assertIn(25.0, numbers)
 
-    def test_with_explore_the_panel_names_both_gross_margins_when_the_financials_line_takes_off_more_than_cost(self):
+    def test_the_panel_names_both_gross_margins_when_the_financials_line_takes_off_more_than_cost(self):
         # 2026-12-06, the fourth run: the Financials' 毛利 took off 税金及附加 too; a finding quoted that margin in its words and revenue less cost
         # in its figures
         src = self.src()
@@ -154,7 +156,7 @@ class Ledger(unittest.TestCase):
         self.assertIn("Gross margin (the Financials' gross profit line / revenue; that line takes off more than operating cost, e.g. taxes and surcharges): "
                       "2020-12-31: 12.5% | 2021-12-31: 9.3%", text)
         self.assertIn("Gross margin on revenue less operating cost only: 2020-12-31: 16.7% | 2021-12-31: 13.3%", text)
-        self.assertIn("Gross margin (gross profit / revenue): 2020-12-31: 12.5% | 2021-12-31: 9.3%", FD.panel(src)[0], "without agent.explore, as it was")
+        self.assertEqual(FD.panel(src)[0], text, "without agent.explore too since 2026-12-07 (a book's words said -34.7%, its figure -12.4%)")
         self.assertNotIn("Gross margin on revenue less", FD.panel(self.src(), explore=True)[0], "one margin when the line is revenue less cost")
 
     def test_a_part_year_amount_put_with_a_full_year_or_annualised_one_is_told_and_annualising_it_is_not(self):
@@ -169,6 +171,33 @@ class Ledger(unittest.TestCase):
         self.assertIn("an annualised one", FD.mixed_periods({"expr": "90 / 1200 * 100"}, basis | {90.0: {"part"}}))
         for fine in ("600 * 2 - 1500", "(600 * 12 / 6) / 1500", "90 / 600 * 100", "1500 - 1300", "not arithmetic"):
             self.assertEqual(FD.mixed_periods({"expr": fine}, basis | {90.0: {"part"}}), "", fine)
+
+    def test_without_explore_a_line_with_no_tab_opened_again_is_a_repeat_and_a_figure_mixing_periods_is_sent_back(self):
+        # 2026-12-07, a book's step 4 in the app (agent.explore off): two lines with no tab opened sixteen times, and the Financials' expenses
+        # carried a minus sign that a finding read as words; the checks that only ran with agent.explore run on the default path
+        inc = pd.DataFrame({"Description": ["Operating income", "Operating costs", "Net profit/(loss)"],
+                            "2020-12-31": [14000000, -12500000, 400000], "2021-12-31": [15000000, -13000000, 500000],
+                            "2022-06-30": [6000000, -5100000, 210000]})
+        src = SimpleNamespace(bs_is_results={"balance_sheet": None, "income_statement": inc}, candidates={}, contracts={}, language="Eng")
+        replies = [{"actions": [{"action": "open", "account": "Accounts receivable"}, {"action": "open", "account": "Accounts receivable"},
+                                {"action": "finding", "area": "revenue", "title": "Cost over revenue",
+                                 "figures": [{"label": "half-year cost / annualised revenue", "expr": "510 / 1200 * 100", "value": 42.5, "unit": "%"}]}]},
+                   {"actions": [{"action": "done"}]}]
+
+        class Router:
+            roles = ("primary",)
+            i = 0
+
+            def call_as(self, role, system, user, max_tokens, label):
+                Router.i += 1
+                return {"content": json.dumps(replies[min(Router.i, len(replies)) - 1])}
+        survey = SimpleNamespace(lines=[SimpleNamespace(name="Accounts receivable", tab="", status="no_tab", hits=[])])
+        out = FD.investigate(src, Router(), survey=survey, max_steps=3)
+        said = [(s["kind"], s["text"]) for s in out["steps"]]
+        self.assertIn(("open", "Accounts receivable again: no tab behind it"), said)
+        self.assertTrue(any(k == "sent_back" and "part-year amount with a full-year one" in t for k, t in said), said)
+        self.assertEqual(out["findings"], [], "sent back at the last reply, it is not kept without its correction")
+        self.assertIn("SIGNS: in TABLES an expense or a cost carries a minus sign", out["panel"])
 
     def test_a_rise_or_fall_word_the_other_way_from_its_two_figures_is_told(self):
         text = ("财务费用从2023年的95.1万元下降至2026年上半年的126.7万元，但管理费用占比从2023年的19.1%上升至2026年上半年的7.0%。"
@@ -225,10 +254,13 @@ class Ledger(unittest.TestCase):
         self.assertIn("revenue (Revenue and margin): cleared", asked[1], "the ledger goes back to the model")
 
     def test_done_is_let_through_once_every_area_has_a_finding_or_a_verdict(self):
+        # the fixture's PANEL flags retained earnings against net profit (differ by -100.0): consistency cleared against it is sent back once,
+        # and cleared again it stands (on the default path since 2026-12-07)
         verdicts = [{"action": "area", "area": k, "verdict": "cleared", "why": "looked at the panel and the tables"} for k, _ in FD.AREAS]
-        out, asked, seen = self.run_loop([{"actions": verdicts[:8]}, {"actions": [{"action": "done", "why": "all covered"}]}], max_steps=6)
+        again = {"action": "area", "area": "consistency", "verdict": "cleared", "why": "the 100.0 is the dividend the equity tab shows"}
+        out, asked, seen = self.run_loop([{"actions": verdicts[:8]}, {"actions": [again, {"action": "done", "why": "all covered"}]}], max_steps=6)
         self.assertEqual(out["model_calls"], 2)
-        self.assertNotIn("gate", [s["kind"] for s in seen])
+        self.assertEqual([s["text"][:40] for s in seen if s["kind"] == "gate"], ["Consistency not cleared: the panel flags"])
         self.assertTrue(all(a["state"] == "cleared" for a in out["areas"].values()))
 
     def test_a_verdict_needs_a_reason_and_an_area_that_exists(self):
@@ -237,7 +269,7 @@ class Ledger(unittest.TestCase):
                                          {"actions": [{"action": "done"}]}], max_steps=4)
         self.assertEqual(out["areas"]["revenue"]["state"], "not_looked")
         self.assertIn("a verdict needs the reason", asked[1])
-        self.assertIn("not an area key", asked[1])
+        self.assertIn("the area is one of the keys in AREAS", asked[1], "said, with the keys (on the default path since 2026-12-07)")
 
     def test_an_account_it_opened_stays_in_the_state_as_one_line_after_the_full_reading_has_gone(self):
         from unittest import mock

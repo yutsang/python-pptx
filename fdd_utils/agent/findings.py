@@ -473,6 +473,11 @@ def panel(source: Any, explore: bool = False) -> Tuple[str, List[float]]:
         out.append("P&L PERIOD LENGTH (months): " + ", ".join(f"{p}: {m[p]:g}" for p in is_ok)
                    + (f". {', '.join(part)} is a part-year: annualise it (× 12 / months, a straight line) before comparing it with a full year." if part else ""))
         ann = {p: rev[p] * 12.0 / m[p] for p in is_ok if p in rev and m[p]}
+        if cost and all(v < 0 for v in cost.values() if v):
+            # 2026-12-07: the Financials of a book in the app carried every expense with a minus sign, and a finding wrote its finance costs as
+            # "从+204.9万元（收益）转为-484.4万元", the tables' signs read as words
+            out.append("SIGNS: in TABLES an expense or a cost carries a minus sign (-484.4 is an expense of 484.4; a positive amount on an expense line is "
+                       "income). In your words write an expense as its size, and call it income where it is income.")
         if rev:
             out.append("Revenue: " + _across([p for p in is_ok if p in rev], lambda p: _f(rev[p])))
             if part:
@@ -485,16 +490,17 @@ def panel(source: Any, explore: bool = False) -> Tuple[str, List[float]]:
             if cost and not gp and cost and all(v > 0 for v in cost.values()):
                 gross = {p: rev[p] - cost[p] for p in rev if p in cost}
             plain = {p: (rev[p] - cost[p]) if all(v > 0 for v in cost.values()) else (rev[p] + cost[p]) for p in rev if p in cost}
-            wider = explore and gp and any(p in gp and abs(gp[p] - plain[p]) > max(TIE_TOLERANCE, abs(rev[p]) * 0.005) for p in plain)
+            wider = gp and any(p in gp and abs(gp[p] - plain[p]) > max(TIE_TOLERANCE, abs(rev[p]) * 0.005) for p in plain)
             if gross and wider:
                 # 2026-12-06, the fourth run: the Financials' 毛利 took off 税金及附加 as well, the panel gave its margin, the model worked out revenue
-                # less cost, and one finding quoted the one in its words and the other in its figures. Both are given, each named.
+                # less cost, and one finding quoted the one in its words and the other in its figures. Both are given, each named. Without
+                # agent.explore too since 2026-12-07: a book's step 4 in the app wrote -34.7% in its words and worked out -12.4% as its figure.
                 out.append("Gross margin (the Financials' gross profit line / revenue; that line takes off more than operating cost, e.g. taxes and "
                            "surcharges): " + _across([p for p in is_ok if p in gross], lambda p: margin(gross, p)))
                 out.append("Gross margin on revenue less operating cost only: " + _across([p for p in is_ok if p in plain], lambda p: margin(plain, p)))
             elif gross:
                 out.append("Gross margin (gross profit / revenue): " + _across([p for p in is_ok if p in gross], lambda p: margin(gross, p)))
-            if gross and explore and part:
+            if gross and part:
                 out.append("A margin is one period's amount over the same period's revenue: a part-year's margin needs no annualising, and a part-year "
                            "amount is never divided by an annualised revenue.")
             if op:
@@ -815,6 +821,12 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
     Its working memory (what it saw, opened, searched and worked out, the numbers it has seen and where, the ledger, the findings) is kept on `state`,
     the book's one state (state.BookState), when one is given, and on a state of its own otherwise; it starts empty at each run.
 
+    Python's checks hold with or without agent.explore (since 2026-12-07, after a book's step 4 in the app had a finding whose words gave one gross
+    margin and its figure another, and sixteen opens of two lines with no tab): a step asked for again is not run again and is said, a figure that
+    mixes a part-year with a full year or gives a number the other sign and words that rise or fall the wrong way or give a number not worked out
+    are sent back, an area cleared against a finding or against what the PANEL flags is sent back once, a finding sent again replaces the one
+    recorded. Without explore the last reply's flagged finding is still sent back (dropped), and no stall ends the run.
+
     With `explore` (agent.explore) the state is the session's: the agent has grep, stages, read (every column) and bind as well, sees each line's
     bindings, a finding is linked to its lines and their bindings, a figure sent back says where each of its numbers was seen, and a run that
     follows one on the same state carries on from it (Look again): the findings, the ledger and what it saw stay, an area left unanswered opens again."""
@@ -875,13 +887,13 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
     from_survey_text = "\n".join(from_survey[:30])
 
     ceiling = EXPLORE_REPLY_TOKENS if explore else 3000
-    searched_words: List[Any] = []                                          # the words of each search, in any order (a repeat is said, with agent.explore)
-    no_tab: set = set()                                                     # lines with no tab it asked to open (a second ask is a repeat, with agent.explore)
+    searched_words: List[Any] = []                                          # the words of each search, in any order (a repeat is said)
+    no_tab: set = set()                                                     # lines with no tab it asked to open (a second ask is a repeat)
     tool_steps: set = set()                                                 # grep, read, stages, bind, map already run (graph._step_key), with agent.explore
     repeated: List[str] = []                                                # what the last reply asked for again, told at the end of the next prompt
     pushed_back: set = set()                                                # areas whose verdict was sent back once
     updates: Dict[int, int] = {}                                            # how many times each recorded finding was replaced
-    basis = period_basis(source) if explore else {}                         # what each income statement amount is the amount of
+    basis = period_basis(source)                                            # what each income statement amount is the amount of
     stalled = 0                                                             # replies in a row that did nothing new (every step a repeat), with agent.explore
     last_call = False                                                       # with agent.explore: after them, one last reply to write the findings
     sent: set = set()                                                       # every step sent (graph._step_key): a ratio or a step not taken sent again is a repeat
@@ -896,7 +908,7 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
     def not_taken(told: str, trail: str) -> None:
         # 2026-12-06, the sixth run: both books ended with no finding and every area not looked at; the replies before the stop held steps
         # that were set aside without a word to the model or the trail (a finding with no title, an area that is not a key, a reply's ninth
-        # step). With agent.explore each is said, the model is told why, and the reply is kept whole.
+        # step). Each is said, the model is told why, and the reply is kept whole (with or without agent.explore since 2026-12-07).
         seen.append("NOT TAKEN: " + told)
         say("ignored", trail)
         marks["ignored"] = True
@@ -936,10 +948,10 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
         if progress is not None:
             progress(out["model_calls"], max_steps)
         content = (reply or {}).get("content")
-        steps, note = G._read_reply(content, EXPLORE_ACTIONS if explore else ACTIONS, 99 if explore else MAX_ACTIONS, repair=explore)
-        if explore:
-            out.setdefault("replies", []).append(str(content or "")[:8000])
-        if note and explore:                                                # the model reads it with what its last steps showed; the run keeps it
+        allowed = EXPLORE_ACTIONS if explore else ACTIONS
+        steps, note = G._read_reply(content, allowed, 99, repair=True)
+        out.setdefault("replies", []).append(str(content or "")[:8000])
+        if note:                                                            # the model reads it with what its last steps showed; the run keeps it
             problem = G._reply_problem(reply, note, ceiling)
             seen.append(problem[0].upper() + problem[1:] + ".")
             say(note, problem)
@@ -954,22 +966,21 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
         finished = False
         repeated = []
         marks["ignored"] = False
-        if explore:
-            other = [str(x.get("action") or "no action") if isinstance(x, dict) else type(x).__name__
-                     for x in G._reply_items(content, repair=True)[0] or [] if not (isinstance(x, dict) and str(x.get("action") or "").lower() in EXPLORE_ACTIONS)]
-            if other:
-                not_taken(f"{len(other)} item(s) of your reply are not a step here ({', '.join(dict.fromkeys(other))}); the steps are "
-                          + ", ".join(EXPLORE_ACTIONS) + ".", f"{len(other)} item(s) not a step of step 4: {', '.join(dict.fromkeys(other))}"[:160])
-            if len(steps) > MAX_ACTIONS:
-                extra = [str(x["action"]) for x in steps[MAX_ACTIONS:]]
-                steps = steps[:MAX_ACTIONS]
-                not_taken(f"{len(extra)} step(s) after the eighth ({', '.join(extra)}): a reply carries {MAX_ACTIONS} steps. Send them again.",
-                          f"{len(extra)} step(s) past the eighth: {', '.join(extra)}"[:160])
+        other = [str(x.get("action") or "no action") if isinstance(x, dict) else type(x).__name__
+                 for x in G._reply_items(content, repair=True)[0] or [] if not (isinstance(x, dict) and str(x.get("action") or "").lower() in allowed)]
+        if other:
+            not_taken(f"{len(other)} item(s) of your reply are not a step here ({', '.join(dict.fromkeys(other))}); the steps are "
+                      + ", ".join(allowed) + ".", f"{len(other)} item(s) not a step of step 4: {', '.join(dict.fromkeys(other))}"[:160])
+        if len(steps) > MAX_ACTIONS:
+            extra = [str(x["action"]) for x in steps[MAX_ACTIONS:]]
+            steps = steps[:MAX_ACTIONS]
+            not_taken(f"{len(extra)} step(s) after the eighth ({', '.join(extra)}): a reply carries {MAX_ACTIONS} steps. Send them again.",
+                      f"{len(extra)} step(s) past the eighth: {', '.join(extra)}"[:160])
         for step in steps:
             action = str(step["action"]).lower()
-            if explore and action == "finding" and isinstance(step.get("finding"), dict):
+            if action == "finding" and isinstance(step.get("finding"), dict):
                 step = {**{k: v for k, v in step.items() if k != "finding"}, **step["finding"]}
-            step_key = G._step_key(step) if explore else ""
+            step_key = G._step_key(step)
             again = bool(step_key) and step_key in sent
             sent.add(step_key)
             if action == "done":
@@ -985,7 +996,7 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
             if action == "open":
                 name = str(step.get("account") or "").strip()
                 hit = next((names[c] for c in S.name_candidates(name) if c in names), None)
-                if (hit is None or not hit[1]) and explore:
+                if hit is None or not hit[1]:
                     # 2026-12-06: a Portfolio I book's run opened 营业外收入, a line with no tab, 19 times in 24 replies; each time it read the
                     # same "no tab". It is told where the workbook speaks of the line and which tools reach it, and a second ask is a repeat.
                     key = (hit[0] if hit else name).casefold()
@@ -998,19 +1009,15 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                     line = next((x for x in lines if x.name.casefold() == key), None)
                     where = ", ".join(str(h.get("location") or f"{h.get('sheet')}!{h.get('address')}") for h in (getattr(line, "hits", None) or [])[:6])
                     # 2026-12-06, the fourth run: told where the line is spoken of, it opened it seven times more. The open now reads those rows.
-                    rows = _hit_rows(source, book, line)
+                    rows = _hit_rows(source, book, line) if explore else []
                     seen.append(f"OPEN {name}: no tab behind it; the Financials line is all the tabs give."
                                 + (f" The workbook speaks of it at {where}." if where else " grep its name or its balance to find it elsewhere in the workbook.")
                                 + ("".join("\n" + r for r in rows) + "\nRead the header of a sheet above (its first rows) to know what its columns are." if rows else ""))
                     say("open", f"{name}: no tab behind it" + (f"; read {len(rows)} row(s) where the workbook speaks of it" if rows else ""))
-                elif hit is None or not hit[1]:
-                    seen.append(f"OPEN {name}: no tab to open for it (a line with no tab is only the Financials)")
-                    say("open", f"{name}: no tab behind it")
                 elif hit[1] in opened_tabs:
                     seen.append(f"OPEN {name}: already opened (see OPENED SO FAR)")
-                    if explore:
-                        say("open", f"{name} again: opened before")
-                        repeated.append(f"open {name}")
+                    say("open", f"{name} again: opened before")
+                    repeated.append(f"open {name}")
                 else:
                     opened_tabs.add(hit[1])
                     text, nums = _account_digest(source, hit[1])
@@ -1029,7 +1036,7 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                 text = _explore_tool(source, book, step)
                 seen.append(text)
                 say(action, text.split("\n", 1)[0][:110])
-            elif action == "search" and explore and _words(str(step.get("query") or "").strip()[:80]) in searched_words:
+            elif action == "search" and _words(str(step.get("query") or "").strip()[:80]) in searched_words:
                 query = str(step.get("query") or "").strip()[:80]       # 2026-12-06: the first real run searched the same words three times
                 seen.append(f"SEARCH {query!r}: the same search as before, nothing new (see SEARCHED SO FAR). Open an account or read a range instead.")
                 repeated.append(f"search {query!r}")
@@ -1057,7 +1064,7 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                     book.note_number(v, f"read {step.get('sheet')}!{row}")
                 seen.append(f"READ {step.get('sheet')}!{row}: {text or 'could not read it'}")
                 say("read", f"Read {step.get('sheet')} row {row}")
-            elif explore and action == "ratio" and again:
+            elif action == "ratio" and again:
                 label = str(step.get("label") or "ratio")[:40]
                 seen.append(f"RATIO {label}: worked out before (see WORKED OUT); not again")
                 say("ratio", f"{label} again: worked out before")
@@ -1079,22 +1086,18 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                 key = str(step.get("area") or "").strip()
                 verdict = str(step.get("verdict") or "").strip().lower()
                 why = str(step.get("why") or "").strip()
-                if explore:                                     # an area named by its label, "no data" written as the ledger shows it
-                    key = next((k for k, label in AREAS if key.casefold() in (k, label.casefold())), key)
-                    verdict = re.sub(r"[\s-]+", "_", verdict)
-                if (key not in ledger or verdict not in ("cleared", "no_data")) and explore:
+                key = next((k for k, label in AREAS if key.casefold() in (k, label.casefold())), key)    # an area named by its label
+                verdict = re.sub(r"[\s-]+", "_", verdict)                                                   # "no data" as the ledger writes it
+                if key not in ledger or verdict not in ("cleared", "no_data"):
                     not_taken(f"AREA {key!r} {verdict!r}: the area is one of the keys in AREAS ({', '.join(ledger)}) and the verdict cleared or no_data; an area "
                               "with something to say gets a finding instead.", f"area {key!r} with verdict {verdict!r}: not an area key or a verdict"[:160])
                     if again:
                         repeated.append(f"area {key}")
-                elif key not in ledger or verdict not in ("cleared", "no_data"):
-                    seen.append(f"AREA {key!r}: not an area key or not a verdict (cleared | no_data): ignored")
                 elif len(why) < 6:
                     seen.append(f"AREA {key}: a verdict needs the reason: what you looked at and why nothing needs the buyer's attention")
-                    if explore:
-                        say("ignored", f"area {key}: a verdict with no reason")
-                        marks["ignored"] = True
-                elif explore and verdict == "cleared" and key not in pushed_back and ledger[key]["state"] != "finding" and _contradicts(why, out["findings"]):
+                    say("ignored", f"area {key}: a verdict with no reason")
+                    marks["ignored"] = True
+                elif verdict == "cleared" and key not in pushed_back and ledger[key]["state"] != "finding" and _contradicts(why, out["findings"]):
                     # 2026-12-07, the seventh run: equity was cleared as "未分配利润与净利润差异已通过利润分配表解释" while a recorded finding said the
                     # 45.8 was not explained. A verdict that calls fine an account a finding is about is sent back once; sent again, it stands.
                     pushed_back.add(key)
@@ -1102,7 +1105,7 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                     seen.append(f"AREA {key} NOT CLEARED: finding {i + 1} “{out['findings'][i]['title']}” is about {account}, which your reason calls fine. "
                                 "Send that finding again with this area as well, or clear the area again with a reason that squares with it.")
                     say("gate", f"{ledger[key]['label']} not cleared: finding {i + 1} is about {account}")
-                elif explore and key == "consistency" and verdict == "cleared" and flags and key not in pushed_back:
+                elif key == "consistency" and verdict == "cleared" and flags and key not in pushed_back:
                     # 2026-12-06, the fourth run: consistency was cleared as "retained earnings move with net profit" while the PANEL said they
                     # differ by 45.8. A verdict against what the panel flags is sent back once; sent again, it stands, with its reason.
                     pushed_back.add(key)
@@ -1115,7 +1118,7 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                     say("area", f"{ledger[key]['label']}: {'cleared' if verdict == 'cleared' else 'no data'}: {why[:90]}")
             elif action == "finding":
                 finding = _clean_finding(step)
-                if not finding["title"] and explore:
+                if not finding["title"]:
                     keys = ", ".join(k for k in step if k != "action")[:120] or "nothing"
                     not_taken(f"a finding with no \"title\" (it came with: {keys}). A finding is {{\"action\": \"finding\", \"area\": ..., \"title\": ..., "
                               "\"severity\": ..., \"what\": ..., \"figures\": [...], \"why\": ..., \"accounts\": [...], \"ask\": ...}: send it again with its title.",
@@ -1123,17 +1126,14 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                     if again:
                         repeated.append("a finding with no title")
                     continue
-                if not finding["title"]:
-                    continue
                 checks = [check_figure(x, _known(book)) for x in finding["figures"]]
-                wording: List[str] = []
-                if explore:                                     # 2026-12-06: a right sum of a half-year and a full year, and "从95.1下降至126.7", passed
-                    mixed = [mixed_periods(x, basis) if c["status"] == "ok" else "" for x, c in zip(finding["figures"], checks)]
-                    checks = [dict(c, status="mixed", why=m) if m else c for c, m in zip(checks, mixed)]
-                    # 2026-12-07, the seventh run: a sign put on a balance, and numbers in the words that no figure gives
-                    signs = [wrong_signs(x, _known(book)) if c["status"] == "ok" else "" for x, c in zip(finding["figures"], checks)]
-                    checks = [dict(c, status="sign", why=m) if m else c for c, m in zip(checks, signs)]
-                    wording = wrong_directions(finding["what"]) + words_not_seen(finding["what"], _known(book), finding["figures"])
+                # 2026-12-06: a right sum of a half-year and a full year, and "从95.1下降至126.7", passed
+                mixed = [mixed_periods(x, basis) if c["status"] == "ok" else "" for x, c in zip(finding["figures"], checks)]
+                checks = [dict(c, status="mixed", why=m) if m else c for c, m in zip(checks, mixed)]
+                # 2026-12-07, the seventh run: a sign put on a balance, and numbers in the words that no figure gives
+                signs = [wrong_signs(x, _known(book)) if c["status"] == "ok" else "" for x, c in zip(finding["figures"], checks)]
+                checks = [dict(c, status="sign", why=m) if m else c for c, m in zip(checks, signs)]
+                wording = wrong_directions(finding["what"]) + words_not_seen(finding["what"], _known(book), finding["figures"])
                 bad = [(x, c) for x, c in zip(finding["figures"], checks) if c["status"] != "ok"]
                 tries = back.get(finding["title"], 0)
                 # with agent.explore, the last reply's finding is kept with its checks: it could not be sent again (2026-12-06, the sixth run)
@@ -1142,7 +1142,7 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                     why = "; ".join([f"{x.get('label')}: " + ("it works out to " + str(c.get("got")) if c["status"] == "off" else
                                                                "uses a number you have not seen (" + str(c.get("foreign")) + ")" if c["status"] == "foreign" else
                                                                str(c.get("why")) if c["status"] in ("mixed", "sign") else "not arithmetic")
-                                     + (f" [its numbers: {_origins(x.get('expr'), book)}]" if explore and c["status"] in ("off", "foreign") else "")
+                                     + (f" [its numbers: {_origins(x.get('expr'), book)}]" if c["status"] in ("off", "foreign") else "")
                                      for x, c in bad] + [f"its words: {w}" for w in wording])
                     seen.append(f"FINDING SENT BACK: {finding['title']}: {why}. Correct it and send it again.")
                     kinds = {c["status"] for _, c in bad}
@@ -1161,29 +1161,29 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                     finding["lines"] = sorted({names[a.casefold()][0] for a in finding["accounts"] if a.casefold() in names}
                                               | {x.name for x in lines if x.tab and x.tab in finding["accounts"]})
                     finding["bindings"] = sorted({b.id for ln in finding["lines"] for b in book.bindings_of(ln)})
-                    same = _same_finding(finding, out["findings"])
-                    if same is not None and (_finding_sig(out["findings"][same]) == _finding_sig(finding) or updates.get(same, 0) >= MAX_UPDATES):
-                        # 2026-12-06, the fifth run: one finding sent fifteen times, each an update, until the replies ran out
-                        reason = "the same as recorded" if _finding_sig(out["findings"][same]) == _finding_sig(finding) else f"updated {MAX_UPDATES} times already: it stands"
-                        seen.append(f"FINDING {same + 1} NOT CHANGED: “{finding['title']}” is {reason}. Do not send it again; answer an OPEN area or say done.")
-                        say("finding", f"Finding {same + 1} again: {reason}")
-                        repeated.append(f"finding {finding['title']!r}")
-                        continue
-                    if same is not None:
-                        updates[same] = updates.get(same, 0) + 1
-                        # 2026-12-06: the second real run recorded 15 findings, about six of them different: the model sent the same title
-                        # again with one figure more. The later one replaces the earlier, in its place, with the areas of both.
-                        old = out["findings"][same]
-                        finding["areas"] = list(dict.fromkeys(old["areas"] + finding["areas"]))
-                        out["findings"][same] = finding
-                        for key in finding["areas"]:
-                            ledger[key]["state"] = "finding"
-                            titles = [t for t in ledger[key]["findings"] if t != old["title"]]
-                            ledger[key]["findings"] = titles + [finding["title"]]
-                        seen.append(f"FINDING {same + 1} UPDATED: “{finding['title']}” was recorded already (as “{old['title']}”); this one replaces it. "
-                                    "Send a finding again only to correct it; a new finding is about something not in FINDINGS RECORDED.")
-                        say("finding", f"Finding {same + 1} updated: {finding['title']} ({finding['severity']})")
-                        continue
+                same = _same_finding(finding, out["findings"])
+                if same is not None and (_finding_sig(out["findings"][same]) == _finding_sig(finding) or updates.get(same, 0) >= MAX_UPDATES):
+                    # 2026-12-06, the fifth run: one finding sent fifteen times, each an update, until the replies ran out
+                    reason = "the same as recorded" if _finding_sig(out["findings"][same]) == _finding_sig(finding) else f"updated {MAX_UPDATES} times already: it stands"
+                    seen.append(f"FINDING {same + 1} NOT CHANGED: “{finding['title']}” is {reason}. Do not send it again; answer an OPEN area or say done.")
+                    say("finding", f"Finding {same + 1} again: {reason}")
+                    repeated.append(f"finding {finding['title']!r}")
+                    continue
+                if same is not None:
+                    updates[same] = updates.get(same, 0) + 1
+                    # 2026-12-06: the second real run recorded 15 findings, about six of them different: the model sent the same title
+                    # again with one figure more. The later one replaces the earlier, in its place, with the areas of both.
+                    old = out["findings"][same]
+                    finding["areas"] = list(dict.fromkeys(old["areas"] + finding["areas"]))
+                    out["findings"][same] = finding
+                    for key in finding["areas"]:
+                        ledger[key]["state"] = "finding"
+                        titles = [t for t in ledger[key]["findings"] if t != old["title"]]
+                        ledger[key]["findings"] = titles + [finding["title"]]
+                    seen.append(f"FINDING {same + 1} UPDATED: “{finding['title']}” was recorded already (as “{old['title']}”); this one replaces it. "
+                                "Send a finding again only to correct it; a new finding is about something not in FINDINGS RECORDED.")
+                    say("finding", f"Finding {same + 1} updated: {finding['title']} ({finding['severity']})")
+                    continue
                 out["findings"].append(finding)
                 for key in finding["areas"]:
                     ledger[key]["state"] = "finding"
