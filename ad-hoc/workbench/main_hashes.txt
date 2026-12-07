@@ -60,7 +60,7 @@ b1889951521900a2  ad-hoc/workbench/extract_private_settings.py
 4e5d7bca3f46a96a  ad-hoc/workbench/gap_probe.py
 d20edb2c1780b325  ad-hoc/workbench/import_audit.py
 b7fde54d09cefd40  ad-hoc/workbench/inventory_sources.py
-b872160382bdaa63  ad-hoc/workbench/issue_cases.py
+fc505fec9da15fec  ad-hoc/workbench/issue_cases.py
 0203ba2118b73dae  ad-hoc/workbench/list_archived_runs.py
 654363e6d9505067  ad-hoc/workbench/migration_checks.py
 766dc1581f9b8411  ad-hoc/workbench/period_audit.py
@@ -103,7 +103,7 @@ b70d3cc8c2f3db92  ad-hoc/workbench/test_extract_private_settings.py
 eb293a39930f8b74  ad-hoc/workbench/test_findings.py
 c00b78eef047e6a1  ad-hoc/workbench/test_graph.py
 d34e1d085fb1f4f0  ad-hoc/workbench/test_import_audit.py
-64457dd0c182b6b9  ad-hoc/workbench/test_issue_cases.py
+3a8cc3f23ed80483  ad-hoc/workbench/test_issue_cases.py
 262dfe20bc1af06e  ad-hoc/workbench/test_layout.py
 4e2494cfea341188  ad-hoc/workbench/test_overview_unit.py
 0e86b830e607f0f6  ad-hoc/workbench/test_public_config.py

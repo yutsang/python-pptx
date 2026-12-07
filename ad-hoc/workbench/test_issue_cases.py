@@ -79,5 +79,30 @@ class KeptAndReplayed(unittest.TestCase):
         self.assertTrue(s["open_by_code"])
 
 
+class Printed(unittest.TestCase):
+    def test_one_book_by_part_of_its_name_with_its_whole_paragraph_and_the_refused_sentence_marked(self):
+        # 2026-12-07: the app names an upload <name>-<hash>; the owner sends back one book's marked sentences after a run in the app
+        import contextlib
+        import io
+        import issue_cases as IC
+        fx = Fixture()
+        with tempfile.TemporaryDirectory() as tmp:
+            issues.capture(fx.source, Path(tmp), entity="Entity A-1f2e3d4c5b6a7980")
+            issues.capture(fx.source, Path(tmp), entity="Entity B")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                IC.main(["replay", "--dir", tmp, "--entity", "Entity A", "--paragraph"])
+            none = io.StringIO()
+            with contextlib.redirect_stdout(none):
+                IC.main(["replay", "--dir", tmp, "--entity", "Entity C"])
+        text = out.getvalue()
+        self.assertIn("Entity A-1f2e3d4c5b6a7980 / 在建工程", text)
+        self.assertNotIn("Entity B", text)
+        self.assertIn("  1. 2025年末余额为64.86万元。", text)
+        self.assertRegex(text, r"  2\. \[red [A-Z_,]+\] 2025年末余额为70\.00万元。")
+        self.assertIn("CASES 1", text)
+        self.assertIn("no cases under", none.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()
