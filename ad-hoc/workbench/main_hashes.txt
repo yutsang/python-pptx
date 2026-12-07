@@ -60,7 +60,7 @@ b1889951521900a2  ad-hoc/workbench/extract_private_settings.py
 4e5d7bca3f46a96a  ad-hoc/workbench/gap_probe.py
 d20edb2c1780b325  ad-hoc/workbench/import_audit.py
 b7fde54d09cefd40  ad-hoc/workbench/inventory_sources.py
-fc505fec9da15fec  ad-hoc/workbench/issue_cases.py
+8f7cf3ef9c7ed1f4  ad-hoc/workbench/issue_cases.py
 0203ba2118b73dae  ad-hoc/workbench/list_archived_runs.py
 654363e6d9505067  ad-hoc/workbench/migration_checks.py
 766dc1581f9b8411  ad-hoc/workbench/period_audit.py
@@ -88,7 +88,7 @@ af59d5bb113fe898  ad-hoc/workbench/test_app_flows.py
 cda039ee17153432  ad-hoc/workbench/test_baseline_snapshot.py
 3408c80a1eff9f43  ad-hoc/workbench/test_book.py
 7650d0b55e2b9aa9  ad-hoc/workbench/test_buyside.py
-f583f8059cb96b5f  ad-hoc/workbench/test_claims.py
+924cf17b69337745  ad-hoc/workbench/test_claims.py
 abf0a649725fb5b9  ad-hoc/workbench/test_codemap.py
 1eedbd76cd5a2bd5  ad-hoc/workbench/test_config_report.py
 98f3d1826bb53492  ad-hoc/workbench/test_dashscope_connectivity.py
@@ -103,7 +103,7 @@ b70d3cc8c2f3db92  ad-hoc/workbench/test_extract_private_settings.py
 daa62527aaa37f61  ad-hoc/workbench/test_findings.py
 c00b78eef047e6a1  ad-hoc/workbench/test_graph.py
 d34e1d085fb1f4f0  ad-hoc/workbench/test_import_audit.py
-3a8cc3f23ed80483  ad-hoc/workbench/test_issue_cases.py
+ecd49c8639bae238  ad-hoc/workbench/test_issue_cases.py
 262dfe20bc1af06e  ad-hoc/workbench/test_layout.py
 4e2494cfea341188  ad-hoc/workbench/test_overview_unit.py
 0e86b830e607f0f6  ad-hoc/workbench/test_public_config.py
@@ -158,7 +158,7 @@ bfa0ae9308ce7dd6  fdd_utils/agent/tools.py
 7df31f64b2e31af9  fdd_utils/agent/updates.py
 31cbd05ea094f831  fdd_utils/agent/workspace.py
 08382465795c3f7e  fdd_utils/ai/__init__.py
-d1afcfa0e5a1eb9f  fdd_utils/ai/claims.py
+e0d8f78c2994b656  fdd_utils/ai/claims.py
 38d7f7c636d93cea  fdd_utils/ai/client.py
 4a3d10c245f82315  fdd_utils/ai/config.py
 881a6e52b2a39211  fdd_utils/ai/evidence.py

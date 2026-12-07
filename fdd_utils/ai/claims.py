@@ -1092,6 +1092,17 @@ def verify_directions(text: str, line_names: List[str], amount_truths: List[Dict
                 hit = {_sign(t["value"]) for t in truths if abs(abs(t["value"]) - before[-1]["value"]) <= before[-1]["tolerance"]}
                 if hit:
                     return hit
+        # no movement written beside it: the periods written before it in its own clause, the comma's first and then the sentence's
+        # ("2024年度营业收入2,364.6万元，较2023年度3,692.1万元下降35.96%…；2025年度回升至2,779.2万元，增长17.54%" names a balance and a
+        # percentage, never a movement; a right sentence of a book in the app was refused as unbound on all three words, 2026-12-07)
+        for stop in (r"[，,。；;]", r"[。；;]"):
+            start = max([m.end() for m in re.finditer(stop, text[:w["start"]])] + [0])
+            written = [m for m in mentions if m["start"] >= start and m["end"] <= w["start"]]
+            score = {id(t): sum(any(mention_matches(m, p) for m in written) for p in t.get("periods") or []) for t in truths}
+            best = max(score.values(), default=0)
+            narrowed = [t for t in truths if score[id(t)] == best]
+            if best and len({_sign(t["value"]) for t in narrowed}) == 1:
+                return {_sign(narrowed[0]["value"])}
         return None
 
     seen_unsupported = set()

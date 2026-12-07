@@ -103,6 +103,25 @@ class Printed(unittest.TestCase):
         self.assertIn("CASES 1", text)
         self.assertIn("no cases under", none.getvalue())
 
+    def test_one_account_with_what_its_refused_sentence_cites_and_the_tabs_lines(self):
+        # 2026-12-07: two refusals of a book's run could not be told right or wrong from the sentence alone (which lines it named)
+        import contextlib
+        import io
+        import issue_cases as IC
+        fx = Fixture()
+        with tempfile.TemporaryDirectory() as tmp:
+            issues.capture(fx.source, Path(tmp), entity="Entity A")
+            out, none = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out):
+                IC.main(["replay", "--dir", tmp, "--account", "应付", "--account", "在建", "--facts"])
+            with contextlib.redirect_stdout(none):
+                IC.main(["replay", "--dir", tmp, "--account", "应付"])
+        text = out.getvalue()
+        self.assertRegex(text, r"cites F\d+ \(total\) 2025-12-31 64\.86万 \[total")
+        self.assertRegex(text, r"line  F\d+ 仓库建造成本 2025-12-31 60\.00万 \[component")
+        self.assertRegex(text, r"line  F\d+ 预提成本 2025-12-31 4\.86万 \[component")
+        self.assertIn("an account named with '应付'", none.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

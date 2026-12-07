@@ -124,6 +124,21 @@ class RightSentencesOfABookInTheApp20261207(unittest.TestCase):
                          "a word about money or about percentage points is still read")
         self.assertIn("SIGN_ERROR", codes(verdict("2024年度收入较2023年度增加1,327.5万元。", c, [ref(c, P[0]), ref(c, P[1]), mv["ref"]], list(P), "movement")))
 
+    def test_a_direction_beside_a_balance_and_a_percentage_takes_the_movement_of_the_years_its_clause_writes(self):
+        # the same book's next run on the new version: a fall and a rise over three years, each word beside a balance or a percentage, none
+        # beside a movement, all three marked unbound
+        P = ("2023-12-31", "2024-12-31", "2025-12-31")
+        rows = [("租金收入", "detail", {P[0]: 25844700, P[1]: 16552000, P[2]: 19300000}), ("物业管理费收入", "detail", {P[0]: 11076300, P[1]: 7093600, P[2]: 8492400}),
+                ("Total", "total", {P[0]: 36921000, P[1]: 23645600, P[2]: 27792400})]
+        c = build(rows, statement="IS", periods=P, account="营业收入", sheet="Rev", notes=None)
+        cl.standard_derived(c)
+        cites = [ref(c, p) for p in P] + [d["ref"] for d in c.derived if d.get("kind") == cl.KIND_MOVEMENT and not d.get("line")]
+        right = "2024年度营业收入2,364.6万元，较2023年度3,692.1万元下降35.96%；2025年度回升至2,779.2万元，增长17.54%。"
+        self.assertEqual(verdict(right, c, cites, list(P), "movement")["verdict"], "verified")
+        self.assertIn("SIGN_ERROR", codes(verdict("2024年度营业收入2,364.6万元，较2023年度3,692.1万元上升35.96%。", c, cites, list(P), "movement")))
+        self.assertIn("SIGN_ERROR", codes(verdict("2025年度营业收入2,779.2万元，较2024年度下降17.54%。", c, cites, list(P), "movement")),
+                      "one year written beside the word is in both movements: the sentence's years decide")
+
 
 class MovementsOverPeriods(unittest.TestCase):
     """A sentence giving a total's movement over several periods: each direction word is bound by the amount written beside
