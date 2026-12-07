@@ -38,7 +38,8 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from .evidence_contract import (
-    BASIS_ADJUSTED, BASIS_FINANCIALS, BASIS_RAW, ROLE_COMPONENT, ROLE_RELATED, ROLE_SUPPORT, ROLE_TOTAL, EvidenceContract, tie_tolerance,
+    BASIS_ADJUSTED, BASIS_FINANCIALS, BASIS_RAW, ROLE_COMPONENT, ROLE_RELATED, ROLE_SUPPORT, ROLE_TOTAL, TIE_ABSOLUTE, EvidenceContract,
+    tie_tolerance,
 )
 from .validator import display_half_ulp, extract_amount_spans
 
@@ -1397,6 +1398,29 @@ def _stated_rest_problem(text: str, amounts: List[Dict[str, Any]], total_word: "
             "the difference")
 
 
+def _exact_parts(named: List[Dict[str, Any]], tab: List[Dict[str, Any]], most: int = 8) -> set:
+    """ids of named lines that, with at most two lines of the tab the sentence leaves out, add up to another named line to the yuan: its
+    parts, whatever the tab marks. "包括应付甲公司二期项目质保尾款725.0万元，以及一期漏水修复合同尾款1.1万元等" names 甲公司 (7,312,705元)
+    and two of its three contracts (7,249,929 and 11,400; the third 51,376). A parent with a single row under it elsewhere on the tab
+    left its nesting unknown, and the make-up check counted the company and its contracts both (a book in the app, 2026-12-07)."""
+    ident = lambda f: f.get("id") or f.get("ref")            # noqa: E731
+    names = {ident(f) for f in named}
+    rest = [f["value"] for f in tab if ident(f) not in names and abs(f.get("value") or 0) > TIE_ABSOLUTE]
+    fills = [0.0] + rest + [a + b for i, a in enumerate(rest) for b in rest[i + 1:]]
+    out: set = set()
+    for parent in sorted(named, key=lambda f: -abs(f["value"])):
+        if ident(parent) in out:
+            continue
+        smaller = [f for f in named if f is not parent and ident(f) not in out and 0 < abs(f["value"]) < abs(parent["value"])][:most]
+        for k in range(len(smaller), 0, -1):
+            group = next((g for g in itertools.combinations(smaller, k)
+                          if any(abs(parent["value"] - sum(f["value"] for f in g) - v) <= TIE_ABSOLUTE for v in fills)), None)
+            if group:
+                out |= {ident(f) for f in group}
+                break
+    return out
+
+
 def _prefix_children(sources: List[Dict[str, Any]]) -> set:
     """ids of the lines whose name continues another's with a dash ("管理费用-行政-Leasing" under "管理费用-行政"): its parts, not another line."""
     names = {(s.get("id") or s.get("ref")): _bare(s.get("line")) for s in sources if s.get("line")}
@@ -1715,7 +1739,15 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
         stated_in = next((n for n in contract.notes if any(abs(abs(a["value"]) - target) <= span["tolerance"]
                                                           and (a.get("currency") or "CNY") == currency
                                                           for a in note_figures(n, contract.periods)["amounts"])), None)
-        if elsewhere is not None or stated_in is not None:
+        # the cited note's own figure one unit of the last digit away ("调减0.3万元" citing a note of -0.4万元): that is the figure to name,
+        # not a line that happens to equal the one written (pointing at 办公家具 sent the writer to a line its sentence is not about, a book
+        # in the app, 2026-12-07)
+        off = next(((ref_n, a) for ref_n, figs in note_facts.items() for a in figs["amounts"] if (a.get("currency") or "CNY") == currency
+                    and 0 < abs(abs(a["value"]) - target) <= max(2 * span["tolerance"], 1.0)), None)
+        if off is not None:
+            fail("AMOUNT_UNMATCHED", "amounts",
+                 f"'{span['written']}' ({_fmt(target)} yuan) is not what the cited note {off[0]} gives ({off[1]['written']}): write the note's figure")
+        elif elsewhere is not None or stated_in is not None:
             where = (f"it equals {elsewhere.get('ref')} ({elsewhere.get('account')} {elsewhere.get('period')} {elsewhere.get('basis')} "
                      f"{elsewhere.get('line') or elsewhere.get('kind') or 'total'}), which is not cited") if elsewhere is not None else ""
             note = (f"note {stated_in.get('ref')} states it ({str(stated_in.get('text') or '')[:70]!r}), and is not cited either"
@@ -1752,9 +1784,16 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
         mention = attached_period(text, span["start"], span["end"], period_mentions(text))
         if mention is None:
             continue
+        # the tab's figure of the same thing: a fact the sentence cites, a line the sentence or the note names, or the account's balance
+        # where one of them names the account. Any fact of the period one unit away was taken before: "资产管理费截止性调整调减0.4万元"
+        # from the cited note was sent to 办公家具 (3,1xx元), the writer wrote 0.3万 as told and was refused for a figure of a line it did
+        # not cite; the same in 2025 with 管道 (1.97万), and the account ended marked twice (a book in the app, 2026-12-07)
+        said = text + " " + str((contract.note(src.get("ref")) or {}).get("text") or "")
         exact = next((f for f in contract.facts if f.get("value") and mention_matches(mention, f["period"])
                       and abs(abs(f["value"]) - span["value"]) <= max(2 * span["tolerance"], 1.0)      # one unit of the last digit written
-                      and abs(abs(f["value"]) - span["value"]) > span["tolerance"]), None)
+                      and abs(abs(f["value"]) - span["value"]) > span["tolerance"]
+                      and (any(f is g for g in cited_facts) or (f.get("line") and _bare(f["line"]) and _bare(f["line"]) in said)
+                           or (f.get("role") == ROLE_TOTAL and contract.account in said))), None)
         if exact is not None and not any(abs(abs(f["value"]) - span["value"]) <= span["tolerance"] for f in contract.facts
                                          if f.get("value") and mention_matches(mention, f["period"])):
             fail("NOTE_FIGURE_ROUNDED", "amounts",
@@ -2060,6 +2099,8 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
                 if all(ident != (x.get("id") or x.get("ref")) for x in bucket):
                     bucket.append(src)
         for period, parts in sorted(named_lines.items()):
+            inside = _exact_parts(parts, [f for f in contract.facts if f["period"] == period and f["role"] == ROLE_COMPONENT])
+            parts = [f for f in parts if (f.get("id") or f.get("ref")) not in inside]
             if len(parts) < 2:
                 continue
             base = (_total_fact(contract, period, BASIS_RAW) or {}).get("value") if _has(text, _BEFORE_ADJUSTMENT) else None
@@ -2391,6 +2432,11 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
         if len(related) > 1:
             # a sentence listing several lines cites a note per line; each note naming its own line is no contradiction
             conflicts = [(n, c) for n, c in conflicts if not c.startswith("a different line")]
+        if _negations_said_by(text, notes + cited_notes):
+            # "核对不平，因管理层未提供长短期押金调整依据；审计调整将…重分类至长期应付款": the 未 is the cited note's own ("管理层未提供这两年
+            # 长短期押金调整的取数依据"); the adjustment notes it also cites share 调整 with that clause and negate nothing, which is no
+            # reversal of them (a right sentence refused, a book in the app, 2026-12-04)
+            conflicts = [(n, c) for n, c in conflicts if not c.startswith("one of them negates")]
         for n, why in conflicts:
             fail("CAUSE_CONTRADICTS_NOTE", "causal", f"{n['ref']} says something the sentence reverses or changes: {why}")
         if related and not conflicts:
@@ -2467,6 +2513,17 @@ def _soft_negation(text: str) -> bool:
     for word in _NOT_NEGATION:
         work = work.replace(word, "")
     return any(w in work for w in _SOFT_NEGATION)
+
+
+def _negations_said_by(text: str, notes: List[Dict[str, Any]]) -> bool:
+    """Every negation the sentence makes is one a cited note makes about the same words: the note negates too, and two characters'
+    pairs of the eight after the sentence's negation word are in it ("未提供长短期押金" against "未提供这两年长短期押金调整的取数依据")."""
+    work = text.lower()
+    for word in _STRIP_BEFORE_CUES:
+        work = work.replace(word, "＿" * len(word))
+    hits = list(re.finditer("|".join(re.escape(w) for w in sorted(_CUES["neg"], key=len, reverse=True)), work))
+    negating = [n for n in notes if "neg" in _cue_classes(str(n.get("text") or ""))]
+    return bool(hits) and all(any(len(_bigrams(text[h.end():h.end() + 8]) & _bigrams(n["text"])) >= 2 for n in negating) for h in hits)
 
 
 def cause_conflicts(claim_text: str, note_text: str, contract: Optional[EvidenceContract] = None) -> List[str]:

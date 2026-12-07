@@ -139,6 +139,64 @@ class RightSentencesOfABookInTheApp20261207(unittest.TestCase):
         self.assertIn("SIGN_ERROR", codes(verdict("2025年度营业收入2,779.2万元，较2024年度下降17.54%。", c, cites, list(P), "movement")),
                       "one year written beside the word is in both movements: the sentence's years decide")
 
+    AP_ROWS = [("第三方", 98600), ("水电费", 98600), ("计提", 8673881), ("*甲工程有限公司", 7312705), ("*乙物业管理有限公司", 515442),
+               ("*丙企业管理有限公司", 678407), ("*丁消防有限公司", 66309), ("*戊律师事务所", 49500), ("*己工程管理有限公司", 48000),
+               ("*庚电子有限公司", 1792), ("*辛科技有限公司", 1726), ("二期EPC总包结算", 7249929), ("一期漏水修复及物业提升合同", 11400),
+               ("卸货平台漏水维修", 51376)]
+    AP_TEXT = ("其中主要为应付工程尾款，包括应付甲工程有限公司二期项目总承包2.5%质保尾款725.0万元，以及一期漏水修复及物业提升合同3%尾款1.1万元等；"
+               "另有应付乙物业管理费51.5万元、关联方丙管理费67.8万元。")
+
+    def test_a_named_company_and_its_own_contracts_are_counted_once_where_the_tab_leaves_its_nesting_unknown(self):
+        # the run's next account: 甲 is 7,312,705元 = its three contracts to the yuan, the sentence names two; 第三方 = 水电费 is a parent with
+        # one row under it, so the tab's nesting is unknown and the company and its contracts were both counted (1,576.79万 over 877.25万)
+        P = "2026-03-31"
+        notes = ["二期EPC总包结算：应付总承包甲工程二期项目总承包2.5%质保尾款", "一期漏水修复及物业提升合同：应付总承包甲工程一期项目漏水修复及物业提升合同3%尾款"]
+        lines = ("二期EPC总包结算", "一期漏水修复及物业提升合同", "*甲工程有限公司", "*乙物业管理有限公司", "*丙企业管理有限公司")
+
+        def ap(balance=None):
+            rows = [(n, "detail", {P: v}) for n, v in self.AP_ROWS] + [("Total", "total", {P: balance or 8772481})]   # the deck's balance
+            extra = dict(financials={P: float(balance)}, authority={P: {"tab": 8772481.0, "financials": float(balance)}}) if balance else {}
+            c = build(rows, periods=(P,), account="应付账款", sheet="AP", notes=notes, **extra)
+            return c, [ref(c, P, x) for x in lines] + [n["ref"] for n in c.notes]
+
+        c, cites = ap()
+        self.assertFalse([f for f in c.facts if f.get("nested_in")], "as on the real tab, no line is marked under another")
+        self.assertEqual(verdict(self.AP_TEXT, c, cites, [P])["verdict"], "verified")
+        c, cites = ap(balance=4000000)
+        self.assertIn("COMPOSITION_EXCEEDS_BALANCE", codes(verdict(self.AP_TEXT, c, cites, [P])),
+                      "the company counted once is still more than a balance the adjustments took to 400万")
+
+    def test_a_negation_that_one_cited_note_makes_is_no_reversal_of_the_other_notes_cited(self):
+        P = ("2023-12-31", "2024-12-31")
+        rows = [("押金及保证金", "detail", {P[0]: 3618400, P[1]: 1305700}), ("Total", "total", {P[0]: 3618400, P[1]: 1305700})]
+        notes = ["2023和2024年checking不平，是由于管理层未提供这两年长短期押金调整的取数依据",
+                 "「2023」Audit ADJ#2：-614.5万元（调减）（对方科目：长期应付款）；调整说明：将大于一年的保证金调整至其他非流动负债",
+                 "「2024」Audit ADJ#2：-826.9万元（调减）（对方科目：长期应付款）；调整说明：将大于一年的保证金调整至其他非流动负债"]
+        c = build(rows, periods=P, account="其他应付款", sheet="OP", notes=notes)
+        n = [x["ref"] for x in c.notes]
+        cites = [ref(c, P[0]), ref(c, P[1])] + n
+        right = ("2023年和2024年明细与总额核对不平，因管理层未提供长短期押金调整依据；审计调整将到期时间超过一年的保证金重分类至长期应付款，"
+                 "2023年调减614.5万元，2024年调减826.9万元。")
+        self.assertEqual(verdict(right, c, cites, list(P), cause_cites=n)["verdict"], "verified")
+        wrong = right.replace("审计调整将", "审计未将")
+        self.assertIn("CAUSE_CONTRADICTS_NOTE", codes(verdict(wrong, c, cites, list(P), cause_cites=n)), "a negation no cited note makes")
+
+    def test_a_notes_figure_is_held_to_the_tab_only_on_the_line_it_is_about(self):
+        # "调减0.4万元" from the cited note was sent to 办公家具 (3,100元) as the tab's exact figure; the writer wrote 0.3万 as told and was
+        # refused for citing no line of 0.3万. The figure the note gives passes; one a step off is refused and the note's figure named.
+        P = ("2025-12-31", "2026-03-31")
+        rows = [("资产管理费", "detail", {P[0]: 1191400, P[1]: 395300}), ("办公家具", "detail", {P[0]: 12300, P[1]: 3100}),
+                ("Total", "total", {P[0]: 1203700, P[1]: 398400})]
+        c = build(rows, statement="IS", periods=P, account="营业成本", sheet="COS",
+                  notes=["「3M26」ADJ#1：-0.4万元（调减）（对方科目：毛利）；调整说明：资产管理费截止性调整"])
+        cites = [c.notes[0]["ref"], ref(c, P[1], "资产管理费")]
+        self.assertEqual(verdict("2026年1-3月存在资产管理费截止性调整调减0.4万元。", c, cites, [P[1]])["verdict"], "verified")
+        v = verdict("2026年1-3月存在资产管理费截止性调整调减0.3万元。", c, cites, [P[1]])
+        self.assertIn("AMOUNT_UNMATCHED", codes(v))
+        self.assertIn("gives (0.4万元)", " ".join(f["message"] for f in v["findings"]), "the message names the note's figure, not 办公家具")
+        self.assertIn("NOTE_FIGURE_ROUNDED", codes(verdict("2026年1-3月办公家具调减0.4万元。", c, cites + [ref(c, P[1], "办公家具")], [P[1]])),
+                      "a line the sentence names is still held to the tab's figure")
+
 
 class MovementsOverPeriods(unittest.TestCase):
     """A sentence giving a total's movement over several periods: each direction word is bound by the amount written beside
