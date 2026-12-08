@@ -113,6 +113,7 @@ ad-hoc/workbench/test_graph.py
 ad-hoc/workbench/test_image_support.py
 ad-hoc/workbench/test_import_audit.py
 ad-hoc/workbench/test_issue_cases.py
+ad-hoc/workbench/test_label_normalization.py
 ad-hoc/workbench/test_layout.py
 ad-hoc/workbench/test_overview_unit.py
 ad-hoc/workbench/test_public_config.py

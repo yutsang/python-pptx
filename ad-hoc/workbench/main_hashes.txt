@@ -62,7 +62,7 @@ d20edb2c1780b325  ad-hoc/workbench/import_audit.py
 b7fde54d09cefd40  ad-hoc/workbench/inventory_sources.py
 8f7cf3ef9c7ed1f4  ad-hoc/workbench/issue_cases.py
 0203ba2118b73dae  ad-hoc/workbench/list_archived_runs.py
-a77c569cbe624756  ad-hoc/workbench/migration_checks.py
+333d33f0b779e983  ad-hoc/workbench/migration_checks.py
 766dc1581f9b8411  ad-hoc/workbench/period_audit.py
 4f64e963f0f16d4d  ad-hoc/workbench/ping_model.py
 d549e3d09860d9cc  ad-hoc/workbench/portfolio_trial.py
@@ -109,6 +109,7 @@ c00b78eef047e6a1  ad-hoc/workbench/test_graph.py
 d0027e62c86eea34  ad-hoc/workbench/test_image_support.py
 d34e1d085fb1f4f0  ad-hoc/workbench/test_import_audit.py
 ecd49c8639bae238  ad-hoc/workbench/test_issue_cases.py
+af78c5a2d4947a16  ad-hoc/workbench/test_label_normalization.py
 262dfe20bc1af06e  ad-hoc/workbench/test_layout.py
 4e2494cfea341188  ad-hoc/workbench/test_overview_unit.py
 0e86b830e607f0f6  ad-hoc/workbench/test_public_config.py
@@ -227,7 +228,7 @@ eef1a1f86d8abc8b  fdd_utils/workbook/inspector.py
 31333c0a70e3f5d1  fdd_utils/workbook/preflight.py
 2c90da01c8fc7d00  fdd_utils/workbook/reconcile.py
 d1dbe1862def8636  fdd_utils/workbook/remarks.py
-e22e9e323865228d  fdd_utils/workbook/resolver.py
+29e1c418e3579869  fdd_utils/workbook/resolver.py
 c983408f2a67e05a  fdd_utils/workbook/schedules.py
 cef061bf76d0d2d4  fdd_utils/workbook/selection.py
 bb75e295ea0212ad  fdd_utils/workbook/statements.py

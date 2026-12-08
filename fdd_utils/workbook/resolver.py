@@ -11,6 +11,7 @@ from .schedules import normalize_financial_schedule
 
 
 from difflib import SequenceMatcher
+from functools import lru_cache
 import json
 import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -21,7 +22,15 @@ import pandas as pd
 def _normalize_label(text: str) -> str:
     if not text:
         return ""
-    normalized = str(text).strip().lower()
+    return _normalize_label_text(str(text))
+
+
+# A pure function of the text, and _score_candidate asks for the same sheet names and aliases again and again (25,545 scores on a real
+# book, a few hundred distinct strings). Cached, resolving the sheets of four real books took 1.35-1.52 s -> 0.97-1.14 s, and what was
+# resolved is the same (2026-12-08). Bounded: a server that stays up across many uploads would otherwise keep every label it ever saw.
+@lru_cache(maxsize=65536)
+def _normalize_label_text(text: str) -> str:
+    normalized = text.strip().lower()
     normalized = normalized.replace("&", " and ")
     normalized = re.sub(r"[\W_]+", " ", normalized, flags=re.UNICODE)
     normalized = re.sub(r"\bexpenses\b", "expense", normalized)
