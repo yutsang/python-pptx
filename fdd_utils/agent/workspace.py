@@ -207,9 +207,11 @@ class WorkSession:
     def open(cls, workbook: str = "", *, session_path: Optional[str] = None, resume: bool = True, entity: str = "",
              sheet: Optional[str] = None, financials_from: Optional[str] = None, financials_sheet: Optional[str] = None,
              base_run: Optional[str] = None, mapping_overrides: Optional[Dict[str, str]] = None,
-             layout_overrides: Optional[Dict[str, Dict[str, str]]] = None, **kwargs: Any) -> "WorkSession":
+             layout_overrides: Optional[Dict[str, Dict[str, str]]] = None, extraction: Optional[Dict[str, Any]] = None,
+             **kwargs: Any) -> "WorkSession":
         """Start a session on a workbook, or pick one up from its file. Resuming reads the sources again; a
-        session saved against other bytes than the workbook now holds says so in `opening_notice`."""
+        session saved against other bytes than the workbook now holds says so in `opening_notice`.
+        extraction: a reading of this workbook already made (SourceSession.load says how it is checked)."""
         saved = None
         if session_path and resume and os.path.exists(session_path):
             with open(session_path, encoding="utf-8") as fh:
@@ -228,7 +230,7 @@ class WorkSession:
             raise ValueError("give a workbook (or a session file that names one)")
         source = SourceSession.load(**{k: params.get(k) for k in ("workbook", "entity", "sheet", "financials_from", "financials_sheet", "base_run",
                                                                   "mapping_overrides", "layout_overrides")
-                                       if k == "workbook" or params.get(k) is not None})
+                                       if k == "workbook" or params.get(k) is not None}, extraction=extraction)
         model = (saved or {}).get("model") or {}
         # "" lets agent.models.primary decide (a hard-coded "local" here used to override the configured first model)
         kwargs.setdefault("model_type", model.get("type") or "")

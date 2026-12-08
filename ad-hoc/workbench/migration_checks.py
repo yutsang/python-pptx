@@ -39,6 +39,7 @@ SUITES = [
     "test_sheet_visibility",
     "test_tab_context",
     "test_same_tab_support",
+    "test_extraction_reuse",
     "test_image_support",
     "test_chat_lookup",
     "test_findings_metrics",

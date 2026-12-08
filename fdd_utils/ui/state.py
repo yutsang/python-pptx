@@ -47,6 +47,7 @@ DEFAULT_SESSION_STATE = {
     "rollup_temp_path": None,
     "rollup_sheet": None,
     "prev_entity_dropdown": "",
+    "extraction_ready": None,               # {"key", "state"}: the reading of the processed file, kept for the run that follows (agent_run.remember_extraction)
     "ai_run_requested": False,              # the workspace marks the whole-book run as asked for once the file is processed (the page then waits for it)
     "mapping_overrides": {},
     "layout_overrides": {},                 # {sheet: {"item_col": "C", "category_col": "B"}}: which column of a tab is the item and which the category
@@ -79,6 +80,7 @@ RESET_SESSION_KEYS = [
     "pptx_ready",
     "mapping_overrides",
     "ai_run_requested",
+    "extraction_ready",
     "layout_overrides",
     "account_comments",
     "rollup_temp_path",

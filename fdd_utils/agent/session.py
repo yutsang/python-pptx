@@ -411,6 +411,8 @@ class SourceSession:
         self.events: List[Dict[str, Any]] = []
         #: what load() was called with, so refresh() can read the same sources again
         self.load_params: Dict[str, Any] = {}
+        #: whether load() was handed a reading of the workbook that matched, and so did not read it again
+        self.extraction_reused: bool = False
         #: the semantic snapshot of the sources before the last refresh (None: no earlier reading)
         self.baseline: Optional[Dict[str, Dict[str, Any]]] = None
         #: layouts the agent proposed and nobody applied yet, {account: propose_layout's answer}; a person applies one (WorkSession.set_layout)
@@ -427,22 +429,30 @@ class SourceSession:
     def load(
         cls, workbook: str, *, entity: str = "", sheet: Optional[str] = None, financials_from: Optional[str] = None,
         financials_sheet: Optional[str] = None, base_run: Optional[str] = None, mapping_overrides: Optional[Dict[str, str]] = None,
-        layout_overrides: Optional[Dict[str, Dict[str, str]]] = None,
+        layout_overrides: Optional[Dict[str, Dict[str, str]]] = None, extraction: Optional[Dict[str, Any]] = None,
     ) -> "SourceSession":
         """Read the workbook (and Financials), settle which accounts are in scope,
-        and build every account's contract. Deterministic; no model call."""
+        and build every account's contract. Deterministic; no model call.
+
+        extraction: {"key", "state"}, a reading of this same workbook the caller made and hands over (workbook.entity.extraction_key says
+        what a reading depends on; ui/agent_run.py takes it when the page processes a file, and for a batch entity between its two phases).
+        The state is used as it is, so the caller owns nothing of it afterwards. When the key is not the one these arguments give (another
+        sheet, a saved file, a changed reading), it is ignored and the workbook is read as before."""
         from ..ai.facts import build_financials_by_key
-        from ..workbook.entity import batch_extract_entity_data
+        from ..workbook.entity import batch_extract_entity_data, extraction_key
 
         fin_sheet = financials_sheet if financials_from else (sheet or find_financials_sheet(workbook))
         refuse_hidden(financials_from or workbook, fin_sheet)   # raises HiddenSheetError
         overrides = {str(k): str(v) for k, v in (mapping_overrides or {}).items() if k and v}
         from .layout import clean_overrides
         layouts = clean_overrides(layout_overrides)             # {sheet: {"item_col": "C", "category_col": "B"}}: a person's reading of a tab's columns
-        extracted = batch_extract_entity_data(
-            temp_path=workbook, entity_name=entity or "", selected_sheet=(None if financials_from else fin_sheet),
-            financials_from=financials_from, financials_sheet=(financials_sheet if financials_from else None),
-            mapping_overrides=overrides or None, layout_overrides=layouts or None)
+        read_with = dict(temp_path=workbook, entity_name=entity or "", selected_sheet=(None if financials_from else fin_sheet),
+                         financials_from=financials_from, financials_sheet=(financials_sheet if financials_from else None),
+                         mapping_overrides=overrides or None, layout_overrides=layouts or None)
+        handed = None
+        if extraction and extraction.get("state") is not None and extraction.get("key"):
+            handed = extraction["state"] if extraction_key(**read_with) == extraction["key"] else None
+        extracted = batch_extract_entity_data(**read_with, state=handed)
         if extracted.get("status") != "ok":
             raise RuntimeError(extracted.get("error") or "the workbook could not be read")
         internal = extracted["_internal"]
@@ -492,6 +502,7 @@ class SourceSession:
             entity_name=entity or "", base_results=base_results, base_run_folder=base_folder,
             base_summaries=base_summaries, financials_by_key=fin, base_run_check=base_check,
             reconciliation=internal.get("reconciliation"), resolution=internal.get("resolution"))
+        session.extraction_reused = handed is not None
         session.load_params = {"workbook": workbook, "entity": entity, "sheet": sheet, "financials_from": financials_from,
                                "financials_sheet": financials_sheet, "base_run": base_run, "mapping_overrides": overrides,
                                "layout_overrides": layouts}
@@ -519,7 +530,7 @@ class SourceSession:
             fresh = SourceSession.load(**self.load_params)
         self._prepared.clear()
         for name in ("binding", "dfs", "contracts", "selection", "bs_is_results", "mappings", "language", "digest",
-                     "reconciliation", "resolution", "financials_by_key", "base_run_check", "load_params"):
+                     "reconciliation", "resolution", "financials_by_key", "base_run_check", "load_params", "extraction_reused"):
             setattr(self, name, getattr(fresh, name))
         if fresh.base_results is not None:                  # a base run was (re)bound by load_params; otherwise the current one stays
             for name in ("base_results", "base_run_folder", "base_summaries"):

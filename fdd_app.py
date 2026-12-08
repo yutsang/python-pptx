@@ -32,6 +32,8 @@ from fdd_utils.ui import (
 )
 from fdd_utils.ai import FDDConfig
 from fdd_utils import usage_ledger
+from fdd_utils.ui import agent_run as _agent_run
+from fdd_utils.workbook.entity import extraction_key as _extraction_key
 from fdd_utils.workbook import (
     process_workbook_data,
     build_workbook_preflight,
@@ -1084,16 +1086,20 @@ else:
                 try:
                     fdd_config = FDDConfig()
                     debug_mode = fdd_config.get_debug_mode()
-                    processed_state = process_workbook_data(
+                    process_args = dict(
                         temp_path=temp_path,
                         entity_name=entity_name,
                         selected_sheet=selected_sheet,
                         mapping_overrides=st.session_state.get("mapping_overrides") or None,
                         layout_overrides=st.session_state.get("layout_overrides") or None,
-                        debug=debug_mode,
                         financials_from=st.session_state.get("rollup_temp_path"),
                         financials_sheet=st.session_state.get("rollup_sheet"),
                     )
+                    # the whole-book run that follows reads the same workbook with the same arguments; it is handed this reading
+                    # (agent_run.remember_extraction) instead of making it again. The key is taken before the file is read.
+                    _reading_key = _extraction_key(**process_args)
+                    processed_state = process_workbook_data(**process_args, debug=debug_mode)
+                    _agent_run.remember_extraction(st.session_state, processed_state, _reading_key)
                     # Language: auto-match from the databook, but in the UI convention
                     # ("Eng"/"Chn") so every downstream == "Chn" check agrees, and NEVER
                     # overwrite a manual override the project team already set this session.

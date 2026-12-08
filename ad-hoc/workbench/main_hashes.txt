@@ -62,7 +62,7 @@ d20edb2c1780b325  ad-hoc/workbench/import_audit.py
 b7fde54d09cefd40  ad-hoc/workbench/inventory_sources.py
 8f7cf3ef9c7ed1f4  ad-hoc/workbench/issue_cases.py
 0203ba2118b73dae  ad-hoc/workbench/list_archived_runs.py
-4fac2256c03e426c  ad-hoc/workbench/migration_checks.py
+3693eeee1f91c60c  ad-hoc/workbench/migration_checks.py
 766dc1581f9b8411  ad-hoc/workbench/period_audit.py
 4f64e963f0f16d4d  ad-hoc/workbench/ping_model.py
 d549e3d09860d9cc  ad-hoc/workbench/portfolio_trial.py
@@ -102,6 +102,7 @@ f85bfb788a5ef6b9  ad-hoc/workbench/test_delivery_decision.py
 16bbce6433cc306b  ad-hoc/workbench/test_evidence_contract.py
 78d180183bc055ef  ad-hoc/workbench/test_explore.py
 b70d3cc8c2f3db92  ad-hoc/workbench/test_extract_private_settings.py
+c4670b552c571ac5  ad-hoc/workbench/test_extraction_reuse.py
 0c9ed7955f0caf61  ad-hoc/workbench/test_findings.py
 3e33099dc2c1fd4d  ad-hoc/workbench/test_findings_metrics.py
 c00b78eef047e6a1  ad-hoc/workbench/test_graph.py
@@ -138,11 +139,11 @@ c631f436b6f4c19d  apply_private_settings.py
 c9ce4e3cff2da97c  diagnose_capacity_gap.py
 9eb5d768f194fd76  diagnose_summary.py
 607f3e7afb8a0bb8  fdd_agent.py
-ea7606dad5f8d502  fdd_app.py
+c6c39ada66fdf0fb  fdd_app.py
 5768771098a63e93  fdd_utils/__init__.py
 0b8891bce3cd7fc9  fdd_utils/agent/__init__.py
 d5462d50663df4cd  fdd_utils/agent/activity.py
-ffa07c54c8400659  fdd_utils/agent/book.py
+6a42600b18d6e64c  fdd_utils/agent/book.py
 14f0d09a12859165  fdd_utils/agent/chat_lookup.py
 f3ca1dfbc0703956  fdd_utils/agent/codemap.py
 529ffbb0c139dc7c  fdd_utils/agent/controller.py
@@ -161,13 +162,13 @@ a3d9a0d40e7344bd  fdd_utils/agent/findings_metrics.py
 55df81b4c1352acc  fdd_utils/agent/overview.py
 ac2e2ad1af7b3a8f  fdd_utils/agent/probe.py
 fabc7faf5283c157  fdd_utils/agent/routing.py
-8bc95cdc5044ede8  fdd_utils/agent/session.py
+cefef27e48f77730  fdd_utils/agent/session.py
 8ce2848f733a70c8  fdd_utils/agent/state.py
 6aeb76a49cd8d85c  fdd_utils/agent/summary.py
 ec704e0e4a47b19f  fdd_utils/agent/tab_context.py
 1a5676d183d0474a  fdd_utils/agent/tools.py
 7df31f64b2e31af9  fdd_utils/agent/updates.py
-31cbd05ea094f831  fdd_utils/agent/workspace.py
+4176618c78b42194  fdd_utils/agent/workspace.py
 08382465795c3f7e  fdd_utils/ai/__init__.py
 fcdd5e76d0411437  fdd_utils/ai/claims.py
 38d7f7c636d93cea  fdd_utils/ai/client.py
@@ -200,7 +201,7 @@ a5b44950958ba1f2  fdd_utils/run_identity.py
 3a3f1cfcc2334223  fdd_utils/text_metrics.py
 dca9057cb84bc7b0  fdd_utils/ui/__init__.py
 14c7f1cd40fa18ba  fdd_utils/ui/agent_panel.py
-73c44239a55976e8  fdd_utils/ui/agent_run.py
+01e00af68a20c1bd  fdd_utils/ui/agent_run.py
 fff1552351f6fb2d  fdd_utils/ui/ai_panel.py
 b7b05cf63fdd1b6a  fdd_utils/ui/evidence_view.py
 510e24249bf80390  fdd_utils/ui/jobs.py
@@ -209,7 +210,7 @@ b7b05cf63fdd1b6a  fdd_utils/ui/evidence_view.py
 db03b72f649c4f25  fdd_utils/ui/processed.py
 ee17df99905e0f89  fdd_utils/ui/review_flow.py
 fe31e7b4c0360e94  fdd_utils/ui/sidebar.py
-15f76f8560c7e4d6  fdd_utils/ui/state.py
+a9187a0e68f8285f  fdd_utils/ui/state.py
 90d13b3706384d43  fdd_utils/ui/views.py
 a380cad8f6129707  fdd_utils/usage_ledger.py
 d04ddb7918fb8dbd  fdd_utils/workbook/__init__.py
@@ -217,7 +218,7 @@ d04ddb7918fb8dbd  fdd_utils/workbook/__init__.py
 295763451eee1259  fdd_utils/workbook/authority.py
 29fdefb3b7f654a9  fdd_utils/workbook/databook.py
 c2af722b1e599803  fdd_utils/workbook/digest.py
-0be54bbd2ef67b39  fdd_utils/workbook/entity.py
+e9bb5da0eb5a5ab6  fdd_utils/workbook/entity.py
 2c9a6e7ea08fbcb4  fdd_utils/workbook/flow.py
 a622d4e3ea13ccf0  fdd_utils/workbook/image_support.py
 eef1a1f86d8abc8b  fdd_utils/workbook/inspector.py

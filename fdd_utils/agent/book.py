@@ -63,7 +63,8 @@ def open_book(workbook: str, *, entity: str = "", sheet: Optional[str] = None, f
               financials_sheet: Optional[str] = None, mapping_overrides: Optional[Dict[str, str]] = None,
               layout_overrides: Optional[Dict[str, Dict[str, str]]] = None, model_type: str = "",
               model_name: Optional[str] = None, language: str = "", config: Optional[Dict[str, Any]] = None, model: Any = None,
-              escalation: Any = None, limits: Any = None, policy: Any = None, budget: Any = None, thinking: str = "", session_path: Optional[str] = None) -> Any:
+              escalation: Any = None, limits: Any = None, policy: Any = None, budget: Any = None, thinking: str = "", session_path: Optional[str] = None,
+              extraction: Optional[Dict[str, Any]] = None) -> Any:
     """A WorkSession over the workbook, writing with the model the caller names (the app's dropdown, --model) unless agent.models in
     config.yml names one, then that wins. `model` is a callable (a scripted writer) used instead of any provider."""
     from . import flag as F
@@ -80,7 +81,8 @@ def open_book(workbook: str, *, entity: str = "", sheet: Optional[str] = None, f
         kwargs.update(model_type="" if configured else model_type, model_name=None if configured else model_name)
     work = WorkSession.open(workbook, session_path=session_path, entity=entity or "", sheet=None if financials_from else sheet, financials_from=financials_from,
                             financials_sheet=financials_sheet if financials_from else None,
-                            mapping_overrides=dict(mapping_overrides or {}) or None, layout_overrides=layout_overrides or None, **kwargs)
+                            mapping_overrides=dict(mapping_overrides or {}) or None, layout_overrides=layout_overrides or None,
+                            extraction=extraction, **kwargs)
     if language:
         work.source.language = "Chi" if str(language).strip() in _CHINESE else "Eng"
     return work

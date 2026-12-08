@@ -4,10 +4,42 @@ Split out of the app's export module so the agent session (agent/session.py), th
 """
 from __future__ import annotations
 
+import hashlib
+import json
 from typing import Any, Dict, Optional
 
 from . import find_mapping_key, get_effective_mappings, load_mappings
 from .selection import detect_statement_mode, explain_reconciliation_selection, selection_without_financials
+
+
+def _file_print(path: Any) -> str:
+    digest = hashlib.sha256()
+    with open(str(path), "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def extraction_key(*, temp_path: str, entity_name: str = "", selected_sheet: Optional[str] = None, financials_from: Optional[str] = None,
+                   financials_sheet: Optional[str] = None, mapping_overrides: Optional[Dict[str, str]] = None,
+                   layout_overrides: Optional[Dict[str, Dict[str, str]]] = None) -> str:
+    """What the answer of process_workbook_data depends on, as one string: the bytes of the workbook and of the Financials source, the
+    entity, the sheet the statements are read from (selected_sheet, or financials_sheet when a roll-up is the source, as flow.py reads
+    them), a person's mapping and layout readings, mappings.yml and the one processing setting the extraction reads. Two readings with
+    the same key are the same reading, so the second need not be made (2026-12-08: a single file was read twice before its first
+    account, 8.3 s and 8.5 s on a real book, and a batch entity the same). '' when a file cannot be read: nothing is then reused."""
+    try:
+        from ..financial_common import package_file_path
+        from .schedules import _cell_styles_enabled
+        statements = financials_sheet if financials_from else selected_sheet
+        parts = [str(temp_path), _file_print(temp_path), str(financials_from or ""), _file_print(financials_from) if financials_from else "",
+                 str(entity_name or ""), "" if statements is None else "sheet:" + str(statements),
+                 json.dumps(mapping_overrides or None, sort_keys=True, default=str, ensure_ascii=False),
+                 json.dumps(layout_overrides or None, sort_keys=True, default=str, ensure_ascii=False),
+                 _file_print(package_file_path("mappings.yml")), str(bool(_cell_styles_enabled()))]
+    except Exception:
+        return ""
+    return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()[:24]
 
 
 def batch_extract_entity_data(
@@ -20,8 +52,12 @@ def batch_extract_entity_data(
     mapping_overrides: Optional[Dict[str, str]] = None,
     language: Optional[str] = None,
     layout_overrides: Optional[Dict[str, Dict[str, str]]] = None,
+    state: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Phase 1 of the batch entity pipeline (process + reconcile -- fast).
+
+    state: the answer of process_workbook_data for these same arguments, when the caller already holds one it owns (agent/session.py
+    checks extraction_key before it hands one over); it is used as it is and the workbook is not read again. Left out, the workbook is read.
 
     Split out from what used to be one single batch_process_entity() call
     so a checkpoint-based batch UI can st.rerun() BETWEEN this and
@@ -51,16 +87,21 @@ def batch_extract_entity_data(
 
     result: Dict[str, Any] = {"entity_name": entity_name, "status": "ok"}
 
+    key = ""
     try:
-        state = process_workbook_data(
-            temp_path=temp_path,
-            entity_name=entity_name,
-            selected_sheet=selected_sheet,
-            mapping_overrides=mapping_overrides,
-            financials_from=financials_from,
-            financials_sheet=financials_sheet,
-            layout_overrides=layout_overrides,
-        )
+        if state is None:
+            # taken before the workbook is read: a file saved while it is being read gives a key the reading no longer matches
+            key = extraction_key(temp_path=temp_path, entity_name=entity_name, selected_sheet=selected_sheet, financials_from=financials_from,
+                                 financials_sheet=financials_sheet, mapping_overrides=mapping_overrides, layout_overrides=layout_overrides)
+            state = process_workbook_data(
+                temp_path=temp_path,
+                entity_name=entity_name,
+                selected_sheet=selected_sheet,
+                mapping_overrides=mapping_overrides,
+                financials_from=financials_from,
+                financials_sheet=financials_sheet,
+                layout_overrides=layout_overrides,
+            )
     except Exception as exc:
         result["status"] = "failed"
         result["error"] = f"Processing failed: {exc}"
@@ -158,5 +199,8 @@ def batch_extract_entity_data(
         "financials_from": financials_from,
         "financials_sheet": financials_sheet,
         "mapping_overrides": mapping_overrides,
+        # what the reading above depends on (extraction_key): the agent's session reads the workbook again only when this has changed
+        "extraction_key": key,
+        "layout_overrides": layout_overrides,
     }
     return result

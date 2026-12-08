@@ -5,6 +5,7 @@ fdd_utils/agent/book.py, the same path `fdd_agent.py book` and the trials take.
 """
 from __future__ import annotations
 
+import copy
 import os
 import re
 import time
@@ -16,6 +17,18 @@ PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presen
 OUTPUT_DIR = Path(__file__).resolve().parents[1] / "output"
 #: the key the working session lives under in session_state (the agent workbench panel reads the same one)
 WORK_KEY = "agent_work"
+#: the key the page files the reading of the file it has just processed under, for the whole-book run that follows (remember_extraction)
+EXTRACTION_KEY = "extraction_ready"
+
+
+def remember_extraction(session_state: Any, state: Dict[str, Any], key: str) -> None:
+    """File what process_workbook_data made, taken before the page took its own pieces out of it, for the run that follows, so that run
+    does not read the workbook a second time (8 s of a real book, before the first account). A private copy: the page shows the frames
+    it took and may change them; the run owns this one. `key` is workbook.entity.extraction_key taken before the reading was made."""
+    try:
+        session_state[EXTRACTION_KEY] = {"key": key, "state": copy.deepcopy(state)} if key else None
+    except Exception:
+        session_state[EXTRACTION_KEY] = None            # nothing reused: the run reads the workbook itself, as it did before
 
 
 def deck_out_path(entity_name: Any) -> str:
@@ -54,6 +67,9 @@ def run_for_state(session_state: Any, *, progress_callback: Optional[Callable[..
     event_callback(event) receives actual survey/tool/account/export activity (no Streamlit)."""
     from ..agent import book as B
     rollup = session_state.get("rollup_temp_path") if session_state.get("rollup_sheet") else None
+    # taken once, whatever comes of the run: a second try reads the workbook, and never meets frames the first run changed
+    extraction = session_state.get(EXTRACTION_KEY)
+    session_state[EXTRACTION_KEY] = None
     work = B.open_book(
         session_state.get("temp_path"), entity=session_state.get("entity_name") or "",
         sheet=None if rollup else session_state.get("selected_sheet"), financials_from=rollup,
@@ -61,7 +77,7 @@ def run_for_state(session_state: Any, *, progress_callback: Optional[Callable[..
         mapping_overrides=dict(session_state.get("mapping_overrides") or {}) or None,
         layout_overrides=dict(session_state.get("layout_overrides") or {}) or None,
         model_type=session_state.get("model_type", "local"), model_name=session_state.get("model_name"),
-        language=session_state.get("language") or "")
+        language=session_state.get("language") or "", extraction=extraction)
     remarks = {key: text for key, text in (session_state.get("account_comments") or {}).items() if str(text or "").strip()}
     return _run(work, progress_callback, deck_out_path(session_state.get("entity_name") or session_state.get("project_name")), remarks,
                 event_callback=event_callback)
@@ -116,10 +132,12 @@ def run_for_entity(*, extracted: Dict[str, Any], model_type: str = "local", mode
     entity_name = internal["entity_name"]
     result: Dict[str, Any] = {"entity_name": entity_name, "status": "ok"}
     financials_from = internal["financials_from"]
+    # the reading the first phase made, as a copy: the batch view still shows the frames of the bundle it came from
+    extraction = {"key": internal["extraction_key"], "state": copy.deepcopy(internal["raw_state"])} if internal.get("extraction_key") else None
     work = B.open_book(
         internal["temp_path"], entity=entity_name, sheet=None if financials_from else internal["selected_sheet"], financials_from=financials_from,
         financials_sheet=internal["financials_sheet"] if financials_from else None, mapping_overrides=internal.get("mapping_overrides"),
-        model_type=model_type, model_name=model_name, language=internal["effective_language"])
+        model_type=model_type, model_name=model_name, language=internal["effective_language"], extraction=extraction)
     accounts = work.entity_accounts()
     book = _run(work, progress_callback, deck_out_path(entity_name))
     if not book.deck_path:
