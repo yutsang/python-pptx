@@ -292,6 +292,17 @@ class Log(unittest.TestCase):
         self.assertIn("is agent.harness on", R.summarise([]))
 
 
+class Fingerprint(unittest.TestCase):
+    def test_the_playbooks_are_part_of_the_code_fingerprints_a_company_folder_is_known_by(self):
+        # a playbook changes what the agent is shown, and the company folder is not a git checkout: a folder that lacks them must not look like this one
+        from fdd_utils.agent import book
+        import entity_trial
+        agent = ROOT / "fdd_utils" / "agent"
+        floor = len(list(agent.glob("*.py"))) + len(P.names())
+        self.assertGreaterEqual(book.code_fingerprint()["files"], floor)
+        self.assertGreaterEqual(entity_trial.code_fingerprint()["files"], floor)
+
+
 class SysRouter:
     """A scripted model behind call_as that keeps the system prompt as well as what it was shown (test_explore.Router keeps the second only)."""
 

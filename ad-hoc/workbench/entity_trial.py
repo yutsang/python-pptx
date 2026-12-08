@@ -172,6 +172,7 @@ def code_fingerprint() -> Dict[str, Any]:
     run says which frozen version it used."""
     import hashlib
     files = sorted(list((ROOT / "fdd_utils" / "agent").glob("*.py"))
+                   + list((ROOT / "fdd_utils" / "agent" / "playbooks").glob("*.playbook"))     # what a person wrote for reading a kind of tab (agent.harness)
                    + [ROOT / "fdd_utils" / "ai" / n for n in ("claims.py", "validator.py", "evidence_contract.py")]
                    + [ROOT / "fdd_utils" / "workbook" / n for n in ("supporting.py",       # the tab's other tables are evidence too
                                                                     "inspector.py", "statements.py", "schedules.py")]  # which row holds a tab's dates

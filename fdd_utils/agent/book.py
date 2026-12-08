@@ -31,6 +31,7 @@ def code_fingerprint() -> Dict[str, Any]:
     """sha256 of the code a run depends on, line endings normalised: the company folder is not a git checkout, so this is how a run says
     which frozen version it used."""
     files = sorted(list((REPO_ROOT / "fdd_utils" / "agent").glob("*.py"))
+                   + list((REPO_ROOT / "fdd_utils" / "agent" / "playbooks").glob("*.playbook"))     # what a person wrote for reading a kind of tab (agent.harness)
                    + [REPO_ROOT / "fdd_utils" / "ai" / n for n in ("claims.py", "evidence_contract.py", "validator.py", "source_index.py")]
                    + [REPO_ROOT / "fdd_utils" / "workbook" / n for n in ("supporting.py", "inspector.py", "statements.py", "schedules.py")]
                    + [REPO_ROOT / "fdd_utils" / "financial_common.py", REPO_ROOT / "fdd_utils" / "report_lengths.yml"])
