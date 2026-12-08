@@ -347,12 +347,10 @@ class Comments(unittest.TestCase):
         book, line, b = self.explore_on()
         at = self.run_app(step="2")
         self.assertFalse(at.exception, at.exception)
-        table = at.dataframe[0].value
-        self.assertIn("Headline", table.columns)
-        self.assertIn(f"{b.id} {b.sheet}!{b.range} 🟠 differs", table.to_string(), "the agent's range, with its tie")
         at.selectbox(key="ws_bind_line").set_value(line.name).run()
-        self.assertTrue(any(f"**{b.id}**" in m.value for m in at.markdown))
-        self.assertGreaterEqual(len(at.dataframe), 2, "the range shaded on its sheet")
+        self.assertTrue(any(f"{b.sheet}!{b.range}" in e.label for e in at.expander), "the actual range, not a search guess")
+        self.assertTrue(any("differs" in c.value for c in at.caption), "the range's reconciliation with the headline")
+        self.assertTrue(any("Actual workbook cells" in c.value for c in at.caption) and len(at.dataframe) > 0)
         at.button(key=f"ws_reject_{b.id}").click().run()
         self.assertFalse(at.exception, at.exception)
         self.assertEqual(book.bindings[b.id].status, "rejected")
@@ -560,21 +558,23 @@ class Comments(unittest.TestCase):
         self.assertEqual(len(at.chat_input), 1, "the agent chat is in step 3")
         one = self.run_app(step="1")
         self.assertFalse(one.exception, one.exception)
-        self.assertTrue(any("lines of the Financials to report on" in c.value for c in one.caption))
+        self.assertTrue(any("reportable lines" in c.value for c in one.caption))
         self.assertEqual(len(one.chat_input), 0)
-        self.assertEqual(len(one.dataframe), 1, "the Financials line by line")
+        self.assertTrue(any("Reconciliation" in df.value.columns for df in one.dataframe), "Financials line by line with its evidence status")
         self.work.survey = None
         self.addCleanup(lambda: setattr(self.work, "survey", None))
         two = self.run_app(step="2")
         self.assertFalse(two.exception, two.exception)
-        self.assertTrue(any("looked at nothing beyond the tabs" in i.value for i in two.info), "no supervising model: said so")
+        self.assertTrue(any("0 survey model replies" in c.value for c in two.caption), "no supervising model: said so")
         line = G.Line(statement="BS", name="X", tab=self.key, kept=["N5"], insight=["97% of liabilities"], looked=2)
         self.work.survey = G.Survey(lines=[line], model_calls=3, trail=[{"step": 1, "node": "search", "line": "X", "did": "'质押'", "gate": "质押: 2 -> 2 hit(s) to judge"},
                                                                       {"step": 2, "node": "keep", "line": "X", "did": "H1", "gate": "kept 1", "seen": "质押借款"}])
         two = self.run_app(step="2")
-        self.assertTrue(any("3 model reply(ies), 2 step(s), 1 search(es), 1 hit(s) kept" in c.value for c in two.caption), [c.value for c in two.caption])
-        self.assertEqual(len(two.dataframe), 2, "the working paper, line by line, and under it every step in order")
-        self.assertIn("97% of liabilities", two.dataframe[0].value.to_string(), "what the agent understood about the line is in its own words")
+        self.assertTrue(any("3 survey model replies" in c.value for c in two.caption), [c.value for c in two.caption])
+        self.assertTrue(any("97% of liabilities" in m.value for m in two.markdown), "the agent interpretation is distinct from the source")
+        self.assertTrue(any("Agent interpretation" in m.value for m in two.markdown))
+        self.assertTrue(any("Recorded activity for this line (2)" in e.label for e in two.expander))
+
 
     def test_what_the_supervising_model_searched_for_is_one_quiet_line_in_the_account(self):
         from fdd_utils.agent import graph as G
@@ -808,6 +808,10 @@ class Comments(unittest.TestCase):
         self.assertEqual(len([b for b in self.run_app(step="3").button if b.key == "ws_findings_go"]), 0)
         with mock.patch.object(self.work, "_router", return_value=Router()):
             at = self.run_app(step="4")
+            job = at.session_state['ws_jobs']['findings']
+            job.thread.join(60)
+            self.assertEqual(job.snapshot()['status'], 'completed', job.snapshot()['error'])
+            at.run()  # adoption happens on the main Streamlit thread
         self.assertFalse(at.exception, at.exception)
         self.assertEqual(len(at.chat_input), 0, "the chat is in step 3")
         self.assertEqual(at.button(key="ws_findings_go").label, "Look again")
@@ -869,10 +873,11 @@ class Comments(unittest.TestCase):
         self.assertFalse(at.exception, at.exception)
         self.assertEqual(self.work.source.proposals[key].get("found_by"), "page")
         self.assertEqual([b.key for b in at.button].count(f"ws_apply_{key}"), 1, "one card, on the tab")
-        with mock.patch.object(self.work, "edit", return_value=turn) as edit:
+        with mock.patch.object(self.work, "ask", return_value=turn) as ask, mock.patch.object(self.work, "edit") as edit:
             at.chat_input(key="ws_input").set_value("ok").run()
             self.assertFalse(at.exception, at.exception)
-            edit.assert_called_once()                       # "ok" is a line to the agent: it did not apply the page's reading
+            ask.assert_called_once()  # a follow-up inspects; it does not edit or apply a page-proposed reading
+            edit.assert_not_called()
         self.assertEqual(self.work.layout_overrides, {})
 
     def test_a_reading_the_agent_proposes_in_step_three_is_a_card_in_the_chat_and_yes_applies_it_and_the_comment_stands(self):

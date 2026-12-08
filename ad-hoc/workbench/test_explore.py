@@ -600,12 +600,15 @@ class ExploringFindings(unittest.TestCase):
         self.assertNotIn("cut", [x["kind"] for x in out["steps"]])
 
     def test_two_idle_replies_with_every_area_answered_stop_the_run(self):
+        from fdd_utils.agent import findings as FD
         grep = {"action": "grep", "query": "customer"}
         again = {"action": "area", "area": "consistency", "verdict": "cleared", "why": "what the panel flags is answered in the tables"}
-        out, router = self.run_findings([{"actions": self.clear_all()}, {"actions": [again, grep]}, {"actions": [grep]}, {"actions": [grep]},
-                                         {"actions": [{"action": "done"}]}], steps=6)
+        verdicts = self.clear_all()
+        batches = [{"actions": verdicts[i:i + FD.MAX_ACTIONS]} for i in range(0, len(verdicts), FD.MAX_ACTIONS)]
+        out, router = self.run_findings(batches + [{"actions": [again, grep]}, {"actions": [grep]}, {"actions": [grep]},
+                                                    {"actions": [{"action": "done"}]}], steps=len(batches) + 5)
         self.assertEqual(out["steps"][-1], {"kind": "stop", "text": "2 replies in a row did nothing new: stopped"})
-        self.assertEqual(out["model_calls"], 4)
+        self.assertEqual(out["model_calls"], len(batches) + 3)
 
     def test_steps_set_aside_are_said_told_and_kept_and_a_finding_or_area_in_another_form_is_taken(self):
         # 2026-12-06, the sixth run: both books ended with no finding and every area not looked at, and nothing said what the model had sent
