@@ -1,0 +1,12 @@
+# receivables
+description: trade receivables and notes receivable (应收账款, 应收票据): ageing, bad-debt provision, counterparties
+keys: AR | Notes Receivable
+words: 应收账款 | 应收票据 | 應收賬款 | receivable | 账龄 | 賬齡
+---
+- Start from the balance Python reads (the headline) and check it ties to the Financials line; the ageing and the counterparty list are supports, bind them only when they tie or the gap is named.
+- Ageing: find the header that says 账龄 / ageing / 1年以内. Read it with `stages` and `read`: the buckets are columns or rows, and a total row repeats what is above it.
+- The provision (坏账准备) may be a separate table, a column, or a negative row. Net and gross are different balances; say which one a range is.
+- Counterparties: a top-five table is the top five, not the book. Do not write a concentration share unless the table's total is the line's balance.
+- Related-party receivables are often a separate block or tab (关联方). A name that looks related is a question for management, not a finding.
+- Subsequent collection (期后回款) is evidence of collectability, not of the balance at the date.
+- An absent ageing is unknown. Never write that nothing is overdue.

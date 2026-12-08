@@ -1,0 +1,11 @@
+# fixed-assets
+description: fixed assets, investment property, construction in progress, right-of-use assets, intangibles (固定资产, 投资性房地产, 在建工程, 使用权资产, 无形资产)
+keys: IP | CIP | ROU Assets | IA | Goodwill | NCA | DTA | Long-term deferred expenses
+words: 固定资产 | 固定資產 | 投资性房地产 | 在建工程 | 使用权资产 | 无形资产 | 無形資產 | fixed asset | investment propert | construction in progress | intangible | 折旧 | 折舊
+---
+- These tabs are roll-forwards: opening, additions, disposals, depreciation, closing, for cost and for accumulated depreciation. Find the header that names the rows and tie the closing cost less the accumulated depreciation to the balance.
+- Cost and net book value are different figures. Do not quote an addition from the cost block as a change in the net balance.
+- Depreciation in the roll-forward should relate to the depreciation in the income statement; a gap is a lead (capitalised, in inventory, or in another line).
+- Pledged or restricted assets are usually in a note or another tab (受限). `grep` 抵押 / 受限 before saying nothing is pledged.
+- Construction in progress: look for the transfer to fixed assets and for capitalised interest. An absent transfer is unknown.
+- Investment property: fair value or cost model is a policy line in a note, not in the figures; do not guess it.

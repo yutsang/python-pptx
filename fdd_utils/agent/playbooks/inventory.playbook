@@ -1,0 +1,10 @@
+# inventory
+description: inventory and its provision (存货, 存货跌价准备): raw materials, work in progress, finished goods, ageing
+keys: Inventory
+words: 存货 | 存貨 | inventor | 原材料 | 在产品 | 库存商品 | 庫存商品
+---
+- Read the breakdown by category (raw materials, work in progress, finished goods, goods in transit) and tie its total to the line.
+- Gross and net of the write-down provision are different balances; the provision is a separate row or table. Say which a range is.
+- Days of inventory need cost of sales for a full year. A part-year period must be annualised before a day count is written.
+- Ageing, where it exists, is the lead for obsolescence. An absent ageing is unknown.
+- A property developer's or a trader's inventory is not a manufacturer's; read the category names before choosing words.

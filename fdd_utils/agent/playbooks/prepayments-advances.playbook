@@ -1,0 +1,10 @@
+# prepayments-advances
+description: prepayments, advances from customers, contract liabilities (预付款项, 预收款项, 合同负债)
+keys: Prepayments | Advances | Contract liabilities | Deferred Revenue
+words: 预付 | 预收 | 合同负债 | 預付 | 預收 | prepayment | advance | contract liabilit | deferred revenue
+---
+- 预收款项 and 合同负债 are two different lines of the Financials. A book may hold one, the other or both; read the line you were asked about and do not add them.
+- Prepayments to suppliers: the list is by supplier. A supplier that is also a customer or a related party is a question, not a conclusion.
+- Customer advances: ask what they are advances against (a contract, a lease, a deposit). A tab that only names customers does not say.
+- Ageing of a prepayment is a lead for impairment; an absent ageing is unknown.
+- Tax inside the line (a contract liability net of VAT) changes the balance; say whether the range is gross or net of it when the sheet says.

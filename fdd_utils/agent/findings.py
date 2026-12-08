@@ -982,6 +982,7 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                  + (f"\nPANEL (worked out by Python from the tables, in 万元; the numbers in it are numbers you have seen):\n{panel_text}\n" if panel_text else "")
                  + f"\nOPENABLE (Financials line -> its tab | latest balance 万元 | status in the survey):\n{openable}\n"
                  + (f"\nWHAT THE SURVEY (step 2) FOUND AND NOTED:\n{from_survey_text}\n" if from_survey_text else "")
+                 + (f"\n{notes_text}\n" if (notes_text := G.harness_state_text(source, book).strip()) else "")
                  + ("\nOPENED SO FAR (one line each):\n" + "\n".join(f"{k}: {v}" for k, v in opened.items()) + "\n" if opened else "")
                  + ("\nWHAT THE LAST OPENS, SEARCHES AND READS SHOWED:\n" + "\n\n".join(seen[-SEEN_KEPT:]) + "\n" if seen else "")
                  + ("\nSEARCHED SO FAR:\n" + "\n".join(searched[-20:]) + "\n" if searched else "")
@@ -994,7 +995,7 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                  + (f"\n\nYOUR LAST {G.STALLED_REPLIES} REPLIES DID NOTHING NEW, SO THIS IS YOUR LAST REPLY. Write the findings that what you have seen "
                     "supports, give every OPEN area a finding or a verdict, then done." if last_call else ""))
         try:
-            reply = router.call_as(role, INVESTIGATE_SYSTEM + (S_BASIS() + EXPLORE_ADDENDUM if explore else ""), prompt, ceiling, "findings")
+            reply = router.call_as(role, INVESTIGATE_SYSTEM + (S_BASIS() + EXPLORE_ADDENDUM if explore else "") + G.harness_addendum(source), prompt, ceiling, "findings")
         except Exception as exc:                                            # noqa: BLE001
             out["error"] = f"{type(exc).__name__}: {str(exc)[:200]}"
             break
@@ -1002,7 +1003,7 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
         if progress is not None:
             progress(out["model_calls"], max_steps)
         content = (reply or {}).get("content")
-        allowed = EXPLORE_ACTIONS if explore else ACTIONS
+        allowed = (EXPLORE_ACTIONS if explore else ACTIONS) + G.harness_actions(source)
         steps, note = G._read_reply(content, allowed, 99, repair=True)
         out.setdefault("replies", []).append(str(content or "")[:8000])
         if note:                                                            # the model reads it with what its last steps showed; the run keeps it
@@ -1079,7 +1080,16 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                         book.note_number(v, f"opened {hit[1]}")
                     seen.append("OPEN " + (text or f"{hit[1]}: nothing to show") + (("\n" + S.line_state_text(book, hit[1])) if explore and S.line_state_text(book, hit[1]) else ""))
                     opened[hit[0]] = glance(source, hit[1]) or (text.splitlines()[1].strip()[:140] if text.count("\n") else "nothing to show")
+                    hint = G.playbook_hint(source, hit[1])
+                    if hint:
+                        seen.append(hint)
                     say("open", f"Opened {hit[0]}" + (f": {str(step.get('why'))[:80]}" if step.get("why") else ""))
+            elif action in G.HARNESS_ACTIONS:
+                # agent.harness: the book's notes, recall and the playbooks (graph.harness_step); a step refused is not a step taken
+                event = G.harness_step(source, book, step, "findings", sink=seen)
+                say(action, f"{action} {event['did'][:70]}: {str(event['gate'])[:90]}".strip())
+                if str(event["gate"]).startswith("ignored"):
+                    repeated.append(f"{action} {event['did'][:40]}")
             elif explore and action in TOOL_ACTIONS and G._step_key(step) in tool_steps:
                 did = ", ".join(f"{k}={v}" for k, v in step.items() if k not in ("action", "why"))[:90]
                 seen.append(f"{action.upper()} {did}: done before, not run again (the same as before)")

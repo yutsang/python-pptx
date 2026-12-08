@@ -1,0 +1,10 @@
+# cash
+description: cash and bank balances, restricted cash (货币资金, 受限资金)
+keys: Cash
+words: 货币资金 | 貨幣資金 | cash | 银行存款 | 銀行存款 | 受限
+---
+- The tab splits cash on hand, bank deposits and other cash balances; tie the total to the line before reading the split.
+- Restricted cash (guarantee deposits, bank bill deposits, frozen accounts) is often in a note below the table. Look for it before writing a net debt or a liquidity figure.
+- A bank balance by account may be listed by currency; check the unit and whether foreign currency is already converted.
+- Interest income against the average balance is a sanity check on whether the cash earns anything; a gap is a lead, not a finding.
+- Missing cash is not zero cash, and book cash is not available cash.

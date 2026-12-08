@@ -1,0 +1,10 @@
+# other-balances
+description: other receivables and other payables (其他应收款, 其他应付款): what is inside, who the counterparties are
+keys: OR | OP | Other CA | Other CL | Other NCA | Other NCL
+words: 其他应收 | 其他应付 | other receivable | other payable | 往来
+---
+- These lines are where loans to or from related parties, deposits, advances to staff and unsettled items sit. The tab usually lists the counterparties; read the whole list before saying what the line is made of.
+- A counterparty list may be split by nature (deposit, loan, advance) or by company. Check the sum of the list against the balance; a gap is a finding in itself.
+- Interest, due date and security are rarely in the list. An absent term is unknown, not interest-free.
+- A large balance with a related party is a lead for the related-party area. Say what the tab shows and what to ask, not that it is a loan.
+- Movement between periods: look for a reclassification into or out of another line before calling it a repayment.

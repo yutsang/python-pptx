@@ -18,6 +18,19 @@ CHAT_TOOLS = frozenset({
     "explain_capability", "code_overview",
 })
 MAX_LOOKUPS = 6
+#: agent.harness (hands): the survey's read-only hands on the workbook, for the model's own calls in a chat. bind and unbind are not here: a question
+#: authorizes reading, and how a tab is read changes only when a person applies it.
+CHAT_HANDS = frozenset({"map", "grep", "stages", "read", "lookup"})
+#: agent.harness (notes, recall, playbooks): the model's own notes and the playbooks; they change nothing in the workbook, the comment or the deck
+CHAT_HARNESS = {"remember": "notes", "forget": "notes", "recall": "recall", "playbook": "playbooks"}
+
+
+def chat_allowed(harness: frozenset) -> frozenset:
+    """The tools a chat turn may call beyond CHAT_TOOLS, for the harness parts that are on (none when it is off)."""
+    names = {n for n, part in CHAT_HARNESS.items() if part in harness}
+    if "hands" in harness:
+        names |= CHAT_HANDS
+    return frozenset(names)
 
 
 def account_for(session: Any, request: str) -> str:

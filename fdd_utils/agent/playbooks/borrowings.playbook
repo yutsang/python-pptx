@@ -1,0 +1,11 @@
+# borrowings
+description: bank and other loans, current portion, leases, interest payable (短期借款, 长期借款, 一年内到期, 租赁负债)
+keys: Short-term loans | Long-term loans | NCL due within one year | Lease Liabilities | Interest payable | Long-term payables
+words: 借款 | 贷款 | 貸款 | 一年内到期 | 租赁负债 | 租賃負債 | 应付利息 | 利息 | loan | borrowing | lease liabilit | 授信 | 担保 | 抵押 | 质押
+---
+- Debt is spread over several lines: short-term loans, long-term loans, the part due within one year, lease liabilities, interest payable, bonds. Do not call one of them "the debt".
+- Open the loan schedule and read, per facility: lender, drawn and undrawn amount, rate, security (secured, pledged, guaranteed by whom), contractual maturity, repayments, covenants.
+- An absent term is unknown, not unsecured or interest-free. A repayment after the date is not the contractual maturity.
+- The part due within one year may be shown twice, in the long-term loan tab and in its own line. Tie each to its Financials line before adding.
+- Interest payable and finance expense should relate to the average debt; a rate you work out from them is a lead, not the contract rate.
+- Pledge or guarantee notes often sit in another tab (受限资产, 担保). `grep` the lender's name or the word 抵押 / 质押.

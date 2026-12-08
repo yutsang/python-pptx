@@ -87,6 +87,8 @@ CLASS: Dict[str, str] = {
     # the agent's own hands on the workbook (explore.py): a step it can put right, a place that is not there, a file that cannot be read
     "UNKNOWN_LINE": FORMAT, "FINANCIALS_SHEET": FORMAT, "OVERLAP": FORMAT, "UNKNOWN_BINDING": FORMAT, "NOT_YOURS": FORMAT, "EMPTY_RANGE": FORMAT,
     "NO_TABLE": EVIDENCE, "UNKNOWN_SHEET": EVIDENCE, "UNREADABLE": SYSTEM,
+    # agent.harness (harness.py): a note that was not kept (over the cap, a repeat, too long), a playbook that is not there, a part that is off
+    "NOT_KEPT": FORMAT, "NO_PLAYBOOK": FORMAT, "HARNESS_OFF": FORMAT,
     # -- recorded, nothing to do ------------------------------------------------------------------------------------------------
     "DETAIL_NESTING_UNKNOWN": INFO, "DETAIL_BEFORE_ADJUSTMENT": INFO, "BINDING_JUDGED": INFO, "CAUSE_NOTE_RELATED_UNCHECKED": INFO, "CAUSE_INFERENCE": INFO, "CAUSE_FROM_NOTE": INFO, "CAUSE_IS_LINE_MOVEMENT": INFO, "NIL_AS_DECK_BALANCE": INFO,
 }

@@ -653,6 +653,72 @@ EXPLORE_SYSTEM = (
     'Reply with exactly one JSON object: {"actions": [...]}.'
 )
 EXPLORE_ACTIONS = ("map", "grep", "stages", "read", "bind", "confirm", "unbind", "open", "search", "keep", "note", "question", "done", "lookup")
+#: agent.harness (harness.py): the book's notes, recall over the session's own work, and the playbooks, as steps of the survey and of step 4
+HARNESS_ACTIONS = ("remember", "forget", "recall", "playbook")
+HARNESS_STEP_PART = {"remember": "notes", "forget": "notes", "recall": "recall", "playbook": "playbooks"}
+
+
+def harness_actions(source: Any) -> Tuple[str, ...]:
+    """The harness steps this session has on (none when agent.harness is off)."""
+    from . import harness as H
+    return tuple(a for a in HARNESS_ACTIONS if H.on(source, HARNESS_STEP_PART[a]))
+
+
+def harness_addendum(source: Any) -> str:
+    """What the survey and step 4 are told about the harness steps, and the playbooks by name; empty when the harness is off."""
+    from . import harness as H
+    from . import playbooks as P
+    have = harness_actions(source)
+    if not have:
+        return ""
+    text = "\nWorking habits (agent.harness), as steps like the others:\n"
+    if "remember" in have:
+        text += ("  remember {\"action\": \"remember\", \"text\": \"the ageing is in T5:W20 of the AR tab, in 千元\", \"scope\": \"<line>\"}: a lead about this workbook "
+                 f"for yourself ({H.MAX_NOTE_CHARS} characters; {H.MAX_NOTES_CHARS:,} in all). BOOK NOTES shows them in every reply, in the chat and in step 4. The report does not\n"
+                 "           show them and a figure in one must be read again before it is used. A note over the cap is refused: forget or merge first.\n"
+                 "  forget   {\"action\": \"forget\", \"id\": \"M2\"}\n")
+    if "recall" in have:
+        text += "  recall   {\"action\": \"recall\", \"query\": \"账龄\"}: your own earlier work in this session that holds the words (notes, findings, steps, chat turns).\n"
+    if "playbook" in have and P.names():
+        text += ("  playbook {\"action\": \"playbook\", \"name\": \"<name>\"}: how a person reads this kind of tab; read it before you read a tab of that kind.\n"
+                 "           PLAYBOOKS:\n" + P.index() + "\n")
+    return text
+
+
+def harness_state_text(source: Any, survey: Any) -> str:
+    """BOOK NOTES for the state of a survey reply, and a pointer to a playbook for the line in focus; empty when there is nothing to show."""
+    from . import harness as H
+    if not H.on(source, "notes"):
+        return ""
+    text = H.BookNotes(survey.notes).render()
+    return ("\n\n" + text) if text else ""
+
+
+def harness_step(source: Any, survey: Any, action: Dict[str, Any], by: str, sink: Optional[List[str]] = None) -> Dict[str, Any]:
+    """One remember, forget, recall or playbook step: {"node","line","did","gate","seen"} as the other steps return it. What recall and playbook
+    show goes to the next state (survey.seen); a step refused starts its gate with "ignored" (it adds nothing, so a stall can be told)."""
+    from . import harness as H
+    kind = str(action["action"]).lower()
+    args = {"remember": {"text": action.get("text") or action.get("note"), "scope": action.get("scope") or action.get("line")},
+            "forget": {"id": action.get("id")}, "recall": {"query": action.get("query")}, "playbook": {"name": action.get("name")}}[kind]
+    provider = getattr(source, "history_source", None)
+    out = H.run(source, kind, args, history=provider() if callable(provider) else None, by=by, book=survey)
+    text = str(out.get("text") or "")
+    if kind in ("recall", "playbook") and out.get("ok"):
+        (survey.seen if sink is None else sink).append(text)               # step 4 keeps what it saw in its own list
+    did = str(args.get("text") or args.get("id") or args.get("query") or args.get("name") or "")[:90]
+    return {"node": kind, "line": _clean(args.get("scope")) if kind == "remember" else "", "did": did,
+            "gate": ("" if out.get("ok") else "ignored: ") + text.split("\n", 1)[0][:200], "seen": text[:300] if kind in ("recall", "playbook") else ""}
+
+
+def playbook_hint(source: Any, tab: str) -> str:
+    """After a tab is opened: the playbook that matches it, by name, so the agent can ask for it (progressive disclosure: the body is not sent)."""
+    from . import harness as H
+    from . import playbooks as P
+    if not H.on(source, "playbooks") or not tab:
+        return ""
+    books = P.for_account(tab)[:1]
+    return f"A PLAYBOOK applies to {tab}: {books[0].name}. Ask for it with the playbook step before you read the tab." if books else ""
 
 
 def _binding_text(b: Any) -> str:
@@ -682,7 +748,7 @@ def _step_key(action: Dict[str, Any]) -> str:
                        if k not in ("why", "note", "question")}, sort_keys=True, ensure_ascii=False, default=str)
 
 
-def _explore_state_text(survey: Survey, steps_left: int, glances: Dict[str, str], focus: str, repeated: Sequence[str] = ()) -> str:
+def _explore_state_text(survey: Survey, steps_left: int, glances: Dict[str, str], focus: str, repeated: Sequence[str] = (), extra: str = "") -> str:
     rows = []
     for x in survey.lines:
         if not _active(x):
@@ -717,7 +783,7 @@ def _explore_state_text(survey: Survey, steps_left: int, glances: Dict[str, str]
                  + "\n".join(f"{i} | for {survey.pool[i].get('line') or '-'} | {survey.pool[i].get('location')} | {str(survey.pool[i].get('text') or '')[:110]}" for i in survey.to_judge))
     shown = ("\n\nWHAT THE LAST STEPS SHOWED:\n" + "\n\n".join(survey.seen[-4:])) if survey.seen else ""
     return ("STATE (statement | line | balance 万元 | tab | headline | supports | glance):\n" + "\n".join(rows)
-            + "\n\nMAP (sheet | kind | read for | blocks | numbers):\n" + "\n".join(sheets) + focus_text
+            + "\n\nMAP (sheet | kind | read for | blocks | numbers):\n" + "\n".join(sheets) + focus_text + extra
             + _to_answer_for(survey, steps_left)
             + f"\n\nSTEPS LEFT: {steps_left}\n" + ("RECENT STEPS:\n" + "\n".join(seen) if seen else "RECENT STEPS: none yet") + shown + judge
             + (f"\n\nYOUR LAST REPLY REPEATED {len(repeated)} STEP(S) ALREADY DONE (not run again; they show nothing new): " + "; ".join(repeated)
@@ -787,6 +853,8 @@ def _explore_step(source: Any, survey: Survey, action: Dict[str, Any], shown_bef
     """One step of the exploring survey. The tools run through tools.call_tool (a refusal is a result the model reads); the rest is the state's."""
     from . import tools as T
     kind, why = str(action["action"]).lower(), _clean(action.get("why"))
+    if kind in HARNESS_ACTIONS:
+        return harness_step(source, survey, action, "survey")
     name = _clean(action.get("line"))
     line = _line_named(survey, name) if name else None
     if kind in ("map", "grep", "stages", "read", "bind", "unbind", "lookup"):
@@ -826,7 +894,13 @@ def _explore_step(source: Any, survey: Survey, action: Dict[str, Any], shown_bef
         line.looked += 1
         return {"node": "question", "line": line.name, "did": q[:90], "gate": "kept for management", "seen": ""}
     if kind == "open":
-        return _do_open(source, survey, line, why) if line is not None else {"node": "open", "line": name, "did": "", "gate": "no such line in STATE: ignored", "seen": ""}
+        if line is None:
+            return {"node": "open", "line": name, "did": "", "gate": "no such line in STATE: ignored", "seen": ""}
+        event = _do_open(source, survey, line, why)
+        hint = playbook_hint(source, line.tab)
+        if hint:
+            survey.seen.append(hint)
+        return event
     if kind == "note":
         event = _do_note(line, _clean(action.get("note") or action.get("why")))
         _publish_insights(source, survey)
@@ -867,15 +941,17 @@ def explore_survey(source: Any, router: Any, *, role: str = "escalation", max_st
     stalled = 0
     # the notes and questions are read by the writer and by a person: in the book's language (the fourth run noted a Chinese book in English)
     write_in = f"WRITE NOTES AND QUESTIONS IN {'简体中文' if str(getattr(source, 'language', '') or '') in ('Chi', 'Chn') else 'English'}.\n\n"
+    allowed = EXPLORE_ACTIONS + harness_actions(source)
+    system = EXPLORE_SYSTEM + harness_addendum(source)
     while survey.model_calls - start < max(1, int(max_steps)):
         left = max_steps - (survey.model_calls - start)
         try:
-            reply = router.call_as(role, EXPLORE_SYSTEM, write_in + _explore_state_text(survey, left, glances, focus, repeated), EXPLORE_REPLY_TOKENS, "survey")
+            reply = router.call_as(role, system, write_in + _explore_state_text(survey, left, glances, focus, repeated, harness_state_text(source, survey)), EXPLORE_REPLY_TOKENS, "survey")
         except Exception as exc:                                            # noqa: BLE001 -- a budget that ran out or a model that did not answer ends the survey, not the run
             survey.error = f"{type(exc).__name__}: {str(exc)[:160]}"
             break
         survey.model_calls += 1
-        actions, note = _read_reply((reply or {}).get("content"), EXPLORE_ACTIONS, repair=True)
+        actions, note = _read_reply((reply or {}).get("content"), allowed, repair=True)
         if note:                                                            # the model reads it in its next state (the recent trail)
             survey.trail.append({"step": survey.steps, "phase": "survey", "node": "model", "line": "",
                                  "did": "a reply cut off" if note == "cut" else "a reply with no step in it", "gate": _reply_problem(reply, note, EXPLORE_REPLY_TOKENS),
@@ -892,7 +968,7 @@ def explore_survey(source: Any, router: Any, *, role: str = "escalation", max_st
         repeated, fresh = [], 0
         for action in actions:
             kind = str(action["action"]).lower()
-            key = _step_key(action) if kind not in ("done", "note", "question", "keep") else ""
+            key = _step_key(action) if kind not in ("done", "note", "question", "keep", "remember", "forget") else ""
             if key and key in done_steps:
                 survey.steps += 1
                 did = ", ".join(f"{k}={v}" for k, v in action.items() if k not in ("action", "why"))[:90]

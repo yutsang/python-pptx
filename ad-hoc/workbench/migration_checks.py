@@ -42,6 +42,7 @@ SUITES = [
     "test_extraction_reuse",
     "test_variants_build",
     "test_label_normalization",
+    "test_harness",
     "test_image_support",
     "test_chat_lookup",
     "test_findings_metrics",

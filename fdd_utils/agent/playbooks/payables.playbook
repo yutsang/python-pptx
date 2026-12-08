@@ -1,0 +1,10 @@
+# payables
+description: trade payables and notes payable (应付账款, 应付票据): suppliers, ageing, unpaid construction or equipment
+keys: AP | Notes Payable
+words: 应付账款 | 应付票据 | 應付賬款 | payable | 供应商 | 供應商
+---
+- Read the headline first and tie it to the Financials line. The supplier list is the support; its total row may repeat the balance, do not add it twice.
+- Ageing buckets (账龄) may show only what is overdue past one year. Find the header before reading a column.
+- Construction, equipment and retention payables are a different kind of liability from trade payables; if the tab separates them, say which is which.
+- A supplier that is a related party, or also a customer, belongs in the related-party area as a question.
+- Notes payable (应付票据) are bank or commercial bills; the tab may give the issuing bank and the maturity. An absent maturity is unknown.

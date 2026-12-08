@@ -1,0 +1,10 @@
+# equity
+description: share capital, reserves, retained earnings, other comprehensive income (实收资本, 资本公积, 盈余公积, 未分配利润)
+keys: Capital | Reserve | Capital reserve | R/E | OCI
+words: 实收资本 | 資本公積 | 资本公积 | 盈余公积 | 未分配利润 | 未分配利潤 | 股本 | retained | capital reserve | share capital
+---
+- Equity lines move by a few known causes: capital injected, profit for the year, dividends, transfer to reserves. Read the movement table if there is one and tie each to its source.
+- Retained earnings should roll forward by the profit for the period less dividends and transfers. A gap is a lead; do not call it a prior-period adjustment unless the tab says so.
+- A loss is a decrease in retained earnings, not a dilution of capital. Read the sign before the word.
+- A change in share capital with no matching cash is a lead for a debt-to-equity swap or a capitalisation of reserves; ask, do not state.
+- Minority interest may be a separate line; do not add it to the parent's equity unless the Financials does.

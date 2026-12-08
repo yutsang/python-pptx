@@ -543,13 +543,42 @@ _TOOLS += [
          lambda session, id: _x().unbind(session, _book(session), id), in_prompt=False),
 ]
 
+# agent.harness (harness.py, playbooks.py): the book's working notes, recall over the session's own work, and the playbooks. Not in the controller's
+# prompt unless the harness is on (describe_tools(extra=...)); each says so when its part is off.
+def _h(session: SourceSession, name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+    from . import harness as H
+    provider = getattr(session, "history_source", None)
+    out = H.run(session, name, args, history=provider() if callable(provider) else None, by="chat")
+    if not out.get("ok"):                     # `ok` means the thing asked for happened: a note that was refused, a playbook that is not there
+        text = str(out.get("text"))
+        raise ToolError("HARNESS_OFF" if "not available" in text else "NO_PLAYBOOK" if name == "playbook" else "NOT_KEPT", text)
+    return out
+
+
+_TOOLS += [
+    Tool("remember", "Write a lead about this workbook in the book notes (where something is, in what unit, what ties to what). 240 characters at most; "
+         "the notes hold 2,400 in all. A lead, never a fact: the report does not show it.",
+         {"text": {"type": "str", "required": True, "help": ""}, "scope": {"type": "str", "required": False, "help": "the line, sheet or account it is about"}},
+         lambda session, text, scope="": _h(session, "remember", {"text": text, "scope": scope}), reads_evidence=False, in_prompt=False),
+    Tool("forget", "Take a note out of the book notes (an M id).", {"id": {"type": "str", "required": True, "help": "M id"}},
+         lambda session, id: _h(session, "forget", {"id": id}), reads_evidence=False, in_prompt=False),
+    Tool("recall", "Your own earlier work in this session that holds the words: chat turns, notes, findings, steps of the survey.",
+         {"query": {"type": "str", "required": True, "help": "words"}},
+         lambda session, query: _h(session, "recall", {"query": query}), reads_evidence=False, in_prompt=False),
+    Tool("playbook", "How to read a kind of tab (receivables, borrowings, ...), written by a person: where to look and what not to conclude.",
+         {"name": {"type": "str", "required": True, "help": "a playbook name"}},
+         lambda session, name: _h(session, "playbook", {"name": name}), reads_evidence=False, in_prompt=False),
+]
+
 TOOLS: Dict[str, Tool] = {t.name: t for t in _TOOLS}
 
 
-def describe_tools() -> str:
+def describe_tools(extra: Any = ()) -> str:
+    """The tools the prompt lists: those with in_prompt, and the names in `extra` (the harness's: they are in the registry for every caller but
+    listed only where the part is on)."""
     lines = []
     for tool in TOOLS.values():
-        if not tool.in_prompt:
+        if not tool.in_prompt and tool.name not in extra:
             continue
         args = ", ".join(f"{a}{'' if spec.get('required') else '?'}: {spec['type']}" for a, spec in tool.args.items())
         lines.append(f"  - {tool.name}({args}): {tool.help}")

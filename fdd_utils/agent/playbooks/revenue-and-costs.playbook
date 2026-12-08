@@ -1,0 +1,11 @@
+# revenue-and-costs
+description: operating income and operating costs (营业收入, 营业成本): breakdowns, margins, price and volume
+keys: OI | OC | Other Income | Other profit
+words: 营业收入 | 營業收入 | 营业成本 | 營業成本 | 主营业务 | revenue | cost of sales | operating income | operating cost | 收入
+---
+- Tie the breakdown (by product, customer, region, month) to the line first. A breakdown that does not tie is context, not the make-up of the line.
+- A part-year period is not comparable with a full year; annualise (x 12 / months) only to compare, and say so.
+- Growth in revenue is not growth in volume. Price and volume need quantity and unit price in one table with a stated unit; otherwise name the missing schedule.
+- Gross margin is worked out by Python from the two lines; do not take a margin from a cell without checking it against them.
+- Customer or product concentration needs the table's total to equal the line. A top-five list is the top five.
+- Other income and non-operating items can be one-off; look for a note before calling them recurring.

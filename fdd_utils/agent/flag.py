@@ -122,8 +122,27 @@ def explore(config: Optional[Dict[str, Any]] = None) -> bool:
     the survey and the key findings may map, grep (words or numbers), read stages and ranges with no ten-column limit, and bind a range to a
     Financials line; a support it binds is read by Python into facts the writer may cite (state.py, explore.py); the writer is shown the line's
     state; the state is saved with the working session. Off, everything is as it was before (the baseline is identical). Off until the books
-    of PLAN_agent_state.md's acceptance list have been run with it."""
-    return bool(_agent_block(config).get("explore"))
+    of PLAN_agent_state.md's acceptance list have been run with it. agent.harness (below) turns it on as well: its notes live on this state."""
+    return bool(_agent_block(config).get("explore")) or bool(harness_parts(config))
+
+
+#: the parts of the harness (harness.py, PLAN_harness.md); agent.harness_off names the ones to leave out
+HARNESS_PARTS = ("notes", "playbooks", "recall", "compact", "hands")
+
+
+def harness_parts(config: Optional[Dict[str, Any]] = None) -> frozenset:
+    """agent.harness (default false): the working habits of an agent harness, after Hermes Agent and offline (PLAN_harness.md). The book's
+    working notes (bounded, a lead and never a fact), playbooks for reading a kind of tab, recall over the session's own earlier work, a
+    summary of the older turns of a long chat, and the survey's read-only hands in the chat. It makes agent.explore true. Off, nothing
+    changes (the baseline is identical). agent.harness_off lists parts to leave out: notes, playbooks, recall, compact, hands.
+    Returns the parts that are on (empty when the switch is off)."""
+    block = _agent_block(config)
+    if not block.get("harness"):
+        return frozenset()
+    off = block.get("harness_off") or []
+    if isinstance(off, str):
+        off = [x.strip() for x in off.replace(";", ",").split(",") if x.strip()]
+    return frozenset(HARNESS_PARTS) - {str(x).strip().lower() for x in off}
 
 
 def explore_max_output(config: Optional[Dict[str, Any]] = None) -> int:

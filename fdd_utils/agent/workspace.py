@@ -140,6 +140,11 @@ class WorkSession:
         self.escalation = escalation
         self.thinking = thinking
         self.config = config
+        #: agent.harness (harness.py): the parts that are on, told to the session the tools, the survey and step 4 read them from; and where the
+        #: chat's history can be had (recall). Both are empty or inert when the switch is off.
+        from . import flag as F
+        source.harness = F.harness_parts(config)
+        source.history_source = lambda: self.memory.history
         self._clients: Dict[Tuple, Any] = {}
         #: the books for every model, every turn and every attempt; a cap on it is a cap on the whole piece of work
         limits = limits or R.Limits()
@@ -990,6 +995,7 @@ class WorkSession:
             "budget": self.shared.to_dict(), "routing": self.policy.mode, "deck": self.deck,
             "plan": self.plan, "overview": self.source.overview,
             **({"book_state": self.source.book_state.to_dict()} if F.explore(self.config) and getattr(self.source, "book_state", None) is not None else {}),
+            **({"harness": {"summary": self.memory.summary, "summary_upto": self.memory.summary_upto}} if self.memory.summary and F.harness_parts(self.config) else {}),
         }
 
     @staticmethod
@@ -1054,6 +1060,10 @@ class WorkSession:
             self.source.overview = dict(data.get("overview") or {})
         mem = data.get("memory") or {}
         self.memory.history = list(mem.get("history") or [])
+        saved = data.get("harness") or {}
+        if same and saved.get("summary") and F.harness_parts(self.config):
+            # the summary of the older turns: kept with the turns it covers, dropped when the workbook changed (it was written from the old one)
+            self.memory.summary, self.memory.summary_upto = str(saved["summary"]), min(int(saved.get("summary_upto") or 0), len(self.memory.history))
         for a, recipes in (data.get("derived") or {}).items():
             contract = self.source.contracts.get(a)
             if contract is not None:

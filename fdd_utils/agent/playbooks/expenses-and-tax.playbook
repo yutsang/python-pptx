@@ -1,0 +1,10 @@
+# expenses-and-tax
+description: selling, administrative, finance and R&D expenses, taxes, income tax (销售费用, 管理费用, 财务费用, 税金, 所得税)
+keys: GA | Selling cost | Fin Exp | R&D Expenses | Tax and Surcharges | Income tax | Tax payable | DTL | Cr Loss | Employee benefits payable
+words: 费用 | 費用 | 管理费用 | 销售费用 | 财务费用 | 研发 | 税 | expense | selling | administrative | finance cost | income tax | tax payable | 薪酬
+---
+- Expense tabs list items (salaries, depreciation, rent, professional fees); tie the total to the line and compare ratios to revenue only on a comparable period.
+- Finance expense holds interest, exchange gains and losses and fees. Do not read it as interest alone; compare it with the debt tabs for a rate only as a lead.
+- Salaries may sit in several lines (cost of sales, selling, administrative). Employee benefits payable is a balance, not the expense.
+- Income tax: the rate against profit before tax is a lead (loss-making entities, tax holidays, unrecognised deferred tax). Say what the figures show, and what to ask.
+- Tax payable lines (VAT, income tax, others) may be shown net of tax recoverable; check the sign of each.

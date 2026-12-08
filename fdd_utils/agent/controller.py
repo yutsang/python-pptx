@@ -42,7 +42,9 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from ..ai import claims as cl
+from . import harness as H
 from . import knowledge as K
+from . import playbooks as P
 from . import routing as R
 from . import tools as T
 from .lengths import written_length
@@ -130,6 +132,9 @@ class Memory:
     consulted: List[str] = field(default_factory=list)
     issues: Dict[str, "Issue"] = field(default_factory=dict)
     history: List[Dict[str, Any]] = field(default_factory=list)
+    #: agent.harness (harness.py): the older turns of a long chat as a short summary, and how many turns of `history` it covers
+    summary: str = ""
+    summary_upto: int = 0
 
 
 #: what `thinking` asks for, as AIClient.get_response takes it. Only some provider branches send either parameter at all
@@ -559,7 +564,35 @@ def writer_system_prompt(language: str, buyside: bool = False) -> str:
     )
 
 
-def system_prompt(mode: str, session: SourceSession, language: str, remembered: bool = False) -> str:
+#: the harness's tools and the survey's read-only hands, by the part that lists them (agent.harness): named in the ask-mode prompt only
+HARNESS_TOOLS = (("remember", "notes"), ("forget", "notes"), ("recall", "recall"), ("playbook", "playbooks"))
+HANDS_TOOLS = ("map", "grep", "stages", "read", "lookup")
+
+
+def harness_tool_names(harness: frozenset) -> Tuple[str, ...]:
+    return tuple(n for n, part in HARNESS_TOOLS if part in harness) + (HANDS_TOOLS if "hands" in harness else ())
+
+
+def harness_rules(harness: frozenset) -> str:
+    """What the ask-mode prompt says about the harness's tools when agent.harness is on."""
+    from . import playbooks as P
+    text = ""
+    if "hands" in harness:
+        text += ("YOUR HANDS ON THE WORKBOOK: map (the sheets), grep (a word or a figure, with the stage and period of its column), stages, read (a range,\n"
+                 "every column) and lookup (a long table) read the workbook as it is. They never change anything. What they show is context, not a\n"
+                 "citable fact: only a ref a tool returned can be cited. To change how a tab is read, propose it (propose_layout); a person applies it.\n")
+    if "notes" in harness:
+        text += ("BOOK NOTES: remember(text) writes down what you worked out about this workbook (where something is, in what unit, what ties to what;\n"
+                 "240 characters). They are leads for you: they come back in the next turn and in the survey and the key findings, the report never\n"
+                 "shows them, and a figure in a note must be read again before it is used. Do not note what a tool will show again.\n")
+    if "recall" in harness:
+        text += "recall(query) searches your own earlier work in this session (turns, notes, findings, steps) before you read the workbook again.\n"
+    if "playbooks" in harness and P.names():
+        text += "PLAYBOOKS (a person wrote them; playbook(name) reads one before you read a tab of that kind):\n" + P.index() + "\n"
+    return text
+
+
+def system_prompt(mode: str, session: SourceSession, language: str, remembered: bool = False, harness: frozenset = frozenset()) -> str:
     answer_lang = "简体中文" if language in ("Chi", "Chn") else "English"
     rules = (
         "You work for a financial due diligence team on ONE workbook. You know nothing about it except what tools return.\n"
@@ -589,7 +622,10 @@ def system_prompt(mode: str, session: SourceSession, language: str, remembered: 
                   "   Investigate only what the new request needs. If the user asks to put an analysis in the report, write the claims for that\n"
                   "   paragraph from the refs shown and call validate_candidate; do not ask which account or which figures.\n"
                   "7. If a tool result lists a limit (not covered, truncated, hidden sheets skipped), say so under 'unresolved' when it matters.\n")
-    return f"{rules}\nTools:\n{T.describe_tools()}\n\nWorkbook source version: {session.source_version}\n\n{PROTOCOL}"
+    if harness and mode == "ask":
+        rules += harness_rules(harness)
+    extra = harness_tool_names(harness) if (harness and mode == "ask") else ()
+    return f"{rules}\nTools:\n{T.describe_tools(extra)}\n\nWorkbook source version: {session.source_version}\n\n{PROTOCOL}"
 
 
 def required_figures(refs: List[str], view: Dict[str, Any]) -> str:
@@ -651,6 +687,9 @@ class AgentController:
         self.issues: Dict[str, Issue] = memory.issues if memory is not None else {}
         self.transcript: List[Dict[str, Any]] = []
         self.rejections = 0
+        #: agent.harness: the parts on for this session (harness.py), the mode of the turn and the account it is about (the notes and the playbook)
+        self.harness = H.parts_of(session)
+        self._mode, self._focus_account = "", ""
         #: routing.RoutedModel when the model is one (the working session always passes one); None for a bare callable
         self.router: Optional[R.RoutedModel] = model if isinstance(model, R.RoutedModel) else None
         #: after an escalation the new model reads the hand-off and the steps taken since, not the conversation so far
@@ -692,14 +731,18 @@ class AgentController:
             started_on = router.begin_turn(turn_number, R.task_kinds(request) + (["dispatched"] if start_strong else []))
             if started_on is not None:
                 self.escalations.append({**started_on, "handoff": ""})
-        system = system_prompt(mode, self.session, self.language, remembered=bool(self.memory and self.memory.history))
+        system = system_prompt(mode, self.session, self.language, remembered=bool(self.memory and self.memory.history), harness=self.harness)
         goal = request if not account else f"{request}\n[account: {account}; export: {str(export).lower()}]"
         no_progress, last_signature = 0, self._signature()
         resolved_account = self.session.resolve_account(account) if account else None
         chat_lookup = None
+        self._mode, self._focus_account = mode, resolved_account or ""
+        if self.harness and "compact" in self.harness and self.memory is not None:
+            self._compact_history(run, usage)
         if mode == "ask":
             from .chat_lookup import ChatLookup
             chat_lookup = ChatLookup(self, request)
+            self._focus_account = self._focus_account or chat_lookup.account
             # Step 3 frames the open account explicitly. Read its evidence and
             # actual tab before the first model reply, even on a follow-up.
             if request.startswith("[") and chat_lookup.account:
@@ -749,10 +792,14 @@ class AgentController:
             elif "tool" in turn:
                 name, args = str(turn.get("tool")), (turn.get("args") if isinstance(turn.get("args"), dict) else {})
                 if chat_lookup is not None:
-                    from .chat_lookup import CHAT_TOOLS
-                    result = (T.call_tool(self.session, name, args) if name in CHAT_TOOLS else
+                    from . import chat_lookup as L
+                    from .chat_lookup import CHAT_TOOLS, chat_allowed
+                    result = (T.call_tool(self.session, name, args) if name in CHAT_TOOLS or name in chat_allowed(self.harness) else
                               T.ToolResult(name, False, error={"code": "CHAT_READ_ONLY", "message": "A question authorizes investigation, not comment/deck/source edits. Use the explicit edit or Apply action."}))
                     chat_lookup.observe(name, args, result)
+                    if name in chat_allowed(self.harness) and name not in L.CHAT_HARNESS:
+                        H.log_event(self.session, "hands", by="chat", ok=result.ok, text=name + " " + json.dumps(args, ensure_ascii=False, default=str),
+                                    answer=str((result.error or {}).get("code") or ""))
                 else:
                     result = T.call_tool(self.session, name, args)
                 self._absorb(name, args, result)
@@ -2211,7 +2258,10 @@ class AgentController:
         history = self.memory.history if self.memory is not None else []
         if not history:
             return ""
-        lines = ["EARLIER IN THIS SESSION (checked against the sources as they were then; refs of a current entry may be cited again):"]
+        lines = []
+        if self.harness and "compact" in self.harness and self.memory.summary:
+            lines.append(H.summary_block(self.memory.summary) + "\n")
+        lines.append("EARLIER IN THIS SESSION (checked against the sources as they were then; refs of a current entry may be cited again):")
         for h in history[-4:-1]:
             warn = "  [the workbook has changed since: do not reuse its figures or refs]" if h.get("stale") else ""
             lines.append(f"  [{h['n']} {h['mode']}] {str(h['request'])[:120]}{warn}\n      -> {str(h['text'])[:300]}")
@@ -2229,11 +2279,55 @@ class AgentController:
             lines.append("      left unresolved then: " + "; ".join(str(u)[:160] for u in last["unresolved"][:5]))
         return "\n".join(lines)
 
+    def _harness_block(self) -> str:
+        """agent.harness, ask mode: the book's notes (leads) and the playbook that matches the account in focus. Never in a write: the writer is
+        shown the evidence and the notes of the databook, not what the agent jotted down."""
+        if not self.harness or self._mode != "ask":
+            return ""
+        out: List[str] = []
+        if "notes" in self.harness:
+            notes = H.notes_of(self.session, build=False)
+            if notes is not None and notes.render():
+                out.append(notes.render())
+        if "playbooks" in self.harness and self._focus_account:
+            contract = self.session.contracts.get(self._focus_account)
+            labels = [self._focus_account] + ([str((contract.binding or {}).get("sheet") or "")] if contract is not None else [])
+            books = P.for_account(*labels)[:1]
+            if books:
+                out.append(P.render(books[0]))
+        return "\n\n".join(out)
+
+    def _compact_history(self, run: AgentRun, usage: Dict[str, Any]) -> None:
+        """agent.harness: when the chat is long, the turns older than the ones shown are summarised, by the model (one call, 700 tokens at most,
+        under the purpose "compact") and by Python when it fails. It is written again only when three more turns have gone by. A failed call
+        leaves the run's own stop reason alone."""
+        memory = self.memory
+        if not H.due(memory.history, memory.summary_upto):
+            return
+        entries = H.older(memory.history)
+        fresh = entries[memory.summary_upto:]
+        saved_stop, saved_report = run.stop_reason, dict(run.report)
+
+        def call(system: str, user: str) -> Optional[str]:
+            got = self._call_model(run, system, user, 700, usage, role=R.ROLE_PRIMARY if self.router is not None else "", purpose="compact")
+            return got[0] if got is not None else None
+
+        text, how = H.summarise(fresh, memory.summary, call)
+        run.stop_reason = saved_stop
+        run.report.clear()
+        run.report.update(saved_report)
+        run.report["harness_compact"] = {"turns": len(entries), "how": how, "chars": len(text)}
+        H.log_event(self.session, "compact", by="chat", ok=how == "model", turns=len(entries), how=how, chars=len(text))
+        memory.summary, memory.summary_upto = text, len(entries)
+
     def _render(self, goal: str) -> str:
         parts = [f"REQUEST: {goal}"]
         remembered = self._history_block()
         if remembered:
             parts.append(remembered)
+        working = self._harness_block()
+        if working:
+            parts.append(working)
         if self.handoff_text:
             parts.append(self.handoff_text)
         open_issues = [i for i in self.issues.values() if not i.resolved]

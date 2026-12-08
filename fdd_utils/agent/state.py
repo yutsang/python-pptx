@@ -165,6 +165,7 @@ class BookState:
     inquiry: Dict[str, Any] = field(default_factory=dict)          # step 4's working memory: seen, opened, searched, steps, sent back
     findings_calls: int = 0
     explored: bool = False             # the survey ran with agent.explore (the new tools)
+    notes: List[Dict[str, Any]] = field(default_factory=list)      # agent.harness: what the agent wrote down about the workbook (harness.BookNotes edits it in place)
 
     # -- reading --
     def unmatched(self) -> List[LineState]:
@@ -208,7 +209,7 @@ class BookState:
                 "to_judge": list(self.to_judge), "judging": self.judging, "opened": dict(self.opened), "seen": list(self.seen), "refused_done": self.refused_done,
                 "map": list(self.map), "bindings": {k: b.to_dict() for k, b in self.bindings.items()}, "numbers": dict(self.numbers),
                 "computed": list(self.computed), "areas": dict(self.areas), "findings": list(self.findings), "inquiry": dict(self.inquiry),
-                "findings_calls": self.findings_calls, "explored": self.explored}
+                "findings_calls": self.findings_calls, "explored": self.explored, **({"notes": [dict(n) for n in self.notes]} if self.notes else {})}
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "BookState":

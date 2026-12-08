@@ -223,6 +223,16 @@ agent:
   # (2026-12-06) were cut at a max_output of 1500: a findings reply with its figures runs to about 3,500 characters. A reply is billed for
   # what it writes, not for the ceiling.
   explore_max_output: 6000
+  # harness: the working habits of an agent harness, after Hermes Agent and offline (PLAN_harness.md). On, the agent leads the reading, the chat and
+  # the key findings with these: the book's NOTES (what it wrote down about this workbook, 2,400 characters at most, a lead and never a fact; the
+  # report does not show them), RECALL over the session's own earlier work, PLAYBOOKS (how a person reads a kind of tab: fdd_utils/agent/playbooks/*.playbook),
+  # the SUMMARY of the older turns of a long chat (one model call every few turns, a summary Python writes if it fails), and the survey's read-only
+  # HANDS in the chat (map, grep, stages, read, lookup; never bind). It makes explore true (the notes live on the state). Python still reads the
+  # cells, recomputes every figure and verifies every sentence; a change to how a tab is read is proposed and a person applies it. Off: nothing
+  # changes. harness_off lists parts to leave out: notes, playbooks, recall, compact, hands. Try it alone first:
+  #   python fdd_agent.py survey <databook> --ask --trail      (with harness: true)
+  harness: false
+  harness_off: []
   # repair_inference: a draft that passes only as an inference (a reason such as "主要因X所致" with no note behind it) goes back to the
   # writer ONCE, before the deck colours the sentence orange, to cite the note or leave the reason out; what comes back is taken as
   # it is. On (the verifier colours only what the writer could not settle); false restores the colour without the extra call.
