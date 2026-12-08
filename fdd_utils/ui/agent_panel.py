@@ -63,6 +63,12 @@ def _show_turn(turn: Any) -> None:
         st.error(f"model: {turn.report['model_error']}")
     elif turn.report.get("why_stopped"):
         st.caption("why it stopped: " + str(turn.report["why_stopped"]))
+    from ..agent.chat_lookup import rejection_text, trace_text
+    for detail in turn.report.get("rejected_sentences") or []:
+        st.warning(rejection_text(detail))
+    trace = trace_text(turn.report.get("source_reads") or [])
+    if trace:
+        st.markdown(trace)
     if turn.sources:
         st.dataframe([{"ref": s["ref"], "account": s["account"], "period": s.get("period"), "basis": s.get("basis"), "line": s.get("line"),
                        "where": f"{s.get('sheet')}!row {s.get('row')}" if s.get("row") is not None else s.get("sheet")} for s in turn.sources],

@@ -142,6 +142,13 @@ def get_account_evidence(session: SourceSession, account: str, standard: bool = 
     if standard:
         cl.standard_derived(contract)
     view = cl.evidence_view(contract)
+    from .tab_context import review_signals, source_context
+    context = source_context(session, key)
+    if context:
+        view["same_tab_leads_not_evidence"] = context
+    signals = review_signals(view)
+    if signals:
+        view["review_signals_not_causes"] = signals
     view["in_scope"] = session.in_scope(key)
     return view
 
@@ -434,6 +441,7 @@ _TOOLS += [
           "sheet": {"type": "str", "required": False, "help": "a visible sheet, with row"},
           "row": {"type": "int", "required": False, "help": "Excel row number (1-based)"},
           "rows_before": {"type": "int", "required": False, "help": "default 2"}, "rows_after": {"type": "int", "required": False, "help": "default 8"},
+          "start_col": {"type": "str", "required": False, "help": "Excel column letter, e.g. AX, to open a distant supporting range"},
           "max_cols": {"type": "int", "required": False, "help": "default 14"}}, I.read_source_block),
     Tool("search_notes", "Find remarks on the VISIBLE sheets that mention a word or phrase. Name the account and each hit is filed on it as a note "
          "(N ref) a cause can cite. Returns sheet, cell, the cell's text, and what was and was not searched.",
@@ -553,8 +561,14 @@ def call_tool(session: SourceSession, name: str, args: Optional[Dict[str, Any]] 
     started = time.perf_counter()
     args = dict(args or {})
     result = ToolResult(tool=str(name), ok=False, source_version=session.source_version)
+    from .activity import emit
+    tool_name = str(name) if name in TOOLS else 'unknown_tool'
+    account_label = str(args.get('account') or args.get('sheet') or '')[:100]
+    label = f"{account_label + ': ' if account_label else ''}{tool_name}"
+
 
     def fail(code: str, message: str, data: Optional[Dict[str, Any]] = None) -> ToolResult:
+        emit("tool_error", f"{label} · {code}", tool=tool_name, status="failed")
         result.error = {"code": code, "message": message}
         result.data = data or {}
         result.seconds = time.perf_counter() - started
@@ -574,6 +588,7 @@ def call_tool(session: SourceSession, name: str, args: Optional[Dict[str, Any]] 
     stale = session.stale_reason()
     if stale and tool.reads_evidence:
         return fail("STALE_SOURCE", stale, {"hint": "call refresh_sources"})
+    emit("tool_start", label, tool=tool_name, account=account_label, status="started")
     try:
         data = tool.fn(session, **args)
     except ToolError as exc:
@@ -583,8 +598,9 @@ def call_tool(session: SourceSession, name: str, args: Optional[Dict[str, Any]] 
     except Exception as exc:                                   # noqa: BLE001 -- a tool crash is a result, not a crash
         session.log(tool=tool.name, ok=False, code="TOOL_EXCEPTION")
         return fail("TOOL_EXCEPTION", f"{type(exc).__name__}: {exc}", {"trace": traceback.format_exc()[-600:]})
+    emit('tool', f"{account_label + ': ' if account_label else ''}{tool.name} · completed", tool=tool.name, account=account_label, status='completed')
     result.ok, result.data = True, data
-    result.basis = sorted(_refs_in(data))[:60]
+    result.basis = sorted(_refs_in(data))  # every structured F/D/N actually shown, never a string in OCR or an unbound cell
     if stale:
         result.issues.append({"code": "STALE_SOURCE", "message": stale})
     result.seconds = time.perf_counter() - started

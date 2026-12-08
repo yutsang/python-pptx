@@ -242,7 +242,8 @@ def agent_policy(config: Optional[Dict[str, Any]] = None, *, mode: Optional[str]
     return Policy(mode=chosen, escalate_after=int(block.get("escalate_after", defaults.escalate_after)),
                   max_escalations_per_turn=int(block.get("max_escalations", defaults.max_escalations_per_turn)),
                   handoff_max_tokens=int(block.get("handoff_max_tokens", defaults.handoff_max_tokens)),
-                  escalate_tasks=[str(t) for t in tasks])
+                  escalate_tasks=[str(t) for t in tasks],
+                  max_input_tokens=max(1, int(block.get("max_input_tokens") or defaults.max_input_tokens)))
 
 
 def role_config(config: Optional[Dict[str, Any]], role: str) -> Dict[str, Any]:

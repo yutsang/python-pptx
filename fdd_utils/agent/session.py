@@ -338,7 +338,28 @@ def attach_supporting_tables(workbook: str, dfs: Dict[str, Any], contracts: Dict
                                                    entity=str(attrs.get("entity_name") or ""), scale=scale)
             except Exception:
                 continue        # a tab this reader cannot make sense of keeps the evidence it had
-            ec.add_supporting_tables(contracts[key], blocks)
+            from .tab_context import candidate_ok, column_checks, promotable_columns
+            inputs = attrs.get("source_inputs") or {}
+            # On a shared sheet the account's own scan can contain its neighbour's
+            # headline. Exclude every mapped headline before making a prompt.
+            if len(keys) > 1 or not inputs:
+                inputs = sp.collect_source_inputs(raw, attrs, sheet_name=sheet, exclude=regions)
+                attrs["source_inputs"] = inputs
+            if len(keys) > 1:
+                # No unambiguous owner for separate workpapers: not reportable,
+                # even when two accounts happen to have the same balance.
+                blocks = []
+                inputs["shared_sheet"] = True
+            else:
+                seen = {b.get("where") for b in blocks}
+                for c in inputs.get("supporting_candidates") or []:
+                    good = promotable_columns(contracts[key], c) if candidate_ok(c) and not inputs.get("requires_main_range_binding") else []
+                    if good and c.get("where") not in seen:
+                        blocks.append(dict(c["table"], columns=good))
+                        seen.add(c["where"])
+            for b in blocks:
+                b["column_checks"] = column_checks(contracts[key], b)
+            ec.add_supporting_tables(contracts[key], blocks, max_tables=8)
 
 
 class SourceSession:
@@ -446,6 +467,10 @@ class SourceSession:
                                                binding=binding, digest=digest)
         attach_supporting_tables(workbook, dfs, contracts, digest)
         ec.add_related_evidence(contracts)
+        # Append new source-cell notes last: do not renumber existing related N refs.
+        from .tab_context import file_source_notes
+        for key, contract in contracts.items():
+            file_source_notes(contract, dfs[key].attrs.get('source_inputs') or {})
         base_results, base_folder, base_summaries, base_check = None, None, {}, None
         if base_run:
             from ..run_identity import load_run, resolve_run_folder

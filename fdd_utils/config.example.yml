@@ -134,7 +134,10 @@ processing:
 # here has a built-in default, so a missing key or block changes nothing; this block is where a limit is set or a flag turned on.
 agent:
   max_steps: 12            # model turns per run
-  max_tokens: 80000        # estimated prompt + completion tokens per run
+  max_tokens: 120000       # estimated prompt + completion tokens over all requests of one turn; explicit machine settings win
+  max_input_tokens: 48000  # estimated input per routed request, not a gateway context-window guarantee; reserve room for output
+  image_ocr: true          # existing local Tesseract only: chi_sim + eng; text is a non-citable lead
+  tesseract_cmd: ""        # optional path to the executable on the company PC (otherwise FDD_TESSERACT_CMD / PATH)
   max_seconds: 300
   max_no_progress: 3       # consecutive steps that add no evidence and resolve nothing
   max_rejections: 3        # answers the gate may send back before the run stops
@@ -195,7 +198,7 @@ agent:
   # findings_steps: the most replies the agent takes in step 4 (a model call each, up to 64). A reply carries up to eight steps (open an account, search,
   # read, work a ratio out, record a finding, answer for an area); ratios cost no reply. The agent starts from what Python worked out (the panel) and may not
   # finish while an area (revenue, expenses, working capital, debt, equity, cash, related parties, whether the statements tie) has neither a finding nor
-  # a verdict. The state is long (the tables, the panel, every account opened), so a reply is about ten thousand tokens in. Try it alone first:
+  # a verdict (see findings.AREAS for the current coverage). The state is long (the tables, the panel, every account opened), so a reply is about ten thousand tokens in. Try it alone first:
   #   python fdd_agent.py findings <databook>
   findings_steps: 24
   # findings_role: the model that reads the whole book and writes the key findings of step 4 (escalation, else the primary).

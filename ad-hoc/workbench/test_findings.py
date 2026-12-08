@@ -258,8 +258,10 @@ class Ledger(unittest.TestCase):
         # and cleared again it stands (on the default path since 2026-12-07)
         verdicts = [{"action": "area", "area": k, "verdict": "cleared", "why": "looked at the panel and the tables"} for k, _ in FD.AREAS]
         again = {"action": "area", "area": "consistency", "verdict": "cleared", "why": "the 100.0 is the dividend the equity tab shows"}
-        out, asked, seen = self.run_loop([{"actions": verdicts[:8]}, {"actions": [again, {"action": "done", "why": "all covered"}]}], max_steps=6)
-        self.assertEqual(out["model_calls"], 2)
+        replies = [{"actions": verdicts[i:i + FD.MAX_ACTIONS]} for i in range(0, len(verdicts), FD.MAX_ACTIONS)]
+        replies.append({"actions": [again, {"action": "done", "why": "all covered"}]})
+        out, asked, seen = self.run_loop(replies, max_steps=6)
+        self.assertEqual(out["model_calls"], len(replies))
         self.assertEqual([s["text"][:40] for s in seen if s["kind"] == "gate"], ["Consistency not cleared: the panel flags"])
         self.assertTrue(all(a["state"] == "cleared" for a in out["areas"].values()))
 

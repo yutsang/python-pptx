@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import re
 import time
+from collections import deque
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
@@ -37,17 +38,20 @@ def book_state(result: Any) -> Dict[str, Any]:
         "delivery_decision": result.delivery or None,
         WORK_KEY: result.work,
         "pptx_ready": bool(deck_bytes),
+        "ai_run_events": list(getattr(result, "ui_events", []) or []),
     }
     if deck_bytes:
         state.update(pptx_download_data=deck_bytes, pptx_download_filename=os.path.basename(result.deck_path), pptx_download_mime=PPTX_MIME)
     return state
 
 
-def run_for_state(session_state: Any, *, progress_callback: Optional[Callable[..., Any]] = None) -> Any:
+def run_for_state(session_state: Any, *, progress_callback: Optional[Callable[..., Any]] = None,
+                  event_callback: Optional[Callable[[Dict[str, Any]], Any]] = None) -> Any:
     """Write the book the single-file view has loaded: the workbook, entity and Financials source the person chose, the manual mapping
     overrides, the language selector's choice, and the model the sidebar's dropdown names (agent.models in config.yml wins when set).
 
-    progress_callback(done, total, account) is called as each account finishes."""
+    progress_callback(done, total, account) is called as each account finishes.
+    event_callback(event) receives actual survey/tool/account/export activity (no Streamlit)."""
     from ..agent import book as B
     rollup = session_state.get("rollup_temp_path") if session_state.get("rollup_sheet") else None
     work = B.open_book(
@@ -59,25 +63,46 @@ def run_for_state(session_state: Any, *, progress_callback: Optional[Callable[..
         model_type=session_state.get("model_type", "local"), model_name=session_state.get("model_name"),
         language=session_state.get("language") or "")
     remarks = {key: text for key, text in (session_state.get("account_comments") or {}).items() if str(text or "").strip()}
-    return _run(work, progress_callback, deck_out_path(session_state.get("entity_name") or session_state.get("project_name")), remarks)
+    return _run(work, progress_callback, deck_out_path(session_state.get("entity_name") or session_state.get("project_name")), remarks,
+                event_callback=event_callback)
 
 
-def _run(work: Any, progress_callback: Optional[Callable[..., Any]], out_path: str = "", guidance: Optional[Dict[str, str]] = None) -> Any:
+def _run(work: Any, progress_callback: Optional[Callable[..., Any]], out_path: str = "", guidance: Optional[Dict[str, str]] = None,
+         event_callback: Optional[Callable[[Dict[str, Any]], Any]] = None) -> Any:
     from ..agent import book as B
     accounts = work.entity_accounts()
     done = [0]
+    events = deque(maxlen=200)
+    sequence = [0]
+
+    def emit(event: Dict[str, Any]) -> None:
+        sequence[0] += 1
+        safe = {key: str(event[key])[:700] for key in ("kind", "text", "account", "tool", "phase", "status") if event.get(key) is not None}
+        safe.update(seq=sequence[0], at=time.strftime("%H:%M:%S"))
+        events.append(safe)
+        if event_callback is not None:
+            event_callback(safe)
+
+    emit({"kind": "source", "text": f"Workbook opened; {len(accounts)} accounts in scope.", "phase": "comments"})
 
     def on_account(key: str, turn: Any) -> None:
         done[0] += 1
+        emit({"kind": "account", "account": key, "text": f"{key}: {'completed' if getattr(turn, 'ok', False) else getattr(turn, 'stop_reason', '') or 'not accepted'}"})
         if progress_callback is not None:
             progress_callback(done[0], len(accounts), key)
 
     def on_survey(event: Dict[str, str]) -> None:
         # the survey runs before the first account (agent.survey or agent.explore): its steps are shown where the accounts' progress is
+        emit({**event, "phase": "survey"})
         if progress_callback is not None:
             progress_callback(0, len(accounts), "survey · " + str(event.get("text") or "")[:70])
 
-    return B.run_book(work, accounts, on_account=on_account, out_path=out_path, guidance=guidance, on_survey=on_survey)
+    from ..agent.activity import observing
+    with observing(emit):
+        result = B.run_book(work, accounts, on_account=on_account, out_path=out_path, guidance=guidance, on_survey=on_survey)
+    emit({"kind": "export", "text": "Deck exported." if result.deck_path else "No deck was exported.", "status": result.delivery.get("status") or "not exported"})
+    result.ui_events = list(events)
+    return result
 
 
 def run_for_entity(*, extracted: Dict[str, Any], model_type: str = "local", model_name: Optional[str] = None,

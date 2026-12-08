@@ -400,7 +400,18 @@ def render_ai_generation_section(session_state: Any, get_model_display_name) -> 
                     progress_placeholder.progress(min(done / total, 1.0) if total else 1.0)
                     status_placeholder.info(f"🔄 Account {done}/{total} written: {account} | ETA: {_eta(started, done, total)}")
 
-                result = agent_run.run_for_state(session_state, progress_callback=progress)
+                import inspect
+                from collections import deque
+                activity = st.empty()
+                latest = deque(maxlen=8)
+
+                def show_event(event):
+                    latest.append(f"{event.get('at', '')}  {event.get('kind', '')}: {event.get('text', '')}")
+                    activity.code("\n".join(latest), language=None)
+
+                # Standalone/scripted adapters may implement only the older progress hook.
+                hooks = {"event_callback": show_event} if "event_callback" in inspect.signature(agent_run.run_for_state).parameters else {}
+                result = agent_run.run_for_state(session_state, progress_callback=progress, **hooks)
                 if not result.ai_results:
                     session_state.book_error = (result.stopped or result.why_no_text
                                                 or "no account could be written; check that the model is configured "

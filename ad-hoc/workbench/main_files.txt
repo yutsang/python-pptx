@@ -75,6 +75,7 @@ ad-hoc/workbench/range_probe.py
 ad-hoc/workbench/recheck_session.py
 ad-hoc/workbench/repair_pack.py
 ad-hoc/workbench/report_lengths.py
+ad-hoc/workbench/review_inputs.py
 ad-hoc/workbench/score_reference.py
 ad-hoc/workbench/score_review.py
 ad-hoc/workbench/slim_compare.py
@@ -92,6 +93,7 @@ ad-hoc/workbench/test_baseline_pack.py
 ad-hoc/workbench/test_baseline_snapshot.py
 ad-hoc/workbench/test_book.py
 ad-hoc/workbench/test_buyside.py
+ad-hoc/workbench/test_chat_lookup.py
 ad-hoc/workbench/test_claims.py
 ad-hoc/workbench/test_codemap.py
 ad-hoc/workbench/test_config_report.py
@@ -105,7 +107,9 @@ ad-hoc/workbench/test_evidence_contract.py
 ad-hoc/workbench/test_explore.py
 ad-hoc/workbench/test_extract_private_settings.py
 ad-hoc/workbench/test_findings.py
+ad-hoc/workbench/test_findings_metrics.py
 ad-hoc/workbench/test_graph.py
+ad-hoc/workbench/test_image_support.py
 ad-hoc/workbench/test_import_audit.py
 ad-hoc/workbench/test_issue_cases.py
 ad-hoc/workbench/test_layout.py
@@ -114,12 +118,15 @@ ad-hoc/workbench/test_public_config.py
 ad-hoc/workbench/test_reconciliation_selection.py
 ad-hoc/workbench/test_review_flow.py
 ad-hoc/workbench/test_routing.py
+ad-hoc/workbench/test_same_tab_support.py
 ad-hoc/workbench/test_score_review.py
 ad-hoc/workbench/test_sheet_visibility.py
 ad-hoc/workbench/test_slim_compare.py
 ad-hoc/workbench/test_stale_files.py
 ad-hoc/workbench/test_state.py
+ad-hoc/workbench/test_tab_context.py
 ad-hoc/workbench/test_text_transfer.py
+ad-hoc/workbench/test_ui_jobs.py
 ad-hoc/workbench/test_verify_update.py
 ad-hoc/workbench/test_workbench_connectivity.py
 ad-hoc/workbench/test_workspace.py
@@ -138,13 +145,16 @@ fdd_agent.py
 fdd_app.py
 fdd_utils/__init__.py
 fdd_utils/agent/__init__.py
+fdd_utils/agent/activity.py
 fdd_utils/agent/book.py
+fdd_utils/agent/chat_lookup.py
 fdd_utils/agent/codemap.py
 fdd_utils/agent/controller.py
 fdd_utils/agent/dispatch.py
 fdd_utils/agent/explore.py
 fdd_utils/agent/export.py
 fdd_utils/agent/findings.py
+fdd_utils/agent/findings_metrics.py
 fdd_utils/agent/flag.py
 fdd_utils/agent/graph.py
 fdd_utils/agent/investigate.py
@@ -158,6 +168,7 @@ fdd_utils/agent/routing.py
 fdd_utils/agent/session.py
 fdd_utils/agent/state.py
 fdd_utils/agent/summary.py
+fdd_utils/agent/tab_context.py
 fdd_utils/agent/tools.py
 fdd_utils/agent/updates.py
 fdd_utils/agent/workspace.py
@@ -199,6 +210,9 @@ fdd_utils/ui/__init__.py
 fdd_utils/ui/agent_panel.py
 fdd_utils/ui/agent_run.py
 fdd_utils/ui/ai_panel.py
+fdd_utils/ui/evidence_view.py
+fdd_utils/ui/jobs.py
+fdd_utils/ui/jobs_view.py
 fdd_utils/ui/pptx_export.py
 fdd_utils/ui/processed.py
 fdd_utils/ui/review_flow.py
@@ -213,6 +227,7 @@ fdd_utils/workbook/databook.py
 fdd_utils/workbook/digest.py
 fdd_utils/workbook/entity.py
 fdd_utils/workbook/flow.py
+fdd_utils/workbook/image_support.py
 fdd_utils/workbook/inspector.py
 fdd_utils/workbook/mapping.py
 fdd_utils/workbook/preflight.py

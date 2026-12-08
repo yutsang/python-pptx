@@ -98,10 +98,13 @@ def _address(address: str) -> Tuple[str, int]:
 # ---------------------------------------------------------------------------
 
 def read_source_block(session: SourceSession, account: str = "", ref: str = "", sheet: str = "", row: int = 0,
-                      rows_before: int = 2, rows_after: int = 8, max_cols: int = 14) -> Dict[str, Any]:
+                      rows_before: int = 2, rows_after: int = 8, max_cols: int = 14, start_col: str = "") -> Dict[str, Any]:
     """The workbook's own cells around a fact (ref), a searched remark, or a row of a named sheet."""
     from openpyxl import load_workbook
 
+    if start_col and (not re.fullmatch(r"[A-Za-z]{1,3}", start_col) or _col_number(start_col) > 16384):
+        raise _tool_error("BAD_ARGS", "start_col must be an Excel column letter between A and XFD")
+    start_col_num = _col_number(start_col) if start_col else 1
     located = {"how": "", "highlight": None, "value": None}
     if ref:
         key = _account(session, account)
@@ -112,6 +115,8 @@ def read_source_block(session: SourceSession, account: str = "", ref: str = "", 
         sheet = str(item.get("sheet") or "")
         if item.get("address"):                                       # a remark found by search_notes
             _col, row = _address(item["address"])
+            if not start_col and _col_number(_col) > min(int(max_cols), MAX_BLOCK_COLS):
+                start_col_num = max(1, _col_number(_col) - 2)
         elif item.get("row") is not None:                             # the extractor's row is 0-based
             row = int(item["row"]) + 1
         else:
@@ -168,26 +173,27 @@ def read_source_block(session: SourceSession, account: str = "", ref: str = "", 
                           "candidates": [m["cell"] for m in matched],
                           "why": "the extractor records the row a figure came from, not the column; cells holding the same figure on that row "
                                  "are candidate positions, and with several none is chosen"}
+        end_col_num = min(16384, start_col_num + max_cols - 1)
         top = []
-        for r_index, cells in enumerate(ws.iter_rows(min_row=1, max_row=4, max_col=max_cols, values_only=True), 1):
+        for r_index, cells in enumerate(ws.iter_rows(min_row=1, max_row=4, min_col=start_col_num, max_col=end_col_num, values_only=True), 1):
             text = " | ".join(str(_plain(c)) for c in cells if c not in (None, ""))
             if text:
                 top.append({"row": r_index, "text": text[:240]})
         rows = []
-        for r_index, cells in enumerate(ws.iter_rows(min_row=first, max_row=last, max_col=max_cols, values_only=True), first):
-            filled = {_col_letter(c): _plain(v) for c, v in enumerate(cells, 1) if v not in (None, "")}
+        for r_index, cells in enumerate(ws.iter_rows(min_row=first, max_row=last, min_col=start_col_num, max_col=end_col_num, values_only=True), first):
+            filled = {_col_letter(c): _plain(v) for c, v in enumerate(cells, start_col_num) if v not in (None, "")}
             rows.append({"row": r_index, "cells": filled})
         sheet_rows = ws.max_row
     finally:
         wb.close()
     last = min(last, sheet_rows) if sheet_rows else last
-    span = f"A{first}:{_col_letter(max_cols)}{max(first, last)}"
+    span = f"{_col_letter(start_col_num)}{first}:{_col_letter(end_col_num)}{max(first, last)}"
     return {
         "location": f"{sheet}!{span}", "sheet": sheet, "first_row": first, "last_row": last, "highlight_row": located["highlight"],
         "figure_found_in": matched or None, "figure_provenance": provenance,
         "found_by": located["how"] or "sheet and row", "rows": [r for r in rows if r["row"] <= max(first, last)], "sheet_top": top,
         "source": _source_stamp(session, path),
-        "limits": {"max_rows": MAX_BLOCK_ROWS, "max_cols": MAX_BLOCK_COLS, "columns_read": max_cols, "truncated_rows": truncated,
+        "limits": {"max_rows": MAX_BLOCK_ROWS, "max_cols": MAX_BLOCK_COLS, "columns_read": end_col_num-start_col_num+1, "truncated_rows": truncated,
                    "figure_cells": ("cells of the fact's row that hold its figure; several means the same figure sits in several columns "
                                     "(periods or blocks) and which one the extractor read is not recorded") if matched else
                                    ("the fact's figure was not found on its row as printed (yuan, thousands or ten-thousands)" if located["value"] is not None else None),

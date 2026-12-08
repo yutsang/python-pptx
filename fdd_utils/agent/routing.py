@@ -62,6 +62,7 @@ CLASS: Dict[str, str] = {
     "DIRECTION_UNBOUND": REWRITE, "DIRECTION_UNSUPPORTED": REWRITE,
     # a figure from a range the agent bound that does not tie to the adjusted balance: say its basis, never as the balance's make-up
     "BASIS_DIFFERS_AS_COMPOSITION": REWRITE, "BASIS_NOT_STATED": REWRITE,
+    "SUPPORT_NOT_TIED": REWRITE, "CHAT_UNSUPPORTED": REWRITE,
     # the permissions say what may be stated; the sentence states more. Say only what is permitted, and name the rest
     "MOVEMENT_NOT_PERMITTED": REWRITE, "DETAIL_NOT_PERMITTED": REWRITE, "NIL_NOT_PERMITTED": REWRITE, "TOTAL_NOT_DESCRIBABLE": REWRITE,
     "DERIVED_NOT_VALID": REWRITE, "ANNUALIZATION_UNSUPPORTED": REWRITE, "ANNUALIZATION_UNLABELLED": REWRITE,
@@ -496,6 +497,7 @@ class Policy:
     fresh_rejections: bool = True
     #: task kinds (task_kinds) that start on the escalation model, within max_escalations (agent.escalate_tasks); empty: none
     escalate_tasks: List[str] = field(default_factory=list)
+    max_input_tokens: int = 48_000             # estimated input per request; independent of output and cumulative spend
 
 
 @dataclass
@@ -606,6 +608,9 @@ class RoutedModel:
         if cap:
             max_tokens = min(int(max_tokens), int(cap))
         prompt_est = estimate_tokens(system) + estimate_tokens(user)
+        if prompt_est > self.policy.max_input_tokens:
+            raise BudgetExhausted("input", f"estimated request input {prompt_est:,} tokens exceeds agent.max_input_tokens "
+                                  f"({self.policy.max_input_tokens:,}); narrow the evidence or verify gateway capacity before raising it")
         self.budget.check(prompt_est, max_tokens, spec.price)
         started = time.perf_counter()
         thinking = spec.thinking + ("" if not spec.thinking or spec.thinking_applied else " (not sent by this provider branch)")
@@ -617,6 +622,9 @@ class RoutedModel:
         self._after = ""
         record = CallRecord(n=self.budget.calls + 1, role=spec.role, turn=self.turn, model=spec.model, provider=spec.provider, ok=True,
                             usage_source="estimate", prompt_est=prompt_est, thinking=thinking, max_output=int(max_tokens), after=after)
+        from .activity import emit
+        label = f"{self._purpose or 'agent'} · {spec.role} · {spec.model or 'configured model'} · request {record.n}"
+        emit('model_start', f"{label} · estimated input {prompt_est:,} tokens", status='started')
         try:
             reply = spec.call(system, user, max_tokens) or {}
             if wider and isinstance(reply, dict):
@@ -626,6 +634,7 @@ class RoutedModel:
             record.error = f"{type(exc).__name__}: {_ADDRESS.sub('<address>', str(exc))[:160]}"     # a gateway address is not for a file that gets pasted around
             record.seconds = round(time.perf_counter() - started, 2)
             self.budget.add(record)
+            emit('model_error', f"{label} · failed ({type(exc).__name__})", status='failed')
             raise
         record.seconds = round(time.perf_counter() - started, 2)
         text = str(reply.get("content") or "")
@@ -653,6 +662,7 @@ class RoutedModel:
                 cost_in = _int(tin) * spec.price[0]
             record.cost = round((cost_in + _int(tout) * spec.price[1]) / 1e6, 6)
         self.budget.add(record)
+        emit('model_end', f"{label} · {record.usage_source} · {record.seconds:.1f}s", status='completed')
         return {**reply, "role": spec.role, "model": spec.model, "call_n": record.n}
 
     def mark_last_reply_unused(self) -> None:

@@ -1619,25 +1619,35 @@ def _extract_adjacent_detail_columns(
     date_row_idx: int,
     data_start_row: int,
     data_end_row: int,
-    max_columns: int = 5,
+    max_columns: int = 10,
+    table_start_row: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
+    """Contiguous RHS columns, bounded by a column empty over the whole table.
+
+    A note can occur only on the final data row or in a header. Neither a
+    first-N-row sample nor skipping a blank separator respects that boundary.
+    Row bounds are positional and the end is exclusive, as in normalization.
+    """
     if not columns:
         return []
 
     numeric_col_indices = {column["col_idx"] for column in columns}
     max_numeric_col_idx = max(numeric_col_indices)
+    table_start_row = max(0, min(data_start_row, stage_row_idx, date_row_idx)
+                          if table_start_row is None else table_start_row)
+    table_end_row = min(len(df), data_end_row)
     candidates: List[Dict[str, Any]] = []
-    for col_idx in range(max_numeric_col_idx + 1, min(len(df.columns), max_numeric_col_idx + max_columns + 1)):
+    for col_idx in range(max_numeric_col_idx + 1, min(len(df.columns), max_numeric_col_idx + min(max_columns, 10) + 1)):
         if col_idx in numeric_col_indices:
             continue
         text_values = []
-        for row_idx in range(data_start_row, data_end_row):
+        for row_idx in range(table_start_row, table_end_row):
             value = df.iloc[row_idx, col_idx]
             text = _cell_text(value)
             if text:
                 text_values.append(text)
         if not text_values:
-            continue
+            break
         candidates.append(
             {
                 "col_idx": col_idx,
@@ -2213,7 +2223,7 @@ def normalize_financial_schedule(
             standardized_profile = profile_sheet(standardized_rollforward_df, sheet_name)
             standardized_profile["unit_markers"] = profile.get("unit_markers") or standardized_profile.get("unit_markers")
             standardized_profile["sheet_kind"] = "financial_schedule"
-            return normalize_financial_schedule(
+            result = normalize_financial_schedule(
                 workbook_path=workbook_path,
                 sheet_name=sheet_name,
                 profile=standardized_profile,
@@ -2221,6 +2231,24 @@ def normalize_financial_schedule(
                 sheet_df=standardized_rollforward_df,
                 statement_type=statement_type,
             )
+            # A transposed rollforward's normalized coordinates are NOT sheet
+            # coordinates. Expose the real raw blocks for binding rather than
+            # claiming its synthetic rows are original worksheet cells.
+            from .supporting import find_same_tab_candidates
+            source_inputs = {
+                "sheet": sheet_name, "main_table": None, "adjacent_range": None,
+                "adjacent_columns": [], "adjacent_cells": [],
+                "requires_main_range_binding": True,
+                "supporting_candidates": find_same_tab_candidates(
+                    df, [], sheet_name=sheet_name,
+                    periods=sorted({c["date"] for c in result["columns"]}),
+                    multiplier=_multiply_factor(profile), entity=entity_name or ""),
+                "authority": result["projection_df"].attrs["source_inputs"]["authority"],
+            }
+            for key in ("projection_df", "projection_df_original", "projection_df_annualized", "prompt_analysis_df"):
+                result[key].attrs["source_inputs"] = source_inputs
+                result[key].attrs.pop("main_source_region", None)
+            return result
         raise ValueError(f"Unable to detect stage/date rows for sheet: {sheet_name}")
     selected_block = _select_entity_block(df, sheet_name, stage_row_idx, entity_name)
     stage_row_idx = selected_block["stage_row_idx"]
@@ -2276,20 +2304,31 @@ def normalize_financial_schedule(
                 "label": _cell_text(df.iloc[date_row_idx, col_idx]),
             }
         )
+    # Duplicate stage/date measures can be dropped for normalization, but their
+    # physical cells still belong to the financial table, not to its remarks.
+    physical_table_columns = list(columns)
     columns = _dedupe_columns_by_key(columns)
 
     if not columns:
         raise ValueError(f"No financial value columns detected for sheet: {sheet_name}")
 
+    source_start_row = min(stage_row_idx, date_row_idx)
+    source_right_col = max(c["col_idx"] for c in physical_table_columns)
+    for row_idx in range(max(0, source_start_row - 4), source_start_row):
+        texts = [_cell_text(v) for v in df.iloc[row_idx, :source_right_col + 1].tolist() if _cell_text(v)]
+        if texts and (block_title in texts or block_title.startswith(" ".join(texts))):
+            source_start_row = row_idx
+            break
     adjacent_detail_columns = _extract_adjacent_detail_columns(
         df=df,
         block_title=block_title,
         desc_col_idx=desc_col_idx,
-        columns=columns,
+        columns=physical_table_columns,
         stage_row_idx=stage_row_idx,
         date_row_idx=date_row_idx,
         data_start_row=data_start_row,
         data_end_row=data_end_row,
+        table_start_row=source_start_row,
     )
 
     multiplier = _multiply_factor(profile)
@@ -2572,6 +2611,14 @@ def normalize_financial_schedule(
         ),
         "prompt_analysis_stage": analysis_stage,
     }
+    from .supporting import collect_source_inputs
+    # Keep the exact numeric-table rectangle separate from its contiguous RHS.
+    # This additive view does not change the projection, golden adjusted stage,
+    # Financials authority, presentation-table selection or evidence contract.
+    common_attrs["main_source_region"] = (
+        source_start_row, data_end_row - 1, 0, source_right_col,
+    )
+    common_attrs["source_inputs"] = collect_source_inputs(df, common_attrs, sheet_name=sheet_name)
     projection_df.attrs.update(common_attrs)
     projection_df_original.attrs.update(common_attrs)
     projection_df_annualized.attrs.update(common_attrs)

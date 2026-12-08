@@ -630,6 +630,11 @@ def build_contract(
     return contract
 
 
+def _excel_col(index: int) -> str:
+    from openpyxl.utils import get_column_letter
+    return get_column_letter(int(index) + 1)
+
+
 def add_supporting_tables(contract: EvidenceContract, blocks: List[Dict[str, Any]], *, max_tables: int = 4) -> int:
     """File the other tables of the account's tab (workbook.supporting.find_supporting_blocks) as facts, numbered after the
     contract's own refs so those do not move. A table that only repeats the schedule's own lines is skipped. A column that is
@@ -658,6 +663,8 @@ def add_supporting_tables(contract: EvidenceContract, blocks: List[Dict[str, Any
                 "role": ROLE_SUPPORT, "line": row["label"], "value": float(row["values"][col["col"]]), "unit": "yuan",
                 "sheet": sheet, "visible": True, "row": row.get("row"), "table": tid, "table_title": block.get("title") or "",
                 "where": block.get("where") or "", "column": col.get("header") or "", "period_assumed": bool(col.get("assumed")),
+                **({"adjusted_check": block["column_checks"][col["col"]], "stage": col.get("stage"),
+                    "address": f"{_excel_col(col['col'])}{row['row'] + 1}"} if block.get("column_checks") and row.get("row") is not None else {}),
                 "subtotal": bool(row.get("total")), "parser_version": PARSER_VERSION})
     return added
 

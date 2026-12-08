@@ -96,7 +96,7 @@ class Flows(unittest.TestCase):
         self.assertTrue(written, "the commentary the run wrote is filed where the tabs read it")
         self.assertTrue(state["pptx_ready"] and len(state["pptx_download_data"]) > 10_000, "the deck is ready as bytes")
         self.assertEqual(type(state["agent_work"]).__name__, "WorkSession")
-        self.assertIn(state["delivery_decision"]["status"], ("ready", "review", "blocked"))
+        self.assertIn(state["delivery_decision"]["status"], ("ready", "review_required", "blocked"))
         accounts = [k for k in state["agent_work"].source.contracts if k in state["agent_work"].source.dfs]
         from fdd_utils.ui import review_flow as RF
         chosen = [name for name, items in RF._statements(state["agent_work"], accounts)]

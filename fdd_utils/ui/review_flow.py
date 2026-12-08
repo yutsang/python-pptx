@@ -77,6 +77,11 @@ def _turn_text(turn: Any, via: str = "") -> str:
     lines += [f"- {u}" for u in turn.unresolved]
     if turn.question:
         lines.append(str(turn.question))
+    from ..agent.chat_lookup import rejection_text, trace_text
+    lines += [rejection_text(d) for d in (turn.report or {}).get("rejected_sentences") or []]
+    trace = trace_text((turn.report or {}).get("source_reads") or [])
+    if trace:
+        lines.append(trace)
     if (turn.report or {}).get("model_error"):
         lines.append(f"The model did not answer{f' ({via})' if via else ''}: {turn.report['model_error']}")
     elif not turn.ok and turn.stop_reason:
@@ -270,10 +275,9 @@ def _comment(work: Any, key: str) -> None:
 
 def _refused(candidate: Any) -> None:
     """Each sentence the verifier refused or could not check, with what it found."""
-    for verdict in ((candidate.outcome.get("verdicts") if candidate else None) or []):
-        if verdict.get("verdict") in ("failed", "unverified"):
-            finding = next((f for f in verdict.get("findings") or [] if f.get("severity") in ("failed", "review")), {})
-            st.warning(f"Refused: {verdict.get('text')}  \n{finding.get('message') or verdict.get('verdict')}")
+    from ..agent.chat_lookup import rejected_details, rejection_text
+    for detail in rejected_details((candidate.outcome.get("verdicts") if candidate else None) or [], getattr(candidate, "claims", None)):
+        st.warning(f"Refused: {detail['text']}\n" + rejection_text(detail))
 
 
 def _new_comment(candidate: Any, previous: Any = None) -> None:
@@ -393,6 +397,36 @@ def about_the_tab(text: str) -> bool:
     return bool(_ABOUT_THE_TAB.search(text)) and not _ABOUT_THE_WORDING.search(text)
 
 
+_EDIT_REQUEST = re.compile(r"\b(rewrite|shorten|shorter|lengthen|longer|remove|delete|cut|add|replace|change|correct|emphasi[sz]e|put\s+.*\s+report|make\s+.*\s+(shorter|longer))\b|改写|改寫|重写|重寫|删|刪|缩短|縮短|加上|加入|补充|補充|修改|更正|放[进入]|寫[进入]|写[进入]", re.I)
+_INVESTIGATION_OFFER = re.compile(r"(?:can|could|shall|would|will|want|like me to|let me|I.ll).{0,100}(?:investigate|look into|look up|look at|check|read|search)|(?:investigate|look into|look at|check|read|search).{0,80}(?:if you|shall I|would you|want me)|(?:可以|要不要|是否|我会|我會|我来|我來).{0,60}(?:查|核实|核實|检查|檢查|底稿|工作表)", re.I)
+
+
+def _explicit_edit(text: str) -> bool:
+    words = str(text).strip()
+    if not _EDIT_REQUEST.search(words) or about_the_tab(words):
+        return False
+    if re.match(r"^(?:please\s+)?(?:explain|check|investigate|look|find|why|what|where|which|how|show|tell)\b|^(?:请|請)?(?:查|核实|核實|解释|解釋|为何|為何|为什么|為什麼|如何)", words, re.I):
+        return False
+    polite_command = re.match(r"^(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?(?:rewrite|shorten|lengthen|remove|delete|cut|add|replace|change|correct|emphasi[sz]e|put|make)\b|^(?:请|請)?(?:改写|改寫|重写|重寫|删|刪|缩短|縮短|加上|加入|补充|補充|修改|更正)", words, re.I)
+    return bool(polite_command or (_ABOUT_THE_WORDING.search(words) and not words.endswith(("?", "？"))))
+
+
+def _offered_investigation(key: str, session_state: Any) -> str:
+    """The last offer on THIS account; an unrelated pending reading is not consent."""
+    messages = [m for m in session_state.get(THREAD, []) if m.get("account") == key]
+    if messages and messages[-1].get("role") == "user":
+        messages = messages[:-1]                 # _answer has already appended the acknowledgement
+    last = messages[-1] if messages else {}
+    return str(last.get("text") or "") if last.get("role") == "assistant" and _INVESTIGATION_OFFER.search(str(last.get("text") or "")) else ""
+
+
+def _proposal_target(text: str, key: str, waiting: List[str], session_state: Any) -> str:
+    if not is_yes(text) or key not in waiting:
+        return ""
+    explicit = re.sub(r"[\s.!！。,，]+", "", text.lower()) in {"apply", "applyit", "应用", "應用", "套用"}
+    return key if explicit or not _offered_investigation(key, session_state) else ""
+
+
 TRIES = 3                   # a question the model did not answer (the provider refused or did not reply) is asked again, up to this many times in all
 
 
@@ -405,6 +439,8 @@ INTENT_SYSTEM = (
     "  edit      they want the comment changed: rewrite, shorten, add a view or a point, remove a sentence, correct a statement, emphasise something.\n"
     "  question  they ask about a figure, a reason, or where something is in the workbook; nothing is to be changed.\n"
     "  reading   they talk about how the workbook's tab was read: a column, a row, a heading, a category, a counterparty's grouping.\n"
+    "Questions and requests to investigate/check a rejected sentence default to read-only investigation, not a rewrite.\n"
+    "An acknowledgement after an offered investigation means investigate now, not accept a reading or change a comment.\n"
     "  clarify   you cannot tell what they want or which sentence or figure they mean: ask ONE short question, offering the two likeliest readings.\n"
     "instruction: for edit, question and reading, their request restated so that it stands on its own, with what they referred to named (quote the\n"
     "sentence); in their language. ask: for clarify, the question, in their language.\n"
@@ -417,13 +453,17 @@ def _context_for(work: Any, key: str, session_state: Any, accounts: Optional[Lis
     verifier refused or could not check or the agent offered as an inference, and the problems found with the account. Empty when there is nothing
     to say (a first message on a clean account)."""
     parts: List[str] = []
-    thread = [m for m in st.session_state.get(THREAD, []) if m.get("account") == key][:-1][-6:]       # the last one is the message itself
+    thread = [m for m in session_state.get(THREAD, []) if m.get("account") == key][:-1][-6:]       # the last one is the message itself
     if thread:
         parts.append("Conversation so far about this account:\n" + "\n".join(f"  {'person' if m['role'] == 'user' else 'agent'}: {str(m['text'])[:240]}" for m in thread))
     candidate = work.source.candidates.get(key)
+    from ..agent.chat_lookup import rejected_details, rejection_text
+    details = rejected_details((candidate.outcome.get("verdicts") if candidate else None) or [], getattr(candidate, "claims", None), work.source.contracts)
+    if details:
+        parts.append("Exact rejected sentences and evidence to check:\n" + "\n\n".join(rejection_text(d) for d in details))
     marked = []
     for v in ((candidate.outcome.get("verdicts") if candidate else None) or []):
-        if v.get("verdict") in ("failed", "unverified", "verified_inference"):
+        if v.get("verdict") == "verified_inference":
             finding = next((f for f in v.get("findings") or [] if f.get("severity") in ("failed", "review", "info")), {})
             marked.append(f"  [{v['verdict']}] {str(v.get('text') or '')[:110]} ({str(finding.get('message') or '')[:90]})")
     if marked:
@@ -488,24 +528,31 @@ def _write_beside(work: Any, key: str, instruction: str, session_state: Any) -> 
 
 
 def _reply(work: Any, key: str, text: str, session_state: Any, accounts: Optional[List[str]] = None) -> Any:
-    """What the agent answers in step 3 (key is the account the sentence is about). The agent first reads what the person means, with the
-    conversation and what the page shows them (INTENT_SYSTEM): a statement is an instruction for that account's comment, which the agent rewrites
-    from the evidence and the verifier checks, and one that passes is put beside the previous comment (_write_beside); a question about a figure or
-    the workbook is answered; a sentence about how the tab was read comes back as a proposal; and where it cannot tell what is meant it asks, in one
-    line, and writes nothing. When the intent cannot be read the words decide, as before: a question mark or a word about the workbook's tab is a
-    question, anything else an edit."""
+    """Queries default to investigation. Only an explicit wording-change request may write beside the existing comment."""
     context = _context_for(work, key, session_state, accounts)
-    intent = _read_intent(work, key, text, context)
+    offered = _offered_investigation(key, session_state) if is_yes(text) else ""
+    intent = None if offered else _read_intent(work, key, text, context)
     if intent and intent["intent"] == "clarify":
         return str(intent["ask"]).strip(), False
-    if intent:
-        kind, said = ("question" if intent["intent"] in ("question", "reading") else "edit"), (str(intent.get("instruction") or "").strip() or text)
+    if offered:
+        kind, said = "question", f"Investigate the active workbook now, read-only, following this offer: {offered}"
+    elif intent:
+        explicit_edit = intent["intent"] == "edit" and _explicit_edit(text)
+        kind, said = ("edit" if explicit_edit else "question"), (str(intent.get("instruction") or "").strip() or text)
     else:
-        kind, said = ("question" if text.strip().endswith(("?", "？")) or about_the_tab(text) else "edit"), text
+        explicit_edit = _explicit_edit(text)
+        kind, said = ("edit" if explicit_edit else "question"), text
     request = said + (f"\n\n{context}" if context else "")
     if kind == "question":
         turn = work.ask(f"[{key}] {request}")
-        return _turn_text(turn, _via(work)), bool((turn.report or {}).get("model_error"))
+        answer = _turn_text(turn, _via(work))
+        if offered or re.search(r"reject|refus|sentence|unverif|\bred\b|orange|拒|句|红|紅|橙", text, re.I):
+            from ..agent.chat_lookup import rejected_details, rejection_text
+            candidate = work.source.candidates.get(key)
+            details = rejected_details((candidate.outcome.get("verdicts") if candidate else None) or [], getattr(candidate, "claims", None), work.source.contracts)
+            if details:
+                answer += "\n\n" + "\n\n".join(rejection_text(d) for d in details)
+        return answer, bool((turn.report or {}).get("model_error"))
     return _write_beside(work, key, request, session_state)
 
 
@@ -568,11 +615,8 @@ def _same_words(a: str, b: str) -> bool:
 def _check_message(candidate: Any, unresolved: List[str]) -> str:
     """What the agent says after it has checked the person's text: that there is no problem, or what does not hold up, sentence by sentence (the sentences
     are marked in the comment). The person's text stays the comment either way."""
-    problems = []
-    for v in candidate.outcome.get("verdicts") or []:
-        if v.get("verdict") in ("failed", "unverified"):
-            finding = next((f for f in v.get("findings") or [] if f.get("severity") in ("failed", "review")), {})
-            problems.append(f"- “{str(v.get('text') or '')[:60]}…”: {str(finding.get('message') or v.get('verdict'))[:200]}")
+    from ..agent.chat_lookup import rejected_details, rejection_text
+    problems = [rejection_text(d) for d in rejected_details(candidate.outcome.get("verdicts") or [], getattr(candidate, "claims", None))]
     problems += [f"- {u}" for u in unresolved]
     if not problems:
         return "I've checked what you wrote against the evidence: no problems. It is the comment now."
@@ -660,8 +704,8 @@ def _answer(work: Any, accounts: List[str], current: str, text: str, waiting: Li
     _say("user", text, about)
     with st.chat_message("user"):
         st.markdown(f"**{about}** · {text}")
-    if waiting and is_yes(text):
-        target = about if about in waiting else waiting[0] if len(waiting) == 1 else ""
+    target = _proposal_target(text, about, waiting, session_state)
+    if target or (waiting and is_yes(text) and not _offered_investigation(about, session_state)):
         if target:
             apply_proposal(work, target, session_state)
         else:
@@ -1202,36 +1246,38 @@ def _findings_of(book: Any) -> Optional[Dict[str, Any]]:
 def _step_findings(work: Any, session_state: Any) -> None:
     """Step 4: the agent starts from the Financials and goes where it decides to (opens an account, searches the workbook, works a ratio out), as a buyer's
     adviser would, and writes what is worth digging into. The steps that matter appear as it takes them; Python works each figure out again."""
-    from ..agent import findings as FD
-    from ..agent import flag as F
+    from .jobs import current_job, findings_target, running_job, start_job, work_identity
+    from .jobs_view import collect_findings, render_activity
     book = work.state
     stored = _findings_of(book)
     top = st.columns([5, 2])
     top[0].caption("The agent starts from the Financials, looks where it decides to, and says what a buyer's adviser would dig into. The figures are worked out again by "
                    "Python; the views are the agent's own.")
-    # opening the step starts it (2026-12-05, the owner: no Start button), once for this book: a run that stopped or found nothing is not started
-    # again by the next rerun of the page (each start is model calls); after it, Look again
-    started = session_state.get("ws_findings_auto") == id(book)
-    again = (stored is not None or started) and top[1].button(
-        "Look again", type="primary", key="ws_findings_go", use_container_width=True,
-        help="The agent reads what Python worked out from the Financials, opens accounts, searches the workbook, and must answer for every area (revenue, expenses, working capital, debt, equity, cash, related parties, whether the statements tie): a model call for each reply, at most agent.findings_steps.")
-    if again or (stored is None and not started):
-        session_state["ws_findings_auto"] = id(book)
+    identity = work_identity(work)
+    job = current_job(session_state, "findings", identity)
+    busy = running_job(session_state) is not None
+    started = session_state.get("ws_findings_auto") == identity
+    again = (stored is not None or job is not None or started) and top[1].button(
+        "Retry investigation" if job is not None and job.snapshot()["status"] == "failed" else "Look again",
+        type="primary", key="ws_findings_go", use_container_width=True, disabled=busy,
+        help="Explicit new paid attempt, bounded by agent.findings_steps. Disabled while any workspace job is running; navigation never retries a model call.")
+    if again or (stored is None and job is None and not started and not busy):
+        session_state["ws_findings_auto"] = identity
+        _follow_model_choice(work, session_state)  # UI thread only: worker captures this selection
         try:
-            holder = st.status("The agent is reading the book…", expanded=True)
-        except AttributeError:                                              # a Streamlit with no st.status
-            holder = _bordered()
-        with holder:
-            _follow_model_choice(work, session_state)
-            ceiling = F.findings_steps(work.config)
-            result = FD.investigate(work.source, work._router(), role=F.findings_role(work.config), survey=getattr(work, "survey", None), max_steps=ceiling, state=book,
-                                    explore=F.explore(work.config),
-                                    on_step=lambda e: st.write(("✓ " if e["kind"] in ("finding", "area") else "↩ " if e["kind"] in ("sent_back", "gate") else "• ") + e["text"]),
-                                    progress=lambda done, total: holder.update(label=f"The agent is reading the book… reply {done} of {total}") if hasattr(holder, "update") else None)
-        if hasattr(holder, "update"):
-            holder.update(label=f"{len(result['findings'])} finding(s) in {result['model_calls']} reply(ies)", state="error" if result["error"] and not result["findings"] else "complete", expanded=False)
-        session_state["ws_findings_error"] = (("The agent stopped: " + result["error"]) if result["error"] else "The agent found nothing to put on the list.") if (result["error"] or not result["findings"]) else ""
-        st.rerun()
+            job = start_job(session_state, "findings", identity, findings_target(work), retry=bool(again))
+        except Exception as exc:  # snapshot/config failure before any model call
+            session_state["ws_findings_error"] = f"Could not start investigation: {type(exc).__name__}: {exc}"
+            st.error(session_state["ws_findings_error"])
+            return
+        session_state["ws_findings_auto"] = identity
+        session_state.pop("ws_findings_error", None)
+    if job is not None:
+        if collect_findings(session_state, work, job):
+            book, stored = work.state, _findings_of(work.state)
+        render_activity(job, "Key findings activity", on_finish=lambda: collect_findings(session_state, work, job))
+    elif busy:
+        st.info("Another workspace run is still active. Wait for it to finish before starting the investigation.")
     if session_state.get("ws_findings_error"):
         st.info(session_state["ws_findings_error"])
     if not stored:
@@ -1296,6 +1342,11 @@ def render_workspace(session_state: Any, factory: Optional[Callable[[Any], Any]]
         st.info("The agent found no account to work on in this workbook.")
         return
 
+    from .jobs import current_job, running_job
+    from .jobs_view import collect_findings, render_activity
+    findings_job = current_job(session_state, "findings")
+    if findings_job is not None:
+        collect_findings(session_state, work, findings_job)
     comments = stage(session_state) == "comments"
     if comments:                                                # no Review line over the tabs (2026-12-05, the owner: the room is the account's)
         decision = _decision(session_state)                     # what the run found, until a deck made now replaces it
@@ -1309,20 +1360,35 @@ def render_workspace(session_state: Any, factory: Optional[Callable[[Any], Any]]
             session_state["ws_step"] = "3"
         st.markdown(_TABS_CSS + "</style>", unsafe_allow_html=True)
         st.radio("Step", list(STEPS), horizontal=True, key="ws_step", label_visibility="collapsed", format_func=lambda k: STEPS[k])
+        if findings_job is not None and session_state["ws_step"] != "4":
+            render_activity(findings_job, "Key findings activity", on_finish=lambda: collect_findings(session_state, work, findings_job))
         if session_state["ws_step"] in ("1", "2"):
             survey = _survey_of(work, session_state)
+            from .evidence_view import financials, supporting
             if session_state["ws_step"] == "1":
-                _step_financials(survey)
-            elif _explore_on(work):
-                _step_bindings(work, survey, session_state)
+                financials(work, survey, session_state)
             else:
-                _step_supporting(survey)
+                supporting(work, survey, session_state)
             return
         if session_state["ws_step"] == "4":
             _step_findings(work, session_state)
             return
+        events = session_state.get("ai_run_events") or []
+        if events:
+            with st.expander(f"Comments generation · {len(events)} recent recorded events"):
+                st.caption("Actual survey, model and tool callbacks are recorded as they happen. Only the latest 200 events are retained; no simulated activity or prompts are shown.")
+                st.dataframe(events, use_container_width=True, hide_index=True, height=min(380, 42 + 35 * len(events)))
     current = _choose(work, accounts, session_state, marked)
-    if comments:
+    if comments and running_job(session_state) is not None:
+        st.info("Investigation running. You can navigate and inspect the source/comment; edits, chat and export resume when it finishes so no competing model calls or reading changes race this attempt.")
+        d = _described(work, current)
+        if d is not None:
+            view = _excel_view(work, work.source.dfs[current], d)
+            if view is not None:
+                st.caption(f"Excel · {d['sheet']} · current reporting reading")
+                st.dataframe(view, use_container_width=True, height=TABLE_HEIGHT)
+        _comment(work, current)
+    elif comments:
         _tab_grid(work, current, accounts, current, session_state, marked.get(current), notes.get(current))
     else:
         _data_view(work, current, session_state)                    # the run failed: what was read, no agent

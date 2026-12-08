@@ -1598,6 +1598,13 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
             review("BASIS_NOT_STATED", "binding",
                    f"{refs} come from {differing[0].get('where') or 'a bound range'} ({stage}), which does not tie to the adjusted balance: "
                    "the sentence must say its basis (管理层口径下, per the management accounts, 审定数...)")
+    # A same-tab workpaper may be quoted on its own terms; its presence is not
+    # a tie to the authoritative adjusted balance. Check words as well as kind.
+    unchecked = [f for f in cited_facts if f.get("adjusted_check") in ("differs", "not_comparable")]
+    if unchecked and _has(text, ("构成", "组成", "其中", "主要为", "主要由", "consist", "made up of", "comprise", "of which")) and not _has(text, _BEFORE_ADJUSTMENT):
+        f = unchecked[0]
+        review("SUPPORT_NOT_TIED", "binding", f"{f['ref']} ({f.get('sheet')}!{f.get('where')}): {f['adjusted_check']} against the adjusted balance. "
+               "State what the separate table shows on its own basis, or provide a dated reconciliation before describing the adjusted make-up.")
     claim_periods = set(claim["periods"])
     latest_declared = max(claim_periods) if claim_periods else None
 
@@ -2692,10 +2699,10 @@ def _wan(value: float) -> float:
     return float(wan.quantize(places, rounding=ROUND_HALF_UP))
 
 
-def _supporting_view(contract: EvidenceContract, totals: Dict[str, float], shown_periods: List[str], *, max_tables: int = 3,
-                     max_rows: int = 15) -> List[Dict[str, Any]]:
+def _supporting_view(contract: EvidenceContract, totals: Dict[str, float], shown_periods: List[str], *, max_tables: int = 8,
+                     max_rows: int = 30) -> List[Dict[str, Any]]:
     """The other tables of the account's tab, as the preparer laid them out: one row per line, one ref and one 万元 figure per
-    column. Rows of 1% or more of the account's latest total, and every subtotal; at most fifteen a table, three tables."""
+    column. Rows of 1% or more of the account's latest total, and every subtotal; at most thirty a table, eight tables."""
     tables: Dict[str, Dict[str, Any]] = {}
     for f in contract.facts:
         if f["role"] != ROLE_SUPPORT:
@@ -2727,6 +2734,12 @@ def _supporting_view(contract: EvidenceContract, totals: Dict[str, float], shown
                          **({"subtotal": True} if cells["subtotal"] else {})})
         entry = {"title": t["title"], "where": t["where"],
                  "columns": [{"head": h, "period": p, **({"period_assumed": True} if a else {})} for h, p, a in cols], "rows": rows}
+        indexed = {(f.get("column") or "", f["period"], bool(f.get("period_assumed"))): f for f in contract.facts
+                   if f.get("table") == tid and f.get("adjusted_check")}
+        for column in entry["columns"]:
+            f = indexed.get((column["head"], column["period"], bool(column.get("period_assumed"))))
+            if f:
+                column["adjusted_check"] = f["adjusted_check"]
         bound = [f for f in contract.facts if f.get("table") == tid and f.get("binding")]
         if bound:
             # a range the agent bound (agent/explore.py): its stage and how it ties to the adjusted balance decide how it may be written
@@ -2823,6 +2836,8 @@ def evidence_view(contract: EvidenceContract, *, max_lines: int = 30, min_lines:
     rest_refs = set((rest or {}).get("refs") or [])
     omitted = len(left)
     tables = _supporting_view(contract, totals, shown_periods)
+    n_tables = len({f["table"] for f in contract.facts if f["role"] == ROLE_SUPPORT
+                    and (f.get("period_assumed") or f["period"] in shown_periods)})
     related = [{"account": f.get("from_account") or f["line"], "ref": f["ref"], "period": f["period"], "wan": _wan(f["value"]),
                 **({"flow": True} if str(f.get("statement") or "").upper().startswith("IS") else {})}
                for f in contract.facts if f["role"] == ROLE_RELATED]
@@ -2851,10 +2866,12 @@ def evidence_view(contract: EvidenceContract, *, max_lines: int = 30, min_lines:
         "annualization": contract.annualization,
         "derived": [{k: d.get(k) for k in ("ref", "kind", "periods", "value", "pct", "valid", "invalid_reason", "formula")}
                     for d in contract.derived if d.get("ref") not in rest_refs],
-        "notes": [{"ref": n["ref"], "kind": n["kind"], "period": n.get("period"), "text": n["text"]} for n in contract.notes],
+        "notes": [{"ref": n["ref"], "kind": n["kind"], "period": n.get("period"), "text": n["text"],
+                   **({"source": f"{n['sheet']}!{n['address']}"} if n.get("sheet") and n.get("address") else {})} for n in contract.notes],
         "totals": [fact_view(f) for f in contract.facts if f["role"] == ROLE_TOTAL],
         "components": {"periods": shown_periods, "lines": rows_out, **({"rest": rest} if rest else {})},
         **({"supporting_tables": tables} if tables else {}),
+        **({"supporting_tables_not_shown": n_tables - len(tables)} if n_tables > len(tables) else {}),
         **({"related": related} if related else {}),
         **({"related_total": group_totals} if group_totals else {}),
         "components_not_shown": omitted,

@@ -162,10 +162,11 @@ def _title_period(texts: Sequence[str], periods: Sequence[str]) -> Optional[str]
     return None
 
 
-def read_block(raw: pd.DataFrame, region: Region, *, periods: Sequence[str], multiplier: float, max_rows: int = 25,
-               max_columns: int = 6) -> Optional[Dict[str, Any]]:
+def read_block(raw: pd.DataFrame, region: Region, *, periods: Sequence[str], multiplier: float, max_rows: Optional[int] = 25,
+               max_columns: Optional[int] = 6) -> Optional[Dict[str, Any]]:
     """One rectangle as a table: {title, where, unit, columns: [{header, period, assumed}], rows: [{label, values}]}.
-    None when it is not a table of amounts (no label column, fewer than three numbers, a rate grid, a tie-out)."""
+    None when it is not a table of amounts (no label column, fewer than three numbers, a rate grid, a tie-out).
+    Pass None for either limit to retain every qualifying row/column for source inspection."""
     r0, r1, c0, c1 = region
     cells = {(r, c): raw.iat[r, c] for r in range(r0, r1 + 1) for c in range(c0, c1 + 1)}
     text = {k: cell_text(v) for k, v in cells.items()}
@@ -250,7 +251,8 @@ def read_block(raw: pd.DataFrame, region: Region, *, periods: Sequence[str], mul
             columns = adjusted
     if not columns:
         return None
-    columns = columns[:max_columns]
+    if max_columns is not None:
+        columns = columns[:max_columns]
     rows: List[Dict[str, Any]] = []
     for r in range(first_data, r1 + 1):
         label = text[(r, label_col)]
@@ -284,7 +286,7 @@ def read_block(raw: pd.DataFrame, region: Region, *, periods: Sequence[str], mul
     entry_like = sum(1 for x in rows if re.fullmatch(r"\s*(\d{4}[/.-]\d{1,2}[/.-]\d{1,2}.*|\d{4,}\s*)", x["label"]))
     if entry_like * 2 >= len(rows):
         return None                                    # labelled by dates or codes: a listing of entries, not a breakdown
-    if len(rows) > max_rows:
+    if max_rows is not None and len(rows) > max_rows:
         keep = {id(x) for x in sorted(rows, key=lambda x: -max(abs(v) for v in x["values"].values()))[:max_rows]}
         keep |= {id(x) for x in rows if x["total"]}
         rows = [x for x in rows if id(x) in keep]
@@ -311,7 +313,7 @@ def _is_template(block: Dict[str, Any]) -> bool:
     if re.search(r"(?:ZZ|XX|xx)\s*[年月日]|\b20(?:ZZ|XX|xx)\b", str(block.get("title") or "")):
         return True
     labels = [str(x.get("label") or "").strip() for x in block.get("rows") or []]
-    return sum(1 for label in labels if re.fullmatch(r"(?:客商|供应商|客户|公司|项目|租户)\s*\d+", label)) >= 2
+    return sum(1 for label in labels if re.fullmatch(r"(?:客商|供应商|客户|公司|项目|租户|supplier|customer|tenant|company|vendor)\s*[-#]?\s*\d+", label, re.I)) >= 2
 
 
 def find_supporting_blocks(raw: pd.DataFrame, exclude: Sequence[Region], *, periods: Sequence[str], multiplier: float = 1.0,
@@ -365,3 +367,136 @@ def main_region(attrs: Dict[str, Any], width: int, last_row: Optional[int] = Non
     cols += [c.get("col_idx") for c in attrs.get("adjacent_detail_columns") or [] if c.get("col_idx") is not None]
     right = max(cols) if cols else width - 1
     return (max(0, int(start) - 6), int(end) + 1, 0, int(right))
+
+
+def _disjoint_regions(grid: List[List[bool]], region: Region, exclude: Sequence[Region]) -> List[Region]:
+    """Split component boxes on wholly blank rows/columns and excluded ranges.
+
+    The legacy reader bridges small gaps to tolerate sparse tables. For source
+    candidates, that must not combine two tables separated by a blank column or
+    row, or give a candidate a range that includes part of the main schedule.
+    """
+    r0, r1, c0, c1 = region
+    for er0, er1, ec0, ec1 in exclude:
+        a, b, x, y = max(r0, er0), min(r1, er1), max(c0, ec0), min(c1, ec1)
+        if a > b or x > y:
+            continue
+        pieces = [(r0, a - 1, c0, c1), (b + 1, r1, c0, c1),
+                  (a, b, c0, x - 1), (a, b, y + 1, c1)]
+        return [box for piece in pieces if piece[0] <= piece[1] and piece[2] <= piece[3]
+                for box in _disjoint_regions(grid, piece, exclude)]
+    filled = [(r, c) for r in range(r0, r1 + 1) for c in range(c0, c1 + 1) if grid[r][c]]
+    if not filled:
+        return []
+    r0, r1 = min(r for r, _ in filled), max(r for r, _ in filled)
+    c0, c1 = min(c for _, c in filled), max(c for _, c in filled)
+    for r in range(r0 + 1, r1):
+        if not any(grid[r][c] for c in range(c0, c1 + 1)):
+            return (_disjoint_regions(grid, (r0, r - 1, c0, c1), exclude) +
+                    _disjoint_regions(grid, (r + 1, r1, c0, c1), exclude))
+    for c in range(c0 + 1, c1):
+        if not any(grid[r][c] for r in range(r0, r1 + 1)):
+            return (_disjoint_regions(grid, (r0, r1, c0, c - 1), exclude) +
+                    _disjoint_regions(grid, (r0, r1, c + 1, c1), exclude))
+    return [(r0, r1, c0, c1)]
+
+
+def _provenance(sheet: str, region: Region, origin: str) -> Dict[str, Any]:
+    cells = where(region)
+    quoted = str(sheet).replace("'", "''")
+    return {"sheet": sheet, "range": cells, "source": f"'{quoted}'!{cells}",
+            "region": list(region), "origin": origin, "coordinate_basis": "worksheet_zero_based"}
+
+
+def _source_cells(raw: pd.DataFrame, region: Region, sheet: str,
+                  grid: Optional[List[List[bool]]] = None) -> List[Dict[str, Any]]:
+    r0, r1, c0, c1 = region
+    cells = []
+    for r in range(r0, r1 + 1):
+        for c in range(c0, c1 + 1):
+            if grid is not None and not grid[r][c]:
+                continue
+            value = raw.iat[r, c]
+            text = cell_text(value)
+            if text:
+                cells.append({"row": r, "col": c, "cell": f"{column_letter(c)}{r + 1}",
+                              "sheet": sheet, "text": text, "number": coerce_numeric(value)})
+    return cells
+
+
+def find_same_tab_candidates(raw: pd.DataFrame, exclude: Sequence[Region], *, sheet_name: str,
+                             periods: Sequence[str], multiplier: float = 1.0,
+                             entity: str = "") -> List[Dict[str, Any]]:
+    """All disjoint supporting blocks on this one bound tab, with cell provenance.
+
+    This is an inspection API, not an account-detail selector. Text-only notes,
+    unrelated workpapers, other-entity blocks and templates remain identifiable
+    candidates; none is promoted to a fact, permission or presentation table.
+    Parsed amount tables reuse read_block (including its adjusted-stage rule),
+    but have no top-four/top-25/top-six budget. The raw cells retain all stages.
+    Hidden tabs must be refused by the caller, just as for the legacy reader.
+    """
+    if raw is None or raw.empty:
+        return []
+    grid = _filled(raw)
+    for r0, r1, c0, c1 in exclude:
+        for r in range(max(0, r0), min(len(grid), r1 + 1)):
+            for c in range(max(0, c0), min(len(grid[r]), c1 + 1)):
+                grid[r][c] = False
+    regions = sorted(set(box for component in _components(grid, [])
+                         for box in _disjoint_regions(grid, component, exclude)))
+    candidates = []
+    for region in regions:
+        cells = _source_cells(raw, region, sheet_name, grid)
+        if not cells:
+            continue
+        table = read_block(raw, region, periods=periods, multiplier=multiplier,
+                           max_rows=None, max_columns=None)
+        title = (table or {}).get("title") or next((c["text"] for c in cells if c["number"] is None), cells[0]["text"])
+        provenance = _provenance(sheet_name, region, "same_tab_supporting_block")
+        candidates.append({"sheet": sheet_name, "where": where(region), "title": title,
+                           "provenance": provenance, "cells": cells, "table": table,
+                           "binding_status": "candidate", "requires_binding": True,
+                           "eligible_as_account_detail": False,
+                           "other_entity": _names_another_entity(title, entity),
+                           "template": _is_template(table) if table else False})
+    return candidates
+
+
+def collect_source_inputs(raw: pd.DataFrame, attrs: Dict[str, Any], *, sheet_name: str = "",
+                          exclude: Sequence[Region] = ()) -> Dict[str, Any]:
+    """Build the additive source-input view without modifying legacy attributes.
+
+    Normalized frames carry this as attrs['source_inputs']. A source-session
+    caller can also rebuild it with its raw bound sheet and attrs, optionally
+    excluding all other schedules bound on that same sheet. No workbook search,
+    provider or OCR operation is performed here.
+    """
+    sheet = str(sheet_name or (attrs.get("integrity") or {}).get("sheet_name") or attrs.get("sheet_name") or "")
+    region = attrs.get("main_source_region")
+    if region is None:
+        region = main_region(attrs, raw.shape[1])
+    if region is None or raw.empty:
+        return {"sheet": sheet, "adjacent_columns": [], "adjacent_cells": [], "supporting_candidates": []}
+    r0, r1, c0, c1 = (int(v) for v in region)
+    r0, r1, c0, c1 = max(0, r0), min(len(raw) - 1, r1), max(0, c0), min(raw.shape[1] - 1, c1)
+    columns = list(attrs.get("adjacent_detail_columns") or [])
+    rhs_cols = [int(c["col_idx"]) for c in columns if c.get("col_idx") is not None]
+    rhs = (r0, r1, min(rhs_cols), max(rhs_cols)) if rhs_cols else None
+    # An explicitly recorded source region is the numeric schedule only. The
+    # contiguous RHS belongs to it; disjoint blocks beyond its separator do not.
+    exclusions = [(r0, r1, c0, max([c1] + rhs_cols)), *exclude]
+    periods = sorted({str(c["date"]) for c in attrs.get("normalized_columns") or [] if c.get("date")})
+    integrity = attrs.get("integrity") or {}
+    return {"sheet": sheet,
+            "main_table": _provenance(sheet, (r0, r1, c0, c1), "main_schedule"),
+            "adjacent_range": _provenance(sheet, rhs, "rhs_columns") if rhs else None,
+            "adjacent_columns": [{**c, "provenance": _provenance(sheet, (r0, r1, int(c["col_idx"]), int(c["col_idx"])),
+                                                                  "rhs_columns")} for c in columns],
+            "adjacent_cells": _source_cells(raw, rhs, sheet) if rhs else [],
+            "supporting_candidates": find_same_tab_candidates(
+                raw, exclusions, sheet_name=sheet, periods=periods,
+                multiplier=float(attrs.get("source_multiplier") or 1), entity=str(attrs.get("entity_name") or "")),
+            "authority": {"preferred_stage": integrity.get("preferred_stage"),
+                          "effective_stage": integrity.get("effective_stage"),
+                          "rule": "Candidates do not replace indicative adjusted or Financials authority."}}
