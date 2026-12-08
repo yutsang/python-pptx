@@ -62,7 +62,7 @@ d20edb2c1780b325  ad-hoc/workbench/import_audit.py
 b7fde54d09cefd40  ad-hoc/workbench/inventory_sources.py
 8f7cf3ef9c7ed1f4  ad-hoc/workbench/issue_cases.py
 0203ba2118b73dae  ad-hoc/workbench/list_archived_runs.py
-3693eeee1f91c60c  ad-hoc/workbench/migration_checks.py
+a77c569cbe624756  ad-hoc/workbench/migration_checks.py
 766dc1581f9b8411  ad-hoc/workbench/period_audit.py
 4f64e963f0f16d4d  ad-hoc/workbench/ping_model.py
 d549e3d09860d9cc  ad-hoc/workbench/portfolio_trial.py
@@ -124,6 +124,7 @@ bc182f36fa8b8fe1  ad-hoc/workbench/test_slim_compare.py
 617ec2bacd9b6207  ad-hoc/workbench/test_tab_context.py
 e019b0fefebc400e  ad-hoc/workbench/test_text_transfer.py
 3d508fe8f2685f22  ad-hoc/workbench/test_ui_jobs.py
+1445790a8b9870df  ad-hoc/workbench/test_variants_build.py
 c4f388463da35639  ad-hoc/workbench/test_verify_update.py
 34ce76f9c6fb357a  ad-hoc/workbench/test_workbench_connectivity.py
 3f74350f975d8294  ad-hoc/workbench/test_workspace.py
@@ -181,7 +182,7 @@ e1efc6fff6a4f606  fdd_utils/ai/validator.py
 5cd6250a1b7a732f  fdd_utils/config.example.yml
 128f32e00c26502e  fdd_utils/delivery.py
 84fd6d8951348874  fdd_utils/financial_common.py
-1381832297693e68  fdd_utils/financial_display_format.py
+4c1139840f4a6dd3  fdd_utils/financial_display_format.py
 8caf76b40bb5bfe9  fdd_utils/keyword_registry.py
 8a21199a5b568860  fdd_utils/mappings.yml
 317649501c10ada5  fdd_utils/pptx/__init__.py
@@ -216,10 +217,10 @@ a380cad8f6129707  fdd_utils/usage_ledger.py
 d04ddb7918fb8dbd  fdd_utils/workbook/__init__.py
 3bdea9e88314c151  fdd_utils/workbook/analysis.py
 295763451eee1259  fdd_utils/workbook/authority.py
-29fdefb3b7f654a9  fdd_utils/workbook/databook.py
+3e31102939cf0ce8  fdd_utils/workbook/databook.py
 c2af722b1e599803  fdd_utils/workbook/digest.py
 e9bb5da0eb5a5ab6  fdd_utils/workbook/entity.py
-2c9a6e7ea08fbcb4  fdd_utils/workbook/flow.py
+88595bf1a8cddbab  fdd_utils/workbook/flow.py
 a622d4e3ea13ccf0  fdd_utils/workbook/image_support.py
 eef1a1f86d8abc8b  fdd_utils/workbook/inspector.py
 4f9b0d9a4d003120  fdd_utils/workbook/mapping.py

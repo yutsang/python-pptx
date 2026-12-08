@@ -91,11 +91,12 @@ def format_in_unit(value, divisor: float, decimals: int) -> str:
         return "0"
     return f"{float(value) / divisor:,.{decimals}f}"
 
-def handle_retained_earnings(df: pd.DataFrame, language: str) -> pd.DataFrame:
+def handle_retained_earnings(df: pd.DataFrame, language: str, *, copy: bool = True) -> pd.DataFrame:
+    """copy=False: the caller owns df and has no use for it as it was, so it is changed in place (see add_language_display_columns)."""
     if df is None or df.empty:
         return df
 
-    df_modified = df.copy()
+    df_modified = df.copy() if copy else df
     desc_col = df_modified.columns[0]
     rename_map: dict[str, str] = {}
     retained_earnings_keywords_chi = ["未分配利润", "留存收益", "盈余公积"]
@@ -159,15 +160,19 @@ def handle_retained_earnings(df: pd.DataFrame, language: str) -> pd.DataFrame:
     return df_modified
 
 
-def add_language_display_columns(df: pd.DataFrame, language: str) -> pd.DataFrame:
+def add_language_display_columns(df: pd.DataFrame, language: str, *, copy: bool = True) -> pd.DataFrame:
     """Build the _formatted columns the model reads, all in ONE unit chosen
     across the whole account and recorded in attrs["display_unit_label"] for
     the prompt to state once. See choose_display_unit for why per-figure units
-    were wrong."""
+    were wrong.
+
+    copy=False (2026-12-08): the caller built df for this call alone (the variant builder in workbook/databook.py) and has no use for it
+    as it was, so the columns are added to it and it is returned. Each copy of a frame whose attrs hold other frames copies those too:
+    the builder made three of these per variant per sheet, 2.1 s of a 5.4 s build on a real book. Others call it with the default."""
     if df is None or df.empty or not language:
         return df
 
-    df_modified = df.copy()
+    df_modified = df.copy() if copy else df
     numeric_cols = [
         col for col in df_modified.columns[1:]
         if not str(col).endswith("_formatted")
@@ -175,7 +180,7 @@ def add_language_display_columns(df: pd.DataFrame, language: str) -> pd.DataFram
         and pd.api.types.is_numeric_dtype(df_modified[col])
     ]
     if not numeric_cols:
-        return handle_retained_earnings(df_modified, language)
+        return handle_retained_earnings(df_modified, language, copy=copy)
 
     every_value = [v for col in numeric_cols for v in df_modified[col].tolist()]
     divisor, label, decimals = choose_display_unit(every_value, language)
@@ -186,7 +191,7 @@ def add_language_display_columns(df: pd.DataFrame, language: str) -> pd.DataFram
     df_modified.attrs["display_unit_label"] = label
     df_modified.attrs["display_unit_divisor"] = divisor
     df_modified.attrs["display_unit_decimals"] = decimals
-    return handle_retained_earnings(df_modified, language)
+    return handle_retained_earnings(df_modified, language, copy=False)       # df_modified is this call's own whichever way it was made
 
 
 def prepare_display_dataframe(

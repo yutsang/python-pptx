@@ -38,7 +38,7 @@ def _update_display_description_map(df: pd.DataFrame, mapping: dict[str, str]) -
     df.attrs["display_description_map"] = existing
 
 
-def filter_detail_accounts(df: pd.DataFrame) -> pd.DataFrame:
+def filter_detail_accounts(df: pd.DataFrame, *, copy: bool = True) -> pd.DataFrame:
     """
     Filter out detail sub-account rows, keeping only main account totals.
     Removes rows with patterns like "应付利息_借款利息" or containing "  " (indentation).
@@ -46,6 +46,8 @@ def filter_detail_accounts(df: pd.DataFrame) -> pd.DataFrame:
     
     Args:
         df: DataFrame with account descriptions
+        copy: False when the caller built df for this call alone (the variant builder): the copy taken first is skipped. The rows are
+            then chosen by a mask, which makes a new frame before anything is assigned, so df itself is not written to either way.
         
     Returns:
         Filtered DataFrame with cleaned descriptions
@@ -53,7 +55,7 @@ def filter_detail_accounts(df: pd.DataFrame) -> pd.DataFrame:
     if df is None or df.empty:
         return df
     
-    df_filtered = df.copy()
+    df_filtered = df.copy() if copy else df
     
     # Get the first column name (description column)
     desc_col = df_filtered.columns[0]
@@ -98,7 +100,7 @@ def filter_detail_accounts(df: pd.DataFrame) -> pd.DataFrame:
     return df_filtered
 
 
-def filter_zero_value_rows(df: pd.DataFrame, tolerance: float = 0.01) -> pd.DataFrame:
+def filter_zero_value_rows(df: pd.DataFrame, tolerance: float = 0.01, *, copy: bool = True) -> pd.DataFrame:
     """
     Remove rows where the numeric value column is zero/insignificant or missing.
 
@@ -122,6 +124,8 @@ def filter_zero_value_rows(df: pd.DataFrame, tolerance: float = 0.01) -> pd.Data
             production. Now explicitly skips INTERNAL_ROW_KEY when picking
             the value column.
         tolerance: Absolute value threshold treated as zero
+        copy: False when the caller built df for this call alone (the variant builder): the copy taken first is skipped; the rows are
+            chosen with .loc, which makes the frame that is returned, so df is not written to either way.
 
     Returns:
         Filtered DataFrame containing only meaningful numeric rows
@@ -129,7 +133,7 @@ def filter_zero_value_rows(df: pd.DataFrame, tolerance: float = 0.01) -> pd.Data
     if df is None or df.empty or len(df.columns) < 2:
         return df
 
-    filtered_df = df.copy()
+    filtered_df = df.copy() if copy else df
     desc_col = filtered_df.columns[0]
     value_col = next((c for c in filtered_df.columns[1:] if c != INTERNAL_ROW_KEY), None)
     if value_col is None:
@@ -262,15 +266,17 @@ def build_dataframe_variants_from_normalized_results(
             if source_df is None:
                 continue
 
+            # extracted_df is this loop's own copy, so the three steps below need not copy it again (each copy of a frame whose attrs hold
+            # other frames copies those as well: 5.0 s of the 5.4 s this function took on a real book, 2026-12-08)
             extracted_df = source_df.copy()
             if extracted_df is None or extracted_df.empty:
                 continue
 
             if not spec["keep_zero_rows"]:
-                extracted_df = filter_zero_value_rows(extracted_df)
+                extracted_df = filter_zero_value_rows(extracted_df, copy=False)
 
             if spec["filter_details"]:
-                extracted_df = filter_detail_accounts(extracted_df)
+                extracted_df = filter_detail_accounts(extracted_df, copy=False)
 
             if extracted_df is None or extracted_df.empty:
                 continue
@@ -283,7 +289,7 @@ def build_dataframe_variants_from_normalized_results(
             extracted_df.attrs["display_key"] = display_key
 
             if report_language and len(extracted_df.columns) > 1:
-                extracted_df = add_language_display_columns(extracted_df, report_language)
+                extracted_df = add_language_display_columns(extracted_df, report_language, copy=False)
                 post_format_attrs = dict(extracted_df.attrs)
                 extracted_df.attrs.update(source_df.attrs)
                 extracted_df.attrs.update(post_format_attrs)

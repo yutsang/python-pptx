@@ -128,6 +128,7 @@ ad-hoc/workbench/test_state.py
 ad-hoc/workbench/test_tab_context.py
 ad-hoc/workbench/test_text_transfer.py
 ad-hoc/workbench/test_ui_jobs.py
+ad-hoc/workbench/test_variants_build.py
 ad-hoc/workbench/test_verify_update.py
 ad-hoc/workbench/test_workbench_connectivity.py
 ad-hoc/workbench/test_workspace.py

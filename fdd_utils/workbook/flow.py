@@ -50,39 +50,34 @@ def process_workbook_data(
         time.perf_counter() - process_started,
     )
 
-    def _build_variants():
-        dataframe_variants = build_dataframe_variants_from_normalized_results(
-            normalized_results=normalized_results,
-            workbook_list=normalized_workbook_list,
-            report_language=language,
-            variant_specs=[
-                {
-                    "name": f"{view_name}_{variant}",
-                    "variant": variant,
-                    "filter_details": filter_details,
-                    "keep_zero_rows": False,
-                }
-                for view_name, filter_details in (("display", False), ("detail", True))
-                for variant in ("original", "default", "analysis")
-            ],
-        )
-        # Use analysis variant (all Indicative adjusted periods) as primary for AI
-        primary = dataframe_variants.get("detail_analysis", {}).get("dfs", {})
-        if not primary:
-            primary = dataframe_variants.get("detail_default", {}).get("dfs", {})
-        primary_list = dataframe_variants.get("detail_analysis", {}).get("workbook_list", [])
-        if not primary_list:
-            primary_list = dataframe_variants.get("detail_default", {}).get("workbook_list", [])
-        return (
-            dataframe_variants.get("display_original", {}).get("dfs", {}),
-            dataframe_variants.get("display_original", {}).get("workbook_list", []),
-            dataframe_variants.get("display_default", {}).get("dfs", {}),
-            dataframe_variants.get("detail_original", {}).get("dfs", {}),
-            primary,
-            primary_list,
-        )
+    # Six variants used to be built, then six again when Financials changed a total: only four of them are ever returned (detail_default
+    # only stands in for detail_analysis when that one is empty), and the second round was the first one repeated. The frames the
+    # authority step reads are the primary ones, so they are built first; the other three are built once the totals are settled.
+    # Each variant is built from the normalized results on its own, so which are built together changes nothing in any of them
+    # (2026-12-08: 12 builds -> 5, or 4 when no total changed; a real book's Process Data 9.1 s -> 5.8 s).
+    def _variant_specs(*names):
+        return [{"name": name, "variant": name.split("_", 1)[1], "filter_details": name.startswith("detail"), "keep_zero_rows": False}
+                for name in names]
 
-    display_dfs_original, display_workbook_list, display_dfs, dfs_original, dfs, workbook_list = _build_variants()
+    def _build(*names):
+        return build_dataframe_variants_from_normalized_results(
+            normalized_results=normalized_results, workbook_list=normalized_workbook_list, report_language=language,
+            variant_specs=_variant_specs(*names))
+
+    def _build_primary():
+        # The analysis variant (all Indicative adjusted periods) is primary for the AI
+        built = _build("detail_analysis")
+        if not built.get("detail_analysis", {}).get("dfs") or not built.get("detail_analysis", {}).get("workbook_list"):
+            built.update(_build("detail_default"))
+        primary = built.get("detail_analysis", {}).get("dfs", {})
+        if not primary:
+            primary = built.get("detail_default", {}).get("dfs", {})
+        primary_list = built.get("detail_analysis", {}).get("workbook_list", [])
+        if not primary_list:
+            primary_list = built.get("detail_default", {}).get("workbook_list", [])
+        return primary, primary_list
+
+    dfs, workbook_list = _build_primary()
     _lap("variants")
 
     # Which cells of which tabs these frames carry to the model (digest.py).
@@ -147,13 +142,20 @@ def process_workbook_data(
             logger.warning("Financials authority not applied: %s: %s", type(exc).__name__, exc)
         _lap("authority")
         if financials_authority:
-            display_dfs_original, display_workbook_list, display_dfs, dfs_original, dfs, workbook_list = _build_variants()
+            dfs, workbook_list = _build_primary()
             if _digest:
                 try:
                     mark_reached(_digest, dfs)
                 except Exception as exc:
                     logger.warning("Workbook digest: reach not marked: %s", exc)
             _lap("variants_rebuild")
+
+    rest = _build("display_original", "display_default", "detail_original")
+    display_dfs_original = rest.get("display_original", {}).get("dfs", {})
+    display_workbook_list = rest.get("display_original", {}).get("workbook_list", [])
+    display_dfs = rest.get("display_default", {}).get("dfs", {})
+    dfs_original = rest.get("detail_original", {}).get("dfs", {})
+    _lap("variants")
 
     # Each account's audit and indicative adjustments, read off the bridge
     # sheets (authority.adjustment_bridge). After every rebuild of the variants,
