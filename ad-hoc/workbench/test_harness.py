@@ -873,6 +873,31 @@ class ChatTurns(unittest.TestCase):
         self.assertIn("F96", run.answer["text"])
         self.assertEqual(run.answer["explanation"], said)
         self.assertEqual(run.report.get("refused_codes") or [], [])
+        self.assertTrue(run.report.get("explained"), "the page then leaves the verifier's text and the list of reads out of the bubble")
+        self.assertIn("about 150 characters", C.system_prompt("ask", self.source, "Eng", harness=frozenset(H.PARTS)))
+
+    def test_a_bubble_with_an_explanation_has_no_second_copy_of_the_refusals_and_the_reads_and_one_without_keeps_them(self):
+        from fdd_utils.ui import review_flow as RF
+        refused = [{"text": "the refused sentence", "findings": [{"code": "WRONG_PERIOD", "message": "m"}], "where": ["F1: AR!row 2"], "refs": ["F1"], "check": "c"}]
+        reads = [{"tool": "read_source_block", "ok": True, "location": "AR!A1:AN30", "args": {}}]
+        for explained in (True, False):
+            turn = SimpleNamespace(text="The sentence clashes with N7.", unresolved=[], question="", ok=True, stop_reason="answered",
+                                   report={"explained": explained, "rejected_sentences": refused, "source_reads": reads})
+            text = RF._turn_text(turn)
+            self.assertIn("The sentence clashes with N7.", text)
+            self.assertEqual("Rejected sentence" in text, not explained)
+            self.assertEqual("Workbook investigation" in text, not explained)
+
+    def test_titles_a_word_apart_about_the_same_account_are_one_finding_only_with_the_part_on(self):
+        from fdd_utils.agent import findings as FD
+        recorded = [{"title": "借款余额重大，占总负债比例较高且已披露", "accounts": ["长期借款"]}, {"title": "净债务为正", "accounts": ["长期借款", "货币资金"]}]
+        again = {"title": "借款余额重大，但占总负债比例较高且已披露", "accounts": ["长期借款"]}
+        self.assertIsNone(FD._same_finding(again, recorded))
+        self.assertEqual(FD._same_finding(again, recorded, fuzzy=True), 0)
+        other = {"title": "长期借款利率上升导致财务费用增加", "accounts": ["长期借款"]}
+        self.assertIsNone(FD._same_finding(other, recorded, fuzzy=True), "a different finding about the same account stays its own")
+        elsewhere = {"title": "借款余额重大，但占总负债比例较高且已披露", "accounts": ["应付账款"]}
+        self.assertIsNone(FD._same_finding(elsewhere, recorded, fuzzy=True), "another account is another finding")
 
     def test_a_figure_in_an_explanation_that_the_page_and_the_tools_do_not_carry_is_refused_and_the_next_reply_may_fix_it(self):
         self.source.harness = frozenset(H.PARTS)

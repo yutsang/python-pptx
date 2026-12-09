@@ -819,6 +819,11 @@ def _clean_finding(step: Dict[str, Any]) -> Dict[str, Any]:
             "figures": [x for x in (step.get("figures") or []) if isinstance(x, dict)][:6] if isinstance(step.get("figures"), list) else []}
 
 
+def _focus_on(source: Any) -> bool:
+    from . import harness as H
+    return H.on(source, "focus")
+
+
 def _title_key(title: str) -> str:
     import re
     return re.sub(r"[\s\W_]+", "", str(title or "")).casefold()
@@ -830,17 +835,33 @@ def _finding_sig(finding: Dict[str, Any]) -> Tuple[str, str, Tuple[str, ...]]:
             tuple(_title_key(str(x.get("expr"))) for x in finding.get("figures") or []))
 
 
-def _same_finding(finding: Dict[str, Any], recorded: List[Dict[str, Any]]) -> Optional[int]:
+#: with agent.harness "focus": two titles about the same account whose character pairs overlap this much are one finding
+SIMILAR_TITLE = 0.6
+
+
+def _pairs(text: str) -> set:
+    return {text[i:i + 2] for i in range(len(text) - 1)}
+
+
+def _same_finding(finding: Dict[str, Any], recorded: List[Dict[str, Any]], fuzzy: bool = False) -> Optional[int]:
     """The index of a recorded finding this one repeats: the same title once spaces and punctuation are left out, or one title inside the other
-    about the same account ("未分配利润与净利润不一致" and "未分配利润与净利润不一致，可能存在股利分配或调整"). None: it is new."""
+    about the same account ("未分配利润与净利润不一致" and "未分配利润与净利润不一致，可能存在股利分配或调整"). None: it is new.
+    `fuzzy` (agent.harness "focus", 2026-12-09, a review of the third run: one finding about borrowings was written five times and one about net debt twice,
+    each a character or two from the one before, a "但" put in or a phrase moved): titles about the same account whose character pairs overlap by SIMILAR_TITLE
+    or more are the same finding, and the later one replaces the earlier as an update does."""
     key = _title_key(finding.get("title"))
     accounts = {str(a).casefold() for a in finding.get("accounts") or []}
     for i, f in enumerate(recorded):
         other = _title_key(f.get("title"))
         if key and other == key:
             return i
-        if key and other and (key in other or other in key) and accounts & {str(a).casefold() for a in f.get("accounts") or []}:
+        shared = accounts & {str(a).casefold() for a in f.get("accounts") or []}
+        if key and other and (key in other or other in key) and shared:
             return i
+        if fuzzy and key and other and shared and len(key) >= 6 and len(other) >= 6:
+            a, b = _pairs(key), _pairs(other)
+            if a and b and len(a & b) / len(a | b) >= SIMILAR_TITLE:
+                return i
     return None
 
 
@@ -1279,7 +1300,7 @@ def investigate(source: Any, router: Any, *, role: str = "escalation", survey: A
                     finding["lines"] = sorted({names[a.casefold()][0] for a in finding["accounts"] if a.casefold() in names}
                                               | {x.name for x in lines if x.tab and x.tab in finding["accounts"]})
                     finding["bindings"] = sorted({b.id for ln in finding["lines"] for b in book.bindings_of(ln)})
-                same = _same_finding(finding, out["findings"])
+                same = _same_finding(finding, out["findings"], fuzzy=_focus_on(source))
                 if same is not None and (_finding_sig(out["findings"][same]) == _finding_sig(finding) or updates.get(same, 0) >= MAX_UPDATES):
                     # 2026-12-06, the fifth run: one finding sent fifteen times, each an update, until the replies ran out
                     reason = "the same as recorded" if _finding_sig(out["findings"][same]) == _finding_sig(finding) else f"updated {MAX_UPDATES} times already: it stands"

@@ -603,7 +603,9 @@ def harness_rules(harness: frozenset) -> str:
                  "answer.explanation (plain words; you may name refs such as F96 or N20 there). An explanation is not report text: the verifier\n"
                  "does not judge its sentences, it is never put into a comment, and Python checks one thing, that every amount in it is a figure the page\n"
                  "or a tool returned (a sum you worked out yourself is refused: ask compute_analysis). Use claims only for what the report itself\n"
-                 "should say about the book, each with its cites; never put an explanation of a refusal in claims.\n")
+                 "should say about the book, each with its cites; never put an explanation of a refusal in claims.\n"
+                 "Keep an explanation short, about 150 characters in three parts: what clashes (the word or figure against the evidence), what the workbook says\n"
+                 "(the ref and where), and what to do about it. Do not copy the refused sentence (the person is looking at it) or the verifier's wording.\n")
     if "focus" in harness:
         text += ("WHAT YOU HAVE READ: the evidence of the account in focus stays in the prompt for the whole turn (cut at "
                  f"{PIN_CHARS:,} characters), and so does any result you ask for again. The same call with the same arguments is not run twice: use what is shown, read something different, or answer.\n")
@@ -783,7 +785,7 @@ class AgentController:
                 # prompt was not read. The turn is told, where the model is looking, that the page already holds the reasons.
                 self._note("CONTROLLER: this question is about what the page shows. The CONTEXT FROM THE PAGE in the request lists what the checks found and why (the "
                            "refused sentences with their codes, what the write left to a person, the problems of the account). Read the account's evidence once if you need a figure, "
-                           "then answer in answer.explanation from that context; read more only for what it does not say.")
+                           "then answer in answer.explanation from that context, in about 150 characters (what clashes, what the workbook says, what to do); read more only for what it does not say.")
         if account and resolved_account is None:
             run.stop_reason, run.question = STOP_NEEDS_USER, f"The account '{account}' matches no single account in this workbook."
             return self._finish(run, usage, started)
@@ -894,6 +896,8 @@ class AgentController:
                     outcome = cl.verify_candidate(rejected, self.session.contracts, default_account=chat_lookup.account)
                     run.report["rejected_sentences"] = rejected_details(outcome.get("verdicts") or [], rejected, self.session.contracts)
                 if accepted:
+                    if (answer or {}).get("explanation"):
+                        run.report["explained"] = True         # the page then leaves out the verifier's text and the reads it would otherwise paste under the answer
                     run.answer, run.stop_reason = answer, STOP_ANSWERED
                     run.steps.append(record)
                     break

@@ -79,8 +79,12 @@ def _turn_text(turn: Any, via: str = "") -> str:
     if turn.question:
         lines.append(str(turn.question))
     from ..agent.chat_lookup import rejection_text, trace_text
-    lines += [rejection_text(d) for d in (turn.report or {}).get("rejected_sentences") or []]
-    trace = trace_text((turn.report or {}).get("source_reads") or [])
+    # an answer that carries an explanation (agent.harness "explain") says what the person asked; the refusals of the model's own earlier tries and the list of reads
+    # under it were the other half of a long bubble (2026-12-09, a review of the fourth run)
+    explained = bool((turn.report or {}).get("explained"))
+    if not explained:
+        lines += [rejection_text(d) for d in (turn.report or {}).get("rejected_sentences") or []]
+    trace = "" if explained else trace_text((turn.report or {}).get("source_reads") or [])
     if trace:
         lines.append(trace)
     if (turn.report or {}).get("model_error"):
@@ -575,7 +579,10 @@ def _reply(work: Any, key: str, text: str, session_state: Any, accounts: Optiona
             from ..agent.chat_lookup import rejected_details, rejection_text
             candidate = work.source.candidates.get(key)
             details = rejected_details((candidate.outcome.get("verdicts") if candidate else None) or [], getattr(candidate, "claims", None), work.source.contracts)
-            if details:
+            if details and (turn.report or {}).get("explained"):
+                answer += "\n\n" + "Checks: " + "; ".join(
+                    ", ".join(f"[{f.get('code')}]" for f in d.get("findings") or []) + (f" ({', '.join(d.get('refs') or [])})" if d.get("refs") else "") for d in details)
+            elif details:
                 answer += "\n\n" + "\n\n".join(rejection_text(d) for d in details)
         return answer, bool((turn.report or {}).get("model_error"))
     return _write_beside(work, key, request, session_state)
