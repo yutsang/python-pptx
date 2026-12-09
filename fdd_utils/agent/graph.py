@@ -916,6 +916,24 @@ def _explore_step(source: Any, survey: Survey, action: Dict[str, Any], shown_bef
     return _do_search(source, survey, line, query, why)
 
 
+def _log_survey(source: Any, survey: Any) -> None:
+    """With agent.harness on: what the survey ended with, one line a binding in force (the line, the range, how the range ties to it), in the harness log, so
+    that harness_report.py can print the bindings for a person to judge. A binding is a reading, and only a person can say it is the wrong one."""
+    from . import harness as H
+    if not H.parts_of(source):
+        return
+    try:
+        live = [b for b in survey.bindings.values() if b.status in ("in_force", "proposed")]
+        H.log_event(source, "survey", by="survey", lines=len(survey.lines), bindings=len(live), calls=survey.model_calls,
+                    text=", ".join(f"{k} {v}" for k, v in sorted({s: sum(1 for b in live if b.status == s) for s in {b.status for b in live}}.items())))
+        for b in live[:40]:
+            ties = sorted({str(t.get("status")) for t in (b.ties or {}).values()})
+            H.log_event(source, "binding", by=str(b.located_by), ok=b.status == "in_force", text=f"{b.line} <- {b.sheet}!{b.range} ({b.role})",
+                        answer=", ".join(ties) or "no tie", how=b.status)
+    except Exception:                                                        # noqa: BLE001 -- a log line is no reason to lose a survey
+        pass
+
+
 def explore_survey(source: Any, router: Any, *, role: str = "escalation", max_steps: int = 32, progress: Any = None,
                    on_step: Any = None) -> Survey:
     """The survey with agent.explore on: it works on the session's one state (Python's reading and its bindings, state.attach), with grep, stages,
@@ -1013,4 +1031,5 @@ def explore_survey(source: Any, router: Any, *, role: str = "escalation", max_st
                                  "gate": f"stopped: {stalled} replies in a row did nothing new"})
             break
     _publish_insights(source, survey)
+    _log_survey(source, survey)
     return survey

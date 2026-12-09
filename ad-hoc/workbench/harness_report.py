@@ -9,6 +9,11 @@ git-ignored and the report's output stays in the chat it is pasted into.
 
 It prints counts, why notes were refused, whether the summary came from the model, and the notes as they stand at the end (a note written and
 not taken out), each marked when it holds a figure (a note is a lead, and a figure in one must be read again before it is used).
+
+One paste is the whole of a harness test (2026-12-09): after the harness's own counts it prints the chat (a line a turn), the survey's bindings (a line
+each, for a person to judge), step 4 (a line a finding with how each figure recomputed), and the newest decks' delivery files (status, accounts by state,
+findings), so that the run with the flag on and the one before it, with the flag off, stand side by side. The same text is written to
+fdd_utils/output/harness_report_<time>.txt as UTF-8, to paste from when a Windows console garbles Chinese.
 """
 from __future__ import annotations
 
@@ -16,6 +21,7 @@ import argparse
 import json
 import re
 import sys
+import time
 from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, List
@@ -83,7 +89,68 @@ def summarise(rows: List[Dict[str, Any]]) -> str:
     figures = [n for n in notes if re.search(r"\d", n["text"])]
     out.append(f"notes at the end: {len(notes)}, {sum(len(n['text']) for n in notes)} of 2,400 characters; {len(figures)} hold a digit")
     out += [f"  {n['id']} [{n['scope']}] ({n['by']}) {n['text']}" for n in notes]
+    out += chat_lines(rows, comp) + survey_lines(rows) + findings_lines(rows)
     return "\n".join(out)
+
+
+def cut(text: Any, n: int = 100) -> str:
+    return re.sub(r"\s+", " ", str(text or "")).strip()[:n]
+
+
+def chat_lines(rows: List[Dict[str, Any]], comp: List[Dict[str, Any]]) -> List[str]:
+    turns = [r for r in rows if r.get("kind") == "turn"]
+    if not turns:
+        return ["CHAT: no turns in the log"]
+    model = sum(r.get("how") == "model" for r in comp)
+    verdict = "n/a (under 8 turns)" if len(turns) < 8 else ("PASS" if model else "FAIL: 8 or more turns and no summary from the model")
+    out = [f"CHAT: {len(turns)} turns, answered {sum(bool(r.get('ok')) for r in turns)}; summary from the model {model}  -> {verdict}"]
+    out += [f"  {i} [{'ok' if r.get('ok') else r.get('how')}] {cut(r.get('text'))} | tools: {r.get('tools') or '-'} | claims {r.get('claims')}, unresolved {r.get('unresolved')}"
+            for i, r in enumerate(turns, 1)]
+    out += [f"  summary ({r.get('how')}, {r.get('turns')} turns): {cut(r.get('text'), 300)}" for r in comp[-1:]]
+    return out
+
+
+def survey_lines(rows: List[Dict[str, Any]]) -> List[str]:
+    runs = [i for i, r in enumerate(rows) if r.get("kind") == "survey"]
+    if not runs:
+        return ["SURVEY: not in the log (a book run with agent.harness on writes it)"]
+    last = runs[-1]                                    # the bindings of the last survey only: its binding lines follow it in the log
+    mine = [r for r in rows[last + 1:] if r.get("kind") == "binding"]
+    r = rows[last]
+    out = [f"SURVEY: {r.get('lines')} Financials lines, {r.get('bindings')} bindings ({r.get('text')}), {r.get('calls')} model replies; a person judges each binding below"]
+    out += [f"  {cut(b.get('text'), 120)} | ties: {b.get('answer')} | by {b.get('by')}" + ("" if b.get("ok") else " | PROPOSED, not applied") for b in mine]
+    return out
+
+
+def findings_lines(rows: List[Dict[str, Any]]) -> List[str]:
+    runs = [i for i, r in enumerate(rows) if r.get("kind") == "findings"]
+    if not runs:
+        return ["STEP 4: not in the log (Key findings was not opened with agent.harness on)"]
+    last = runs[-1]
+    r = rows[last]
+    mine = [x for x in rows[last + 1:] if x.get("kind") == "finding"]
+    out = [f"STEP 4: {r.get('n')} findings, {r.get('figures_ok')} whose figures all recompute, {r.get('calls')} model replies; areas: {r.get('text') or '-'}"
+           + (f"; ERROR {cut(r.get('answer'))}" if r.get("answer") else "")]
+    out += [f"  {x.get('n')} [{x.get('how')}] {cut(x.get('text'))} | figures: {x.get('answer')}" for x in mine]
+    return out
+
+
+def decks(folder: Path, limit: int = 3) -> List[str]:
+    """The newest delivery files: what the deck's decision said, so that the run with the flag on and the one before it can be read side by side."""
+    files = sorted(folder.glob("*.delivery.json"), key=lambda p: p.stat().st_mtime, reverse=True)[:limit] if folder.is_dir() else []
+    if not files:
+        return [f"DECK: no *.delivery.json in {folder}"]
+    out = [f"DECK: the newest {len(files)} delivery files, newest first (compare the one made with agent.harness on with the one before it, made with it off)"]
+    for f in files:
+        try:
+            d = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            out.append(f"  {f.name}: unreadable")
+            continue
+        states = Counter(str(v) for v in (d.get("accounts") or {}).values())
+        out.append(f"  {d.get('created')} revision {d.get('code_revision')} status {d.get('status')}; accounts " + ", ".join(f"{k} {v}" for k, v in sorted(states.items()))
+                   + f"; findings {len(d.get('findings') or [])}")
+    return out
 
 
 def main() -> int:
@@ -91,6 +158,8 @@ def main() -> int:
     ap.add_argument("--file", default="")
     ap.add_argument("--book", default="", help="a book id as the log shows it (default: the last one)")
     ap.add_argument("--all", action="store_true", help="every book in the log together")
+    ap.add_argument("--output", default="", help="where the decks' *.delivery.json are (default: the folder the log is in)")
+    ap.add_argument("--since", default="", help="only the events from this time on, 'YYYY-MM-DD HH:MM' (a log keeps every run; a test is one run)")
     args = ap.parse_args()
     from fdd_utils.agent import harness as H
     path = Path(args.file) if args.file else H.log_path()
@@ -98,10 +167,19 @@ def main() -> int:
         print(f"no log at {path}: agent.harness was not on, or nothing has run since")
         return 1
     rows = read(path)
+    if args.since:
+        rows = [r for r in rows if str(r.get("at") or "") >= args.since]
     if not args.all and rows:
         book = args.book or rows[-1].get("book")
         rows = [r for r in rows if r.get("book") == book]
-    print(summarise(rows))
+    text = summarise(rows) + "\n" + "\n".join(decks(Path(args.output) if args.output else path.parent))
+    print(text)
+    try:
+        saved = path.parent / f"harness_report_{time.strftime('%Y%m%d_%H%M%S')}.txt"
+        saved.write_text(text + "\n", encoding="utf-8")
+        print(f"\n(the same text is in {saved})")
+    except OSError:
+        pass
     return 0
 
 

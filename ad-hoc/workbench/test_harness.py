@@ -287,6 +287,52 @@ class Log(unittest.TestCase):
         self.assertNotIn("M2 [Loans]", text, "a note taken out is not at the end")
         self.assertIn("1 hold a digit", text)
 
+    def test_the_one_paste_has_the_chat_the_bindings_step_four_and_the_decks_and_judges_the_summary_only_after_eight_turns(self):
+        import harness_report as R
+        for i in range(1, 8):
+            H.log_event(self.source, "turn", by="chat", ok=True, text=f"question {i}", how="answered", tools="grep read", claims=2, unresolved=0)
+        seven = R.summarise(R.read(self.path))
+        self.assertIn("CHAT: 7 turns, answered 7; summary from the model 0  -> n/a (under 8 turns)", seven)
+        H.log_event(self.source, "turn", by="chat", ok=False, text="question 8", how="budget", tools="-", claims=0, unresolved=1)
+        self.assertIn("FAIL: 8 or more turns and no summary from the model", R.summarise(R.read(self.path)))
+        H.log_event(self.source, "compact", by="chat", ok=True, turns=5, how="model", chars=300, text="ASKED: q1\nESTABLISHED: x")
+        text = R.summarise(R.read(self.path))
+        self.assertIn("summary from the model 1  -> PASS", text)
+        self.assertIn("8 [budget] question 8 | tools: - | claims 0, unresolved 1", text)
+        self.assertIn("summary (model, 5 turns): ASKED: q1 ESTABLISHED: x", text)
+        self.assertIn("SURVEY: not in the log", text)
+        self.assertIn("STEP 4: not in the log", text)
+        H.log_event(self.source, "survey", by="survey", lines=12, bindings=2, calls=5, text="in_force 1, proposed 1")
+        H.log_event(self.source, "binding", by="agent", ok=True, text="Trade receivables <- AR!B5:F20 (support)", answer="ties, bridged", how="in_force")
+        H.log_event(self.source, "binding", by="agent", ok=False, text="Cash <- Cash!A1:C9 (headline)", answer="no tie", how="proposed")
+        H.log_event(self.source, "findings", by="findings", ok=True, n=2, figures_ok=1, calls=6, text="answered 5, not_looked 3", answer="")
+        H.log_event(self.source, "finding", by="findings", n=1, text="Receivables grew faster than revenue", how="high", answer="ok ok")
+        H.log_event(self.source, "finding", by="findings", n=2, text="Margin fell", how="medium", answer="ok off")
+        text = R.summarise(R.read(self.path))
+        self.assertIn("SURVEY: 12 Financials lines, 2 bindings (in_force 1, proposed 1), 5 model replies", text)
+        self.assertIn("Trade receivables <- AR!B5:F20 (support) | ties: ties, bridged | by agent\n", text + "\n")
+        self.assertIn("Cash <- Cash!A1:C9 (headline) | ties: no tie | by agent | PROPOSED, not applied", text)
+        self.assertIn("STEP 4: 2 findings, 1 whose figures all recompute, 6 model replies; areas: answered 5, not_looked 3", text)
+        self.assertIn("2 [medium] Margin fell | figures: ok off", text)
+        self.assertEqual(R.survey_lines(R.read(self.path) + [{"kind": "survey", "lines": 3, "bindings": 0, "calls": 1, "text": ""}])[1:], [],
+                         "a later survey is the one that is printed, with its own bindings")
+
+    def test_the_decks_section_reads_the_newest_delivery_files_and_says_when_there_are_none(self):
+        import harness_report as R
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertIn("no *.delivery.json", R.decks(Path(tmp))[0])
+            for i, (status, findings) in enumerate([("blocked", 4), ("ready", 0), ("blocked", 9), ("ready", 1)]):
+                f = Path(tmp) / f"deck{i}.pptx.delivery.json"
+                f.write_text(json.dumps({"status": status, "created": f"2026-12-0{i + 1}T10:00:00", "code_revision": "4982912",
+                                         "accounts": {"AR": "review_required", "AP": "ready", "Cash": "ready"}, "findings": [{}] * findings}), encoding="utf-8")
+                os.utime(f, (1000 + i, 1000 + i))
+            (Path(tmp) / "bad.pptx.delivery.json").write_text("{not json", encoding="utf-8")
+            os.utime(Path(tmp) / "bad.pptx.delivery.json", (10, 10))
+            lines = R.decks(Path(tmp))
+        self.assertEqual(len(lines), 4, "a header and the newest three")
+        self.assertIn("2026-12-04T10:00:00 revision 4982912 status ready; accounts ready 2, review_required 1; findings 1", lines[1])
+        self.assertIn("2026-12-02T10:00:00", lines[3])
+
     def test_an_empty_log_says_what_to_check(self):
         import harness_report as R
         self.assertIn("is agent.harness on", R.summarise([]))
@@ -368,6 +414,28 @@ class OnABook(unittest.TestCase):
         self.assertIn("PLAYBOOK receivables", router.shown[1], "what the playbook step showed goes to the next state")
         self.assertIn("RECALL 'ageing'", router.shown[1])
         self.assertIn("no playbook 'nonsense'", " ".join(t["gate"] for t in trail))
+
+    def test_the_survey_and_step_four_leave_their_result_in_the_log_and_the_report_prints_it(self):
+        import harness_report as R
+        from fdd_utils.agent import findings as FD
+        from test_explore import RawRouter, Router
+        Path(H.log_path()).unlink(missing_ok=True)
+        work = self.work()
+        G.explore_survey(work.source, Router([{"actions": [{"action": "done"}]}]), max_steps=1)
+        FD.investigate(work.source, RawRouter([{"actions": [{"action": "done"}]}]), state=work.state, max_steps=1, explore=True)
+        rows = R.read(Path(H.log_path()))
+        kinds = [r["kind"] for r in rows]
+        self.assertIn("survey", kinds)
+        self.assertEqual(kinds.count("findings"), 1)
+        survey = next(r for r in rows if r["kind"] == "survey")
+        self.assertEqual(kinds.count("binding"), survey["bindings"] if survey["bindings"] <= 40 else 40)
+        text = R.summarise(rows)
+        self.assertIn("SURVEY:", text)
+        self.assertIn("STEP 4:", text)
+        off = self.work(False)
+        Path(H.log_path()).unlink(missing_ok=True)
+        G.explore_survey(off.source, Router([{"actions": [{"action": "done"}]}]), max_steps=1)
+        self.assertFalse(Path(H.log_path()).exists(), "with the switch off the survey writes nothing to the log")
 
     def test_opening_a_tab_that_has_a_playbook_names_it_and_does_not_send_the_body(self):
         from test_explore import Router
@@ -499,6 +567,20 @@ class ChatTurns(unittest.TestCase):
         seen2 = []
         C.AgentController(self.source, self.model([self.ANSWER], seen2)).run("And the provision?")
         self.assertIn("the ageing is in T5:W20", seen2[0][1], "a later turn reads what an earlier one wrote down")
+
+    def test_a_turn_of_the_chat_is_a_line_of_the_log_when_the_harness_is_on_and_nothing_when_it_is_off(self):
+        log = Path(H.log_path())
+        log.unlink(missing_ok=True)
+        self.source.harness = frozenset(H.PARTS)
+        seen = []
+        C.AgentController(self.source, self.model([self.ANSWER], seen)).run("Where is the ageing?")
+        rows = [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines()]
+        turn = next(r for r in rows if r["kind"] == "turn")
+        self.assertEqual((turn["by"], turn["ok"], turn["text"], turn["how"], turn["claims"], turn["unresolved"]), ("chat", True, "Where is the ageing?", C.STOP_ANSWERED, 0, 1))
+        log.unlink()
+        self.source.harness = frozenset()
+        C.AgentController(self.source, self.model([self.ANSWER], []), ).run("And the provision?")
+        self.assertFalse(log.exists())
 
     def test_a_refused_note_is_a_result_the_model_reads_and_a_step_of_the_chat_that_changes_nothing(self):
         self.source.harness = frozenset(H.PARTS)

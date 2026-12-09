@@ -2317,7 +2317,7 @@ class AgentController:
         run.report.clear()
         run.report.update(saved_report)
         run.report["harness_compact"] = {"turns": len(entries), "how": how, "chars": len(text)}
-        H.log_event(self.session, "compact", by="chat", ok=how == "model", turns=len(entries), how=how, chars=len(text))
+        H.log_event(self.session, "compact", by="chat", ok=how == "model", turns=len(entries), how=how, chars=len(text), text=text)
         memory.summary, memory.summary_upto = text, len(entries)
 
     def _render(self, goal: str) -> str:
@@ -2577,6 +2577,9 @@ class AgentController:
     def _finish(self, run: AgentRun, usage: Dict[str, Any], started: float) -> AgentRun:
         usage["seconds"] = round(time.perf_counter() - started, 2)
         if run.mode == "ask":
+            # what the owner's one paste (harness_report.py) says of a chat: the question, how it ended, which tools it used (no answer text: the page has it)
+            H.log_event(self.session, "turn", by="chat", ok=run.ok, text=run.request, how=run.stop_reason, tools=" ".join(run.tool_path)[:200],
+                        claims=len((run.answer or {}).get("claims") or []), unresolved=len((run.answer or {}).get("unresolved") or []))
             from .chat_lookup import ChatLookup
             trace = ChatLookup(self, run.request)
             for item in self.transcript:

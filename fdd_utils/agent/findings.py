@@ -33,6 +33,7 @@ happen, so the person sees the agent work and not a wait.
 from __future__ import annotations
 
 import ast
+import functools
 import json
 import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -859,6 +860,36 @@ def _ledger_text(ledger: Dict[str, Dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+def _log_run(source: Any, out: Dict[str, Any]) -> None:
+    """With agent.harness on: what a run of step 4 ended with, in the harness log (harness_report.py prints it): the run in one line, then one line a finding
+    with how each of its figures recomputed. A finding whose figures all recompute is not thereby a good one: the sentence is the agent's, and a person reads it."""
+    from . import harness as H
+    if not H.parts_of(source):
+        return
+    try:
+        found = list(out.get("findings") or [])
+        marks = [[str(c.get("status")) for c in f.get("checks") or []] for f in found]
+        areas: Dict[str, int] = {}
+        for a in (out.get("areas") or {}).values():
+            areas[str(a.get("state"))] = areas.get(str(a.get("state")), 0) + 1
+        H.log_event(source, "findings", by="findings", ok=not out.get("error"), n=len(found), figures_ok=sum(1 for m in marks if m and all(x == "ok" for x in m)),
+                    calls=out.get("model_calls"), text=", ".join(f"{k} {v}" for k, v in sorted(areas.items())), answer=out.get("error") or "")
+        for i, (f, m) in enumerate(zip(found, marks), 1):
+            H.log_event(source, "finding", by="findings", n=i, text=f.get("title"), how=f.get("severity"), answer=" ".join(m) or "no figure")
+    except Exception:                                                        # noqa: BLE001 -- a log line is no reason to lose a run
+        pass
+
+
+def _logged(fn: Callable[..., Dict[str, Any]]) -> Callable[..., Dict[str, Any]]:
+    @functools.wraps(fn)
+    def run(source: Any, *args: Any, **kwargs: Any) -> Dict[str, Any]:
+        out = fn(source, *args, **kwargs)
+        _log_run(source, out)
+        return out
+    return run
+
+
+@_logged
 def investigate(source: Any, router: Any, *, role: str = "escalation", survey: Any = None, max_steps: int = 24,
                 on_step: Optional[Callable[[Dict[str, str]], None]] = None, progress: Optional[Callable[[int, int], None]] = None,
                 state: Any = None, explore: bool = False) -> Dict[str, Any]:
