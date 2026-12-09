@@ -58,6 +58,8 @@ STOP_TOKENS = "budget_tokens"
 STOP_TIME = "budget_time"
 STOP_NO_PROGRESS = "no_progress"
 #: said to the model for its last reply of a chat turn that went round in circles or used its steps (agent.harness, part "wrap")
+#: the biggest prompt the last reply of a turn that ran out of tokens may be (estimated tokens): it passes the run's budget once, not the session's
+WRAP_MAX_PROMPT = 60_000
 WRAP_NOTE = ("CONTROLLER: no more tool calls. Answer now with what the tools returned: claims that cite their refs, and in `unresolved` what you could "
              "not settle and what would settle it. An answer that says what is missing is accepted.")
 STOP_REJECTED = "answer_not_acceptable"
@@ -697,6 +699,7 @@ class AgentController:
         #: agent.harness: the parts on for this session (harness.py), the mode of the turn and the account it is about (the notes and the playbook)
         self.harness = H.parts_of(session)
         self._mode, self._focus_account = "", ""
+        self._wrapping = False                  # the last reply of a chat turn that ran out of tokens may pass the budget once (WRAP_MAX_PROMPT)
         #: routing.RoutedModel when the model is one (the working session always passes one); None for a bare callable
         self.router: Optional[R.RoutedModel] = model if isinstance(model, R.RoutedModel) else None
         #: after an escalation the new model reads the hand-off and the steps taken since, not the conversation so far
@@ -744,6 +747,7 @@ class AgentController:
         resolved_account = self.session.resolve_account(account) if account else None
         chat_lookup = None
         self._mode, self._focus_account = mode, resolved_account or ""
+        self._wrapping = False
         if mode == "ask" and self.harness and "compact" in self.harness and self.memory is not None:
             self._compact_history(run, usage)
         if mode == "ask":
@@ -784,13 +788,18 @@ class AgentController:
                 run.stop_reason = STOP_TIME
                 break
             if wrap_on and wrapped_at is None and step > self.budget.max_steps:
-                wrapped_at, wrap_reason = step - 1, STOP_STEPS
+                wrapped_at, wrap_reason, self._wrapping = step - 1, STOP_STEPS, True
                 self._note(WRAP_NOTE)
             if self._pending_reply is not None:
                 (text, role), self._pending_reply = self._pending_reply, None
             else:
                 called = self._call_model(run, system, self._render(goal), 1500, usage)
                 if called is None:
+                    if wrap_on and wrapped_at is None and run.stop_reason == STOP_TOKENS:
+                        # 2026-12-09, the second real run: "(it stopped: budget tokens)" after one read, and nothing said. The budget ends the reading, not the turn.
+                        wrapped_at, wrap_reason, run.stop_reason, self._wrapping = step, STOP_TOKENS, "", True
+                        self._note(WRAP_NOTE)
+                        continue
                     break
                 text, role = called
             turn, error = parse_turn(text)
@@ -946,7 +955,7 @@ class AgentController:
                            "recall your notes), or answer now with what you have; what is missing goes in `unresolved`, with what would settle it.")
             if no_progress >= self.budget.max_no_progress:
                 if wrap_on and wrapped_at is None:
-                    wrapped_at, wrap_reason, no_progress = step, STOP_NO_PROGRESS, 0
+                    wrapped_at, wrap_reason, no_progress, self._wrapping = step, STOP_NO_PROGRESS, 0, True
                     self._note(WRAP_NOTE)
                     continue
                 run.stop_reason = STOP_NO_PROGRESS
@@ -965,7 +974,7 @@ class AgentController:
         """One model call with the turn's own accounting. None when the call may not be made or failed; run.stop_reason says why.
         `role` + `purpose` call a named role of the router without moving the turn to it (a review)."""
         est = estimate_tokens(system) + estimate_tokens(user)
-        if usage["prompt_tokens_est"] + usage["completion_tokens_est"] + est + max_tokens > self.budget.max_tokens:
+        if usage["prompt_tokens_est"] + usage["completion_tokens_est"] + est + max_tokens > self.budget.max_tokens and not (self._wrapping and est <= WRAP_MAX_PROMPT):
             run.stop_reason = STOP_TOKENS
             return None
         try:
@@ -2614,7 +2623,8 @@ class AgentController:
         if run.mode == "ask":
             # what the owner's one paste (harness_report.py) says of a chat: the question, how it ended, which tools it used (no answer text: the page has it)
             H.log_event(self.session, "turn", by="chat", ok=run.ok, text=run.request, how=run.stop_reason, tools=" ".join(run.tool_path)[:200],
-                        claims=len((run.answer or {}).get("claims") or []), unresolved=len((run.answer or {}).get("unresolved") or []))
+                        claims=len((run.answer or {}).get("claims") or []), unresolved=len((run.answer or {}).get("unresolved") or []),
+                        seconds=usage.get("seconds"), calls=usage.get("model_calls"))
             from .chat_lookup import ChatLookup
             trace = ChatLookup(self, run.request)
             for item in self.transcript:

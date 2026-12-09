@@ -33,6 +33,7 @@ session_state (agent_run.WORK_KEY), so a reading applied here is the one the who
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import time
@@ -713,7 +714,9 @@ def _answer(work: Any, accounts: List[str], current: str, text: str, waiting: Li
         st.rerun()
         return
     with st.chat_message("assistant"):
-        answer, _failed = _tries(work, session_state, lambda: _reply(work, about, text, session_state, accounts), "The agent is working on it…")
+        live = st.empty()
+        with _rolling(live):
+            answer, _failed = _tries(work, session_state, lambda: _reply(work, about, text, session_state, accounts), "The agent is working on it…")
         _say("assistant", answer, about)
     st.rerun()
 
@@ -749,12 +752,35 @@ def _short(message: str, limit: int = 130) -> str:
     return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + "…"
 
 
+@contextlib.contextmanager
+def _rolling(box: Any, keep: int = 14) -> Any:
+    """What the agent does as it does it, in `box` (an st.empty() the page drew above the spinner): a line for each model call and each tool, the last
+    `keep` of them, rolling. 2026-12-09: a chat turn or a deck showed a spinner and then everything at once; nothing said whether it was working. The sink
+    carries no prompt, reply or cell value (agent/activity.py); a box that cannot be drawn never stops the turn."""
+    from ..agent.activity import observing
+    lines: List[str] = []
+
+    def show(event: Dict[str, Any]) -> None:
+        lines.append(f"{time.strftime('%H:%M:%S')}  {str(event.get('kind') or '')}: {str(event.get('text') or '')[:110]}")
+        try:
+            box.code("\n".join(lines[-keep:]), language=None)
+        except Exception:                                                   # noqa: BLE001
+            pass
+    with observing(show):
+        yield
+    try:
+        box.empty()
+    except Exception:                                                       # noqa: BLE001
+        pass
+
+
 def _make_deck(work: Any, session_state: Any) -> None:
     """Make the deck, as the agent does it in the conversation: the person's words appear, the agent works under them (the spinner is in the box of messages),
     and says it is done with the file to download and the few things that matter most."""
     with st.chat_message("assistant"):
+        live = st.empty()
         try:
-            with st.spinner("Putting the accepted comments into the deck and checking the slides…"):
+            with _rolling(live), st.spinner("Putting the accepted comments into the deck and checking the slides…"):
                 result = work.export()
         except Exception as exc:                                            # noqa: BLE001
             result = {"ok": False, "data": {}, "error": {"message": f"{type(exc).__name__}: {exc}"}}

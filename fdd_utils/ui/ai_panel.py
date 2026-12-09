@@ -403,7 +403,7 @@ def render_ai_generation_section(session_state: Any, get_model_display_name) -> 
                 import inspect
                 from collections import deque
                 activity = st.empty()
-                latest = deque(maxlen=8)
+                latest = deque(maxlen=14)
 
                 def show_event(event):
                     latest.append(f"{event.get('at', '')}  {event.get('kind', '')}: {event.get('text', '')}")

@@ -319,6 +319,12 @@ class Log(unittest.TestCase):
         self.assertIn("summary (model, 5 turns): ASKED: q1 ESTABLISHED: x", text)
         self.assertIn("SURVEY: not in the log", text)
         self.assertIn("STEP 4: not in the log", text)
+        self.assertIn("BOOK RUN: not in the log", text)
+        H.log_event(self.source, "book", by="book", ok=True, seconds=224.5, accounts=17, survey_s=120.1, accounts_s=90.2, overview_s=6.0, deck_s=8.2,
+                    text="survey 26 calls 118s (slowest 9s) 240,000 tokens; write 17 calls 90s (slowest 11s) 120,000 tokens")
+        text = R.summarise(R.read(self.path))
+        self.assertIn("BOOK RUN: 224.5 s for 17 accounts: survey 120.1 s, accounts 90.2 s, overview 6.0 s, deck 8.2 s", text)
+        self.assertIn("survey 26 calls 118s (slowest 9s) 240,000 tokens", text)
         H.log_event(self.source, "wrap", by="chat", ok=True, how="no_progress", text="question 3")
         H.log_event(self.source, "wrap", by="chat", ok=False, how="steps", text="question 5")
         self.assertIn("were asked for an answer once more: 2, answered 1 (no_progress, steps)", R.summarise(R.read(self.path)))
@@ -359,6 +365,31 @@ class Log(unittest.TestCase):
         self.assertEqual(len(lines), 4, "a header and the newest three")
         self.assertIn("2026-12-04T10:00:00 revision 4982912 status ready; accounts ready 2, review_required 1; findings 1", lines[1])
         self.assertIn("2026-12-02T10:00:00", lines[3])
+
+    def test_a_since_that_matches_nothing_says_what_the_log_holds_and_the_book_run_leaves_its_timing(self):
+        import harness_report as R
+        from fdd_utils.agent import book as B
+        H.log_event(self.source, "turn", by="chat", ok=True, text="q", how="answered", tools="-", claims=0, unresolved=1, seconds=12.5, calls=3)
+        buffer = io.StringIO()
+        argv, sys.argv = sys.argv, ["harness_report.py", "--since", "2999-01-01 00:00"]
+        try:
+            with contextlib.redirect_stdout(buffer):
+                R.main()
+        finally:
+            sys.argv = argv
+        self.assertIn("no harness events since 2999-01-01 00:00: the log holds 1 events", buffer.getvalue())
+        self.path.unlink()
+        records = [SimpleNamespace(purpose="survey", seconds=40.0, charged=9000), SimpleNamespace(purpose="survey", seconds=20.0, charged=8000),
+                   SimpleNamespace(purpose="", seconds=10.0, charged=3000)]
+        work = SimpleNamespace(source=self.source, shared=SimpleNamespace(records=records))
+        B._log_phases(work, SimpleNamespace(stopped="", seconds=75.0, accounts=["a", "b"]), {"survey": 61.0, "accounts": 12.0, "overview": 1.0, "deck": 1.0})
+        text = R.summarise(R.read(self.path))
+        self.assertIn("BOOK RUN: 75.0 s for 2 accounts: survey 61.0 s, accounts 12.0 s, overview 1.0 s, deck 1.0 s", text)
+        self.assertIn("survey 2 calls 60s (slowest 40s) 17,000 tokens; write 1 calls 10s (slowest 10s) 3,000 tokens", text)
+        self.source.harness = frozenset()
+        self.path.unlink()
+        B._log_phases(work, SimpleNamespace(stopped="", seconds=75.0, accounts=["a"]), {})
+        self.assertFalse(self.path.exists(), "with the switch off nothing is written")
 
     def test_an_empty_log_says_what_to_check(self):
         import harness_report as R
@@ -702,6 +733,23 @@ class ChatTurns(unittest.TestCase):
         run = C.AgentController(self.source, self.model([self.TOOL, {"tool": "recall", "args": {"query": "x"}}, self.ANSWER], seen), budget=C.Budget(max_steps=2)).run("Why?")
         self.assertEqual((run.stop_reason, run.report.get("wrapped")), (C.STOP_ANSWERED, C.STOP_STEPS), run.steps)
         self.assertIn(C.WRAP_NOTE, seen[2][1])
+
+    def test_a_turn_that_runs_out_of_tokens_is_asked_for_its_answer_once_past_the_budget_and_without_the_part_it_stops_as_before(self):
+        """2026-12-09, the second real run: '(it stopped: budget tokens)' after one read, and no answer."""
+        self.source.harness = frozenset(H.PARTS)
+        seen = []
+        run = C.AgentController(self.source, self.model([self.ANSWER], seen), budget=C.Budget(max_tokens=100)).run("Why do the two phases differ?")
+        self.assertEqual((run.stop_reason, run.report.get("wrapped")), (C.STOP_ANSWERED, C.STOP_TOKENS), run.steps)
+        self.assertEqual(len(seen), 1)
+        self.assertIn(C.WRAP_NOTE, seen[0][1])
+        self.source.harness = frozenset(H.PARTS) - {"wrap"}
+        seen2 = []
+        run = C.AgentController(self.source, self.model([self.ANSWER], seen2), budget=C.Budget(max_tokens=100)).run("Why?")
+        self.assertEqual((run.stop_reason, len(seen2)), (C.STOP_TOKENS, 0), "no part, no reply: as it was")
+        self.source.harness = frozenset(H.PARTS)
+        seen3 = []
+        run = C.AgentController(self.source, self.model([self.ANSWER], seen3), budget=C.Budget(max_tokens=100)).run("x " * 400000)
+        self.assertEqual((run.stop_reason, len(seen3)), (C.STOP_TOKENS, 0), "a prompt past WRAP_MAX_PROMPT is not sent however it is asked")
 
     def test_the_summary_is_of_the_chat_the_person_had_and_not_of_the_paragraphs_the_book_run_wrote(self):
         """2026-12-09: the first question of the chat called the summary and it covered '20 turns', the 18 accounts the book run had written."""

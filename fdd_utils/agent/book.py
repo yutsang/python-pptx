@@ -266,6 +266,28 @@ def request_for(account: str, guidance: str = "") -> str:
     return f"{text}。使用者对这个科目的补充要求（只在证据支持时采纳）：{guidance}" if guidance else text
 
 
+def _log_phases(work: Any, result: Any, phases: Dict[str, float]) -> None:
+    """With agent.harness on: where the minutes of a whole-book run went (the phases, and the model calls by what they were for), as one line of the harness log
+    that harness_report.py prints. 2026-12-09, the second real run: 'generating the deck takes very long' and nothing to say which part."""
+    from . import harness as H
+    if not H.parts_of(work.source):
+        return
+    try:
+        by: Dict[str, List[float]] = {}
+        for r in getattr(work.shared, "records", []) or []:
+            row = by.setdefault(str(getattr(r, "purpose", "") or "write"), [0, 0.0, 0.0, 0])
+            row[0] += 1
+            row[1] += float(getattr(r, "seconds", 0) or 0)
+            row[2] = max(row[2], float(getattr(r, "seconds", 0) or 0))
+            row[3] += int(getattr(r, "charged", 0) or 0)
+        text = "; ".join(f"{k} {int(v[0])} calls {v[1]:.0f}s (slowest {v[2]:.0f}s) {v[3]:,} tokens" for k, v in sorted(by.items(), key=lambda kv: -kv[1][1]))
+        H.log_event(work.source, "book", by="book", ok=not result.stopped, seconds=result.seconds, accounts=len(result.accounts),
+                    survey_s=round(phases.get("survey", 0.0), 1), accounts_s=round(phases.get("accounts", 0.0), 1), overview_s=round(phases.get("overview", 0.0), 1),
+                    deck_s=round(phases.get("deck", 0.0), 1), text=text)
+    except Exception:                                                        # noqa: BLE001 -- a log line is no reason to lose a book
+        pass
+
+
 def run_book(work: Any, accounts: Optional[List[str]] = None, *, on_account: Optional[Callable[..., Any]] = None,
              on_review: Optional[Callable[..., Any]] = None, overview: bool = True, deck: bool = True, out_path: str = "",
              issues_dir: Optional[Any] = ISSUE_DIR, max_calls: Optional[int] = None, max_tokens: Optional[int] = None,
@@ -282,9 +304,11 @@ def run_book(work: Any, accounts: Optional[List[str]] = None, *, on_account: Opt
     tokens = max_tokens if max_tokens is not None else book_token_cap(work.config, len(keys))
     work.shared.limits.max_tokens = tokens          # a book's guard replaces the session cap of an ask or edit (None: no cap)
     result = BookResult(work=work, accounts=keys)
+    phases: Dict[str, float] = {}
     from . import flag as F
     if F.survey(work.config) or F.explore(work.config):
         from . import graph as G
+        phase = time.perf_counter()
         try:
             # with agent.explore the survey works on the session's one state with the new tools; its steps go to on_survey as they happen
             work.survey = result.survey = G.supervise(work.source, work._router(), role=F.survey_role(work.config), max_steps=F.survey_steps(work.config),
@@ -293,20 +317,27 @@ def run_book(work: Any, accounts: Optional[List[str]] = None, *, on_account: Opt
             result.survey_error = str(exc)
         except Exception as exc:                                            # noqa: BLE001 -- the survey is an addition: the paragraphs are written without it
             result.survey_error = f"{type(exc).__name__}: {exc}"
+        phases["survey"] = time.perf_counter() - phase
     work.deck["whole_book"] = {"at": time.strftime("%Y-%m-%dT%H:%M:%S"), "accounts": len(keys)}     # the session's drafts are now the deck
     remarks = {k: request_for(k, v) for k, v in (guidance or {}).items() if str(v or "").strip()}
+    phase = time.perf_counter()
     done = work.draft_entity(keys, on_account=on_account, on_review=on_review, instructions=remarks or None)
+    phases["accounts"] = time.perf_counter() - phase
     result.rows = done["rows"]
     result.stopped = next((r.get("error") or "the model-call budget of this run was reached" for r in done["rows"]
                            if r.get("stop_reason") == "budget_session"), "")
+    phase = time.perf_counter()
     if overview and not result.stopped:
         try:
             written = work.write_overview("escalation", keys)
             result.overview = {s: e["text"] for s, e in written.items() if e.get("text")}
         except R.BudgetExhausted as exc:
             result.overview_error = str(exc)
+    phases["overview"] = time.perf_counter() - phase
+    phase = time.perf_counter()
     if deck:
         result.export = work.export(out_path=out_path, first_generation=True)
+    phases["deck"] = time.perf_counter() - phase
     result.ai_results = results_for_deck(work) if work.first_generation_accounts() else {}
     if issues_dir is not None:
         from . import issues
@@ -316,6 +347,7 @@ def run_book(work: Any, accounts: Optional[List[str]] = None, *, on_account: Opt
         except OSError:
             result.issue_cases = 0
     result.seconds = round(time.perf_counter() - started, 1)
+    _log_phases(work, result, phases)
     return result
 
 

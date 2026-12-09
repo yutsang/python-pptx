@@ -89,8 +89,19 @@ def summarise(rows: List[Dict[str, Any]]) -> str:
     figures = [n for n in notes if re.search(r"\d", n["text"])]
     out.append(f"notes at the end: {len(notes)}, {sum(len(n['text']) for n in notes)} of 2,400 characters; {len(figures)} hold a digit")
     out += [f"  {n['id']} [{n['scope']}] ({n['by']}) {n['text']}" for n in notes]
-    out += chat_lines(rows, comp) + survey_lines(rows) + findings_lines(rows)
+    out += book_lines(rows) + chat_lines(rows, comp) + survey_lines(rows) + findings_lines(rows)
     return "\n".join(out)
+
+
+def book_lines(rows: List[Dict[str, Any]]) -> List[str]:
+    runs = [r for r in rows if r.get("kind") == "book"]
+    if not runs:
+        return ["BOOK RUN: not in the log (a whole-book run with agent.harness on writes it)"]
+    r = runs[-1]
+    out = [f"BOOK RUN: {r.get('seconds')} s for {r.get('accounts')} accounts: survey {r.get('survey_s')} s, accounts {r.get('accounts_s')} s, overview {r.get('overview_s')} s, "
+           f"deck {r.get('deck_s')} s"]
+    out += [f"  model calls by what they were for (calls, seconds, the slowest, tokens): {r.get('text') or '-'}"]
+    return out
 
 
 def cut(text: Any, n: int = 100) -> str:
@@ -105,7 +116,7 @@ def chat_lines(rows: List[Dict[str, Any]], comp: List[Dict[str, Any]]) -> List[s
     verdict = "n/a (under 8 turns)" if len(turns) < 8 else ("PASS" if model else "FAIL: 8 or more turns and no summary from the model")
     out = [f"CHAT: {len(turns)} turns, answered {sum(bool(r.get('ok')) for r in turns)}; summary from the model {model}  -> {verdict}"]
     out += [f"  {i} [{'ok' if r.get('ok') else r.get('how')}] {cut(r.get('text'))} | tools: {r.get('tools') or '-'} | claims {r.get('claims')}, unresolved {r.get('unresolved')}"
-            for i, r in enumerate(turns, 1)]
+            + (f" | {r.get('calls')} model calls, {r.get('seconds')} s" if r.get("seconds") is not None else "") for i, r in enumerate(turns, 1)]
     out += [f"  summary ({r.get('how')}, {r.get('turns')} turns): {cut(r.get('text'), 300)}" for r in comp[-1:]]
     wraps = [r for r in rows if r.get("kind") == "wrap"]
     if wraps:
@@ -139,7 +150,8 @@ def findings_lines(rows: List[Dict[str, Any]]) -> List[str]:
     last = runs[-1]
     r = rows[last]
     mine = [x for x in rows[last + 1:] if x.get("kind") == "finding"]
-    out = [f"STEP 4: {r.get('n')} findings, {r.get('figures_ok')} whose figures all recompute, {r.get('calls')} model replies; areas: {r.get('text') or '-'}"
+    out = [f"STEP 4: {r.get('n')} findings, {r.get('figures_ok')} whose figures all recompute, {r.get('calls')} model replies"
+           + (f" in {r.get('seconds')} s" if r.get("seconds") is not None else "") + f"; areas: {r.get('text') or '-'}"
            + (f"; ERROR {cut(r.get('answer'))}" if r.get("answer") else "")]
     out += [f"  {x.get('n')} [{x.get('how')}] {cut(x.get('text'))} | figures: {x.get('answer')}" for x in mine]
     return out
@@ -178,7 +190,11 @@ def main() -> int:
         return 1
     rows = read(path)
     if args.since:
+        everything = rows
         rows = [r for r in rows if str(r.get("at") or "") >= args.since]
+        if not rows and everything:
+            print(f"no harness events since {args.since}: the log holds {len(everything)} events, from {everything[0].get('at')} to {everything[-1].get('at')} "
+                  "(--since is the time the test started; leave it out to read the last book)")
     if not args.all and rows:
         book = args.book or rows[-1].get("book")
         rows = [r for r in rows if r.get("book") == book]

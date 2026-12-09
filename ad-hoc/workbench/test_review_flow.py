@@ -137,6 +137,47 @@ class Rows(unittest.TestCase):
         self.assertFalse(RF.writing_all({"ai_results": None}))
 
 
+class Rolling(unittest.TestCase):
+    """The agent's work shown as it happens (2026-12-09: a chat turn or a deck showed a spinner and then everything at once)."""
+
+    class Box:
+        def __init__(self):
+            self.shown, self.cleared = [], False
+
+        def code(self, text, language=None):
+            self.shown.append(text)
+
+        def empty(self):
+            self.cleared = True
+
+    def test_each_model_call_and_tool_is_a_line_the_last_few_stay_and_the_box_is_cleared_at_the_end(self):
+        from fdd_utils.agent.activity import emit
+        box = self.Box()
+        with RF._rolling(box, keep=3):
+            emit("model_start", "primary · estimated input 9,000 tokens")
+            emit("tool_start", "read_source_block")
+            emit("tool", "AR: read_source_block · completed")
+            emit("model_end", "primary · estimated · 4.2s")
+        self.assertEqual(len(box.shown), 4)
+        last = box.shown[-1].splitlines()
+        self.assertEqual(len(last), 3, "the last three")
+        self.assertIn("tool_start: read_source_block", last[0])
+        self.assertIn("model_end: primary · estimated · 4.2s", last[-1])
+        self.assertTrue(box.cleared)
+
+    def test_a_box_that_cannot_be_drawn_does_not_stop_the_turn_and_nothing_is_kept_outside_it(self):
+        from fdd_utils.agent import activity
+        class Broken:
+            def code(self, *a, **k):
+                raise RuntimeError("gone")
+
+            def empty(self):
+                raise RuntimeError("gone")
+        with RF._rolling(Broken()):
+            activity.emit("tool", "x")
+        self.assertIsNone(activity._sink.get(), "the sink is taken off when the turn ends")
+
+
 class Page(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
