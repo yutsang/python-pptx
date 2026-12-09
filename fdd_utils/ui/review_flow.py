@@ -427,28 +427,7 @@ def _via(work: Any) -> str:
     return f"{getattr(work, 'model_type', '') or 'agent.models.primary'} / {getattr(work, 'model_name', '') or 'default model'}"
 
 
-#: a sentence about the workbook's tab (what was read) and not about the wording: it goes to the agent as a question, where a different reading can
-#: come back as a card. A heuristic that fails harmlessly: an edit is checked by the verifier before it replaces anything, a question changes nothing.
-_ABOUT_THE_TAB = re.compile(r"excel|\bcolumns?\b|\brows?\b|\bheadings?\b|\bheaders?\b|categor|counterpart|schedule|欄|栏|表格|工作表|標題行|标题行|表頭|表头|分組|分组|客商", re.I)
-_ABOUT_THE_WORDING = re.compile(r"comment|sentence|paragraph|wording|shorter|longer|rewrite|concise|tone|評論|评论|句子|段落|措辭|措辞|語氣|语气|精簡|精简|縮短|缩短|改寫|改写", re.I)
-
-
-def about_the_tab(text: str) -> bool:
-    return bool(_ABOUT_THE_TAB.search(text)) and not _ABOUT_THE_WORDING.search(text)
-
-
-_EDIT_REQUEST = re.compile(r"\b(rewrite|shorten|shorter|lengthen|longer|remove|delete|cut|add|replace|change|correct|emphasi[sz]e|put\s+.*\s+report|make\s+.*\s+(shorter|longer))\b|改写|改寫|重写|重寫|删|刪|缩短|縮短|加上|加入|补充|補充|修改|更正|放[进入]|寫[进入]|写[进入]", re.I)
 _INVESTIGATION_OFFER = re.compile(r"(?:can|could|shall|would|will|want|like me to|let me|I.ll).{0,100}(?:investigate|look into|look up|look at|check|read|search)|(?:investigate|look into|look at|check|read|search).{0,80}(?:if you|shall I|would you|want me)|(?:可以|要不要|是否|我会|我會|我来|我來).{0,60}(?:查|核实|核實|检查|檢查|底稿|工作表)", re.I)
-
-
-def _explicit_edit(text: str) -> bool:
-    words = str(text).strip()
-    if not _EDIT_REQUEST.search(words) or about_the_tab(words):
-        return False
-    if re.match(r"^(?:please\s+)?(?:explain|check|investigate|look|find|why|what|where|which|how|show|tell)\b|^(?:请|請)?(?:查|核实|核實|解释|解釋|为何|為何|为什么|為什麼|如何)", words, re.I):
-        return False
-    polite_command = re.match(r"^(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?(?:rewrite|shorten|lengthen|remove|delete|cut|add|replace|change|correct|emphasi[sz]e|put|make)\b|^(?:请|請)?(?:改写|改寫|重写|重寫|删|刪|缩短|縮短|加上|加入|补充|補充|修改|更正)", words, re.I)
-    return bool(polite_command or (_ABOUT_THE_WORDING.search(words) and not words.endswith(("?", "？"))))
 
 
 def _offered_investigation(key: str, session_state: Any) -> str:
@@ -592,7 +571,7 @@ def _write_beside(work: Any, key: str, instruction: str, session_state: Any) -> 
 
 
 def _reply(work: Any, key: str, text: str, session_state: Any, accounts: Optional[List[str]] = None) -> Any:
-    """Queries default to investigation. Only an explicit wording-change request may write beside the existing comment."""
+    """What the person typed is read by the model (_read_intent): a question is answered read-only, an edit is written beside the existing comment."""
     context = _context_for(work, key, session_state, accounts)
     offered = _offered_investigation(key, session_state) if is_yes(text) else ""
     intent = None if offered else _read_intent(work, key, text, context)
@@ -601,11 +580,13 @@ def _reply(work: Any, key: str, text: str, session_state: Any, accounts: Optiona
     if offered:
         kind, said = "question", f"Investigate the active workbook now, read-only, following this offer: {offered}"
     elif intent:
-        explicit_edit = intent["intent"] == "edit" and _explicit_edit(text)
-        kind, said = ("edit" if explicit_edit else "question"), (str(intent.get("instruction") or "").strip() or text)
+        # the model that read the intent decides (2026-12-09, the owner: what a person means is the model's to understand, not a list of words). A wrong
+        # "edit" costs a new comment beside the old one, which the person abandons; it never replaces anything, and the verifier has checked it.
+        kind, said = ("edit" if intent["intent"] == "edit" else "question"), (str(intent.get("instruction") or "").strip() or text)
     else:
-        explicit_edit = _explicit_edit(text)
-        kind, said = ("edit" if explicit_edit else "question"), text
+        # no fallback to words (2026-12-09, the owner: the model controls it). The call did not answer or did not answer in a form that can be read: the person is
+        # asked to say it again, and nothing is written or answered on a guess.
+        return (f"I could not tell whether you want an answer or a new comment ({_via(work)} gave nothing I could read). Please say it again."), True
     request = said + (f"\n\n{context}" if context else "")
     if kind == "question":
         turn = work.ask(f"[{key}] {request}")
@@ -947,9 +928,11 @@ def _wan(value: Any) -> str:
 
 def _account_view(work: Any, key: str) -> Optional[Any]:
     """The account as the deck reads it: the item, the indicative-adjusted periods in 万元, and what stands in the columns right of it (up to ten
-    of them: separate columns when there are one to three, one merged column of remarks beyond that). None when the account has no such table."""
+    of them: separate columns when there are one to three, one merged column of remarks beyond that). The lines the deck's table leaves out because
+    they sit under another line and are not added into the total (the customers under a revenue line, the sub-accounts of a tax line) are under their
+    parent, marked ↳ (2026-12-09, the owner: they had to be read in Excel). None when the account has no such table."""
     from .views import build_account_display_dataframe
-    shown = build_account_display_dataframe(work.source.dfs[key], split_rhs=True)
+    shown = build_account_display_dataframe(work.source.dfs[key], split_rhs=True, with_breakdown=True)
     if shown is None or shown.empty or len(shown.columns) < 2:
         return None
     shown = shown.reset_index(drop=True)
@@ -994,26 +977,37 @@ def _support_tables(work: Any, key: str) -> List[Dict[str, Any]]:
             by_table.setdefault(f.get("table"), []).append(f)
     out: List[Dict[str, Any]] = []
     for table_id, facts in by_table.items():
-        heads: List[Tuple[str, str]] = []
+        # a column is its sheet column where the fact says so (a range the agent bound), else its heading and period
+        def head_of(f: Dict[str, Any]) -> Tuple[Any, str, str]:
+            return (f.get("column_index"), str(f.get("column") or ""), str(f.get("period") or ""))
+        heads: List[Tuple[Any, str, str]] = []
         for f in facts:
-            head = (str(f.get("column") or ""), str(f.get("period") or ""))
-            if head not in heads:
-                heads.append(head)
-        shared = {h for h, _p in heads if sum(1 for x, _q in heads if x == h) > 1}
-        names = {}
-        for head, period in heads:
-            names[(head, period)] = f"{head or period} · {period}" if head in shared and head and period else (head or period or "")
+            if head_of(f) not in heads:
+                heads.append(head_of(f))
+        shared = {h for _c, h, _p in heads if h and sum(1 for _x, y, _q in heads if y == h) > 1}
+        names: Dict[Tuple[Any, str, str], str] = {}
+        taken = {"Line"}
+        for head in heads:
+            _ci, heading, period = head
+            name = f"{heading} · {period}" if heading in shared and period else (heading or period or "")
+            base, n = name or "?", 2
+            while name in taken or not name:                    # two columns never share a name: the table would lose one, and a frame with two of them cannot be styled
+                name = f"{base} ({n})"
+                n += 1
+            taken.add(name)
+            names[head] = name
         rows: Dict[Any, Dict[str, Any]] = {}
         for f in facts:
             at = f.get("row") if isinstance(f.get("row"), int) else ("line", f.get("line"))
-            rows.setdefault(at, {"Line": str(f.get("line") or "")})[names[(str(f.get("column") or ""), str(f.get("period") or ""))]] = float(f["value"])
+            rows.setdefault(at, {"Line": str(f.get("line") or "")})[names[head_of(f)]] = float(f["value"])
         ordered = sorted(rows.items(), key=lambda kv: (0, kv[0]) if isinstance(kv[0], int) else (1, 0))          # the sheet's own order; a row with no row number after them
         frame = pd.DataFrame([r for _k, r in ordered]).reset_index(drop=True)
         frame = frame[["Line"] + [names[h] for h in heads if names[h] in frame.columns]]
         results = []
         for f in facts:
             check = f.get("adjusted_check")
-            text = (check.get("result") if isinstance(check, dict) else str(check or "")) or ""
+            # the check a table filed from the tab carries (adjusted_check) or the tie a range the agent bound carries (tie, from graph/explore)
+            text = (check.get("result") if isinstance(check, dict) else str(check or "")) or str(f.get("tie") or "")
             if text and text not in results:
                 results.append(text)
         assumed = sorted({str(f.get("period")) for f in facts if f.get("period_assumed") and f.get("period")})
@@ -1096,7 +1090,10 @@ def _original(work: Any, key: str, d: Dict[str, Any], height: int, session_state
         picked = view_pick.radio("View", ["Main", f"{SUPPORT_VIEW} ({len(tables)} table{'s' if len(tables) != 1 else ''})"], horizontal=True, key=f"ws_view_{key}", label_visibility="collapsed") if view_pick is not None else "Main"
         if picked == "Main" or support is None:
             below = _below_table(work, key)
-            head.caption(f"{d['sheet']} · 示意性调整后 (万元)" + (" · ✓ adds up" if tie.get("ties") else ""))
+            from .views import NON_ADDITIVE_MARK
+            under = sum(1 for v in table.data.iloc[:, 0].tolist() if str(v).startswith(NON_ADDITIVE_MARK))
+            head.caption(f"{d['sheet']} · 示意性调整后 (万元)" + (" · ✓ adds up" if tie.get("ties") else "")
+                         + (f" · {NON_ADDITIVE_MARK.strip()} {under} line(s) under their parent, not in the total" if under else ""))
             # the header and each row of Streamlit's table are about 35 pixels; one row of slack in case a version draws them a little taller
             used = min(height - LINE_HEIGHT * len(below), TABLE_ROW * (len(table.data) + 2))
             _show(table, used, hide_index=True)

@@ -153,24 +153,33 @@ class ChatRouting(unittest.TestCase):
         self.assertEqual(RF._proposal_target("yes", "AR", ["AR"], state), "AR")
         self.assertEqual(RF._proposal_target("yes", "AP", ["AR"], state), "")
 
-    def test_router_failure_and_misclassified_query_do_not_authorize_edits(self):
-        for intent in (None, {"intent": "edit", "instruction": "Rewrite the sentence"}):
-            with self.subTest(intent=intent):
+    def test_when_the_intent_could_not_be_read_nothing_is_written_or_answered_on_a_guess(self):
+        """2026-12-09, the owner: no fallback to a list of words, the model controls it. The person is asked to say it again."""
+        for text in ("Check the rejected sentence and explain its source", "rewrite the second sentence", "请修改被拒句，使其符合净值口径"):
+            with self.subTest(text=text):
                 work = self.work()
-                with mock.patch.object(RF, "_context_for", return_value=""), mock.patch.object(RF, "_read_intent", return_value=intent):
-                    RF._reply(work, "AR", "Check the rejected sentence and explain its source", {})
-                work.ask.assert_called_once()
+                with mock.patch.object(RF, "_context_for", return_value=""), mock.patch.object(RF, "_read_intent", return_value=None):
+                    answer, failed = RF._reply(work, "AR", text, {})
+                self.assertTrue(failed)
+                self.assertIn("say it again", answer)
+                work.ask.assert_not_called()
                 work.edit.assert_not_called()
 
-    def test_explain_the_change_is_not_an_edit_even_without_question_mark(self):
-        for text in ("explain the change", "please check the change in this sentence", "为什么需要改写这句话"):
-            self.assertFalse(RF._explicit_edit(text), text)
-        for text in ("make it shorter", "AR shorter please", "Could you rewrite the sentence?", "请改写这句话"):
-            self.assertTrue(RF._explicit_edit(text), text)
+    def test_the_model_that_read_the_intent_decides_between_a_question_and_an_edit_not_a_list_of_words(self):
+        """2026-12-09, the owner: the company's run asked 请修改被拒句…使其符合净值口径 and got a reading back; a second gate of phrases stood behind the model
+        that reads what the person means. Both ways: the words do not turn a model's edit into a question, nor a model's question into an edit."""
+        for said, writes in (({"intent": "edit", "instruction": "改成净值口径"}, True), ({"intent": "question"}, False)):
+            with self.subTest(intent=said["intent"]):
+                work = self.work()
+                with mock.patch.object(RF, "_context_for", return_value=""), mock.patch.object(RF, "_read_intent", return_value=said), \
+                        mock.patch.object(RF, "_write_beside", return_value=("draft", False)) as write:
+                    RF._reply(work, "AR", "请修改被拒句，使其符合净值口径", {})
+                self.assertEqual(write.called, writes)
+                self.assertEqual(work.ask.called, not writes)
 
     def test_explicit_rewrite_still_uses_the_existing_write_beside_path(self):
         work = self.work()
-        with mock.patch.object(RF, "_context_for", return_value=""), mock.patch.object(RF, "_read_intent", return_value=None), \
+        with mock.patch.object(RF, "_context_for", return_value=""), mock.patch.object(RF, "_read_intent", return_value={"intent": "edit", "instruction": "rewrite the second sentence"}), \
                 mock.patch.object(RF, "_write_beside", return_value=("draft", False)) as write:
             RF._reply(work, "AR", "rewrite the second sentence", {})
         write.assert_called_once()
@@ -196,7 +205,7 @@ class ChatRouting(unittest.TestCase):
         work.source.candidates["AR"] = SimpleNamespace(claims=[{"account": "AR", "text": sentence, "cites": ["F1"]}],
                                                         outcome={"verdicts": [{"account": "AR", "text": sentence, "verdict": "failed",
                                                                               "findings": [{"code": "CAUSE_UNSUPPORTED", "message": "No source note supports this explanation", "severity": "failed"}]}]})
-        with mock.patch.object(RF, "_context_for", return_value=""), mock.patch.object(RF, "_read_intent", return_value=None):
+        with mock.patch.object(RF, "_context_for", return_value=""), mock.patch.object(RF, "_read_intent", return_value={"intent": "question", "instruction": "why was this sentence rejected"}):
             answer, failed = RF._reply(work, "AR", "why was this sentence rejected", {})
         self.assertFalse(failed)
         self.assertIn(sentence, answer)

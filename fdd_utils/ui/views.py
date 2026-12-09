@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Dict, Iterable, List, Optional
 
+import re
 import pandas as pd
 
 from ..financial_common import (
@@ -225,10 +226,17 @@ def _build_rhs_display_dataframe(
     return rhs_display
 
 
-def build_account_display_dataframe(df: pd.DataFrame | None, split_rhs: bool = False) -> pd.DataFrame | None:
+NON_ADDITIVE_MARK = "↳ "          # in front of a line that stands under its parent line and is not added into the account's total
+_NON_ADDITIVE_COLUMN = "__non_additive"
+
+
+def build_account_display_dataframe(df: pd.DataFrame | None, split_rhs: bool = False, with_breakdown: bool = False) -> pd.DataFrame | None:
     """Show full indicative-adjusted periods when prompt-analysis data is available. `split_rhs` (the account page of the review, 2026-12-09): the
     cells to the right of the table, one to three columns of them, are shown in columns of their own under their own headings, and more than three
-    are merged into one column named REMARKS_COLUMN_SPLIT; without it they are always merged, into REMARKS_COLUMN, which ui/processed.py looks for."""
+    are merged into one column named REMARKS_COLUMN_SPLIT; without it they are always merged, into REMARKS_COLUMN, which ui/processed.py looks for.
+    `with_breakdown` (2026-12-09, the owner: the counterparties of a revenue line, the sub-accounts of a tax line, had to be read in Excel): the lines the
+    deck's table leaves out because they sit under another line and are not added into the total (row type breakdown or detail, in at least one
+    period not nil) are kept in the sheet's order under their parent and marked with NON_ADDITIVE_MARK; a line that is nil in every period is not."""
     if df is None or df.empty:
         return df
 
@@ -238,9 +246,16 @@ def build_account_display_dataframe(df: pd.DataFrame | None, split_rhs: bool = F
         visible_rows = visible_descriptions(df)
         if visible_rows and len(display_df.columns) > 0:
             first_col = display_df.columns[0]
-            filtered_df = display_df[
-                display_df[first_col].astype(str).map(lambda value: str(value).strip() in visible_rows)
-            ].copy()
+            labels = display_df[first_col].astype(str).map(lambda value: str(value).strip())
+            keep = labels.isin(visible_rows)
+            if with_breakdown:
+                types = dict(df.attrs.get("row_types_by_description") or analysis_df.attrs.get("row_types_by_description") or {})
+                periods = [c for c in display_df.columns if re.match(r"\d{4}-\d{2}-\d{2}", str(c))]
+                moved = display_df[periods].apply(pd.to_numeric, errors="coerce").fillna(0).abs().sum(axis=1) > 0 if periods else pd.Series(False, index=display_df.index)
+                extra = (~keep) & moved & labels.map(lambda value: types.get(value, "") in ("breakdown", "detail"))
+                display_df[_NON_ADDITIVE_COLUMN] = extra
+                keep = keep | extra
+            filtered_df = display_df[keep].copy()
             if not filtered_df.empty:
                 display_df = filtered_df
     else:
@@ -273,6 +288,11 @@ def build_account_display_dataframe(df: pd.DataFrame | None, split_rhs: bool = F
     if INTERNAL_ROW_KEY in display_df.columns:
         display_df = display_df[[str(column) for column in display_df.columns if str(column) != INTERNAL_ROW_KEY]]
 
+    if _NON_ADDITIVE_COLUMN in display_df.columns:
+        flag = display_df[_NON_ADDITIVE_COLUMN].fillna(False).astype(bool).tolist()
+        display_df = display_df.drop(columns=[_NON_ADDITIVE_COLUMN])
+        first = display_df.columns[0]
+        display_df[first] = [NON_ADDITIVE_MARK + str(v) if f else v for v, f in zip(display_df[first].tolist(), flag)]
     display_df.attrs.update(df.attrs)
     return display_df
 

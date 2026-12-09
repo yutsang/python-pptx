@@ -106,12 +106,6 @@ class Rows(unittest.TestCase):
         self.assertEqual(RF._named("WARN about FAIR values", ["AR", "FA"]), [], "a name written in Latin letters is a word of its own")
         self.assertEqual(RF._named("the AR and FA balances", ["AR", "FA"]), ["AR", "FA"])
 
-    def test_a_sentence_about_the_workbooks_tab_is_a_question_and_one_about_the_wording_is_not(self):
-        for text in ("the counterparties are missing in column C", "group the rows by category", "这张表的客商没有分开", "the headings are dropped"):
-            self.assertTrue(RF.about_the_tab(text), text)
-        for text in ("make the comment shorter", "银行借款这句写得太长", "rewrite the second sentence in the column", "mention the tone of the headings, concise"):
-            self.assertFalse(RF.about_the_tab(text), text)
-
     def test_a_streamlit_without_bordered_containers_gets_plain_ones(self):
         from unittest import mock
         import streamlit as st
@@ -1085,6 +1079,40 @@ class AccountTable(unittest.TestCase):
         self.assertEqual((t2["check"], t2["assumed"]), ("not established", ["2025-12-31"]), "no check said anything; one column was dated by the reader")
         self.assertEqual(RF._support_tables(NS(source=NS(contracts={"A": NS(facts=[])})), "A"), [])
         self.assertEqual(RF._support_tables(NS(source=NS(contracts={})), "none"), [])
+
+    def test_the_lines_under_a_parent_are_in_the_table_under_it_marked_and_a_nil_one_is_not(self):
+        """2026-12-09, the owner: the customers under a revenue line and the sub-accounts under a tax line were read in Excel. The deck's table leaves
+        them out (they are not added into the total); the account's table keeps them, in the sheet's order, marked."""
+        from fdd_utils.ui import views as V
+        rows = ["租金收入", "甲公司", "乙公司", "丙公司", "物业管理费收入", "甲公司", "合计"]
+        analysis = pd.DataFrame({"Description": rows, "__source_row_idx": [4, 5, 6, 7, 8, 9, 10],
+                                 "2024-12-31": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "2025-12-31": [100.0, 60.0, 40.0, 0.0, 50.0, 50.0, 150.0]})
+        types = {"租金收入": "detail", "甲公司": "breakdown", "乙公司": "breakdown", "丙公司": "breakdown", "物业管理费收入": "detail", "合计": "total"}
+        analysis.attrs["row_types_by_description"] = types
+        deck = analysis[analysis["Description"].isin(["租金收入", "物业管理费收入", "合计"])].copy()
+        deck.attrs.update({"prompt_analysis_df": analysis, "row_types_by_description": types})
+        old = V.build_account_display_dataframe(deck, split_rhs=True)
+        self.assertEqual(list(old["Description"]), ["租金收入", "物业管理费收入", "合计"], "without the option the page of before is unchanged")
+        new = V.build_account_display_dataframe(deck, split_rhs=True, with_breakdown=True)
+        self.assertEqual(list(new["Description"]), ["租金收入", "↳ 甲公司", "↳ 乙公司", "物业管理费收入", "↳ 甲公司", "合计"],
+                         "under their parent, in the sheet's order; 丙公司 is nil in every period and is not there")
+        self.assertEqual(list(new["2025-12-31"]), [100.0, 60.0, 40.0, 50.0, 50.0, 150.0])
+        self.assertNotIn("__non_additive", new.columns)
+
+    def test_a_range_the_agent_bound_shows_its_tie_and_columns_that_share_a_name_stay_two_columns(self):
+        """A review of the company's run, 2026-12-09: the facts of a bound range carry `tie` and `column_index`, not adjusted_check, so every such table
+        said 'not established'; and two columns with one heading and one period overwrote each other, or made a frame that cannot be styled."""
+        from types import SimpleNamespace as NS
+        def fact(ref, row, col, head, value, **extra):
+            return {"role": "supporting", "ref": ref, "table": "B3", "table_title": "Net value by kind", "where": "Sheet!B40:F50", "line": f"line {row}", "row": row,
+                    "column_index": col, "column": head, "period": "2025-12-31", "value": value, "tie": "ties", **extra}
+        facts = [fact("F1", 41, 2, "金额", 100.0), fact("F2", 41, 3, "金额", 200.0), fact("F3", 42, 2, "金额", 300.0), fact("F4", 42, 3, "金额", 400.0),
+                 fact("F5", 41, 4, "", 5.0), fact("F6", 41, 5, "2025-12-31", 6.0), fact("F7", 41, 6, "Line", 7.0)]
+        t = RF._support_tables(NS(source=NS(contracts={"A": NS(facts=facts)})), "A")[0]
+        self.assertEqual(t["check"], "ties", "the agent's own tie is what the table says")
+        self.assertEqual(len(set(t["frame"].columns)), len(t["frame"].columns), "no two columns of one name")
+        self.assertEqual(list(t["frame"].iloc[0, 1:3]), [100.0, 200.0], "the two columns of the same heading are both there")
+        t["frame"].style.format({c: RF._wan for c in t["money"]})            # a frame with two columns of one name raises here
 
     def test_the_supporting_view_draws_a_table_each_and_keeps_the_refs_one_click_away(self):
 
