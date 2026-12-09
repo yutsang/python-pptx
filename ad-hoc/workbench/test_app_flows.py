@@ -128,7 +128,10 @@ class Flows(unittest.TestCase):
         self.assertFalse(any("Writing the comments" in i.value for i in at.info), "the line that says it is writing is not left over the error")
         self.assertGreaterEqual(len(at.radio), 1, "the account can be chosen and the page shows what was read")
         self.assertEqual(len(at.chat_input), 0, "and there is no agent before there are comments")
-        self.assertTrue(any(str(c.value).startswith("Excel ·") for c in at.caption), "the workbook's tab shows what was read")
+        # 2026-12-09: the account's own table (示意性调整后) is what is open, the workbook's tab is the Raw Excel switch over it
+        self.assertTrue(any("示意性调整后" in str(c.value) for c in at.caption), "the account's table shows what was read")
+        self.assertTrue(any(t.key == "ws_raw_excel" for t in at.toggle) or any(c.key == "ws_raw_excel" for c in at.checkbox),
+                        "and the workbook's tab is one switch away")
         at.run()
         self.assertEqual(len(calls), 1, "a click on the page does not start it again")
         at.button(key="book_retry").click().run()

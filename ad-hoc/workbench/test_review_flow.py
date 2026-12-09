@@ -219,7 +219,7 @@ class Page(unittest.TestCase):
         self.assertEqual(self.work.layout_overrides, {}, "a finding applies nothing")
         self.assertEqual(getattr(self.work.model, "calls", 0), calls, "Python looked, no model was asked")
         captions = [c.value for c in at.caption]
-        self.assertTrue(any(c.startswith("Excel ·") for c in captions), "the workbook's tab, with what was read shaded: the one table")
+        self.assertTrue(any("示意性调整后" in c for c in captions), "the account's table (the indicative-adjusted periods): the one table")
         self.assertFalse(any(c.startswith("Read (千元)") for c in captions), "no second table of what was read")
 
     def test_apply_on_the_card_of_step_two_reads_the_tab_that_way_and_undo_takes_it_back(self):
@@ -258,7 +258,7 @@ class Page(unittest.TestCase):
         if other:
             _row(at).set_value(other).run()
             self.assertEqual(at.session_state["ws_tab"], other)
-            self.assertEqual(sum(1 for c in at.caption if c.value.startswith("Excel ·")), 1, "only the open account is drawn")
+            self.assertEqual(sum(1 for c in at.caption if "示意性调整后" in c.value), 1, "only the open account is drawn")
 
     def test_the_workbooks_tab_is_shown_whole_from_its_first_row_and_every_column_up_to_the_limit(self):
         """A window around what was read showed no dates over a total whose detail rows were not read, and skipped the columns between the labels and
@@ -419,7 +419,7 @@ class Comments(unittest.TestCase):
         self.assertTrue(all(shade.loc[r0 + 1, X.letter(c)] == RF.SHADE_READ for c in read))
         self.assertTrue(other and all(shade.loc[r0 + 1, X.letter(c)] == RF.SHADE_BOUND for c in other), "the rest of the range is shaded, lighter")
 
-    def test_with_explore_the_account_shows_its_bound_ranges_and_step_fours_findings_and_the_chat_is_given_the_line_state(self):
+    def test_with_explore_the_account_shows_step_fours_findings_in_its_issues_and_not_its_bound_ranges_over_the_table_and_the_chat_is_given_the_line_state(self):
         from unittest import mock
         from fdd_utils.ui import review_flow as RF
         book, line, b = self.explore_on()
@@ -428,7 +428,7 @@ class Comments(unittest.TestCase):
         at = self.run_app()
         self.assertFalse(at.exception, at.exception)
         self.assertTrue(any("Key finding · A finding on this account" in c.value for c in at.caption))
-        self.assertTrue(any(e.label.startswith(f"🔗 {b.id}") for e in at.expander), [e.label for e in at.expander])
+        self.assertFalse(any(e.label.startswith("🔗") for e in at.expander), "the bound ranges are on the Supporting step, not over the table")
         with mock.patch.object(RF.st, "session_state", {}):
             context = RF._context_for(self.work, self.key, {})
         self.assertIn("LINE STATE", context)
@@ -470,7 +470,9 @@ class Comments(unittest.TestCase):
         self.assertFalse(any("a figure to look at" in e.value for e in list(at.error) + list(at.warning)), "another account's reason is not over this one")
         self.assertFalse(any("only information" in e.value for e in list(at.error) + list(at.warning)))
         self.assertFalse([e.value for e in list(at.error) + list(at.warning) + list(at.info) if "DELIVERY" in e.value], "no line over the page about the delivery")
-        self.assertEqual([e.label for e in at.expander], [], "and no folded note about the deck as a whole")
+        self.assertEqual([e.label for e in at.expander], ["🔴 1 blocks the deck · 1 note to check"],
+                         "what is wrong with the account is ONE expander under its comment, and nothing about the deck as a whole")
+        self.assertFalse(at.expander[0].proto.expanded, "closed until the person opens it")
 
     def test_the_tab_has_the_comment_and_the_data_and_one_chat_and_the_button_is_make_the_deck(self):
         at = self.run_app()
@@ -481,8 +483,9 @@ class Comments(unittest.TestCase):
         self.assertIn("ws_ok", [getattr(e, "key", None) for e in flat(agent)], "Make the deck is in the agent's window, not at the far top of the page")
         self.assertEqual(len(at.chat_input), 1)
         captions = [c.value for c in at.caption]
-        self.assertIn("Comment", captions)
-        self.assertTrue(any(c.startswith("Excel ·") for c in captions), "the workbook's tab is over the comment")
+        self.assertNotIn("Comment", captions, "no row of its own over the comment box")
+        self.assertTrue(any("verified" in c for c in captions), "the counts are in the line under the box")
+        self.assertTrue(any("示意性调整后" in c for c in captions), "the account's table is over the comment")
         self.assertEqual([r.label for r in at.radio if "Language" in str(r.label)], [], "no language selector")
         self.assertFalse(any("Detected" in s.value for s in at.success), "no detected-language line")
 
@@ -571,7 +574,7 @@ class Comments(unittest.TestCase):
         self.assertIn("New", captions)
         self.assertEqual([b.key for b in at.button if str(b.key).startswith(("ws_keep_", "ws_abandon_"))], [f"ws_keep_{self.key}", f"ws_abandon_{self.key}"])
         self.assertEqual(([b.label for b in at.button if str(b.key).startswith(("ws_keep_", "ws_abandon_"))]), ["Keep", "Abandon"])
-        left = next(c for c in at.columns if any(e.type == "caption" and str(e.value).startswith("Excel ·") for e in flat(c)))
+        left = next(c for c in at.columns if any(e.type == "caption" and "示意性调整后" in str(e.value) for e in flat(c)))
         seen = [getattr(e, "key", None) or str(getattr(e, "value", "")) for e in flat(left) if e.type in ("caption", "button")]
         first_box = next(i for i, v in enumerate(seen) if "verified" in v)
         self.assertLess(seen.index("Previous"), seen.index(f"ws_keep_{self.key}"), "the buttons are in the row of Previous and New ...")
@@ -872,12 +875,45 @@ class Comments(unittest.TestCase):
         self.assertIn("✓ recomputed", text)
         self.assertIn(f"Opened {self.key}", text, "the steps that mattered stay on the page, folded")
 
+    def test_raw_excel_is_a_switch_over_the_table_off_until_it_is_turned_on_and_the_table_is_in_wan(self):
+        at = self.run_app()
+        self.assertFalse(at.exception, at.exception)
+        if RF.RAW_EXCEL not in [t.key for t in at.toggle]:
+            self.skipTest("the open account has no table of its own to switch from")
+        self.assertFalse(at.toggle(key=RF.RAW_EXCEL).value, "off: the account's table, not the 400 rows of the tab")
+        self.assertFalse(any(c.value.startswith("Excel ·") for c in at.caption))
+        self.assertTrue(any("示意性调整后 (万元)" in c.value for c in at.caption))
+        view = RF._account_view(self.work, self.key)
+        self.assertIsNotNone(view)
+        self.assertEqual(view.data.attrs, {}, "a frame that carries the account's own frames in its attrs cannot be drawn")
+        self.assertLessEqual(len(view.data), 60, "the account's table is a few rows, not the sheet")
+        at.toggle(key=RF.RAW_EXCEL).set_value(True).run()
+        self.assertFalse(at.exception, at.exception)
+        self.assertTrue(any(c.value.startswith("Excel ·") for c in at.caption), "on: the workbook's own tab, as before")
+        self.assertFalse(any("示意性调整后 (万元)" in c.value for c in at.caption))
+        at.toggle(key=RF.RAW_EXCEL).set_value(False).run()
+        self.assertTrue(any("示意性调整后 (万元)" in c.value for c in at.caption), "and off again")
+
+    def test_the_run_events_are_at_the_bottom_of_supporting_and_not_over_the_account(self):
+        events = [{"kind": "model_start", "text": "x"}]
+        at = AppTest.from_function(app, kwargs={"work": self.work, "path": str(Path(self.tmp) / "book.xlsx")}, default_timeout=120)
+        at.session_state["ws_tab"] = self.key
+        at.session_state["ai_results"] = B.results_for_deck(self.work)
+        at.session_state["ai_run_events"] = events
+        at.run()
+        self.assertFalse(any("Comments generation" in e.label for e in at.expander), "not over the table of step 3")
+        at.session_state["ws_step"] = "2"
+        at.run()
+        self.assertFalse(at.exception, at.exception)
+        self.assertTrue(any("Comments generation" in e.label for e in at.expander), "under Supporting")
+
     def test_the_comment_box_is_the_width_of_the_left_side_the_chat_is_not_counted(self):
         at = self.run_app()
         captions_of = lambda col: [e.value for e in flat(col) if e.type == "caption"]                                 # noqa: E731
-        left = next(c for c in at.columns if any(v.startswith("Excel ·") for v in captions_of(c)))
-        self.assertIn("Comment", captions_of(left), "the comment is under the workbook's tab, on the left")
-        self.assertLess(captions_of(left).index(next(v for v in captions_of(left) if v.startswith("Excel ·"))), captions_of(left).index("Comment"))
+        left = next(c for c in at.columns if any("示意性调整后" in v for v in captions_of(c)))
+        counts = next(v for v in captions_of(left) if "verified" in v)
+        self.assertLess(captions_of(left).index(next(v for v in captions_of(left) if "示意性调整后" in v)), captions_of(left).index(counts),
+                        "the comment (its counts) is under the account's table, on the left")
         self.assertEqual([e.type for e in flat(left)].count("chat_input"), 0)
 
     def test_a_sentence_about_the_workbooks_tab_goes_to_the_agent_as_a_question(self):
@@ -894,14 +930,14 @@ class Comments(unittest.TestCase):
         at = self.run_app()
         self.assertFalse(at.exception, at.exception)
         captions_of = lambda col: [e.value for e in flat(col) if e.type == "caption"]                                 # noqa: E731
-        left = [c for c in at.columns if any(v.startswith("Excel ·") for v in captions_of(c))]
+        left = [c for c in at.columns if any("示意性调整后" in v for v in captions_of(c)) and any("verified" in v for v in captions_of(c))]   # the side, not the rows inside it
         right = [c for c in at.columns if any(e.type == "chat_input" for e in flat(c))]
         self.assertEqual((len(left), len(right)), (1, 1))
         left, right = left[0], right[0]
         self.assertIsNot(left, right)
         lc, rc = captions_of(left), captions_of(right)
-        self.assertTrue(lc[0].startswith("Excel ·") and "Comment" in lc[1:], f"top left the workbook, bottom left the comment: {lc}")
-        self.assertFalse(any(v.startswith("Excel ·") or v == "Comment" for v in rc))
+        self.assertTrue("示意性调整后" in lc[0] and any("verified" in v for v in lc[1:]), f"top left the account's table, bottom left the comment: {lc}")
+        self.assertFalse(any("示意性调整后" in v or "verified" in v for v in rc))
         self.assertTrue(rc[0].startswith("Agent ·"), "the chat is the whole right side")
 
     def test_yes_does_not_take_a_reading_the_page_itself_found_and_that_one_is_a_card_on_the_tab(self):
@@ -966,6 +1002,58 @@ class Comments(unittest.TestCase):
             if other:
                 at.chat_input(key="ws_input").set_value(f"{other} shorter please").run()
                 edit.assert_called_with(f"{other} shorter please", other, accept=False)
+
+
+class AccountTable(unittest.TestCase):
+    """The account's table of the Comments step: 万元, the cells to its right, what stands under it. No workbook."""
+
+    def frame(self, rhs):
+        df = pd.DataFrame({"Description": ["a", "b"], "2025-12-31": [1.0, 2.0]})
+        df.attrs["adjacent_detail_rows"] = rhs
+        return df
+
+    def test_a_balance_is_in_wan_with_a_decimal_and_a_second_one_under_a_wan(self):
+        shown = [RF._wan(v) for v in (35207596.0, 0, 400, -484441, None, float("nan"), "text")]
+        self.assertEqual(shown, ["3,520.8", "0.0", "0.04", "-48.4", "", "", "text"])
+
+    def test_one_to_three_columns_right_of_the_table_keep_their_headings_and_more_are_merged_and_the_old_page_still_gets_its_column(self):
+        from fdd_utils.ui import views as V
+        three = self.frame([{"Description": "a", "Note X": "hello", "Detail 24": ""}, {"Description": "b", "Note X": "", "Detail 24": "second"}])
+        split = V.build_account_display_dataframe(three, split_rhs=True)
+        self.assertEqual(list(split.columns), ["Description", "2025-12-31", "Note X", "Detail 24"])
+        self.assertEqual(split.loc[split["Description"] == "a", "Note X"].iloc[0], "hello")
+        merged = V.build_account_display_dataframe(three)
+        self.assertEqual(list(merged.columns), ["Description", "2025-12-31", V.REMARKS_COLUMN], "ui/processed.py looks for this one, and it is as before")
+        four = self.frame([{"Description": "a", "H1": "1", "H2": "2", "H3": "3", "H4": "4"}])
+        many = V.build_account_display_dataframe(four, split_rhs=True)
+        self.assertEqual(list(many.columns), ["Description", "2025-12-31", V.REMARKS_COLUMN_SPLIT], "four are one column")
+        self.assertIn("H4: 4", many[V.REMARKS_COLUMN_SPLIT].iloc[0])
+        self.assertEqual(list(V.build_account_display_dataframe(self.frame([])).columns), ["Description", "2025-12-31"], "nothing on the right: nothing added")
+
+    def test_a_note_just_under_the_table_is_a_line_and_one_far_below_above_or_not_a_note_is_not(self):
+        from types import SimpleNamespace as NS
+        notes = [{"kind": "same_tab_note", "ref": "N1", "row": 9, "address": "C10", "text": "账面计提完整"},
+                 {"kind": "same_tab_note", "ref": "N2", "row": 40, "address": "C41", "text": "too far down"},
+                 {"kind": "same_tab_note", "ref": "N3", "row": 3, "address": "X4", "text": "beside the table"},
+                 {"kind": "other", "ref": "N4", "row": 8, "address": "C9", "text": "not a note of the tab"}]
+        work = NS(source=NS(dfs={"A": pd.DataFrame({"__source_row_idx": [4.0, 5.0, 6.0]})}, contracts={"A": NS(notes=notes)}))
+        self.assertEqual(RF._below_table(work, "A"), ["📝 N1 · C10 · 账面计提完整"])
+        self.assertEqual(RF._below_table(work, "none"), [])
+
+    def test_the_tables_filed_as_facts_are_one_row_per_figure_with_the_check_of_the_adjusted_basis(self):
+        from types import SimpleNamespace as NS
+        from fdd_utils.ai import evidence_contract as ec
+        facts = [{"role": ec.ROLE_SUPPORT, "ref": "F40", "table": "T1", "table_title": "Ageing", "where": "Z15:AF22", "line": "within 1 year", "column": "Total",
+                  "period": "2026-01-31", "value": 6197154.0, "adjusted_check": {"result": "adds to the adjusted balance"}},
+                 {"role": ec.ROLE_COMPONENT, "ref": "F1", "line": "x", "value": 1.0},
+                 {"role": ec.ROLE_SUPPORT, "ref": "F41", "table": "T1", "table_title": "Ageing", "where": "Z15:AF22", "line": "over 1 year", "column": "Total",
+                  "period": "2026-01-31", "value": 100.0}]
+        work = NS(source=NS(contracts={"A": NS(facts=facts)}))
+        view = RF._support_view(work, "A")
+        self.assertEqual(list(view["Ref"]), ["F40", "F41"], "only the support facts")
+        self.assertEqual(list(view["万元"]), ["619.7", "0.01"])
+        self.assertEqual(list(view["Adjusted basis"]), ["adds to the adjusted balance", "not established"])
+        self.assertIsNone(RF._support_view(NS(source=NS(contracts={"A": NS(facts=[])})), "A"))
 
 
 if __name__ == "__main__":

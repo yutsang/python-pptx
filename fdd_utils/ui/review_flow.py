@@ -150,11 +150,15 @@ def _excel_view(work: Any, df: Any, d: Dict[str, Any]) -> Optional[Any]:
 
 # ---------------------------------------------------------------------------------------------------------------------------
 
-TABLE_HEIGHT = 380          # the workbook's tab (top left)
+TABLE_HEIGHT = 390          # the account's table (top left), or the workbook's tab when Raw Excel is on
 EXCEL_ROWS = 400            # the workbook's tab is shown whole to this many rows (more when what was read is lower down), from its first row
 EXCEL_COLUMNS = 60          # ... and to this many columns (more when what was read is further right)
-COMMENT_HEIGHT = 210        # the comment, or each of the previous and the new one (bottom left)
-GRID_CHAT_HEIGHT = 520      # the box of messages (right): with the line to type in, the right side ends about where the left one does
+COMMENT_HEIGHT = 220        # the comment, or each of the previous and the new one (bottom left)
+#: the box of messages (right): with the line to type in, the right side ends about where the left one does. 2026-12-09: the left side is now the caption row,
+#: the table, the comment and ONE row under it (the counts and Edit); what could change its height (the reasons, the refused sentences) is a closed expander
+#: under that row, outside both columns' bottoms. The right side is the header row, this box and the line to type in. The arithmetic puts the two within a few
+#: pixels; the exact figure depends on the Streamlit version's gaps, so it is a value to read off a photo of the page, not to derive.
+GRID_CHAT_HEIGHT = 592
 PENDING = "ws_pending"      # {account: {"candidate": the new draft, "previous": the draft it would replace or None}}: written by the agent, not yet kept
 PANES = [5, 3]              # left (the workbook's tab over the comment), right (the chat)
 
@@ -265,34 +269,61 @@ def _coloured(text: str, candidate: Any) -> str:
     return text
 
 
-def _comment(work: Any, key: str) -> None:
+def _columns(spec: Any) -> Any:
+    """st.columns with the cells centred on one line; a Streamlit old enough to have no vertical_alignment gets the plain row."""
+    try:
+        return st.columns(spec, vertical_alignment="center")
+    except TypeError:
+        return st.columns(spec)
+
+
+def _counts_text(view: Dict[str, Any], compact: bool = False) -> str:
+    v = view["verification"]
+    if compact:                                   # the line under the comment: only what the person has to weigh, then what the colours mean
+        parts = [f"{v['verified']} verified"] + [f"{v[k]} {name}" for k, name in (("inference", "inference"), ("failed", "failed"), ("unverified", "unverified")) if v[k]]
+        legend = " · :red[red] refused, :orange[orange] not checked" if v["failed"] or v["unverified"] or v["inference"] else ""
+        return " · ".join(parts) + legend + (f" · {view['invalid_reason']}" if view["invalid_reason"] else "")
+    return (f"{v['verified']} verified, {v['inference']} inference, {v['failed']} failed, {v['unverified']} unverified"
+            + (f" · {view['invalid_reason']}" if view["invalid_reason"] else ""))
+
+
+def _comment(work: Any, key: str, counts: bool = True, refused: bool = True) -> Optional[Dict[str, Any]]:
+    """The comment as it stands. `counts` and `refused` are drawn under it by the caller where the page puts them elsewhere (the counts in the line under
+    the box, the refused sentences in the closed expander under that line); a page that has no such place draws them here."""
     view = next((v for v in work.candidates_view() if v["account"] == key), None)
     if view is None:
         st.caption("No comment was written for this account. Tell the agent what to write.")
-        return
+        return None
     candidate = work.source.candidates.get(key)
     st.markdown(_coloured(view["text"], candidate))
-    v = view["verification"]
-    st.caption(f"{v['verified']} verified, {v['inference']} inference, {v['failed']} failed, {v['unverified']} unverified"
-               + (f" · {view['invalid_reason']}" if view["invalid_reason"] else ""))
-    _refused(candidate)
+    if counts:
+        st.caption(_counts_text(view))
+    if refused:
+        _refused(candidate)
+    return view
+
+
+def _refused_details(candidate: Any) -> List[Dict[str, Any]]:
+    """Each sentence the verifier refused or could not check, with what it found."""
+    from ..agent.chat_lookup import rejected_details
+    return rejected_details((candidate.outcome.get("verdicts") if candidate else None) or [], getattr(candidate, "claims", None))
 
 
 def _refused(candidate: Any) -> None:
-    """Each sentence the verifier refused or could not check, with what it found."""
-    from ..agent.chat_lookup import rejected_details, rejection_text
-    for detail in rejected_details((candidate.outcome.get("verdicts") if candidate else None) or [], getattr(candidate, "claims", None)):
+    from ..agent.chat_lookup import rejection_text
+    for detail in _refused_details(candidate):
         st.warning(f"Refused: {detail['text']}\n" + rejection_text(detail))
 
 
-def _new_comment(candidate: Any, previous: Any = None) -> None:
+def _new_comment(candidate: Any, previous: Any = None, refused: bool = True) -> None:
     """The draft the agent has just written, as _comment shows the one that stands."""
     from ..ai import claims as cl
     from collections import Counter
     st.markdown(_coloured(cl.render_claims(candidate.claims), candidate))
     n = Counter(v.get("verdict") for v in candidate.outcome.get("verdicts") or [])
     st.caption(f"{n.get('verified', 0)} verified, {n.get('verified_inference', 0)} inference, {n.get('failed', 0)} failed, {n.get('unverified', 0)} unverified")
-    _refused(candidate)
+    if refused:
+        _refused(candidate)
 
 
 def _override(candidate: Any) -> None:
@@ -329,28 +360,32 @@ def _abandon(key: str, session_state: Any) -> None:
         _say("assistant", f"Abandoned. The comment of {key} is as it was.", key)
 
 
-def _comments(work: Any, key: str, session_state: Any) -> None:
+def _comments(work: Any, key: str, session_state: Any, height: int = COMMENT_HEIGHT) -> None:
     """The comment: one box the width of the left side; two side by side, the previous and the new, with Keep and Abandon when the agent has
-    written a new one. Either button puts it back to one."""
+    written a new one. Either button puts it back to one. Under the one box a single line holds the counts and the colour key on the left and Edit
+    (and Undo) on the right: before 2026-12-09 Edit was a row of its own over the box and the refused sentences were inside it, which took about 50
+    pixels and kept the left side from ending where the chat does. The refused sentences are in the closed expander under that line (_issues)."""
     pending = (session_state.get(PENDING) or {}).get(key)
     if not pending:
         editing = session_state.get("ws_editing") == key
         undo = key in (session_state.get(BEFORE_EDIT) or {})
-        top = st.columns([5, 1.5, 1.6] if undo and not editing else [6, 1.5])
-        top[0].caption("Comment" + (" · your text: when you save, the agent checks it against the evidence and tells you if anything does not hold up" if editing else ""))
         if not editing:
-            if top[1].button("✎ Edit", key=f"ws_edit_{key}", use_container_width=True, help="Write the comment yourself. When you save it the agent checks it against "
-                                                                                           "the evidence and says whether there is a problem; your text is the comment."):
+            with _box(height):
+                view = _comment(work, key, counts=False, refused=False)
+            row = _columns([6, 1.3, 1.6] if undo else [6, 1.3])
+            if view is not None:
+                row[0].caption(_counts_text(view, compact=True))
+            if row[1].button("✎ Edit", key=f"ws_edit_{key}", use_container_width=True, help="Write the comment yourself. When you save it the agent checks it against "
+                                                                                          "the evidence and says whether there is a problem; your text is the comment."):
                 session_state["ws_editing"] = key
                 session_state.pop(f"ws_text_{key}", None)
                 st.rerun()
-            if undo and top[2].button("↩ Undo edit", key=f"ws_undo_edit_{key}", use_container_width=True, help="Put the comment back as it was before your edit."):
+            if undo and row[2].button("↩ Undo edit", key=f"ws_undo_edit_{key}", use_container_width=True, help="Put the comment back as it was before your edit."):
                 _undo_edit(work, key, session_state)
                 st.rerun()
-            with _box(COMMENT_HEIGHT):
-                _comment(work, key)
             return
-        mine = st.text_area("Your text", value=_current_text(work, key), key=f"ws_text_{key}", height=COMMENT_HEIGHT, label_visibility="collapsed")
+        st.caption("Comment · your text: when you save, the agent checks it against the evidence and tells you if anything does not hold up")
+        mine = st.text_area("Your text", value=_current_text(work, key), key=f"ws_text_{key}", height=height, label_visibility="collapsed")
         save, cancel, _rest = st.columns([2.2, 1, 4])
         if save.button("Save", type="primary", key=f"ws_save_{key}", use_container_width=True, disabled=not mine.strip()):
             if mine.strip() == _current_text(work, key).strip():
@@ -375,11 +410,11 @@ def _comments(work: Any, key: str, session_state: Any) -> None:
         st.rerun()
     before, after = st.columns(2)
     with before:
-        with _box(COMMENT_HEIGHT):
-            _comment(work, key)
+        with _box(height):
+            _comment(work, key, refused=False)
     with after:
-        with _box(COMMENT_HEIGHT):
-            _new_comment(pending["candidate"], pending.get("previous"))
+        with _box(height):
+            _new_comment(pending["candidate"], pending.get("previous"), refused=False)
 
 
 def _digest(work: Any, key: str) -> Any:
@@ -892,71 +927,198 @@ def _card(work: Any, key: str, d: Dict[str, Any], session_state: Any, ahead: boo
     _proposal(work, key, session_state, in_chat=False)
 
 
-def _original(work: Any, key: str, d: Dict[str, Any], height: int, session_state: Any) -> None:
-    """The workbook's own tab, the rows and columns that were read shaded, with what the check says over it and the Undo of a reading in force
-    under it."""
-    rv = d.get("report_view")
-    tie = d.get("tie") or {}
-    # only the good news: the check adds every row, so a schedule that carries its own subtotal rows "differs" (6 of 26 tabs of one book, 长期借款
-    # by exactly its total) although what the deck draws is right
-    notes = ["🟨 read"] + (["🟦 table"] if rv else []) + ["✓ adds up" if tie.get("ties") else ""]
-    if d["repeated_labels"]:
-        notes.append(f"⚠ {len(d['repeated_labels'])} label(s) on several rows")
-    if rv and rv["headings_in_the_source"] and not (d.get("layout_in_force") or {}).get("block_headings"):
-        notes.append(f"⚠ {rv['headings_in_the_source']} heading row(s) not shown")
-    st.caption(" · ".join([f"Excel · {d['sheet']}"] + [n for n in notes if n]))
-    view = _excel_view(work, work.source.dfs[key], d)
-    if view is not None:
+RAW_EXCEL = "ws_raw_excel"      # the switch over the table: the workbook's own tab instead of the account's table (off unless the person turns it on)
+BELOW_ROWS = 15                 # a note this many rows under the account's table or nearer is shown under it
+TABLE_ROW = 35                  # pixels of one row of Streamlit's table (and of its header)
+LINE_HEIGHT = 24                # pixels of one caption line under the table
+SUPPORT_VIEW = "Supporting"
+
+
+def _wan(value: Any) -> str:
+    """A balance in yuan as the page shows it everywhere else, in 万元 with a decimal; under 1万元 a second decimal, so 400元 is not shown as 0.0."""
+    try:
+        x = float(value) / 10000
+    except (TypeError, ValueError):
+        return "" if value is None else str(value)
+    if x != x:
+        return ""
+    return f"{x:,.1f}" if x == 0 or abs(x) >= 1 else f"{x:,.2f}"
+
+
+def _account_view(work: Any, key: str) -> Optional[Any]:
+    """The account as the deck reads it: the item, the indicative-adjusted periods in 万元, and what stands in the columns right of it (up to ten
+    of them: separate columns when there are one to three, one merged column of remarks beyond that). None when the account has no such table."""
+    from .views import build_account_display_dataframe
+    shown = build_account_display_dataframe(work.source.dfs[key], split_rhs=True)
+    if shown is None or shown.empty or len(shown.columns) < 2:
+        return None
+    shown = shown.reset_index(drop=True)
+    shown.attrs = {}        # the builder copies the account's attrs onto the frame (frames among them); pandas compares them when Streamlit joins the columns, and raises
+    from ..agent import layout as LY
+    # a column to the right of the table that has no heading in the workbook was named "Detail <index>" by the reader: say which column of the sheet it is
+    shown.columns = [re.sub(r"^Detail (\d+)$", lambda m: f"Note · col {LY.letter(int(m.group(1)))}", str(c)) for c in shown.columns]
+    money = [c for c in shown.columns[1:] if pd.api.types.is_numeric_dtype(shown[c]) and not pd.api.types.is_bool_dtype(shown[c])]
+    for c in shown.columns[1:]:
+        if c not in money:
+            shown[c] = shown[c].fillna("")                                    # a cell with nothing in it is empty, not the word None
+    return shown.style.format({c: _wan for c in money}, na_rep="")
+
+
+def _support_view(work: Any, key: str) -> Optional[Any]:
+    """The tab's other tables that were filed as facts the comment may cite (Fnn), one row per figure, with what the check of the adjusted basis said."""
+    from ..ai import evidence_contract as ec
+    contract = work.source.contracts.get(key)
+    rows = []
+    for f in (getattr(contract, "facts", None) or []):
+        if f.get("role") != ec.ROLE_SUPPORT or f.get("value") is None:
+            continue
+        check = f.get("adjusted_check")
+        rows.append({"Ref": f.get("ref"), "Table": f"{f.get('table_title') or f.get('table')} · {f.get('where')}", "Line": f.get("line"), "Column": f.get("column"),
+                     "Period": f.get("period"), "万元": _wan(f["value"]),
+                     "Adjusted basis": (check.get("result") if isinstance(check, dict) else str(check or "")) or "not established"})
+    return pd.DataFrame(rows) if rows else None
+
+
+def _below_table(work: Any, key: str) -> List[str]:
+    """What the workbook says in words just under the account's table (a note filed as a citable N ref on this tab, within BELOW_ROWS rows of the last row
+    read): one short line each, nothing when there is none. Other blocks under the table (another entity's, another basis, a template) are on Supporting."""
+    df, contract = work.source.dfs.get(key), work.source.contracts.get(key)
+    rows = [int(x) for x in df.get("__source_row_idx", []) if x is not None and not pd.isna(x)] if df is not None else []
+    if not rows or contract is None:
+        return []
+    last = max(rows)
+    near = [n for n in (contract.notes or []) if n.get("kind") == "same_tab_note" and isinstance(n.get("row"), int) and last < n["row"] <= last + BELOW_ROWS]
+    return [f"📝 {n['ref']} · {n.get('address')} · {_short(str(n.get('text') or ''), 150)}" for n in sorted(near, key=lambda n: n["row"])[:3]]
+
+
+def _switch(where: Any, label: str, key: str, help: str = "") -> bool:
+    make = getattr(where, "toggle", None) or where.checkbox                # a Streamlit with no toggle gets a checkbox
+    return bool(make(label, key=key, help=help))
+
+
+def _show(view: Any, height: int, hide_index: bool = False) -> None:
+    try:
+        st.dataframe(view, use_container_width=True, height=height, hide_index=hide_index)
+    except TypeError:                                                       # a Streamlit with no hide_index
         st.dataframe(view, use_container_width=True, height=height)
+
+
+def _original(work: Any, key: str, d: Dict[str, Any], height: int, session_state: Any) -> int:
+    """The account's table: the item, the indicative-adjusted periods in 万元 and what stands to the right of them (2026-12-09, the owner: the whole tab of
+    400 rows and 60 columns pushed the comment off the screen; the golden basis is the indicative-adjusted one). Over it a switch, off, for the workbook's
+    own tab, the rows and columns that were read shaded, with what the check says over it. Under it, in a line each, what the workbook says in words just
+    below the table. The Undo of a reading in force is under it whichever is shown. The page of 2026-12-04 showed the whole tab and asked for it: the
+    switch is how that is still one click away, and _excel_view is unchanged. Returns the pixels it used under `height`: a table of seven rows does not
+    need 390 of them, and what it leaves is given to the comment, so the left side stays as tall as the chat beside it."""
+    table, support = _account_view(work, key), _support_view(work, key)
+    cols = _columns([4, 2.2, 1.6] if support is not None else [5, 1.6])
+    head, view_pick, raw_switch = (cols[0], cols[1], cols[2]) if support is not None else (cols[0], None, cols[1])
+    raw = table is None or _switch(raw_switch, "Raw Excel", RAW_EXCEL, help="The workbook's own tab, as Excel shows it, with the rows and columns that were read shaded.")
+    if raw:
+        rv = d.get("report_view")
+        tie = d.get("tie") or {}
+        # only the good news: the check adds every row, so a schedule that carries its own subtotal rows "differs" (6 of 26 tabs of one book, 长期借款
+        # by exactly its total) although what the deck draws is right
+        notes = ["🟨 read"] + (["🟦 table"] if rv else []) + ["✓ adds up" if tie.get("ties") else ""]
+        if d["repeated_labels"]:
+            notes.append(f"⚠ {len(d['repeated_labels'])} label(s) on several rows")
+        if rv and rv["headings_in_the_source"] and not (d.get("layout_in_force") or {}).get("block_headings"):
+            notes.append(f"⚠ {rv['headings_in_the_source']} heading row(s) not shown")
+        head.caption(" · ".join([f"Excel · {d['sheet']}"] + [n for n in notes if n]))
+        view = _excel_view(work, work.source.dfs[key], d)
+        if view is not None:
+            st.dataframe(view, use_container_width=True, height=height)
+        used = height
+    else:
+        tie = d.get("tie") or {}
+        picked = view_pick.radio("View", ["Main", f"{SUPPORT_VIEW} ({len(support)})"], horizontal=True, key=f"ws_view_{key}", label_visibility="collapsed") if view_pick is not None else "Main"
+        if picked == "Main" or support is None:
+            below = _below_table(work, key)
+            head.caption(f"{d['sheet']} · 示意性调整后 (万元)" + (" · ✓ adds up" if tie.get("ties") else ""))
+            # the header and each row of Streamlit's table are about 35 pixels; one row of slack in case a version draws them a little taller
+            used = min(height - LINE_HEIGHT * len(below), TABLE_ROW * (len(table.data) + 2))
+            _show(table, used, hide_index=True)
+            for line in below:
+                st.caption(line)
+            used += LINE_HEIGHT * len(below)
+        else:
+            head.caption(f"{d['sheet']} · tables filed as citable facts")
+            _show(support, height, hide_index=True)
+            used = height
     if d.get("layout_in_force") and st.button("Undo the new reading of this tab", key=f"ws_undo_{key}"):
         work.clear_layout(key)
         (session_state.get(PENDING) or {}).pop(key, None)
         session_state["layout_overrides"] = dict(work.layout_overrides)
         st.rerun()
+    return used
 
 
-def _looked(work: Any, key: str) -> None:
+def _looked_text(work: Any, key: str) -> str:
     """What the supervising model searched for on this account (agent.survey, graph.supervise) and how many hits were filed on it as notes the
-    comment may cite: one quiet line per search, nothing when the survey is off or looked at nothing here."""
+    comment may cite: one quiet line per account, empty when the survey is off or looked at nothing here."""
     survey = getattr(work, "survey", None)
     if survey is None:
-        return
+        return ""
     mine = [x for x in survey.lines if x.tab == key]
     names = {x.name for x in mine}
     seen = [t for t in survey.trail if t.get("node") == "search" and t.get("line") in names and "ignored" not in str(t.get("gate"))]
-    if seen:
-        kept = sum(len(x.kept) for x in mine)
-        st.caption("🔎 The agent searched " + "; ".join(t["did"].split(" (")[0] for t in seen[:4]) + (f"; … {len(seen) - 4} more" if len(seen) > 4 else "")
-                   + f" and kept {kept} hit(s) as notes the comment may cite")
+    if not seen:
+        return ""
+    kept = sum(len(x.kept) for x in mine)
+    return ("🔎 The agent searched " + "; ".join(t["did"].split(" (")[0] for t in seen[:4]) + (f"; … {len(seen) - 4} more" if len(seen) > 4 else "")
+            + f" and kept {kept} hit(s) as notes the comment may cite")
 
 
-def _reasons(found: List[Any], notes: Optional[List[str]] = None) -> None:
-    """Why the account is marked, inside the account: what blocks the deck in red, what is to review in orange, each line saying where; then the
-    notes that mark nothing, as one quiet line each."""
-    for severity, show in (("blocked", st.error), ("review", st.warning)):
-        lines = [m for sev, m in found if sev == severity]
-        if lines:
-            show("\n".join(f"- {m}" for m in lines[:4]) + (f"\n- … and {len(lines) - 4} more" if len(lines) > 4 else ""))
-    for note in (notes or [])[:4]:
-        st.caption(f"ℹ {note}")
+def _key_finding_lines(work: Any, key: str) -> List[str]:
+    """Step 4's findings on this account's line (agent.explore), one line each."""
+    book = getattr(work.source, "book_state", None)
+    line = book.line_of_tab(key) if book is not None else None
+    if line is None:
+        return []
+    return [f"{_SEVERITY_ICON.get(f.get('severity'), '🟠')} Key finding · {f.get('title')}" for f in book.findings_for(line=line.name, tab=key)[:4]]
+
+
+def _issues(work: Any, key: str, found: List[Any], notes: List[str], session_state: Any) -> None:
+    """Everything that is wrong or to check about the open account, in ONE closed expander under the comment (2026-12-09, the owner: a red box over the
+    table repeated the red tab and the red sentence, and took the height the table needs): what blocks the deck in red, what is to review in orange,
+    each line saying where; each sentence the verifier refused or could not check, with what it found; the notes that mark nothing; what the survey
+    looked for and step 4 found on the line. Nothing at all when there is none of them. With a new comment waiting it is the new one's sentences."""
+    pending = (session_state.get(PENDING) or {}).get(key)
+    refused = _refused_details(pending["candidate"] if pending else work.source.candidates.get(key))
+    blocked, review = [m for sev, m in found if sev == "blocked"], [m for sev, m in found if sev == "review"]
+    quiet = [t for t in [_looked_text(work, key)] + _key_finding_lines(work, key) if t]
+    if not (refused or blocked or review or notes or quiet):
+        return
+    counted = ([f"{len(refused)} refused sentence{'s' if len(refused) != 1 else ''}"] if refused else []) + ([f"{len(blocked)} blocks the deck"] if blocked else []) \
+        + ([f"{len(review)} to review"] if review else []) + ([f"{len(notes)} note{'s' if len(notes) != 1 else ''} to check"] if notes else [])
+    label = ("🔴 " if blocked else "⚠ " if refused or review else "ℹ ") + (" · ".join(counted) if counted else "What the agent looked at")
+    from ..agent.chat_lookup import rejection_text
+    with st.expander(label, expanded=False):
+        for show, lines in ((st.error, blocked), (st.warning, review)):
+            if lines:
+                show("\n".join(f"- {m}" for m in lines[:4]) + (f"\n- … and {len(lines) - 4} more" if len(lines) > 4 else ""))
+        for detail in refused:
+            st.warning(f"Refused: {detail['text']}\n" + rejection_text(detail))
+        for note in (notes or [])[:4]:
+            st.caption(f"ℹ {note}")
+        for text in quiet:
+            st.caption(text)
 
 
 def _tab_grid(work: Any, key: str, accounts: List[str], current: str, session_state: Any, found: Optional[List[Any]] = None,
               notes: Optional[List[str]] = None) -> None:
-    """One account of the review: the workbook's tab over the comment on the left, the chat with the agent the whole height of the right. What
-    Python found in the tab is a card across the top, over both. Only the open account is drawn, so the chat in it is the one chat of the page."""
+    """One account of the review: its table over the comment on the left (the closed expander of what is wrong under the comment), the chat with the
+    agent the whole height of the right. What Python found in the tab is a card across the top, over both. Only the open account is drawn, so the
+    chat in it is the one chat of the page. Nothing else stands between the row of accounts and the table (2026-12-09)."""
     d = _described(work, key)
     if d is None:
         return
-    _reasons(found or [], notes)
-    _looked(work, key)
     _card(work, key, d, session_state, ahead=True)
-    if _explore_on(work):
-        _line_extras(work, key)
     left, right = st.columns(PANES)
     with left:
-        _original(work, key, d, TABLE_HEIGHT, session_state)
-        _comments(work, key, session_state)
+        used = _original(work, key, d, TABLE_HEIGHT, session_state)
+        _comments(work, key, session_state, COMMENT_HEIGHT + max(0, TABLE_HEIGHT - used))
+        _issues(work, key, found or [], notes or [], session_state)
     with right:
         _chat(work, accounts, current, session_state, GRID_CHAT_HEIGHT)
 
@@ -987,11 +1149,18 @@ def _statements(work: Any, accounts: List[str]) -> List[Any]:
 #: photo of the page: that one row wrapped to five lines on a book of 30 accounts. The statement is a row again (BS | IS), and its accounts are one
 #: line that scrolls sideways (_ONE_LINE), not wrapped.
 _TABS = 'div[class*="st-key-ws_step"], div[class*="st-key-ws_stmt"], div[class*="st-key-ws_acct"]'
+#: 2026-12-09, the owner: the table started in the lower half of the screen. The space over the page (Streamlit's own top padding) and between the three
+#: rows of tabs is taken back; the header of the page stays clear of the first row. A Streamlit that names its containers differently ignores a rule it
+#: does not match, and the page is then as it was.
+_COMPACT = """.block-container, div[data-testid="stMainBlockContainer"] {padding-top: 3.2rem; padding-bottom: 1.5rem;}
+div[class*="st-key-ws_step"], div[class*="st-key-ws_stmt"], div[class*="st-key-ws_acct"] {margin-bottom: -0.5rem;}
+"""
 _TABS_CSS = f"""<style>
 {_TABS.replace(", ", " [role='radiogroup'], ")} [role='radiogroup'] {{gap: 0.1rem; border-bottom: 1px solid rgba(128, 128, 128, 0.35);}}
 {_TABS.replace(", ", " label, ")} label {{padding: 0.2rem 0.7rem; margin: 0; border-bottom: 3px solid transparent; border-radius: 0.4rem 0.4rem 0 0; cursor: pointer;}}
 {_TABS.replace(", ", " label div:first-of-type:not(:has(p)), ")} label div:first-of-type:not(:has(p)) {{display: none;}}
 {_TABS.replace(", ", " label:has(input:checked), ")} label:has(input:checked) {{border-bottom-color: #ff4b4b; background: rgba(255, 75, 75, 0.10); font-weight: 600;}}
+{_COMPACT}
 """
 #: the accounts of a statement on one line: the row scrolls sideways instead of wrapping, and no button is squeezed or broken over two lines
 _ONE_LINE = """div[class*="st-key-ws_acct"] [role='radiogroup'] {flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; padding-bottom: 2px;}
@@ -1188,25 +1357,6 @@ def _range_view(work: Any, b: Any) -> Optional[Any]:
     view.columns = [X.letter(c) for c in range(right)]
     shade = _range_shade(pd.DataFrame("", index=view.index, columns=view.columns), b)
     return view.style.apply(lambda _: shade, axis=None)
-
-
-def _line_extras(work: Any, key: str) -> None:
-    """Over the account (agent.explore): the ranges bound to its line on other sheets, each to open on the workbook, and step 4's findings on it."""
-    book = getattr(work.source, "book_state", None)
-    line = book.line_of_tab(key) if book is not None else None
-    if line is None:
-        return
-    bound = [b for b in book.bindings_of(line.name) if b.id != line.headline]
-    for b in bound:
-        with st.expander(f"🔗 {b.id} · {b.sheet}!{b.range} · {b.stage or 'no stage'} · {_ties_text(b)} · by {b.located_by}"
-                         + (" · proposed headline" if b.status == "proposed" else ""), expanded=False):
-            view = _range_view(work, b)
-            if view is not None:
-                st.dataframe(view, use_container_width=True, height=TABLE_HEIGHT)
-            if b.why:
-                st.caption("Why · " + b.why)
-    for f in book.findings_for(line=line.name, tab=key)[:4]:
-        st.caption(f"{_SEVERITY_ICON.get(f.get('severity'), '🟠')} Key finding · {f.get('title')}")
 
 
 def _binding_rows(book: Any) -> List[Dict[str, Any]]:
@@ -1421,20 +1571,16 @@ def render_workspace(session_state: Any, factory: Optional[Callable[[Any], Any]]
             render_activity(findings_job, "Key findings activity", on_finish=lambda: collect_findings(session_state, work, findings_job))
         if session_state["ws_step"] in ("1", "2"):
             survey = _survey_of(work, session_state)
-            from .evidence_view import financials, supporting
+            from .evidence_view import financials, run_events, supporting
             if session_state["ws_step"] == "1":
                 financials(work, survey, session_state)
             else:
                 supporting(work, survey, session_state)
+                run_events(session_state)               # the log of the comment run is under Supporting, not over the account (2026-12-09)
             return
         if session_state["ws_step"] == "4":
             _step_findings(work, session_state)
             return
-        events = session_state.get("ai_run_events") or []
-        if events:
-            with st.expander(f"Comments generation · {len(events)} recent recorded events"):
-                st.caption("Actual survey, model and tool callbacks are recorded as they happen. Only the latest 200 events are retained; no simulated activity or prompts are shown.")
-                st.dataframe(events, use_container_width=True, hide_index=True, height=min(380, 42 + 35 * len(events)))
     current = _choose(work, accounts, session_state, marked)
     if comments and running_job(session_state) is not None:
         st.info("Investigation running. You can navigate and inspect the source/comment; edits, chat and export resume when it finishes so no competing model calls or reading changes race this attempt.")

@@ -103,9 +103,17 @@ def _normalize_display_label(value: Any, display_description_map: Dict[str, str]
     return clean_english_placeholders(mapped).strip()
 
 
+#: the one column the right-hand cells were merged into (ui/processed.py reads it by this name), and the name of the merged column of the account page
+REMARKS_COLUMN = "Prompt remarks (RHS 1-5 cols)"
+REMARKS_COLUMN_SPLIT = "Remarks (RHS 1-10 cols)"
+#: with split_rhs, this many right-hand columns or fewer keep their own heading and their own column; more are merged into one
+SPLIT_RHS_MAX = 3
+
+
 def _build_rhs_display_dataframe(
     source_df: pd.DataFrame,
     display_df: pd.DataFrame,
+    split_rhs: bool = False,
 ) -> pd.DataFrame | None:
     adjacent_detail_rows = source_df.attrs.get("adjacent_detail_rows") or []
     if not adjacent_detail_rows:
@@ -187,8 +195,16 @@ def _build_rhs_display_dataframe(
             parts.append(f"{header}: {value}" if header else value)
         return " | ".join(parts)
 
-    rhs_display.insert(1, "Prompt remarks (RHS 1-5 cols)", rhs_display.apply(combine_row_remarks, axis=1))
-    selected_columns = [display_key, "Prompt remarks (RHS 1-5 cols)"]
+    if split_rhs and len(remark_columns) <= SPLIT_RHS_MAX:
+        # one to three columns on the right keep the heading the workbook gave them, each in a column of its own: one cell holding all of them
+        # ("Detail 23: ... | Detail 24: ...") is hard to read
+        extras = [name.replace("RHS: ", "", 1).strip() or name for name in remark_columns]
+        rhs_display = rhs_display.rename(columns=dict(zip(remark_columns, extras)))
+    else:
+        merged_name = REMARKS_COLUMN_SPLIT if split_rhs else REMARKS_COLUMN
+        rhs_display.insert(1, merged_name, rhs_display.apply(combine_row_remarks, axis=1))
+        extras = [merged_name]
+    selected_columns = [display_key] + extras
     if has_row_key:
         selected_columns.insert(0, INTERNAL_ROW_KEY)
     rhs_display = rhs_display[selected_columns]
@@ -201,7 +217,7 @@ def _build_rhs_display_dataframe(
         rhs_display = rhs_display.drop_duplicates(subset=[INTERNAL_ROW_KEY], keep="first")
     else:
         rhs_display = rhs_display.groupby(display_key, as_index=False).agg(
-            {"Prompt remarks (RHS 1-5 cols)": lambda series: " || ".join(dedupe_non_empty(series))}
+            {name: (lambda series: " || ".join(dedupe_non_empty(series))) for name in extras}
         )
 
     if len(rhs_display.columns) <= 1:
@@ -209,8 +225,10 @@ def _build_rhs_display_dataframe(
     return rhs_display
 
 
-def build_account_display_dataframe(df: pd.DataFrame | None) -> pd.DataFrame | None:
-    """Show full indicative-adjusted periods when prompt-analysis data is available."""
+def build_account_display_dataframe(df: pd.DataFrame | None, split_rhs: bool = False) -> pd.DataFrame | None:
+    """Show full indicative-adjusted periods when prompt-analysis data is available. `split_rhs` (the account page of the review, 2026-12-09): the
+    cells to the right of the table, one to three columns of them, are shown in columns of their own under their own headings, and more than three
+    are merged into one column named REMARKS_COLUMN_SPLIT; without it they are always merged, into REMARKS_COLUMN, which ui/processed.py looks for."""
     if df is None or df.empty:
         return df
 
@@ -228,12 +246,13 @@ def build_account_display_dataframe(df: pd.DataFrame | None) -> pd.DataFrame | N
     else:
         display_df = df.copy()
 
-    rhs_display_df = _build_rhs_display_dataframe(df, display_df)
+    rhs_display_df = _build_rhs_display_dataframe(df, display_df, split_rhs)
     if rhs_display_df is not None:
         display_key = str(display_df.columns[0])
         display_df[display_key] = display_df[display_key].astype(str).str.strip()
+        rhs_extras = [str(column) for column in rhs_display_df.columns if str(column) not in (display_key, INTERNAL_ROW_KEY)]
         if INTERNAL_ROW_KEY in display_df.columns and INTERNAL_ROW_KEY in rhs_display_df.columns:
-            rhs_merge_df = rhs_display_df[[INTERNAL_ROW_KEY, "Prompt remarks (RHS 1-5 cols)"]].copy()
+            rhs_merge_df = rhs_display_df[[INTERNAL_ROW_KEY] + rhs_extras].copy()
             display_df = display_df.merge(rhs_merge_df, on=[INTERNAL_ROW_KEY], how="left")
         else:
             display_df = display_df.merge(rhs_display_df, on=[display_key], how="left")
@@ -243,11 +262,10 @@ def build_account_display_dataframe(df: pd.DataFrame | None) -> pd.DataFrame | N
             if (
                 str(column) not in ordered_columns
                 and str(column) != INTERNAL_ROW_KEY
-                and str(column) != "Prompt remarks (RHS 1-5 cols)"
+                and str(column) not in rhs_extras
             )
         )
-        if "Prompt remarks (RHS 1-5 cols)" in display_df.columns:
-            ordered_columns.append("Prompt remarks (RHS 1-5 cols)")
+        ordered_columns.extend(column for column in rhs_extras if column in display_df.columns)
         display_df = display_df[ordered_columns]
     elif INTERNAL_ROW_KEY in display_df.columns:
         display_df = display_df[[str(column) for column in display_df.columns if str(column) != INTERNAL_ROW_KEY]]

@@ -155,6 +155,17 @@ def supporting(work: Any, book: Any, state: Any) -> None:
         st.warning("Survey stopped early: " + book.error)
 
 
+def run_events(state: Any) -> None:
+    """The callbacks of the comment run as they were recorded (survey, model, tool), the latest 200: the bottom of the Supporting step. It stood over the
+    account on the Comments step until 2026-12-09 and pushed the table down the screen."""
+    events = state.get("ai_run_events") or []
+    if not events:
+        return
+    with st.expander(f"Comments generation · {len(events)} recent recorded events"):
+        st.caption("Actual survey, model and tool callbacks are recorded as they happen. Only the latest 200 events are retained; no simulated activity or prompts are shown.")
+        st.dataframe(events, use_container_width=True, hide_index=True, height=min(380, 42 + 35 * len(events)))
+
+
 def _same_tab(source: Any, account: str) -> None:
     from ..agent.tab_context import source_context
     ctx = source_context(source, account)
