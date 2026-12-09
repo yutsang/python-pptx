@@ -2541,10 +2541,11 @@ class FlowsHaveNoBalanceDate20261209(unittest.TestCase):
         ar = build([("甲公司", "detail", {self.Q: 9186000}), ("Total", "total", {self.Q: 9186000})], account="应收账款", sheet="AR", periods=(self.Q,), notes=None)
         self.assertNotIn("FLOW_AS_BALANCE_DATE", codes(self.check("2026年3月31日应收账款余额918.6万元，其中收入占比较高", ar)))
 
-    def test_the_comma_and_the_date_after_the_account_are_caught_and_the_end_of_a_range_is_not(self):
-        # a review of the company's run, 2026-12-09: the first two passed, the rest were refused although each is a period written out
-        for text in ("截至2026年3月31日，目标公司营业收入为918.6万元", "目标公司营业收入于2026年3月31日为918.6万元", "截至2026年3月31日，营业收入为918.6万元"):
-            self.assertIn("FLOW_AS_BALANCE_DATE", codes(self.check(text)), text)
+    def test_the_date_after_the_account_is_caught_and_the_end_of_a_range_is_not(self):
+        # a review of the company's run, 2026-12-09: 营业收入于2026年3月31日为 passed, the range ends were refused although each is a period written out.
+        # 截至2026年3月31日，营业收入为… (a comma) is how a year-to-date figure is written: it is left alone, it was caught for a day and flagged right sentences
+        self.assertIn("FLOW_AS_BALANCE_DATE", codes(self.check("目标公司营业收入于2026年3月31日为918.6万元")))
+        self.assertNotIn("FLOW_AS_BALANCE_DATE", codes(self.check("截至2026年3月31日，目标公司营业收入为918.6万元")))
         for text in ("2026-01-01至2026-03-31营业收入为918.6万元", "2026年1月1日至2026年3月31日的营业收入为918.6万元",
                      "管理层已计提至2026年3月31日的费用，本期营业收入为918.6万元", "2026年1月1日至3月31日营业收入为918.6万元"):
             self.assertNotIn("FLOW_AS_BALANCE_DATE", codes(self.check(text)), text)

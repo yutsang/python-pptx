@@ -627,15 +627,14 @@ def _used_as_verb(text: str, label: str) -> bool:
         _VERB_BEFORE.search(text[max(0, at - 6):at]) or _VERB_AFTER.match(text[at + len(label):at + len(label) + 4]) for at in places)
 
 
-#: a point date written directly against a flow word ("2026年3月31日营业收入", "截至2026年3月31日的财务费用", "截至2026年3月31日，目标公司营业收入",
-#: "目标公司营业收入于2026年3月31日为…"): the flow has no balance date. A period's end ("截至2026年3月31日止三个月", "2026年3月31日止期间") is followed
-#: by 止 and does not match, and neither does the END of a range ("2026年1月1日至2026年3月31日的营业收入", "计提至2026年3月31日的费用", a date after 至
-#: (but 截至 is not one) or 到), which is a period written out. The first version had neither the comma nor 于 (a review of 2026-12-09 found "截至…日，目标公司营业收入" passing)
-#: and flagged both range ends.
+#: a point date written directly against a flow word ("2026年3月31日营业收入", "截至2026年3月31日的财务费用", "目标公司营业收入于2026年3月31日为…"): the flow has
+#: no balance date. A period's end ("截至2026年3月31日止三个月", "2026年3月31日止期间") is followed by 止 and does not match, and neither does the END of a
+#: range ("2026年1月1日至2026年3月31日的营业收入", "计提至2026年3月31日的费用": a date after 至 (but 截至 is not one) or 到), which is a period written out.
+#: Not caught on purpose: "截至2026年3月31日，营业收入为…" with a comma, which is how a year-to-date figure is written and is often right (a first version
+#: caught it, and flagged 80 generated sentences a book and a test's right sentences).
 _FLOW_WORD = r"(?:营业收入|营业成本|收入|成本|费用|利润|税金及附加)"
 _FLOW_DATE = r"(?<!(?<!截)至)(?<!到)(?:\d{4}年\d{1,2}月\d{1,2}日|\d{4}-\d{2}-\d{2})(?!止)"
-_FLOW_AT_DATE = re.compile(_FLOW_DATE + r"\s*(?:[，,]\s*(?:目标公司|标的公司|项目公司|该公司|本公司|公司|本集团|集团)?)?\s*(?:的)?\s*" + _FLOW_WORD
-                           + "|" + _FLOW_WORD + r"\s*(?:于|在|截至)\s*" + _FLOW_DATE)
+_FLOW_AT_DATE = re.compile(_FLOW_DATE + r"\s*(?:的)?\s*" + _FLOW_WORD + "|" + _FLOW_WORD + r"\s*(?:于|在)\s*" + _FLOW_DATE)
 _ADJUST_WORDS = ("调增", "调减")
 _ORG = re.compile(r"[一-鿿A-Za-z（）()·]{2,40}?(?:股份有限公司|有限责任公司|有限公司|分公司|公司|银行|事务所|集团)")
 _ORG_END = re.compile(r"(?:股份有限公司|有限责任公司|有限公司|分公司|公司|银行|事务所|集团)$")

@@ -13,6 +13,7 @@ from __future__ import annotations
 import contextlib
 import io
 import os
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -344,6 +345,18 @@ class Comments(unittest.TestCase):
     def tearDownClass(cls):
         import shutil
         shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        """No model here: the reading of what the person means, which the page asks a model for and takes whatever it says (no list of words behind it, 2026-12-09),
+        is answered as a model would, by the test: a message that asks for a shorter or a longer comment is an edit, any other is a question. A test that wants
+        another answer patches it again."""
+        from unittest import mock
+
+        def model_reads(work, key, text, context):
+            return {"intent": "edit" if re.search(r"shorter|longer", text) else "question", "instruction": text}
+        patcher = mock.patch.object(RF, "_read_intent", side_effect=model_reads)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def run_app(self, tab=None, decision=None, step=None):
         at = AppTest.from_function(app, kwargs={"work": self.work, "path": str(Path(self.tmp) / "book.xlsx")}, default_timeout=120)
