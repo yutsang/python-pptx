@@ -42,7 +42,7 @@ def read(path: Path) -> List[Dict[str, Any]]:
 
 
 def refusal(answer: str) -> str:
-    for key, words in (("an instruction", "not an instruction"), ("full", "full"), ("too long", "at most"), ("a repeat", "already in the notes"),
+    for key, words in (("an instruction", "not an instruction"), ("a plan", "not a plan"), ("full", "full"), ("too long", "at most"), ("a repeat", "already in the notes"),
                        ("empty", "empty")):
         if words in answer:
             return key
@@ -107,6 +107,10 @@ def chat_lines(rows: List[Dict[str, Any]], comp: List[Dict[str, Any]]) -> List[s
     out += [f"  {i} [{'ok' if r.get('ok') else r.get('how')}] {cut(r.get('text'))} | tools: {r.get('tools') or '-'} | claims {r.get('claims')}, unresolved {r.get('unresolved')}"
             for i, r in enumerate(turns, 1)]
     out += [f"  summary ({r.get('how')}, {r.get('turns')} turns): {cut(r.get('text'), 300)}" for r in comp[-1:]]
+    wraps = [r for r in rows if r.get("kind") == "wrap"]
+    if wraps:
+        out.append(f"  turns that went round in circles or ran out of steps and were asked for an answer once more: {len(wraps)}, "
+                   f"answered {sum(bool(r.get('ok')) for r in wraps)} ({', '.join(sorted({str(r.get('how')) for r in wraps}))})")
     return out
 
 
@@ -119,6 +123,12 @@ def survey_lines(rows: List[Dict[str, Any]]) -> List[str]:
     r = rows[last]
     out = [f"SURVEY: {r.get('lines')} Financials lines, {r.get('bindings')} bindings ({r.get('text')}), {r.get('calls')} model replies; a person judges each binding below"]
     out += [f"  {cut(b.get('text'), 120)} | ties: {b.get('answer')} | by {b.get('by')}" + ("" if b.get("ok") else " | PROPOSED, not applied") for b in mine]
+    open_ = [x for x in rows[last + 1:] if x.get("kind") == "unsettled"]
+    if open_:
+        out.append(f"  UNSETTLED lines (Python's tie did not settle them): {len(open_)}, the agent did something about {sum(bool(x.get('ok')) for x in open_)}"
+                   f"  -> {'PASS' if sum(bool(x.get('ok')) for x in open_) * 2 >= len(open_) else 'FAIL: fewer than half were looked at'}")
+        out += [f"    {cut(x.get('text'), 40)} | {cut(x.get('answer'), 70)} | agent steps {x.get('steps')}, understood {x.get('understood')}, questions {x.get('questions')}, bound {x.get('bound')}"
+                for x in open_]
     return out
 
 

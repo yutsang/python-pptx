@@ -229,7 +229,9 @@ agent:
   # the SUMMARY of the older turns of a long chat (one model call every few turns, a summary Python writes if it fails), and the survey's read-only
   # HANDS in the chat (map, grep, stages, read, lookup; never bind). It makes explore true (the notes live on the state). Python still reads the
   # cells, recomputes every figure and verifies every sentence; a change to how a tab is read is proposed and a person applies it. Off: nothing
-  # changes. harness_off lists parts to leave out: notes, playbooks, recall, compact, hands. Try it alone first:
+  # changes. Two more parts (2026-12-09): WRAP, a chat turn that went round in circles or used its steps is asked for an answer once more, with no tool,
+  # instead of ending with nothing; TRIAGE, the survey is not asked to confirm a headline whose tie Python shows as agreeing in every period, and `done` is held
+  # for the lines Python could not settle. harness_off lists parts to leave out: notes, playbooks, recall, compact, hands, wrap, triage. Try it alone first:
   #   python fdd_agent.py survey <databook> --ask --trail      (with harness: true)
   harness: false
   harness_off: []

@@ -672,10 +672,15 @@ def harness_addendum(source: Any) -> str:
     if not have:
         return ""
     text = "\nWorking habits (agent.harness), as steps like the others:\n"
+    if H.on(source, "triage"):
+        text += ("  Where to spend your replies: a headline whose tie Python shows as agreeing in every period needs no confirmation from you. The lines under TO ANSWER FOR\n"
+                 "  are the ones Python could not settle (a headline that differs in a period, or was never compared; no tab found). Open the range, grep for what\n"
+                 "  explains the gap, bind the range that does, note what you understood, ask what management must answer. You decide the order.\n")
     if "remember" in have:
         text += ("  remember {\"action\": \"remember\", \"text\": \"the ageing is in T5:W20 of the AR tab, in 千元\", \"scope\": \"<line>\"}: a lead about this workbook "
                  f"for yourself ({H.MAX_NOTE_CHARS} characters; {H.MAX_NOTES_CHARS:,} in all). BOOK NOTES shows them in every reply, in the chat and in step 4. The report does not\n"
-                 "           show them and a figure in one must be read again before it is used. A note over the cap is refused: forget or merge first.\n"
+                 "           show them and a figure in one must be read again before it is used. A note is what the workbook shows (where, in what unit, what ties to what),\n"
+                 "           never a plan or where you are in the work: 'confirmed, next check X' is refused. A note over the cap is refused: forget or merge first.\n"
                  "  forget   {\"action\": \"forget\", \"id\": \"M2\"}\n")
     if "recall" in have:
         text += "  recall   {\"action\": \"recall\", \"query\": \"账龄\"}: your own earlier work in this session that holds the words (notes, findings, steps, chat turns).\n"
@@ -725,11 +730,15 @@ def _binding_text(b: Any) -> str:
     return f"{b.id} {b.sheet}!{b.range} {b.stage or 'no stage'} [{b.status}{', ' + b.tie_summary() if b.tie_summary() else ''}]"
 
 
-def _to_answer_for(survey: Survey, steps_left: int) -> str:
+def _to_answer_for(survey: Survey, steps_left: int, triage: bool = False) -> str:
     """What the done gate will ask for, said before it is asked, and at the last replies what is lost if nothing is committed. 2026-12-06, the first
     real run: 32 replies and about a hundred steps of grep, read and open, and not one range bound, headline confirmed, note or question kept."""
-    late = _unconfirmed_material(survey)
-    text = ("\n\nTO ANSWER FOR BEFORE done (large lines whose headline nobody confirmed, or with no tab and no look): " + ", ".join(x.name for x in late)) if late else ""
+    late = _unconfirmed_material(survey, triage)
+    if triage:
+        text = ("\n\nTO ANSWER FOR BEFORE done (where Python's own reading does not settle the line; a headline that ties in every period needs nothing from you): "
+                + "; ".join(f"{x.name} ({_unsettled_why(survey, x)})" for x in late)) if late else ""
+    else:
+        text = ("\n\nTO ANSWER FOR BEFORE done (large lines whose headline nobody confirmed, or with no tab and no look): " + ", ".join(x.name for x in late)) if late else ""
     if steps_left <= 3:
         text += ("\nTHE LAST REPLIES: what you grepped and read is not kept. Confirm or bind for the lines above, note what you understood, ask what "
                  "management must answer, then done.")
@@ -748,7 +757,8 @@ def _step_key(action: Dict[str, Any]) -> str:
                        if k not in ("why", "note", "question")}, sort_keys=True, ensure_ascii=False, default=str)
 
 
-def _explore_state_text(survey: Survey, steps_left: int, glances: Dict[str, str], focus: str, repeated: Sequence[str] = (), extra: str = "") -> str:
+def _explore_state_text(survey: Survey, steps_left: int, glances: Dict[str, str], focus: str, repeated: Sequence[str] = (), extra: str = "",
+                        triage: bool = False) -> str:
     rows = []
     for x in survey.lines:
         if not _active(x):
@@ -784,16 +794,38 @@ def _explore_state_text(survey: Survey, steps_left: int, glances: Dict[str, str]
     shown = ("\n\nWHAT THE LAST STEPS SHOWED:\n" + "\n\n".join(survey.seen[-4:])) if survey.seen else ""
     return ("STATE (statement | line | balance 万元 | tab | headline | supports | glance):\n" + "\n".join(rows)
             + "\n\nMAP (sheet | kind | read for | blocks | numbers):\n" + "\n".join(sheets) + focus_text + extra
-            + _to_answer_for(survey, steps_left)
+            + _to_answer_for(survey, steps_left, triage)
             + f"\n\nSTEPS LEFT: {steps_left}\n" + ("RECENT STEPS:\n" + "\n".join(seen) if seen else "RECENT STEPS: none yet") + shown + judge
             + (f"\n\nYOUR LAST REPLY REPEATED {len(repeated)} STEP(S) ALREADY DONE (not run again; they show nothing new): " + "; ".join(repeated)
                + ". Do something not done yet: another line, another sheet, bind, confirm, note, question or done." if repeated else ""))
 
 
-def _unconfirmed_material(survey: Survey) -> List[Line]:
-    """The largest lines whose headline nobody confirmed (or, with no tab, that nobody looked at): the gate on `done` when exploring."""
-    ranked = sorted((x for x in survey.lines if _active(x) and x.value is not None), key=lambda x: abs(x.value or 0.0), reverse=True)[:MATERIAL_LINES]
-    return [x for x in ranked if (x.headline and not x.confirmed) or (not x.headline and not x.looked and not x.insight)]
+def _settled(b: Any) -> bool:
+    """A binding Python's own tie settles: it was compared in some period and agreed (ties or bridged) in every period it was compared."""
+    states = [str(t.get("status")) for t in (getattr(b, "ties", None) or {}).values()]
+    return bool(states) and all(x in ("ties", "bridged") for x in states)
+
+
+def _unsettled_why(survey: Survey, x: Line) -> str:
+    head = survey.headline_of(x)
+    if head is None:
+        return "no tab found" if not x.tab else "no headline range"
+    states = sorted({str(t.get("status")) for t in (head.ties or {}).values()})
+    return f"headline {head.sheet}!{head.range}: " + (", ".join(states) if states else "never compared with the Financials")
+
+
+def _unconfirmed_material(survey: Survey, triage: bool = False) -> List[Line]:
+    """The largest lines whose headline nobody confirmed (or, with no tab, that nobody looked at): the gate on `done` when exploring.
+
+    With triage (agent.harness, 2026-12-09: the first real run spent eight replies confirming headlines that Python's own tie had settled, and the lines
+    that did not tie got the replies that were left) the gate is on what Python could not settle: a headline that differs in some period or was never
+    compared, wherever the line stands in size, and the large lines with no tab and no look. A headline that ties in every period is not asked of the agent."""
+    active = sorted((x for x in survey.lines if _active(x) and x.value is not None), key=lambda x: abs(x.value or 0.0), reverse=True)
+    if triage:
+        out = [x for x in active if x.headline and not x.confirmed and not _settled(survey.headline_of(x))]
+        out += [x for x in active[:MATERIAL_LINES] if not x.headline and not x.looked and not x.insight]
+        return out[:MATERIAL_LINES]
+    return [x for x in active[:MATERIAL_LINES] if (x.headline and not x.confirmed) or (not x.headline and not x.looked and not x.insight)]
 
 
 def _tool_text(name: str, args: Dict[str, Any], result: Any) -> str:
@@ -930,6 +962,15 @@ def _log_survey(source: Any, survey: Any) -> None:
             ties = sorted({str(t.get("status")) for t in (b.ties or {}).values()})
             H.log_event(source, "binding", by=str(b.located_by), ok=b.status == "in_force", text=f"{b.line} <- {b.sheet}!{b.range} ({b.role})",
                         answer=", ".join(ties) or "no tie", how=b.status)
+        # the lines Python's own tie did not settle, and what the agent did about each: the first real run confirmed the ones that tied and left these
+        for x in survey.lines:
+            head = survey.headline_of(x)
+            if not _active(x) or x.value is None or (head is not None and _settled(head)):
+                continue
+            steps = sum(1 for t in survey.trail if t.get("line") == x.name and t.get("phase") in ("survey", "bind"))
+            mine = sum(1 for b in survey.bindings_of(x.name, live=False) if b.located_by != "python")
+            H.log_event(source, "unsettled", by="survey", ok=bool(steps or x.insight or x.questions or mine), text=x.name, answer=_unsettled_why(survey, x),
+                        steps=steps, understood=len(x.insight), questions=len(x.questions), bound=mine)
     except Exception:                                                        # noqa: BLE001 -- a log line is no reason to lose a survey
         pass
 
@@ -950,6 +991,8 @@ def explore_survey(source: Any, router: Any, *, role: str = "escalation", max_st
     glances = {x.tab: FD.glance(source, x.tab) for x in survey.lines if _active(x) and x.tab}
     glances = {k: v for k, v in glances.items() if v}
     start, unreadable, refused = survey.model_calls, 0, 0
+    from . import harness as H
+    triage = H.on(source, "triage")
     focus = ""
     # 2026-12-06, the fourth real run: the survey grepped the same number on the same sheet four times running, and the same name on the same sheet
     # five times. A step asked for again (the same tool, the same arguments, whatever the reason given) is not run again; the model is told, and the
@@ -964,7 +1007,7 @@ def explore_survey(source: Any, router: Any, *, role: str = "escalation", max_st
     while survey.model_calls - start < max(1, int(max_steps)):
         left = max_steps - (survey.model_calls - start)
         try:
-            reply = router.call_as(role, system, write_in + _explore_state_text(survey, left, glances, focus, repeated, harness_state_text(source, survey)), EXPLORE_REPLY_TOKENS, "survey")
+            reply = router.call_as(role, system, write_in + _explore_state_text(survey, left, glances, focus, repeated, harness_state_text(source, survey), triage), EXPLORE_REPLY_TOKENS, "survey")
         except Exception as exc:                                            # noqa: BLE001 -- a budget that ran out or a model that did not answer ends the survey, not the run
             survey.error = f"{type(exc).__name__}: {str(exc)[:160]}"
             break
@@ -995,12 +1038,12 @@ def explore_survey(source: Any, router: Any, *, role: str = "escalation", max_st
                 survey.trail.append({"step": survey.steps, "phase": "survey", **event})
                 continue
             if str(action["action"]).lower() == "done":
-                late = _unconfirmed_material(survey)
+                late = _unconfirmed_material(survey, triage)
                 if late and refused < MAX_REFUSALS and survey.model_calls - start < max_steps:
                     refused += 1
                     survey.refused_done += 1
                     event = {"node": "done", "line": "", "did": _clean(action.get("why"))[:80],
-                             "gate": "sent back: " + ", ".join(x.name for x in late) + " (large lines whose headline nobody confirmed, or with no tab and no look)"}
+                             "gate": "sent back: " + ", ".join(x.name for x in late) + (" (Python's reading does not settle them)" if triage else " (large lines whose headline nobody confirmed, or with no tab and no look)")}
                 else:
                     event = {"node": "done", "line": "", "did": _clean(action.get("why"))[:80], "gate": "the model is satisfied"}
                     finished = True

@@ -37,6 +37,10 @@ _LOG_DIR = tempfile.TemporaryDirectory()
 os.environ[H.LOG_ENV] = str(Path(_LOG_DIR.name) / "harness_events.jsonl")
 
 
+def BookNotesFor():
+    return H.BookNotes([])
+
+
 class Notes(unittest.TestCase):
     def test_a_note_is_kept_with_an_id_and_shown_with_its_scope(self):
         notes = H.BookNotes()
@@ -97,6 +101,19 @@ class Notes(unittest.TestCase):
         kept, message = notes.forget("M9")
         self.assertFalse(kept)
         self.assertIn("M1, M3, M4", message)
+
+    def test_a_plan_or_a_report_of_progress_is_not_a_note_and_what_the_workbook_shows_is(self):
+        """2026-12-09, the first real run: every note of a survey was 'X confirmed. Next, look at Y, confirm its headline', which the next reply read as its own to-do list."""
+        book = BookNotesFor()
+        for plan in ("固定资产已确认。下一步关注实收资本及长期借款，需确认headline并检查借款条款。", "长期应付款已确认。接下来看营业成本，需检查折旧构成。",
+                     "Fixed assets confirmed. Next, look at paid-in capital and confirm its headline.", "I will open the loan tab and check the terms.",
+                     "Need to verify the collateral note.", "未分配利润已核对。", "TODO: the deposit line"):
+            kept, _, why = book.add(plan, "line", "survey")
+            self.assertFalse(kept, plan)
+            self.assertIn("not a plan", why)
+        for seen in ("借款明细在B7:V7，单位千元，与财务报表一致", "the ageing is in T5:W20 of the AR tab, in 千元", "管理层已确认关联方借款已清理",
+                     "Closing balance of the loan tab ties to the Financials in every period"):
+            self.assertTrue(book.add(seen, "line", "survey")[0], seen)
 
     def test_the_notes_live_on_the_state_and_are_saved_only_when_there_are_some(self):
         book = S.BookState()
@@ -212,7 +229,7 @@ class Flags(unittest.TestCase):
         self.assertEqual(F.harness_parts({"agent": {"harness": False}}), frozenset())
         self.assertEqual(F.harness_parts({"agent": {"harness": True}}), frozenset(F.HARNESS_PARTS))
         self.assertEqual(F.harness_parts({"agent": {"harness": True, "harness_off": ["compact", "Hands"]}}), frozenset(F.HARNESS_PARTS) - {"compact", "hands"})
-        self.assertEqual(F.harness_parts({"agent": {"harness": True, "harness_off": "notes; recall"}}), frozenset({"playbooks", "compact", "hands"}))
+        self.assertEqual(F.harness_parts({"agent": {"harness": True, "harness_off": "notes; recall"}}), frozenset({"playbooks", "compact", "hands", "wrap", "triage"}))
         self.assertEqual(F.harness_parts({"agent": {"harness_off": ["notes"]}}), frozenset(), "harness_off alone turns nothing on")
 
     def test_the_harness_makes_explore_true_and_nothing_else_does(self):
@@ -302,9 +319,16 @@ class Log(unittest.TestCase):
         self.assertIn("summary (model, 5 turns): ASKED: q1 ESTABLISHED: x", text)
         self.assertIn("SURVEY: not in the log", text)
         self.assertIn("STEP 4: not in the log", text)
+        H.log_event(self.source, "wrap", by="chat", ok=True, how="no_progress", text="question 3")
+        H.log_event(self.source, "wrap", by="chat", ok=False, how="steps", text="question 5")
+        self.assertIn("were asked for an answer once more: 2, answered 1 (no_progress, steps)", R.summarise(R.read(self.path)))
+        H.run(self.source, "remember", {"text": "Next, check the loan tab"}, by="survey")
+        self.assertIn("refused 1 (a plan 1)", R.summarise(R.read(self.path)))
         H.log_event(self.source, "survey", by="survey", lines=12, bindings=2, calls=5, text="in_force 1, proposed 1")
         H.log_event(self.source, "binding", by="agent", ok=True, text="Trade receivables <- AR!B5:F20 (support)", answer="ties, bridged", how="in_force")
         H.log_event(self.source, "binding", by="agent", ok=False, text="Cash <- Cash!A1:C9 (headline)", answer="no tie", how="proposed")
+        H.log_event(self.source, "unsettled", by="survey", ok=True, text="Loans", answer="headline Loans!B7:V7: differs, ties", steps=3, understood=1, questions=0, bound=1)
+        H.log_event(self.source, "unsettled", by="survey", ok=False, text="Tax", answer="headline Tax!B12:V12: not_comparable", steps=0, understood=0, questions=0, bound=0)
         H.log_event(self.source, "findings", by="findings", ok=True, n=2, figures_ok=1, calls=6, text="answered 5, not_looked 3", answer="")
         H.log_event(self.source, "finding", by="findings", n=1, text="Receivables grew faster than revenue", how="high", answer="ok ok")
         H.log_event(self.source, "finding", by="findings", n=2, text="Margin fell", how="medium", answer="ok off")
@@ -312,6 +336,9 @@ class Log(unittest.TestCase):
         self.assertIn("SURVEY: 12 Financials lines, 2 bindings (in_force 1, proposed 1), 5 model replies", text)
         self.assertIn("Trade receivables <- AR!B5:F20 (support) | ties: ties, bridged | by agent\n", text + "\n")
         self.assertIn("Cash <- Cash!A1:C9 (headline) | ties: no tie | by agent | PROPOSED, not applied", text)
+        self.assertIn("UNSETTLED lines (Python's tie did not settle them): 2, the agent did something about 1  -> PASS", text)
+        self.assertIn("Loans | headline Loans!B7:V7: differs, ties | agent steps 3, understood 1, questions 0, bound 1", text)
+        self.assertIn("Tax | headline Tax!B12:V12: not_comparable | agent steps 0, understood 0, questions 0, bound 0", text)
         self.assertIn("STEP 4: 2 findings, 1 whose figures all recompute, 6 model replies; areas: answered 5, not_looked 3", text)
         self.assertIn("2 [medium] Margin fell | figures: ok off", text)
         self.assertEqual(R.survey_lines(R.read(self.path) + [{"kind": "survey", "lines": 3, "bindings": 0, "calls": 1, "text": ""}])[1:], [],
@@ -336,6 +363,52 @@ class Log(unittest.TestCase):
     def test_an_empty_log_says_what_to_check(self):
         import harness_report as R
         self.assertIn("is agent.harness on", R.summarise([]))
+
+
+class Triage(unittest.TestCase):
+    """The survey's gate on `done` with agent.harness (part triage): what Python's own tie settled is not asked of the agent."""
+
+    def book(self):
+        book = S.BookState()
+        def line(name, value, tab, head=""):
+            return S.LineState(statement="BS", name=name, value=value, tab=tab, headline=head)
+        book.lines = [line("Cash", 9e8, "Cash", "B1"), line("Loans", 8e8, "Loans", "B2"), line("Equity", 7e8, "Equity", "B3"), line("Goodwill", 6e8, ""),
+                      line("Deposits", 5e8, "Deposits", "B4"), line("Tax", 4e8, "Tax", "B5")]
+        for ident, name, ties in (("B1", "Cash", {"2025": {"status": "ties"}, "2024": {"status": "bridged"}}), ("B2", "Loans", {"2025": {"status": "ties"}, "2024": {"status": "differs"}}),
+                                  ("B3", "Equity", {"2025": {"status": "ties"}}), ("B4", "Deposits", {}), ("B5", "Tax", {"2025": {"status": "not_comparable"}})):
+            book.bindings[ident] = S.Binding(id=ident, line=name, role="headline", sheet=name, range="B5:V5", ties=ties)
+        return book
+
+    def test_without_triage_the_gate_is_the_eight_largest_lines_whose_headline_nobody_confirmed(self):
+        late = [x.name for x in G._unconfirmed_material(self.book())]
+        self.assertEqual(late, ["Cash", "Loans", "Equity", "Goodwill", "Deposits", "Tax"])
+
+    def test_with_triage_a_headline_that_ties_in_every_period_is_not_asked_and_one_that_differs_or_was_never_compared_is(self):
+        book = self.book()
+        late = [x.name for x in G._unconfirmed_material(book, True)]
+        self.assertEqual(late, ["Loans", "Deposits", "Tax", "Goodwill"], "unsettled headlines by size, then a large line with no tab and no look")
+        book.line("Loans").confirmed = "agent"
+        self.assertNotIn("Loans", [x.name for x in G._unconfirmed_material(book, True)], "what the agent confirmed is answered for")
+        book.line("Goodwill").insight = ["no tab: it is in the note of the other assets"]
+        self.assertNotIn("Goodwill", [x.name for x in G._unconfirmed_material(book, True)])
+
+    def test_the_state_says_why_a_line_is_asked_and_says_nothing_of_the_lines_python_settled(self):
+        book = self.book()
+        text = G._to_answer_for(book, 20, True)
+        self.assertIn("a headline that ties in every period needs nothing from you", text)
+        self.assertIn("Loans (headline Loans!B5:V5: differs, ties)", text)
+        self.assertIn("Deposits (headline Deposits!B5:V5: never compared with the Financials)", text)
+        self.assertIn("Goodwill (no tab found)", text)
+        self.assertNotIn("Cash (", text)
+        self.assertNotIn("Equity (", text)
+        self.assertIn("large lines whose headline nobody confirmed", G._to_answer_for(book, 20, False))
+
+    def test_the_survey_is_told_where_to_spend_its_replies_only_when_the_part_is_on(self):
+        on = SimpleNamespace(harness=frozenset(H.PARTS))
+        self.assertIn("a headline whose tie Python shows as agreeing in every period needs no confirmation", G.harness_addendum(on))
+        self.assertIn("never a plan", G.harness_addendum(on))
+        off = SimpleNamespace(harness=frozenset(H.PARTS) - {"triage"})
+        self.assertNotIn("needs no confirmation", G.harness_addendum(off))
 
 
 class Fingerprint(unittest.TestCase):
@@ -432,6 +505,10 @@ class OnABook(unittest.TestCase):
         text = R.summarise(rows)
         self.assertIn("SURVEY:", text)
         self.assertIn("STEP 4:", text)
+        unsettled = [r for r in rows if r["kind"] == "unsettled"]
+        self.assertTrue(all({"steps", "understood", "questions", "bound"} <= set(r) for r in unsettled))
+        if unsettled:
+            self.assertIn("UNSETTLED lines", text)
         off = self.work(False)
         Path(H.log_path()).unlink(missing_ok=True)
         G.explore_survey(off.source, Router([{"actions": [{"action": "done"}]}]), max_steps=1)
@@ -581,6 +658,77 @@ class ChatTurns(unittest.TestCase):
         self.source.harness = frozenset()
         C.AgentController(self.source, self.model([self.ANSWER], []), ).run("And the provision?")
         self.assertFalse(log.exists())
+
+    TOOL = {"tool": "inspect_sources", "args": {}}
+
+    def test_a_turn_that_goes_round_in_circles_is_nudged_then_asked_for_an_answer_and_does_not_end_with_nothing(self):
+        """2026-12-09, the first real run: both chat turns ended no_progress with no answer after three reads that added nothing."""
+        self.source.harness = frozenset(H.PARTS)
+        seen = []
+        run = C.AgentController(self.source, self.model([self.TOOL, self.TOOL, self.TOOL, self.ANSWER], seen)).run("Why do the two phases differ?")
+        self.assertEqual(run.stop_reason, C.STOP_ANSWERED, run.steps)
+        self.assertEqual(run.report.get("wrapped"), C.STOP_NO_PROGRESS)
+        self.assertEqual(len(seen), 4)
+        self.assertNotIn("added no new evidence", seen[1][1])
+        self.assertIn("added no new evidence", seen[2][1], "the reply after two steps that added nothing is told so")
+        self.assertIn(C.WRAP_NOTE, seen[3][1], "the last reply is asked for an answer, with no tool")
+        self.assertIn("Not settled", json.dumps(run.answer, ensure_ascii=False))
+
+    def test_the_wrap_up_reply_that_calls_a_tool_again_ends_the_turn_as_before_and_runs_no_tool(self):
+        self.source.harness = frozenset(H.PARTS)
+        seen = []
+        run = C.AgentController(self.source, self.model([self.TOOL] * 6, seen)).run("Why?")
+        self.assertEqual(run.stop_reason, C.STOP_NO_PROGRESS)
+        self.assertEqual(len(seen), 4, "one reply more than before, and no more")
+        self.assertIn("no tool was run", json.dumps(run.steps[-1], ensure_ascii=False))
+        self.assertEqual(run.report.get("wrapped"), C.STOP_NO_PROGRESS)
+
+    def test_with_the_wrap_part_left_out_or_the_harness_off_the_turn_ends_as_it_did_with_no_answer(self):
+        seen = []
+        left_out = frozenset(H.PARTS) - {"wrap"}
+        self.source.harness = left_out
+        run = C.AgentController(self.source, self.model([self.TOOL] * 6, seen)).run("Why?")
+        self.assertEqual((run.stop_reason, len(run.steps), len(seen)), (C.STOP_NO_PROGRESS, 3, 3))
+        self.assertNotIn("wrapped", run.report)
+        self.assertNotIn("added no new evidence", "".join(u for _, u in seen))
+        self.source.harness = frozenset()
+        seen2 = []
+        run = C.AgentController(self.source, self.model([self.TOOL] * 6, seen2)).run("Why?")
+        self.assertEqual((run.stop_reason, len(seen2)), (C.STOP_NO_PROGRESS, 3))
+
+    def test_a_turn_that_uses_up_its_steps_is_asked_for_an_answer_once_more(self):
+        self.source.harness = frozenset(H.PARTS)
+        seen = []
+        run = C.AgentController(self.source, self.model([self.TOOL, {"tool": "recall", "args": {"query": "x"}}, self.ANSWER], seen), budget=C.Budget(max_steps=2)).run("Why?")
+        self.assertEqual((run.stop_reason, run.report.get("wrapped")), (C.STOP_ANSWERED, C.STOP_STEPS), run.steps)
+        self.assertIn(C.WRAP_NOTE, seen[2][1])
+
+    def test_the_summary_is_of_the_chat_the_person_had_and_not_of_the_paragraphs_the_book_run_wrote(self):
+        """2026-12-09: the first question of the chat called the summary and it covered '20 turns', the 18 accounts the book run had written."""
+        self.source.harness = frozenset(H.PARTS)
+        memory = C.Memory()
+        memory.history.extend({"n": i, "mode": "edit", "request": f"write account {i}", "text": f"paragraph {i}"} for i in range(1, 19))
+        seen = []
+        controller = C.AgentController(self.source, self.model([self.ANSWER], seen), memory=memory)
+        controller.run("What is in the ageing?")
+        self.assertEqual((memory.summary, memory.summary_upto), ("", 0), "eighteen writes and one question: nothing to summarise")
+        self.assertEqual(len(seen), 1, "and no model call for it")
+        memory.history.extend({"n": 18 + i, "mode": "ask", "request": f"question {i}", "text": f"answer {i}"} for i in range(1, 9))
+        seen2 = []
+        C.AgentController(self.source, self.model(["ASKED: question 1..4\nESTABLISHED: the ageing is in T5:W20\nOPEN: -\nPERSON'S RULES: -", self.ANSWER], seen2), memory=memory).run("And?")
+        self.assertEqual(memory.summary_upto, 4, "the older ask turns only: eight asked, four kept")
+        self.assertIn("question 1", seen2[0][1])
+        self.assertNotIn("write account", seen2[0][1], "the writes are not in what the summary is made from")
+
+    def test_an_edit_run_does_not_call_for_a_summary(self):
+        self.source.harness = frozenset(H.PARTS)
+        memory = C.Memory()
+        memory.history.extend({"n": i, "mode": "ask", "request": f"q{i}", "text": f"a{i}"} for i in range(1, 12))
+        calls = []
+        controller = C.AgentController(self.source, self.model([{"done": {"claims": [], "unresolved": ["-"]}}], calls), memory=memory)
+        controller.run("write it", mode="edit", account=self.account)
+        self.assertEqual((memory.summary, memory.summary_upto), ("", 0))
+        self.assertFalse(any("older turns of a chat" in sys_ or "ASKED" in sys_ for sys_, _ in calls))
 
     def test_a_refused_note_is_a_result_the_model_reads_and_a_step_of_the_chat_that_changes_nothing(self):
         self.source.harness = frozenset(H.PARTS)

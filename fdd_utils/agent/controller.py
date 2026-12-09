@@ -57,6 +57,9 @@ STOP_STEPS = "budget_steps"
 STOP_TOKENS = "budget_tokens"
 STOP_TIME = "budget_time"
 STOP_NO_PROGRESS = "no_progress"
+#: said to the model for its last reply of a chat turn that went round in circles or used its steps (agent.harness, part "wrap")
+WRAP_NOTE = ("CONTROLLER: no more tool calls. Answer now with what the tools returned: claims that cite their refs, and in `unresolved` what you could "
+             "not settle and what would settle it. An answer that says what is missing is accepted.")
 STOP_REJECTED = "answer_not_acceptable"
 STOP_MODEL_ERROR = "model_error"
 STOP_SESSION = "budget_session"      # a cap that spans turns, roles and attempts (routing.SharedBudget) would be passed
@@ -584,7 +587,11 @@ def harness_rules(harness: frozenset) -> str:
     if "notes" in harness:
         text += ("BOOK NOTES: remember(text) writes down what you worked out about this workbook (where something is, in what unit, what ties to what;\n"
                  "240 characters). They are leads for you: they come back in the next turn and in the survey and the key findings, the report never\n"
-                 "shows them, and a figure in a note must be read again before it is used. Do not note what a tool will show again.\n")
+                 "shows them, and a figure in a note must be read again before it is used. Do not note what a tool will show again, and do not note a plan\n"
+                 "or where you are in the work ('next, check ...', 'confirmed').\n")
+    if "wrap" in harness:
+        text += ("A question is answered, not only investigated: when two steps in a row show nothing new, stop reading and answer with what you have, and put\n"
+                 "what is missing in unresolved. You are asked to answer once more when the steps run out; reading the same thing again is never an answer.\n")
     if "recall" in harness:
         text += "recall(query) searches your own earlier work in this session (turns, notes, findings, steps) before you read the workbook again.\n"
     if "playbooks" in harness and P.names():
@@ -737,7 +744,7 @@ class AgentController:
         resolved_account = self.session.resolve_account(account) if account else None
         chat_lookup = None
         self._mode, self._focus_account = mode, resolved_account or ""
-        if self.harness and "compact" in self.harness and self.memory is not None:
+        if mode == "ask" and self.harness and "compact" in self.harness and self.memory is not None:
             self._compact_history(run, usage)
         if mode == "ask":
             from .chat_lookup import ChatLookup
@@ -765,11 +772,20 @@ class AgentController:
                            + ". State each in a claim that cites it, or name its ref in done.unresolved with the reason.")
             no_progress, last_signature = 0, self._signature()
 
-        for step in range(len(run.steps) + 1, self.budget.max_steps + 1):
+        # agent.harness "wrap" (2026-12-09; Hermes asks for a final reply when it runs out of iterations): a chat turn that went round in circles or used its
+        # steps does not end with nothing. The reply after two steps that added nothing is told so; the one after the third (or after the last step) is
+        # asked for an answer, with no tool, from what the tools returned, and it goes through the same gate as any answer.
+        wrap_on = mode == "ask" and bool(self.harness) and "wrap" in self.harness
+        wrapped_at: Optional[int] = None
+        wrap_reason, nudged = "", False
+        for step in range(len(run.steps) + 1, self.budget.max_steps + 1 + (1 if wrap_on else 0)):
             elapsed = time.perf_counter() - started
             if elapsed > self.budget.max_seconds:
                 run.stop_reason = STOP_TIME
                 break
+            if wrap_on and wrapped_at is None and step > self.budget.max_steps:
+                wrapped_at, wrap_reason = step - 1, STOP_STEPS
+                self._note(WRAP_NOTE)
             if self._pending_reply is not None:
                 (text, role), self._pending_reply = self._pending_reply, None
             else:
@@ -789,6 +805,8 @@ class AgentController:
                     router.mark_last_reply_unused()
                 self._note(f"SYSTEM: {error}. Reply with one JSON object only.")
                 no_progress += 1
+            elif wrapped_at is not None and "tool" in turn:
+                record["error"] = "a tool call in the wrap-up reply: no tool was run"
             elif "tool" in turn:
                 name, args = str(turn.get("tool")), (turn.get("args") if isinstance(turn.get("args"), dict) else {})
                 if chat_lookup is not None:
@@ -810,7 +828,7 @@ class AgentController:
                 proposed = turn.get("answer")
                 gap = (isinstance(proposed, dict) and bool(proposed.get("unresolved")) and
                        (not proposed.get("claims") or bool(re.search(r"investigat|why|reject|refus|source|explain|原因|拒|核实|核實|查|解释|解釋", request, re.I))))
-                if gap and chat_lookup is not None and chat_lookup.expand():
+                if gap and chat_lookup is not None and wrapped_at is None and chat_lookup.expand():
                     record.update(action="answer", accepted=False, controller_lookup=True)
                     self._note("CONTROLLER: do not give up or offer an investigation yet. The bounded source-tab reads and note searches above happened now. Answer again from these results; a missing note is not proof of a cause. Name the specific gap and the searched scope.")
                     run.steps.append(record)
@@ -919,13 +937,27 @@ class AgentController:
                         self.rejections = 0
                     no_progress, last_signature = 0, self._signature()
             run.steps.append(record)
+            if wrapped_at is not None and step > wrapped_at:
+                run.stop_reason = wrap_reason              # the wrap-up reply was not an answer the gate took
+                break
+            if wrap_on and wrapped_at is None and not nudged and no_progress == self.budget.max_no_progress - 1 and no_progress > 0:
+                nudged = True
+                self._note(f"CONTROLLER: your last {no_progress} steps added no new evidence. Read something you have not read (grep a word, read another range of the tab, "
+                           "recall your notes), or answer now with what you have; what is missing goes in `unresolved`, with what would settle it.")
             if no_progress >= self.budget.max_no_progress:
+                if wrap_on and wrapped_at is None:
+                    wrapped_at, wrap_reason, no_progress = step, STOP_NO_PROGRESS, 0
+                    self._note(WRAP_NOTE)
+                    continue
                 run.stop_reason = STOP_NO_PROGRESS
                 break
         else:
             run.stop_reason = STOP_STEPS
         if not run.stop_reason:
             run.stop_reason = STOP_STEPS
+        if wrapped_at is not None:
+            run.report["wrapped"] = wrap_reason
+            H.log_event(self.session, "wrap", by="chat", ok=run.stop_reason == STOP_ANSWERED, how=wrap_reason, text=request)
         return self._finish(run, usage, started)
 
     def _call_model(self, run: AgentRun, system: str, user: str, max_tokens: int, usage: Dict[str, Any], *, role: str = "",
@@ -2302,9 +2334,12 @@ class AgentController:
         under the purpose "compact") and by Python when it fails. It is written again only when three more turns have gone by. A failed call
         leaves the run's own stop reason alone."""
         memory = self.memory
-        if not H.due(memory.history, memory.summary_upto):
+        # 2026-12-09, the first real run: the history holds the paragraph written for each account of the book, and the summary's first call came at the
+        # first question of the chat and covered "20 turns" of them. The conversation is the person's questions (mode ask); the writes are not.
+        asked = [h for h in memory.history if h.get("mode") == "ask"]
+        if not H.due(asked, memory.summary_upto):
             return
-        entries = H.older(memory.history)
+        entries = H.older(asked)
         fresh = entries[memory.summary_upto:]
         saved_stop, saved_report = run.stop_reason, dict(run.report)
 

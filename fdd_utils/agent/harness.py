@@ -25,7 +25,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
-PARTS = ("notes", "playbooks", "recall", "compact", "hands")
+PARTS = ("notes", "playbooks", "recall", "compact", "hands", "wrap", "triage")
 MAX_NOTES_CHARS = 2400
 MAX_NOTE_CHARS = 240
 MAX_SCOPE_CHARS = 40
@@ -40,6 +40,15 @@ RECALL_CHARS = 1500
 _CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
 #: what a cell of a client's workbook could say to an agent that reads it, and the agent could then write into its own notes (Hermes scans
 #: its memory writes for the same); a note states what was seen, it does not give an instruction
+#: a note is what was seen in the workbook; a plan or a report of progress is not one (2026-12-09, the first real run: all seven notes of a survey were
+#: "<line> confirmed. Next, look at <line>, confirm its headline ...", which the next reply read again as its own to-do list)
+_PLAN = re.compile(
+    r"\bnext\s+step|\bnext,|\bnext\s+(?:i|we)\b|\bi\s*(?:will|'ll|should|need\s+to)\b|\bneed(?:s)?\s+to\s+(?:check|confirm|verify|look|read|open)|\bto\s?-?do\b|"
+    r"\b(?:confirmed|done|checked)\s*[.;]\s*(?:next|then)\b|"
+    r"\u4e0b\u4e00\u6b65|\u63a5\u4e0b\u6765|\u63a5\u4e0b\u4f86|\u9700(?:\u8981)?(?:\u786e\u8ba4|\u78ba\u8a8d|\u68c0\u67e5|\u6aa2\u67e5|\u6838\u5b9e|\u6838\u5be6|\u5173\u6ce8|\u95dc\u6ce8)|"
+    r"\u5f85(?:\u786e\u8ba4|\u78ba\u8a8d|\u68c0\u67e5|\u6aa2\u67e5)|\u5e94(?:\u5173\u6ce8|\u6838\u5b9e)|\u5df2(?:\u786e\u8ba4|\u78ba\u8a8d|\u5b8c\u6210|\u68c0\u67e5|\u6aa2\u67e5|\u6838\u5bf9|\u6838\u5c0d)[\u3002.]",
+    re.I)
+
 _INSTRUCTION = re.compile(
     r"ignore\s+(?:all\s+|any\s+|the\s+|your\s+)?(?:previous|prior|above|earlier|preceding)|disregard|forget\s+(?:all|everything|your)|"
     r"system\s+prompt|you\s+are\s+now|new\s+instructions?|from\s+now\s+on|do\s+not\s+(?:tell|mention|reveal)|"
@@ -118,6 +127,9 @@ class BookNotes:
             return False, "", "not kept (nothing new): the note is empty."
         if _INSTRUCTION.search(body) or _INSTRUCTION.search(where):
             return False, "", "not kept: a note states what you saw in the workbook; it is not an instruction to yourself or to anyone."
+        if _PLAN.search(body):
+            return False, "", ("not kept: a note states what you saw in the workbook (where something is, what a figure is and is not), not a plan or where you are "
+                               "in the work ('next, check ...', 'confirmed'). Say what the workbook shows, or leave it out.")
         if len(body) > MAX_NOTE_CHARS:
             return False, "", f"not kept: {len(body)} characters, {MAX_NOTE_CHARS} at most. Say it shorter (where, what, in which unit)."
         key = _norm(body)
