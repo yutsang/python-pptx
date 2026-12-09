@@ -25,7 +25,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
-PARTS = ("notes", "playbooks", "recall", "compact", "hands", "wrap", "triage")
+PARTS = ("notes", "playbooks", "recall", "compact", "hands", "wrap", "triage", "explain")
 MAX_NOTES_CHARS = 2400
 MAX_NOTE_CHARS = 240
 MAX_SCOPE_CHARS = 40
@@ -45,7 +45,7 @@ _CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\
 _PLAN = re.compile(
     r"\bnext\s+step|\bnext,|\bnext\s+(?:i|we)\b|\bi\s*(?:will|'ll|should|need\s+to)\b|\bneed(?:s)?\s+to\s+(?:check|confirm|verify|look|read|open)|\bto\s?-?do\b|"
     r"\b(?:confirmed|done|checked)\s*[.;]\s*(?:next|then)\b|"
-    r"\u4e0b\u4e00\u6b65|\u63a5\u4e0b\u6765|\u63a5\u4e0b\u4f86|\u9700(?:\u8981)?(?:\u786e\u8ba4|\u78ba\u8a8d|\u68c0\u67e5|\u6aa2\u67e5|\u6838\u5b9e|\u6838\u5be6|\u5173\u6ce8|\u95dc\u6ce8)|"
+    r"\u4e0b\u4e00\u6b65|\u63a5\u4e0b\u6765|\u63a5\u4e0b\u4f86|\u9700(?:\u8981)?(?:\u786e\u8ba4|\u78ba\u8a8d|\u68c0\u67e5|\u6aa2\u67e5|\u6838\u5b9e|\u6838\u5be6|\u5173\u6ce8|\u95dc\u6ce8|\u6838\u5bf9|\u6838\u5c0d|\u590d\u6838|\u8907\u6838|\u67e5|\u8ddf\u8fdb|\u8ddf\u9032|\u8c03\u67e5|\u8abf\u67e5|\u5728[^\uff0c\u3002\uff1b;]{0,24}\u627e)|"
     r"\u5f85(?:\u786e\u8ba4|\u78ba\u8a8d|\u68c0\u67e5|\u6aa2\u67e5)|\u5e94(?:\u5173\u6ce8|\u6838\u5b9e)|\u5df2(?:\u786e\u8ba4|\u78ba\u8a8d|\u5b8c\u6210|\u68c0\u67e5|\u6aa2\u67e5|\u6838\u5bf9|\u6838\u5c0d)[\u3002.]",
     re.I)
 
@@ -86,6 +86,34 @@ def log_path() -> Path:
     """fdd_utils/output/harness_events.jsonl (git-ignored: it holds the notes, which hold client cell contents; it stays on the machine that ran),
     or the file FDD_HARNESS_LOG names."""
     return Path(os.environ.get(LOG_ENV) or Path(__file__).resolve().parents[1] / "output" / "harness_events.jsonl")
+
+
+_NUMBER = re.compile(r"(?<![\d.,])\d[\d,]*(?:\.\d+)?")
+#: the units a figure is written in: yuan, thousand, ten thousand (万), hundred million (亿)
+_SCALES = (1.0, 1e3, 1e4, 1e8)
+
+
+def untraced_amounts(text: str, *sources: Any) -> List[str]:
+    """The money amounts `text` writes that no number in `sources` carries, in any of the units a figure is written in and to the precision it is
+    written at. For an explanation (agent.harness "explain", 2026-12-09): it is not a sentence of the report and the claim verifier does not judge
+    it, but a figure in it must still come from somewhere, either the page the person is looking at (the request carries the refused sentence and
+    its figures) or a tool result. A sum the agent worked out in its head is the case this catches: it must come from compute_analysis. Only
+    amounts are looked at: a date, a ref or a count is no amount. Python reads the amounts; the agent never says which ones count."""
+    from ..ai import claims as cl
+    pool: set = set()
+    for src in sources:
+        body = src if isinstance(src, str) else json.dumps(src, ensure_ascii=False, default=str)
+        for m in _NUMBER.finditer(body.replace("\uff0c", ",")):
+            try:
+                pool.add(abs(float(m.group(0).replace(",", ""))))
+            except ValueError:
+                continue
+    out: List[str] = []
+    for span in cl.text_amounts(text):
+        value, tol = abs(float(span["value"])), float(span.get("tolerance") or 0.5)
+        if not any(abs(value - p * k) <= tol + 1e-9 for p in pool for k in _SCALES) and span["written"] not in out:
+            out.append(str(span["written"]).strip())
+    return out
 
 
 def log_event(source: Any, kind: str, **fields: Any) -> None:

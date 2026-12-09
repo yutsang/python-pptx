@@ -116,7 +116,10 @@ def chat_lines(rows: List[Dict[str, Any]], comp: List[Dict[str, Any]]) -> List[s
     verdict = "n/a (under 8 turns)" if len(turns) < 8 else ("PASS" if model else "FAIL: 8 or more turns and no summary from the model")
     out = [f"CHAT: {len(turns)} turns, answered {sum(bool(r.get('ok')) for r in turns)}; summary from the model {model}  -> {verdict}"]
     out += [f"  {i} [{'ok' if r.get('ok') else r.get('how')}] {cut(r.get('text'))} | tools: {r.get('tools') or '-'} | claims {r.get('claims')}, unresolved {r.get('unresolved')}"
-            + (f" | {r.get('calls')} model calls, {r.get('seconds')} s" if r.get("seconds") is not None else "") for i, r in enumerate(turns, 1)]
+            + (f", explanation {r.get('explained')} chars" if r.get("explained") else "")
+            + (f" | refused: {r.get('refused')}" if r.get("refused") else "")
+            + (f" | {r.get('calls')} model calls, {r.get('seconds')} s" if r.get("seconds") is not None else "")
+            + (f", {int(r['tokens']):,} of {int(r['limit']):,} tokens, {r.get('steps')} steps" if r.get("tokens") and r.get("limit") else "") for i, r in enumerate(turns, 1)]
     out += [f"  summary ({r.get('how')}, {r.get('turns')} turns): {cut(r.get('text'), 300)}" for r in comp[-1:]]
     wraps = [r for r in rows if r.get("kind") == "wrap"]
     if wraps:
@@ -180,6 +183,7 @@ def main() -> int:
     ap.add_argument("--file", default="")
     ap.add_argument("--book", default="", help="a book id as the log shows it (default: the last one)")
     ap.add_argument("--all", action="store_true", help="every book in the log together")
+    ap.add_argument("--every-run", action="store_true", help="every run of the book in the log, not only the last (a run starts when the whole-book run starts)")
     ap.add_argument("--output", default="", help="where the decks' *.delivery.json are (default: the folder the log is in)")
     ap.add_argument("--since", default="", help="only the events from this time on, 'YYYY-MM-DD HH:MM' (a log keeps every run; a test is one run)")
     args = ap.parse_args()
@@ -198,6 +202,11 @@ def main() -> int:
     if not args.all and rows:
         book = args.book or rows[-1].get("book")
         rows = [r for r in rows if r.get("book") == book]
+    if not args.every_run and not args.since and not args.all:
+        starts = [i for i, r in enumerate(rows) if r.get("kind") == "run_start"]
+        if starts and starts[-1] > 0:                  # the log keeps every run of a book: the report is of the last, the chat after it included
+            print(f"(the last run of this book starts at {rows[starts[-1]].get('at')}; {starts[-1]} earlier events left out, --every-run keeps them)\n")
+            rows = rows[starts[-1]:]
     text = summarise(rows) + "\n" + "\n".join(decks(Path(args.output) if args.output else path.parent))
     print(text)
     try:

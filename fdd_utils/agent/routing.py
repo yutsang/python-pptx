@@ -62,7 +62,7 @@ CLASS: Dict[str, str] = {
     "DIRECTION_UNBOUND": REWRITE, "DIRECTION_UNSUPPORTED": REWRITE,
     # a figure from a range the agent bound that does not tie to the adjusted balance: say its basis, never as the balance's make-up
     "BASIS_DIFFERS_AS_COMPOSITION": REWRITE, "BASIS_NOT_STATED": REWRITE,
-    "SUPPORT_NOT_TIED": REWRITE, "CHAT_UNSUPPORTED": REWRITE,
+    "SUPPORT_NOT_TIED": REWRITE, "CHAT_UNSUPPORTED": REWRITE, "EXPLANATION_FIGURE": REWRITE,
     # the permissions say what may be stated; the sentence states more. Say only what is permitted, and name the rest
     "MOVEMENT_NOT_PERMITTED": REWRITE, "DETAIL_NOT_PERMITTED": REWRITE, "NIL_NOT_PERMITTED": REWRITE, "TOTAL_NOT_DESCRIBABLE": REWRITE,
     "DERIVED_NOT_VALID": REWRITE, "ANNUALIZATION_UNSUPPORTED": REWRITE, "ANNUALIZATION_UNLABELLED": REWRITE,

@@ -107,7 +107,9 @@ class Notes(unittest.TestCase):
         book = BookNotesFor()
         for plan in ("固定资产已确认。下一步关注实收资本及长期借款，需确认headline并检查借款条款。", "长期应付款已确认。接下来看营业成本，需检查折旧构成。",
                      "Fixed assets confirmed. Next, look at paid-in capital and confirm its headline.", "I will open the loan tab and check the terms.",
-                     "Need to verify the collateral note.", "未分配利润已核对。", "TODO: the deposit line"):
+                     "Need to verify the collateral note.", "未分配利润已核对。", "TODO: the deposit line",
+                     "货币资金 headline 未确认，需核对银行对账单及受限资金；最大户为工行美元资本金户 8,404.9 万元。",
+                     "应收账款无 tab，需在 AR SUPPORTING 等表中找账龄及坏账准备。", "未分配利润 headline 有差异，需查未分配利润 tab 及本年利润结转。"):
             kept, _, why = book.add(plan, "line", "survey")
             self.assertFalse(kept, plan)
             self.assertIn("not a plan", why)
@@ -229,7 +231,7 @@ class Flags(unittest.TestCase):
         self.assertEqual(F.harness_parts({"agent": {"harness": False}}), frozenset())
         self.assertEqual(F.harness_parts({"agent": {"harness": True}}), frozenset(F.HARNESS_PARTS))
         self.assertEqual(F.harness_parts({"agent": {"harness": True, "harness_off": ["compact", "Hands"]}}), frozenset(F.HARNESS_PARTS) - {"compact", "hands"})
-        self.assertEqual(F.harness_parts({"agent": {"harness": True, "harness_off": "notes; recall"}}), frozenset({"playbooks", "compact", "hands", "wrap", "triage"}))
+        self.assertEqual(F.harness_parts({"agent": {"harness": True, "harness_off": "notes; recall"}}), frozenset({"playbooks", "compact", "hands", "wrap", "triage", "explain"}))
         self.assertEqual(F.harness_parts({"agent": {"harness_off": ["notes"]}}), frozenset(), "harness_off alone turns nothing on")
 
     def test_the_harness_makes_explore_true_and_nothing_else_does(self):
@@ -390,6 +392,34 @@ class Log(unittest.TestCase):
         self.path.unlink()
         B._log_phases(work, SimpleNamespace(stopped="", seconds=75.0, accounts=["a"]), {})
         self.assertFalse(self.path.exists(), "with the switch off nothing is written")
+
+    def test_the_report_is_of_the_last_run_of_the_book_unless_every_run_is_asked_for(self):
+        """2026-12-09: a log keeps every run of a book, and the third paste held notes and chat turns of the runs before it."""
+        import harness_report as R
+
+        def report(*extra):
+            buffer = io.StringIO()
+            argv, sys.argv = sys.argv, ["harness_report.py", *extra]
+            try:
+                with contextlib.redirect_stdout(buffer):
+                    R.main()
+            finally:
+                sys.argv = argv
+            return buffer.getvalue()
+        H.log_event(self.source, "turn", by="chat", ok=False, text="question of the first run", how="no_progress", tools="-", claims=0, unresolved=0)
+        H.log_event(self.source, "run_start", accounts=24)
+        H.log_event(self.source, "turn", by="chat", ok=True, text="question of the last run", how="answered", tools="-", claims=0, unresolved=0, explained=120,
+                    refused="INTERNAL_TERMS_IN_TEXT", seconds=20.2, calls=5, tokens=71234, limit=80000, steps=5)
+        last = report()
+        self.assertIn("question of the last run", last)
+        self.assertNotIn("question of the first run", last)
+        self.assertIn("1 earlier events left out", last)
+        self.assertIn("explanation 120 chars", last)
+        self.assertIn("refused: INTERNAL_TERMS_IN_TEXT", last)
+        self.assertIn("71,234 of 80,000 tokens, 5 steps", last)
+        every = report("--every-run")
+        self.assertIn("question of the first run", every)
+        self.assertIn("question of the last run", every)
 
     def test_an_empty_log_says_what_to_check(self):
         import harness_report as R
@@ -750,6 +780,59 @@ class ChatTurns(unittest.TestCase):
         seen3 = []
         run = C.AgentController(self.source, self.model([self.ANSWER], seen3), budget=C.Budget(max_tokens=100)).run("x " * 400000)
         self.assertEqual((run.stop_reason, len(seen3)), (C.STOP_TOKENS, 0), "a prompt past WRAP_MAX_PROMPT is not sent however it is asked")
+
+    EXPLAIN_ASKED = "[AR] Why was the sentence about net book value of 5.43亿元 refused? F96 is 27,892.9万元 on the page."
+
+    def test_an_explanation_of_a_refusal_is_an_answer_and_its_refs_and_its_no_are_not_judged_as_report_text(self):
+        """2026-12-09, the third real run: 'why is it red' was answered five times and refused five times by the claim verifier (INTERNAL_TERMS_IN_TEXT
+        for naming F96, CAUSE_CONTRADICTS_NOTE for saying a note does not give the cause): an explanation of a refusal cannot pass as a report sentence."""
+        self.source.harness = frozenset(H.PARTS)
+        seen = []
+        said = ("The sentence was refused because F96 (27,892.9万元) is at cost and the balance is net, and N20 does not say the 5.43亿元 "
+                "came from the completion of phase two.")
+        run = C.AgentController(self.source, self.model([{"answer": {"claims": [], "unresolved": [], "explanation": said}}], seen)).run(self.EXPLAIN_ASKED)
+        self.assertEqual(run.stop_reason, C.STOP_ANSWERED, run.steps)
+        self.assertEqual(run.answer["claims"], [], "an explanation is not a claim: nothing for a person to promote into a comment")
+        self.assertIn("F96", run.answer["text"])
+        self.assertEqual(run.answer["explanation"], said)
+        self.assertEqual(run.report.get("refused_codes") or [], [])
+
+    def test_a_figure_in_an_explanation_that_the_page_and_the_tools_do_not_carry_is_refused_and_the_next_reply_may_fix_it(self):
+        self.source.harness = frozenset(H.PARTS)
+        seen = []
+        bad = {"answer": {"claims": [], "unresolved": [], "explanation": "Both phases add up to 9.99亿元, so the sentence is wrong."}}
+        good = {"answer": {"claims": [], "unresolved": [], "explanation": "The two phases are 27,892.9万元 (F96) and the sentence says 5.43亿元."}}
+        run = C.AgentController(self.source, self.model([bad, good], seen)).run(self.EXPLAIN_ASKED)
+        self.assertEqual(run.stop_reason, C.STOP_ANSWERED, run.steps)
+        self.assertEqual(run.report.get("refused_codes"), ["EXPLANATION_FIGURE"])
+        self.assertIn("9.99亿元", seen[1][1])
+        self.assertIn("compute_analysis", seen[1][1])
+        self.assertIn("27,892.9万元", run.answer["text"])
+
+    def test_a_claim_the_verifier_refuses_is_told_where_an_explanation_goes_only_with_the_part_on(self):
+        claim = {"account": self.account, "kind": "descriptive", "text": "The note N20 says nothing about it, so F96 is wrong.", "periods": [], "cites": [], "cause_cites": []}
+        bad = {"answer": {"claims": [claim], "unresolved": []}}
+        for parts, told in ((frozenset(H.PARTS), True), (frozenset(H.PARTS) - {"explain"}, False)):
+            self.source.harness = parts
+            seen = []
+            C.AgentController(self.source, self.model([bad, self.ANSWER], seen)).run("Why was it refused?")
+            self.assertEqual("answer.explanation" in seen[1][1], told, parts)
+
+    def test_without_the_explain_part_the_explanation_is_not_read_and_an_answer_with_nothing_else_is_empty(self):
+        self.source.harness = frozenset(H.PARTS) - {"explain"}
+        seen = []
+        only = {"answer": {"claims": [], "unresolved": [], "explanation": "F96 is at cost."}}
+        run = C.AgentController(self.source, self.model([only, self.ANSWER], seen)).run(self.EXPLAIN_ASKED)
+        self.assertEqual(run.report.get("refused_codes"), ["EMPTY_ANSWER"])
+        self.assertNotIn("answer.explanation", C.system_prompt("ask", self.source, "Eng", harness=self.source.harness))
+        self.assertIn("answer.explanation", C.system_prompt("ask", self.source, "Eng", harness=frozenset(H.PARTS)))
+
+    def test_the_amounts_an_explanation_may_state_are_the_ones_in_the_page_or_a_tool_result_in_any_unit_to_the_precision_written(self):
+        page = "refused: 房屋建筑物账面净值合计约5.43亿元 (F96 27,892.9万元)"
+        tool = {"data": {"value": 324982000.0, "unit": "元"}}
+        self.assertEqual(H.untraced_amounts("净值约5.43亿元，F96为27,892.9万元，较上年增加3.25亿元。", page, tool), [])
+        self.assertEqual(H.untraced_amounts("净值约6.01亿元，另有999万元。", page, tool), ["6.01亿元", "999万元"])
+        self.assertEqual(H.untraced_amounts("no amount here, 2024年 and F96 and N20", page), [])
 
     def test_the_summary_is_of_the_chat_the_person_had_and_not_of_the_paragraphs_the_book_run_wrote(self):
         """2026-12-09: the first question of the chat called the summary and it covered '20 turns', the 18 accounts the book run had written."""

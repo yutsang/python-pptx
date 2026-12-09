@@ -305,6 +305,8 @@ def run_book(work: Any, accounts: Optional[List[str]] = None, *, on_account: Opt
     work.shared.limits.max_tokens = tokens          # a book's guard replaces the session cap of an ask or edit (None: no cap)
     result = BookResult(work=work, accounts=keys)
     phases: Dict[str, float] = {}
+    from . import harness as H
+    H.log_event(work.source, "run_start", accounts=len(keys))          # harness_report.py reads from the last of these (a log keeps every run)
     from . import flag as F
     if F.survey(work.config) or F.explore(work.config):
         from . import graph as G

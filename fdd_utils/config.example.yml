@@ -231,7 +231,9 @@ agent:
   # cells, recomputes every figure and verifies every sentence; a change to how a tab is read is proposed and a person applies it. Off: nothing
   # changes. Two more parts (2026-12-09): WRAP, a chat turn that went round in circles or used its steps is asked for an answer once more, with no tool,
   # instead of ending with nothing; TRIAGE, the survey is not asked to confirm a headline whose tie Python shows as agreeing in every period, and `done` is held
-  # for the lines Python could not settle. harness_off lists parts to leave out: notes, playbooks, recall, compact, hands, wrap, triage. Try it alone first:
+  # for the lines Python could not settle; EXPLAIN, a chat answer may carry an explanation (why a sentence was refused, what a figure is) that is not judged as
+  # a report sentence, every amount in it still has to be one the page or a tool returned. harness_off lists parts to leave out: notes, playbooks, recall,
+  # compact, hands, wrap, triage, explain. Try it alone first:
   #   python fdd_agent.py survey <databook> --ask --trail      (with harness: true)
   harness: false
   harness_off: []

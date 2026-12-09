@@ -594,6 +594,12 @@ def harness_rules(harness: frozenset) -> str:
     if "wrap" in harness:
         text += ("A question is answered, not only investigated: when two steps in a row show nothing new, stop reading and answer with what you have, and put\n"
                  "what is missing in unresolved. You are asked to answer once more when the steps run out; reading the same thing again is never an answer.\n")
+    if "explain" in harness:
+        text += ("EXPLAINING: when the person asks why a sentence was refused or red, what a figure is, or how something works, put your reading in\n"
+                 "answer.explanation (plain words; you may name refs such as F96 or N20 there). An explanation is not report text: the verifier\n"
+                 "does not judge its sentences, it is never put into a comment, and Python checks one thing, that every amount in it is a figure the page\n"
+                 "or a tool returned (a sum you worked out yourself is refused: ask compute_analysis). Use claims only for what the report itself\n"
+                 "should say about the book, each with its cites; never put an explanation of a refusal in claims.\n")
     if "recall" in harness:
         text += "recall(query) searches your own earlier work in this session (turns, notes, findings, steps) before you read the workbook again.\n"
     if "playbooks" in harness and P.names():
@@ -748,6 +754,7 @@ class AgentController:
         chat_lookup = None
         self._mode, self._focus_account = mode, resolved_account or ""
         self._wrapping = False
+        self._request = request
         if mode == "ask" and self.harness and "compact" in self.harness and self.memory is not None:
             self._compact_history(run, usage)
         if mode == "ask":
@@ -864,6 +871,8 @@ class AgentController:
                     run.steps.append(record)
                     break
                 codes = list(self._gate_codes)
+                if mode == "ask":
+                    run.report.setdefault("refused_codes", []).extend(codes)
                 self.rejections += 1
                 self._note("CONTROLLER: answer not accepted. " + feedback)
                 record["feedback"] = feedback
@@ -2512,7 +2521,10 @@ class AgentController:
             return False, "the answer must be an object with 'claims' and 'unresolved'." + R.next_step_hint(self._gate_codes), None
         claims = [c for c in (answer.get("claims") or []) if isinstance(c, dict)]
         unresolved = [str(u) for u in (answer.get("unresolved") or [])]
-        if not claims and not unresolved:
+        explanation = ""
+        if self._mode == "ask" and "explain" in self.harness:
+            explanation = " ".join(str(answer.get("explanation") or "").split())[:1600]
+        if not claims and not unresolved and not explanation:
             self._gate_codes = ["EMPTY_ANSWER"]
             return False, "the answer is empty: give claims, or say what is unresolved." + R.next_step_hint(self._gate_codes), None
         default_account = self.consulted[0] if len(self.consulted) == 1 else ""
@@ -2537,7 +2549,17 @@ class AgentController:
                 self._cause_accounts = {v.get("account") or default_account for v in outcome["verdicts"]
                                         if any(f.get("code") == "CAUSE_UNSUPPORTED" for f in v.get("findings") or [])}
                 self.last_draft = {"claims": stamped, "objections": self._objections(outcome)}
-                return False, "the verifier did not accept: " + " | ".join(bad)[:900] + R.next_step_hint(self._gate_codes), None
+                again = (" If a sentence explains a refusal or the page instead of stating what the report should say, move it to answer.explanation "
+                         "(not judged as report text; a figure in it must be one the page or a tool returned).") if (self._mode == "ask" and "explain" in self.harness) else ""
+                return False, "the verifier did not accept: " + " | ".join(bad)[:900] + again + R.next_step_hint(self._gate_codes), None
+        if explanation:
+            loose = H.untraced_amounts(explanation, getattr(self, "_request", ""), [t.get("result") or t.get("note") for t in self.transcript])
+            if loose:
+                self._gate_codes = ["EXPLANATION_FIGURE"]
+                self.last_draft = {"claims": stamped, "objections": [f"EXPLANATION_FIGURE: {loose}"]}
+                return False, ("EXPLANATION_FIGURE: the explanation states " + ", ".join(loose[:4]) + ", which neither the page nor a tool returned. "
+                               "Ask compute_analysis for a sum or a difference and use its figure, quote one the page already shows, or leave the figure out."
+                               + R.next_step_hint(self._gate_codes)), None
         blocking = [i for i in self.issues.values() if i.severity == "blocking" and not i.resolved
                     and not any((i.account and i.account in u) or i.id in u for u in unresolved)]
         if blocking:
@@ -2548,7 +2570,8 @@ class AgentController:
                            + R.next_step_hint(self._gate_codes)), None
         sources = self._sources(stamped)
         return True, "", {
-            "text": cl.render_claims(stamped), "claims": stamped, "verdicts": outcome["verdicts"],
+            "text": " ".join(x for x in (cl.render_claims(stamped), explanation) if x), "claims": stamped, "verdicts": outcome["verdicts"],
+            "explanation": explanation,
             "verification": {"verified": outcome["verified"], "inference": outcome["inference"], "failed": outcome["failed"]},
             "sources": sources, "unresolved": unresolved,
             "open_advisory": [i.to_dict() for i in self.issues.values() if not i.resolved and i.severity == "advisory"],
@@ -2624,7 +2647,10 @@ class AgentController:
             # what the owner's one paste (harness_report.py) says of a chat: the question, how it ended, which tools it used (no answer text: the page has it)
             H.log_event(self.session, "turn", by="chat", ok=run.ok, text=run.request, how=run.stop_reason, tools=" ".join(run.tool_path)[:200],
                         claims=len((run.answer or {}).get("claims") or []), unresolved=len((run.answer or {}).get("unresolved") or []),
-                        seconds=usage.get("seconds"), calls=usage.get("model_calls"))
+                        explained=len(str((run.answer or {}).get("explanation") or "")),
+                        refused=" ".join(str(c) for c in (run.report.get("refused_codes") or []))[:200],
+                        seconds=usage.get("seconds"), calls=usage.get("model_calls"),
+                        tokens=usage.get("prompt_tokens_est"), limit=self.budget.max_tokens, steps=len(run.steps))
             from .chat_lookup import ChatLookup
             trace = ChatLookup(self, run.request)
             for item in self.transcript:
