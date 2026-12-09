@@ -77,24 +77,59 @@ def candidate_ok(b):
     return any(len(t) >= 18 for t in has_text) or bool(b.get('table')) or (len(cells) >= 3 and len(has_text) >= 2)
 
 
+# What a preparer writes under a table to say how to read it (2026-12-09). A block that starts with one of these headings, or a line that starts
+# with one of these marks, is a note of the preparer's whatever words it uses: a short "注：本表不含..." has none of _NOTE_WORDS and is under 18 characters.
+_NOTE_HEADING = re.compile(r"^\s*(notes?|remarks?|注|备注|備註|说明|說明|附注|附註)\s*[:：]?\s*$", re.I)
+_NOTE_MARK = re.compile(r"^\s*(注|备注|備註|说明|說明|附注|附註|notes?|remarks?)\s*[:：]|^\s*[*＊]|^\s*[（(]\d+[）)]", re.I)
+BELOW_ROWS = 15                  # how far under the last row of the table a note is still about that table
+
+
+def below_notes(inputs):
+    """The cells of notes written just under the account's main table: in a block that does not belong to another entity or a template, starting
+    within BELOW_ROWS rows under the table's last row and not to the right of its last column, either under a Notes heading or marked as a note.
+    A figure is never taken from here, only text. Measured on four real books (96 accounts) the rule found one note that the word list had missed,
+    which is why it is a narrow rule and not 'every text under the table'."""
+    region = (inputs.get('main_table') or {}).get('region') or []
+    if len(region) < 4:
+        return []
+    last_row, last_col = region[1], region[3]
+    found = []
+    for b in inputs.get('supporting_candidates') or []:
+        if b.get('other_entity') or b.get('template'):
+            continue
+        where = (b.get('provenance') or {}).get('region') or []
+        if len(where) < 4 or not (last_row < where[0] <= last_row + BELOW_ROWS) or where[2] > last_col:
+            continue
+        cells = [c for c in b.get('cells') or [] if c.get('number') is None and str(c.get('text') or '').strip()]
+        headed = bool(cells) and bool(_NOTE_HEADING.fullmatch(' '.join(str(cells[0]['text']).split())))
+        for c in cells:
+            text = ' '.join(str(c['text']).split())
+            if len(text) >= 4 and not _NOTE_HEADING.fullmatch(text) and (headed or _NOTE_MARK.match(text)):
+                found.append(c)
+    return found
+
+
 def file_source_notes(contract, inputs):
     """Actual narrative cells on the account's exclusive sheet (NOT OCR). A note
     remains a source assertion, not proof of its wording or of adjusted make-up."""
     if inputs.get('shared_sheet') or inputs.get('requires_main_range_binding'):
         return
-    cells = list(inputs.get('adjacent_cells') or [])
+    cells = [(c, False) for c in inputs.get('adjacent_cells') or []]
     for b in inputs.get('supporting_candidates') or []:
         if candidate_ok(b):
-            cells.extend(b.get('cells') or [])
+            cells.extend((c, False) for c in b.get('cells') or [])
+    cells.extend((c, True) for c in below_notes(inputs))        # named as notes by their heading or mark: the word list and the verb do not apply
     seen = {n['text'] for n in contract.notes}; count = 0
     sheet = inputs.get('sheet')
-    for c in cells:
+    for c, named in cells:
         text = ' '.join(str(c.get('text') or '').split())
-        if not sheet or not c.get('cell') or text in seen or len(text) < 18 or len(text) > 1500 or not _NOTE_WORDS.search(text):
+        if not sheet or not c.get('cell') or text in seen or len(text) > 1500:
+            continue
+        if not named and (len(text) < 18 or not _NOTE_WORDS.search(text)):
             continue
         # Don't promote bare labels / headers. Only a source sentence with an
         # assertion, not a detached title, has an N ref.
-        if not re.search(r"预计|已|无法|尚未|不存在|表示|主要为|系因|由于|\b(is|are|was|were|has|have|had|confirmed|expects?)\b", text, re.I):
+        if not named and not re.search(r"预计|已|无法|尚未|不存在|表示|主要为|系因|由于|\b(is|are|was|were|has|have|had|confirmed|expects?)\b", text, re.I):
             continue
         ref = f'N{len(contract.notes)+1}'
         contract.notes.append({'ref': ref, 'id': f"{contract.account}|sheet-note|{sheet}!{c['cell']}", 'kind': 'same_tab_note',

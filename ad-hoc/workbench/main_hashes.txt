@@ -124,7 +124,7 @@ af78c5a2d4947a16  ad-hoc/workbench/test_label_normalization.py
 bc182f36fa8b8fe1  ad-hoc/workbench/test_slim_compare.py
 8faddfe0b692c59f  ad-hoc/workbench/test_stale_files.py
 2541f4f09d27c2d5  ad-hoc/workbench/test_state.py
-c6728c3d522fc1a7  ad-hoc/workbench/test_tab_context.py
+af9a68824ad21a54  ad-hoc/workbench/test_tab_context.py
 e019b0fefebc400e  ad-hoc/workbench/test_text_transfer.py
 aeb8855218ccbc60  ad-hoc/workbench/test_ui_jobs.py
 1445790a8b9870df  ad-hoc/workbench/test_variants_build.py
@@ -171,7 +171,7 @@ ac2e2ad1af7b3a8f  fdd_utils/agent/probe.py
 9d290c92942d3a6e  fdd_utils/agent/session.py
 90dc4f7cbf797fa9  fdd_utils/agent/state.py
 6aeb76a49cd8d85c  fdd_utils/agent/summary.py
-ec704e0e4a47b19f  fdd_utils/agent/tab_context.py
+4b087fa05496fe52  fdd_utils/agent/tab_context.py
 4fcd8a0b5d2ae7e5  fdd_utils/agent/tools.py
 7df31f64b2e31af9  fdd_utils/agent/updates.py
 6de49fbd693fe9a0  fdd_utils/agent/workspace.py

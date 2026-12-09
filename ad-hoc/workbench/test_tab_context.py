@@ -24,6 +24,32 @@ class Boundaries(unittest.TestCase):
         b['rows'][0]['values'][1]=40
         self.assertFalse(X.promotable_columns(contract,{'table':b}))
 
+    def test_a_note_written_under_the_table_is_a_note_by_its_heading_or_its_mark_and_not_by_the_words_it_uses(self):
+        def block(first_row, texts, **flags):
+            cells = [{'cell': f'B{first_row + 1 + i}', 'row': first_row + i, 'text': t, 'number': None} for i, t in enumerate(texts)]
+            return {'cells': cells, 'provenance': {'region': [first_row, first_row + len(texts) - 1, 1, 2]}, **flags}
+
+        def notes_of(*blocks, region=(2, 9, 1, 5)):
+            contract = SimpleNamespace(account='Tax', notes=[])
+            X.file_source_notes(contract, {'sheet': 'Tax', 'main_table': {'region': list(region)}, 'supporting_candidates': list(blocks)})
+            return [n['text'] for n in contract.notes]
+        # under a Notes heading: short lines and lines with none of the words and no verb are still the preparer's notes
+        self.assertEqual(notes_of(block(11, ['Notes', '本表不含出口退税', 'Q4 estimated'])), ['本表不含出口退税', 'Q4 estimated'])
+        # without the heading, a line is one only when it starts with a mark
+        self.assertEqual(notes_of(block(11, ['注：本表为未经审计数', '合计待核对', '(1) 含附加税'])), ['注：本表为未经审计数', '(1) 含附加税'])
+        # the old gate is unchanged for text that is not under a table: no word from the list, no note
+        self.assertEqual(notes_of(block(30, ['Notes', '本表不含出口退税'])), [])
+        self.assertEqual(notes_of(block(11, ['Notes', '本表不含出口退税'], other_entity=True)), [])
+        self.assertEqual(notes_of(block(11, ['Notes', '本表不含出口退税'], template=True)), [])
+        # a block to the right of the table is not about it, and a table that has no region has nothing under it
+        side = block(11, ['Notes', '本表不含出口退税']); side['provenance']['region'] = [11, 12, 9, 10]
+        self.assertEqual(notes_of(side), [])
+        self.assertEqual(notes_of(block(11, ['Notes', '本表不含出口退税']), region=()), [])
+        # a figure is never read from here, and a heading alone is not a note
+        figures = block(11, ['Notes', '本表不含出口退税']); figures['cells'][1]['number'] = 12.5
+        self.assertEqual(notes_of(figures), [])
+        self.assertEqual(notes_of(block(11, ['Notes'])), [])
+
     def test_input_guard_protects_before_call_and_failed_observer_does_not_retry(self):
         model = mock.Mock(return_value={'text':'ok'}); r = R.RoutedModel(R.RoleSpec(R.ROLE_PRIMARY, model), policy=R.Policy(max_input_tokens=150))
         with self.assertRaises(R.BudgetExhausted) as ex: r('word '*3000,'x',10)
