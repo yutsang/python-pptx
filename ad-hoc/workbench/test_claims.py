@@ -2460,6 +2460,56 @@ class SeveralClausesWithFenbie(unittest.TestCase):
             self.assertIn("WRONG_PERIOD", codes(v), (y25, y26))
 
 
+class ReviewOfTheLastTwoBlockedAccounts20261209(unittest.TestCase):
+    """A line named like a verb is not a line the sentence quotes, and a verified inference is told apart from a sentence a person has to fix."""
+
+    def setUp(self):
+        rows = [("计提", "detail", {P1: 300000, P2: 500000}), ("其他明细", "detail", {P1: 200000, P2: 200000}),
+                ("Total", "total", {P1: 500000, P2: 700000})]
+        self.c = build(rows, account="其他应付款", sheet="OP", notes=None)
+
+    def check(self, text):
+        return verdict(text, self.c, [ref(self.c, P2)], [P2])
+
+    def test_a_label_written_as_the_verb_is_not_a_line_the_sentence_names(self):
+        for text in ("2025年12月31日已计提费用70.0万元", "2025年12月31日余额70.0万元，并按月计提", "2025年12月31日余额70.0万元，计提比例较高",
+                     "2025年12月31日余额70.0万元，尚未计提的部分较少"):
+            v = self.check(text)
+            self.assertNotIn("LINE_NOT_CITED", codes(v), (text, v["findings"]))
+
+    def test_the_same_word_written_as_the_line_is_still_held_to_its_figure(self):
+        for text in ("2025年12月31日余额70.0万元，其中计提50.0万元", "2025年12月31日余额70.0万元，其中计提50.0万元，已按月计提"):
+            self.assertIn("LINE_NOT_CITED", codes(self.check(text)), text)
+        # the figure written after the verb is still a figure: 50.0 is the line's, not the cited total's
+        self.assertIn("AMOUNT_ELSEWHERE", codes(self.check("2025年12月31日已计提50.0万元")))
+
+    def test_only_the_verb_words_are_let_through_and_a_counterparty_is_not(self):
+        v = verdict("2024年末甲公司与乙公司合计100.0万元", build(), [ref(build(), P1)], [P1], "composition")
+        self.assertIn("LINE_NOT_CITED", codes(v))
+
+    def test_a_verified_inference_is_marked_with_its_own_tone_and_a_refused_sentence_is_not(self):
+        c = build(notes=None)
+        good = {"account": c.account, "kind": "amount", "text": "2025年12月31日余额130.0万元", "periods": [P2], "cites": [ref(c, P2)]}
+        inferred = dict(good, kind="cause", text="2025年12月31日余额130.0万元，主要系租金回款延迟所致", inference=True)
+        refused = dict(good, text="2025年12月31日余额130.0万元，主要系租金回款延迟所致", kind="cause")
+        claims = [good, inferred, refused]
+        outcome = cl.verify_candidate(claims, {c.account: c}, default_account=c.account)
+        self.assertEqual([v["verdict"] for v in outcome["verdicts"]], ["verified", "verified_inference", "failed"])
+        reviews = cl.to_legacy_result(c.account, claims, outcome)["agent_4_validation"]["clause_reviews"]
+        self.assertEqual([r["category"] for r in reviews], ["data-backed", "reasoning", "reasoning"], "delivery and the page still read reasoning")
+        self.assertEqual([r.get("tone") for r in reviews], [None, "inference", None])
+
+    def test_the_deck_colours_the_three_apart(self):
+        from fdd_utils.pptx import helpers as H
+        self.assertEqual(H._category_to_rgb("hallucination"), (200, 16, 46))
+        self.assertEqual(H._category_to_rgb("reasoning"), (213, 94, 0))
+        self.assertEqual(H._category_to_rgb("inference"), (0, 114, 178))
+        text = "余额130.0万元，主要系租金回款延迟所致。余额130.0万元，增加主要系租户扩租所致。"
+        reviews = [{"clause": "余额130.0万元，主要系租金回款延迟所致。", "supported": False, "category": "reasoning", "tone": "inference"},
+                   {"clause": "余额130.0万元，增加主要系租户扩租所致。", "supported": False, "category": "reasoning"}]
+        self.assertEqual([cat for _t, cat in H._build_clause_segments(text, reviews)], ["inference", "reasoning"])
+
+
 def self_text():
     return "2025年12月31日应收账款余额130.0万元，主要系租金回款延迟所致"
 

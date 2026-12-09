@@ -2245,6 +2245,8 @@ def _build_clause_segments(
         if not clause_text:
             continue
         category = str(review.get("category") or ("data-backed" if review.get("supported") else "hallucination")).lower()
+        if category == "reasoning" and str(review.get("tone") or "").lower() == "inference":
+            category = "inference"          # a verified inference, apart from a refused sentence and a flagged one (see _category_to_rgb)
         if clause_text not in commentary:
             # The slide text went through _normalize_slide_commentary_text (house rounding, shortened company names, 负 for a
             # glued minus) after the clauses were judged; the clause is looked for the way it now reads. Without this, 30 of 46
@@ -2288,6 +2290,11 @@ def _category_to_rgb(category: str) -> Optional[Tuple[int, int, int]]:
     if category == "hallucination":
         return (200, 16, 46)  # red
     if category == "reasoning":
-        return (213, 94, 0)  # orange
+        return (213, 94, 0)  # orange: a sentence a person should read (refused for how it reads, or flagged)
+    if category == "inference":
+        # 2026-12-09: a sentence that verified AS an inference ("可能主要因...") was the same orange as one a person has to fix, so nothing in the
+        # deck said which of the orange sentences needed work. Blue, from the same colour-blind-safe set as the orange and the red. Colour is
+        # judged by eye in real PowerPoint; one line to change.
+        return (0, 114, 178)
     return None
 

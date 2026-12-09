@@ -640,6 +640,35 @@ class DispatchAndOverview(unittest.TestCase):
         bs = work.write_overview("escalation", [ACCOUNT], chars=60)["BS"]
         self.assertEqual((bs["text"], bs["dropped"]), ("应收账款余额130.0万元。", 2))
 
+    def test_the_overview_sentence_must_name_the_account_it_cites_and_one_that_does_not_is_repaired_or_left_out(self):
+        cheap = Writer(lambda system, user, n: {"draft": {"claims": [amount_claim(writer_view(user), P2, GOOD)], "unresolved": []}})
+
+        def strong(system, user, n):
+            ref = json.loads(user.split("ACCOUNTS:\n", 1)[1].split("\n", 1)[0])["balance"]["ref"]
+            nameless = {"account": ACCOUNT, "kind": "amount", "text": "期末余额130.0万元", "periods": [P2], "cites": [ref]}
+            named = dict(nameless, text="应收账款期末余额130.0万元")
+            return {"claims": [named if "REJECTED" in user else nameless]}
+        work = self._work(cheap, Writer(strong))
+        self.assertTrue(work.edit("撰写应收账款的段落", ACCOUNT, accept=True).ok)
+        bs = work.write_overview("escalation", [ACCOUNT])["BS"]
+        self.assertEqual((bs["text"], bs["dropped"], bs["calls"]), ("应收账款期末余额130.0万元", 0, 2), "told once which name was missing, then right")
+        always_nameless = Writer(lambda system, user, n: {"claims": [{"account": ACCOUNT, "kind": "amount", "text": "期末余额130.0万元",
+                                                                   "periods": [P2], "cites": [json.loads(user.split("ACCOUNTS:\n", 1)[1].split("\n", 1)[0])["balance"]["ref"]]}]})
+        work = self._work(cheap, always_nameless)
+        self.assertTrue(work.edit("撰写应收账款的段落", ACCOUNT, accept=True).ok)
+        bs = work.write_overview("escalation", [ACCOUNT])["BS"]
+        self.assertEqual((bs["text"], bs["dropped"]), ("", 1), "a sentence that never names its account is left out, not kept under a stranger's name")
+        self.assertIn("must say so", always_nameless.users[1], "the repair was told what was missing")
+
+    def test_a_short_latin_name_is_a_word_of_its_own(self):
+        from fdd_utils.agent import overview as O
+        self.assertTrue(O.names_account("OP余额增加", ["op"]))
+        self.assertTrue(O.names_account("the OP balance rose", ["op"]))
+        self.assertFalse(O.names_account("operating income rose", ["op"]), "'operating' is not OP")
+        self.assertTrue(O.names_account("Accounts receivable rose", ["accountsreceivable"]), "spaces and case do not matter")
+        self.assertTrue(O.names_account("固定资产净值增加", ["固定资产"]))
+        self.assertFalse(O.names_account("在建工程增加", ["固定资产"]))
+
 
 class PreparedWrite(unittest.TestCase):
     def _work(self, model, escalation=None, mode="single", extra_account=False, config=None):

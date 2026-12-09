@@ -611,6 +611,22 @@ NOTE_FAITHFUL = 0.6
 
 _GENERIC_LINE = re.compile(r"^(?:原值|净值|账面价值|账面净值|累计折旧|累计摊销|减值准备|坏账准备|直线法|合计|小计|总计|其他|其中|"
                            r"本金|利息|余额|期初|期末|本年增加|本年减少|本期增加|本期减少)$")
+#: A line of one tab can be named like a verb ("计提", "转回", "摊销") and a sentence uses the word as the verb: "已按月计提" says how the company
+#: books it, it does not quote the line, and refusing it for "names '计提' but cites none of its figures" refused a right sentence (2026-12-09, a
+#: review of the last two blocked accounts of a client file). Skipped only when EVERY place the label stands in the text reads as a verb: after a
+#: word that makes it one, or before a word that makes it a noun for a policy ("计提比例", "计提方法"). "其中计提50.0万元" quotes the line and is
+#: still held to its figure, and a figure written after the verb is still checked against the facts by every other rule (AMOUNT_ELSEWHERE).
+_VERB_LINE = frozenset({"计提", "转回", "转销", "核销", "摊销", "冲回", "结转", "偿还", "归还", "收回", "支付", "重分类"})
+_VERB_BEFORE = re.compile(r"(?:按月|按季|按年|按期|已经|已|拟|需要|需|应|将|未|尚未|继续|持续|分期|全额|足额|及时|如数|逐步|不再|重新|须|会|可|并)$")
+_VERB_AFTER = re.compile(r"^(?:了|的|比例|政策|方法|标准|基础|率|情况|是否|完整|不足|充分)")
+
+
+def _used_as_verb(text: str, label: str) -> bool:
+    places = [m.start() for m in re.finditer(re.escape(label), text)]
+    return bool(places) and all(
+        _VERB_BEFORE.search(text[max(0, at - 6):at]) or _VERB_AFTER.match(text[at + len(label):at + len(label) + 4]) for at in places)
+
+
 _ADJUST_WORDS = ("调增", "调减")
 _ORG = re.compile(r"[一-鿿A-Za-z（）()·]{2,40}?(?:股份有限公司|有限责任公司|有限公司|分公司|公司|银行|事务所|集团)")
 _ORG_END = re.compile(r"(?:股份有限公司|有限责任公司|有限公司|分公司|公司|银行|事务所|集团)$")
@@ -2205,6 +2221,8 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
         position = masked.find(label)
         if position >= 0:
             masked = masked.replace(label, " " * len(label))
+            if label in _VERB_LINE and _used_as_verb(text, label):
+                continue
             attached = any(0 <= start - (position + len(label)) <= 14 for start in figure_starts)
             as_cause = _name_on_cause_side(text, position, position + len(label))
             about_note = any(label in str(n.get("text") or "") for n in source_notes)
@@ -2667,6 +2685,7 @@ def to_legacy_result(account: str, claims: List[Dict[str, Any]], outcome: Dict[s
         if f.get("kind") in HIGHLIGHT_FLAGS and isinstance(f.get("claim"), int):
             marked.setdefault(f["claim"], f)
     reviews = []
+    inference_ids = set()
     for n, (claim, verdict) in enumerate(zip(claims, outcome["verdicts"])):
         if verdict["verdict"] in ("failed", "unverified"):
             failed = [f for f in verdict["findings"] if f["severity"] == "failed"]
@@ -2678,13 +2697,18 @@ def to_legacy_result(account: str, claims: List[Dict[str, Any]], outcome: Dict[s
         elif verdict["verdict"] == "verified_inference":
             marker = next((f for f in verdict["findings"] if f["code"] == "CAUSE_INFERENCE"), {})
             category, supported, reason, code = "reasoning", False, marker.get("message", "stated as an inference"), marker.get("code", "CAUSE_INFERENCE")
+            inference_ids.add(verdict["claim_id"])
         elif n in marked:
             category, supported = "reasoning", False
             reason, code = f"{marked[n]['kind']}: {str(marked[n].get('why') or marked[n].get('text') or '')[:160]}", marked[n]["kind"].upper()
         else:
             category, supported, reason, code = "data-backed", True, "", None
         reviews.append({"clause": str(claim.get("text") or ""), "supported": supported, "category": category,
-                        "reason": reason, "code": code, "claim_id": verdict["claim_id"]})
+                        "reason": reason, "code": code, "claim_id": verdict["claim_id"],
+                        # 2026-12-09: orange in the deck meant three things (a refused sentence, a sentence a flag says to read, a verified
+                        # inference), so a reader could not tell a sentence that needs a person from one that is only stated as an inference.
+                        # The category stays "reasoning" (delivery and the page read it); the deck colours `tone` apart.
+                        **({"tone": "inference"} if verdict["claim_id"] in inference_ids else {})})
     return {"subagent_1": text, "subagent_2": text, "subagent_4": text, "final": text, "agent": True,
             "agent_4_validation": {"final_content": text, "clause_reviews": reviews}}
 

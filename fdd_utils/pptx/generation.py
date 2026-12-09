@@ -1504,7 +1504,8 @@ class PowerPointGenerator(
         - Key name with filled round bullet + space + key name (black bold Arial 9) + "-" (not bold) + plain text
         - Indentation 0.15" with special hanging 0.15", spacing after 6pt
         - When clause_reviews is provided, non-data-backed clauses are coloured:
-          orange (213, 94, 0) for 'reasoning', red (200, 16, 46) for 'hallucination'.
+          orange (213, 94, 0) for 'reasoning', red (200, 16, 46) for 'hallucination', blue (0, 114, 178) for a sentence
+          that verified as an inference (tone 'inference', 2026-12-09).
         """
         from pptx.util import Inches
         from pptx.dml.color import RGBColor

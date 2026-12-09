@@ -30,6 +30,11 @@ def overview_prompt(section: str, language: str, chars: int) -> str:
         "paragraph. Lead with what matters most to a buyer: the largest balances, the largest movements, and items the\n"
         "paragraphs flag. Amounts as 万元 or 亿元 with one decimal; periods as the account's period label gives them.\n"
         "Every sentence is one claim about ONE account and cites only that account's refs. No refs or internal names in the text.\n"
+        "Every sentence NAMES its account in the text, in the account's own name (as ACCOUNTS gives it, or its usual name in the\n"
+        "report's language), so that a reader of the summary alone knows what each figure is; a figure of one account is never\n"
+        "written under the name of another.\n"
+        + ("For the income statement, lead with 营业收入 and 营业成本 (the direction and the size), then the expense and profit lines\n"
+           "that moved most, each with its direction.\n" if section == "IS" else "") +
         'Reply with exactly one JSON object: {"claims": [{"account": "<account>", "kind": "amount|movement|descriptive", '
         '"text": "...", "periods": [ISO dates], "cites": ["F/D refs of that account"]}]}'
     )
@@ -59,8 +64,39 @@ def _account_line(session: Any, key: str, labels: Dict[str, str]) -> Optional[Di
     return line
 
 
+def _account_names(session: Any, key: str) -> List[str]:
+    """What a sentence may call the account: its key, and the names the mapping gives it (aliases, both languages)."""
+    names = [key]
+    mappings = getattr(session, "mappings", None) or {}
+    try:
+        from ..workbook import find_mapping_key
+        mapped = find_mapping_key(key, mappings)
+    except Exception:                                                   # noqa: BLE001  a mapping that cannot be read leaves the key alone
+        mapped = None
+    if mapped:
+        names.append(str(mapped))
+        aliases = (mappings.get(mapped) or {}).get("aliases") or []
+        names.extend([aliases] if isinstance(aliases, str) else [str(a) for a in aliases])
+    return [n for n in dict.fromkeys(re.sub(r"\s+", "", n).lower() for n in names) if len(n) >= 2]
+
+
+def names_account(text: str, names: List[str]) -> bool:
+    """The text carries one of the names. A short Latin name (OP, AR) is a word of its own, so that 'operating income' is not 'OP'."""
+    low = re.sub(r"\s+", "", str(text or "")).lower()
+    spaced = str(text or "").lower()
+    for name in names:
+        if name.isascii() and len(name) <= 4:
+            if re.search(r"(?<![a-z])" + re.escape(name) + r"(?![a-z])", spaced):
+                return True
+        elif name in low:
+            return True
+    return False
+
+
 def _check(session: Any, claims: List[Dict[str, Any]], allowed: Dict[str, set]) -> List[Dict[str, Any]]:
-    """Each claim against its own account's evidence; refs outside what that account was shown fail."""
+    """Each claim against its own account's evidence; refs outside what that account was shown fail, and so does a sentence that does
+    not name the account whose refs it cites (2026-12-09: the figure of one line sat under the name of a fixed-asset summary, and every
+    check passed, because the figure was the cited account's and the name was nobody's)."""
     out = []
     for claim in claims:
         key = session.resolve_account(str(claim.get("account") or "")) or ""
@@ -68,6 +104,11 @@ def _check(session: Any, claims: List[Dict[str, Any]], allowed: Dict[str, set]) 
         if key not in allowed or not cites or any(r not in allowed[key] for r in cites):
             out.append({"verdict": "failed", "findings": [{"code": "UNKNOWN_REF", "severity": "failed", "dimension": "citations",
                                                            "message": "cite only the refs listed for that account"}]})
+            continue
+        names = _account_names(session, key)
+        if not names_account(str(claim.get("text") or ""), names):
+            out.append({"verdict": "failed", "findings": [{"code": "SUBJECT_NOT_NAMED", "severity": "failed", "dimension": "citations",
+                                                           "message": f"the sentence cites {key} and must say so: name it in the text ({key})"}]})
             continue
         c = session.contracts[key]
         periods = sorted({p for r in cites for p in ((c.fact(r) or {}).get("periods") or [(c.fact(r) or {}).get("period")]) if p})
