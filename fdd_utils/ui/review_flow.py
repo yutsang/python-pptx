@@ -37,7 +37,7 @@ import contextlib
 import os
 import re
 import time
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import pandas as pd
 import streamlit as st
@@ -979,6 +979,50 @@ def _support_view(work: Any, key: str) -> Optional[Any]:
     return pd.DataFrame(rows) if rows else None
 
 
+def _support_tables(work: Any, key: str) -> List[Dict[str, Any]]:
+    """The tab's other tables as tables (2026-12-09, the owner: a breakdown that does not add up to the account, the net value of buildings against land, had
+    to be read in Excel; the list of figures _support_view is one row each and cannot be read as a schedule). Rebuilt from the facts filed from the
+    tab (role support): one table per T-number, the lines of the sheet down the side in the order the sheet has them, its column headings across (a heading
+    that two periods share is written with its period), the figures in 万元. Each says where it is in the sheet and what the check of the adjusted
+    basis said, and a column the sheet does not date says which period it was read at. Only the cells that hold a figure were filed, so a column of text
+    in such a table is not here; Raw Excel has it."""
+    from ..ai import evidence_contract as ec
+    contract = work.source.contracts.get(key)
+    by_table: Dict[Any, List[Dict[str, Any]]] = {}
+    for f in (getattr(contract, "facts", None) or []):
+        if f.get("role") == ec.ROLE_SUPPORT and f.get("value") is not None:
+            by_table.setdefault(f.get("table"), []).append(f)
+    out: List[Dict[str, Any]] = []
+    for table_id, facts in by_table.items():
+        heads: List[Tuple[str, str]] = []
+        for f in facts:
+            head = (str(f.get("column") or ""), str(f.get("period") or ""))
+            if head not in heads:
+                heads.append(head)
+        shared = {h for h, _p in heads if sum(1 for x, _q in heads if x == h) > 1}
+        names = {}
+        for head, period in heads:
+            names[(head, period)] = f"{head or period} · {period}" if head in shared and head and period else (head or period or "")
+        rows: Dict[Any, Dict[str, Any]] = {}
+        for f in facts:
+            at = f.get("row") if isinstance(f.get("row"), int) else ("line", f.get("line"))
+            rows.setdefault(at, {"Line": str(f.get("line") or "")})[names[(str(f.get("column") or ""), str(f.get("period") or ""))]] = float(f["value"])
+        ordered = sorted(rows.items(), key=lambda kv: (0, kv[0]) if isinstance(kv[0], int) else (1, 0))          # the sheet's own order; a row with no row number after them
+        frame = pd.DataFrame([r for _k, r in ordered]).reset_index(drop=True)
+        frame = frame[["Line"] + [names[h] for h in heads if names[h] in frame.columns]]
+        results = []
+        for f in facts:
+            check = f.get("adjusted_check")
+            text = (check.get("result") if isinstance(check, dict) else str(check or "")) or ""
+            if text and text not in results:
+                results.append(text)
+        assumed = sorted({str(f.get("period")) for f in facts if f.get("period_assumed") and f.get("period")})
+        title = str(facts[0].get("table_title") or "").strip()
+        out.append({"id": table_id, "title": title, "where": str(facts[0].get("where") or ""), "check": "; ".join(results) or "not established",
+                    "assumed": assumed, "frame": frame, "money": list(frame.columns[1:])})
+    return out
+
+
 def _below_table(work: Any, key: str) -> List[str]:
     """What the workbook says in words just under the account's table (a note filed as a citable N ref on this tab, within BELOW_ROWS rows of the last row
     read): one short line each, nothing when there is none. Other blocks under the table (another entity's, another basis, a template) are on Supporting."""
@@ -1003,6 +1047,24 @@ def _show(view: Any, height: int, hide_index: bool = False) -> None:
         st.dataframe(view, use_container_width=True, height=height)
 
 
+def _show_support_tables(tables: List[Dict[str, Any]], refs: Any, height: int) -> None:
+    """Each of the tab's other tables under its own line (where it is, what the check of the adjusted basis said), in a box of the pane's height that
+    scrolls; the list of figures with their refs (F40) is a closed expander under them for whoever needs a ref to cite."""
+    try:
+        box = st.container(height=height)
+    except TypeError:                                                       # a Streamlit whose container has no height
+        box = st.container()
+    with box:
+        for t in tables:
+            frame = t["frame"]
+            dated = f" · a column the sheet does not date is read at {', '.join(t['assumed'])}" if t["assumed"] else ""
+            st.caption(f"**{t['title'] or 'Table ' + str(t['id'])}** · {t['where']} · adjusted basis: {t['check']}{dated}")
+            _show(frame.style.format({c: _wan for c in t["money"]}, na_rep=""), min(TABLE_ROW * (len(frame) + 2), 330), hide_index=True)
+        if refs is not None:
+            with st.expander("Refs of the figures (to cite in the chat)", expanded=False):
+                _show(refs, 260, hide_index=True)
+
+
 def _original(work: Any, key: str, d: Dict[str, Any], height: int, session_state: Any) -> int:
     """The account's table: the item, the indicative-adjusted periods in 万元 and what stands to the right of them (2026-12-09, the owner: the whole tab of
     400 rows and 60 columns pushed the comment off the screen; the golden basis is the indicative-adjusted one). Over it a switch, off, for the workbook's
@@ -1010,7 +1072,7 @@ def _original(work: Any, key: str, d: Dict[str, Any], height: int, session_state
     below the table. The Undo of a reading in force is under it whichever is shown. The page of 2026-12-04 showed the whole tab and asked for it: the
     switch is how that is still one click away, and _excel_view is unchanged. Returns the pixels it used under `height`: a table of seven rows does not
     need 390 of them, and what it leaves is given to the comment, so the left side stays as tall as the chat beside it."""
-    table, support = _account_view(work, key), _support_view(work, key)
+    table, support, tables = _account_view(work, key), _support_view(work, key), _support_tables(work, key)
     cols = _columns([4, 2.2, 1.6] if support is not None else [5, 1.6])
     head, view_pick, raw_switch = (cols[0], cols[1], cols[2]) if support is not None else (cols[0], None, cols[1])
     raw = table is None or _switch(raw_switch, "Raw Excel", RAW_EXCEL, help="The workbook's own tab, as Excel shows it, with the rows and columns that were read shaded.")
@@ -1031,7 +1093,7 @@ def _original(work: Any, key: str, d: Dict[str, Any], height: int, session_state
         used = height
     else:
         tie = d.get("tie") or {}
-        picked = view_pick.radio("View", ["Main", f"{SUPPORT_VIEW} ({len(support)})"], horizontal=True, key=f"ws_view_{key}", label_visibility="collapsed") if view_pick is not None else "Main"
+        picked = view_pick.radio("View", ["Main", f"{SUPPORT_VIEW} ({len(tables)} table{'s' if len(tables) != 1 else ''})"], horizontal=True, key=f"ws_view_{key}", label_visibility="collapsed") if view_pick is not None else "Main"
         if picked == "Main" or support is None:
             below = _below_table(work, key)
             head.caption(f"{d['sheet']} · 示意性调整后 (万元)" + (" · ✓ adds up" if tie.get("ties") else ""))
@@ -1042,8 +1104,8 @@ def _original(work: Any, key: str, d: Dict[str, Any], height: int, session_state
                 st.caption(line)
             used += LINE_HEIGHT * len(below)
         else:
-            head.caption(f"{d['sheet']} · tables filed as citable facts")
-            _show(support, height, hide_index=True)
+            head.caption(f"{d['sheet']} · the tab's other tables, in 万元")
+            _show_support_tables(tables, support, height)
             used = height
     if d.get("layout_in_force") and st.button("Undo the new reading of this tab", key=f"ws_undo_{key}"):
         work.clear_layout(key)

@@ -1055,6 +1055,50 @@ class AccountTable(unittest.TestCase):
         self.assertEqual(list(view["Adjusted basis"]), ["adds to the adjusted balance", "not established"])
         self.assertIsNone(RF._support_view(NS(source=NS(contracts={"A": NS(facts=[])})), "A"))
 
+    SUPPORT = [  # a breakdown that does not add up to the account: net value of buildings against land, two columns, a subtotal, a row with a gap
+        {"role": "supporting", "ref": "F40", "table": "T1", "table_title": "Net value by kind", "where": "B40:F50", "line": "buildings", "row": 41, "column": "Net value",
+         "period": "2025-12-31", "value": 543_000_000.0, "adjusted_check": {"result": "differs"}},
+        {"role": "supporting", "ref": "F41", "table": "T1", "table_title": "Net value by kind", "where": "B40:F50", "line": "land use rights", "row": 42, "column": "Net value",
+         "period": "2025-12-31", "value": 121_000_000.0, "adjusted_check": {"result": "differs"}},
+        {"role": "supporting", "ref": "F42", "table": "T1", "table_title": "Net value by kind", "where": "B40:F50", "line": "land use rights", "row": 42, "column": "Cost",
+         "period": "2025-12-31", "value": 150_000_000.0, "adjusted_check": {"result": "differs"}},
+        {"role": "supporting", "ref": "F43", "table": "T1", "table_title": "Net value by kind", "where": "B40:F50", "line": "合计", "row": 43, "column": "Net value",
+         "period": "2025-12-31", "value": 664_000_000.0, "subtotal": True, "adjusted_check": {"result": "differs"}},
+        {"role": "supporting", "ref": "F44", "table": "T2", "table_title": "", "where": "X1:Z4", "line": "within 1 year", "row": 2, "column": "Total",
+         "period": "2025-12-31", "period_assumed": True, "value": 100.0},
+        {"role": "supporting", "ref": "F45", "table": "T2", "table_title": "", "where": "X1:Z4", "line": "within 1 year", "row": 2, "column": "Total",
+         "period": "2024-12-31", "value": 80.0},
+        {"role": "component", "ref": "F1", "line": "x", "value": 1.0}]
+
+    def test_the_other_tables_of_a_tab_are_tables_in_the_order_of_the_sheet_with_their_own_columns_and_what_the_check_said(self):
+        from types import SimpleNamespace as NS
+        tables = RF._support_tables(NS(source=NS(contracts={"A": NS(facts=self.SUPPORT)})), "A")
+        self.assertEqual([t["id"] for t in tables], ["T1", "T2"], "one table a T-number; the component fact is not one")
+        t1 = tables[0]
+        self.assertEqual(list(t1["frame"].columns), ["Line", "Net value", "Cost"])
+        self.assertEqual(list(t1["frame"]["Line"]), ["buildings", "land use rights", "合计"], "the sheet's rows, the subtotal where the sheet has it")
+        self.assertEqual(list(t1["frame"]["Net value"]), [543_000_000.0, 121_000_000.0, 664_000_000.0])
+        self.assertTrue(pd.isna(t1["frame"]["Cost"].iloc[0]), "a cell the sheet leaves empty is empty and not a 0")
+        self.assertEqual((t1["title"], t1["where"], t1["check"], t1["assumed"]), ("Net value by kind", "B40:F50", "differs", []))
+        t2 = tables[1]
+        self.assertEqual(list(t2["frame"].columns), ["Line", "Total · 2025-12-31", "Total · 2024-12-31"], "a heading two periods share carries its period")
+        self.assertEqual((t2["check"], t2["assumed"]), ("not established", ["2025-12-31"]), "no check said anything; one column was dated by the reader")
+        self.assertEqual(RF._support_tables(NS(source=NS(contracts={"A": NS(facts=[])})), "A"), [])
+        self.assertEqual(RF._support_tables(NS(source=NS(contracts={})), "none"), [])
+
+    def test_the_supporting_view_draws_a_table_each_and_keeps_the_refs_one_click_away(self):
+
+        def page(facts):
+            from types import SimpleNamespace as N
+            from fdd_utils.ui import review_flow as R
+            work = N(source=N(contracts={"A": N(facts=facts)}))
+            R._show_support_tables(R._support_tables(work, "A"), R._support_view(work, "A"), 300)
+        at = AppTest.from_function(page, kwargs={"facts": self.SUPPORT}, default_timeout=60).run()
+        self.assertFalse(at.exception, [e.value[:300] for e in at.exception])
+        self.assertEqual(len(at.dataframe), 3, "two tables and the list of refs")
+        self.assertTrue(any("Net value by kind" in str(c.value) and "B40:F50" in str(c.value) and "differs" in str(c.value) for c in at.caption))
+        self.assertTrue(any("Refs of the figures" in str(e.label) for e in at.expander))
+
 
 if __name__ == "__main__":
     unittest.main()
