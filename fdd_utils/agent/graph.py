@@ -669,7 +669,7 @@ def harness_addendum(source: Any) -> str:
     from . import harness as H
     from . import playbooks as P
     have = harness_actions(source)
-    if not have:
+    if not have and not H.on(source, "triage"):
         return ""
     text = "\nWorking habits (agent.harness), as steps like the others:\n"
     if H.on(source, "triage"):

@@ -82,6 +82,9 @@ def summarise(rows: List[Dict[str, Any]]) -> str:
     hands = [r for r in rows if r.get("kind") == "hands"]
     out.append(f"chat hands {len(hands)}: " + (", ".join(f"{k} {v}" for k, v in Counter(str(r.get('text')).split(' ', 1)[0] for r in hands).most_common()) or "none")
                + f"; refused {sum(not r.get('ok') for r in hands)}")
+    rep = [r for r in rows if r.get("kind") == "repeat"]
+    out.append(f"chat repeated reads {len(rep)}: " + (", ".join(f"{k} {v}" for k, v in Counter(str(r.get('text')).split(' ', 1)[0] for r in rep).most_common()) or "none")
+               + " (a call the turn had made with the same arguments, not run again)")
     comp = [r for r in rows if r.get("kind") == "compact"]
     out.append(f"chat summary {len(comp)}: from the model {sum(r.get('how') == 'model' for r in comp)}, from Python (the model's did not come or was not usable) "
                f"{sum(r.get('how') == 'fallback' for r in comp)}" + (f"; last covers {comp[-1].get('turns')} turns in {comp[-1].get('chars')} characters" if comp else ""))

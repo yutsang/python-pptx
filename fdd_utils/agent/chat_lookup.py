@@ -5,6 +5,7 @@ search tool's N refs; the normal claim verifier still decides what they support.
 """
 from __future__ import annotations
 
+import json
 import re
 from typing import Any, Dict, List
 
@@ -95,10 +96,15 @@ class ChatLookup:
         return result
 
     def observe(self, name: str, args: Dict[str, Any], result: Any, *, automatic: bool = False) -> None:
-        if not automatic and name not in ("read_source_block", "search_notes", "trace_claim", "describe_account"):
+        hands = name in CHAT_HANDS and not automatic and (result.error or {}).get("code") != "CHAT_READ_ONLY"
+        if not automatic and not hands and name not in ("read_source_block", "search_notes", "trace_claim", "describe_account"):
             return
         data = result.data or {}
         trace = {"tool": name, "args": dict(args), "ok": result.ok, "automatic": automatic}
+        if hands:
+            # 2026-12-09 (a review of the third run): map, grep, read and lookup return no F/D/N ref, so a turn that read three ranges of the tab with them added nothing the
+            # progress count could see and was stopped as going round in circles. A range or a word not read before in the turn is progress: the query is what tells reads apart.
+            trace["query"] = json.dumps(args, sort_keys=True, ensure_ascii=False, default=str)[:200]
         if result.error:
             trace["error"] = dict(result.error)
         if data.get("location"):
@@ -131,13 +137,19 @@ class ChatLookup:
         refs = re.findall(r"\b[FN]\d+\b", self.request)
         items = [contract.fact(r) or contract.note(r) for r in refs]
         items += list(contract.notes) + list(contract.facts)
-        item = next((i for i in items if i and i.get("sheet") and (i.get("address") or (i.get("row") is not None and i["row"] >= 29))), None)
+        # agent.harness "focus" (2026-12-09, the review of the third run): the reads this makes by itself stay on the account's own tab and on an adjustments sheet. A line that
+        # asked why 其他非流动资产 was highlighted had five reads made for it, of the revenue tab and a loan tab, which filled the prompt and left the model blind.
+        from .investigate import in_scope_sheet, own_sheets
+        own = own_sheets(contract) if "focus" in (getattr(self.controller, "harness", None) or ()) else None
+        item = next((i for i in items if i and i.get("sheet") and (own is None or in_scope_sheet(i["sheet"], own))
+                     and (i.get("address") or (i.get("row") is not None and i["row"] >= 29))), None)
         if item:
             self.call("read_source_block", {"account": self.account, "ref": item["ref"], "rows_before": 2, "rows_after": 8, "max_cols": 40})
         for query in _queries(self.request, self.account):
             result = self.call("search_notes", {"account": self.account, "query": query, "max_hits": 4, "skip_financials": True})
             if result and result.ok:
-                hit = next(iter(result.data.get("hits") or []), None)
+                hits = result.data.get("hits") or []
+                hit = next((h for h in hits if own is None or in_scope_sheet(h.get("sheet"), own)), None) if own is not None else next(iter(hits), None)
                 if hit and hit.get("ref"):
                     self.call("read_source_block", {"account": self.account, "ref": hit["ref"], "rows_before": 2, "rows_after": 4, "max_cols": 40})
         return True

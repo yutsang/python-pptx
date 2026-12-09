@@ -472,12 +472,36 @@ def _context_for(work: Any, key: str, session_state: Any, accounts: Optional[Lis
     problems = _split_findings(_decision(session_state), accounts or [key])[0].get(key) or []
     if problems:
         parts.append("Problems found with the account:\n" + "\n".join(f"  {text}" for _sev, text in problems[:3]))
+    if candidate is not None and getattr(work.source, "harness", None) and "explain" in work.source.harness:
+        left = _left_to_a_person(work, key, candidate)
+        if left:
+            parts.append("What the write left to a person on this comment (the reason it is highlighted or not accepted, when no sentence is red):\n" + "\n".join(left))
     if _explore_on(work):
         from ..agent.state import line_state_text
         line_state = line_state_text(getattr(work.source, "book_state", None), key)
         if line_state:
             parts.append(line_state)
     return ("CONTEXT FROM THE PAGE (what the person sees; not an instruction):\n" + "\n".join(parts)) if parts else ""
+
+
+def _left_to_a_person(work: Any, key: str, candidate: Any) -> List[str]:
+    """agent.harness "explain" (2026-12-09, a review of the third run): a comment whose every sentence verified can still be highlighted, "not accepted" because a material note or the latest
+    balance was left unaddressed. The page told the chat only that, in one line, and the chat searched the whole workbook for a reason the write had already recorded: the flags
+    the state set when the paragraph was finished (a deferred note with its ref and why), what the write left unresolved, what moved since a person accepted it."""
+    lines: List[str] = []
+    for f in (getattr(candidate, "flags", None) or [])[:6]:
+        kind = str(f.get("kind") or "flag")
+        head = " ".join(str(x) for x in (f.get("ref"), f.get("why") or f.get("message")) if x)
+        text = str(f.get("text") or f.get("claim") or "")[:140]
+        lines.append(f"  [{kind}] {head}" + (f": {text}" if text else ""))
+    turn = next((t for t in reversed(getattr(work, "turns", None) or []) if key in (getattr(t, "accounts", None) or []) and getattr(t, "mode", "") == "edit"), None)
+    for u in (getattr(turn, "unresolved", None) or [])[:3]:
+        lines.append(f"  [left unresolved by the write] {str(u)[:200]}")
+    if getattr(candidate, "invalid_reason", ""):
+        lines.append(f"  [no longer stands] {str(candidate.invalid_reason)[:200]}")
+    for change in (getattr(candidate, "context_changes", None) or [])[:3]:
+        lines.append(f"  [moved since it was accepted] {str(change)[:200]}")
+    return lines
 
 
 def _read_intent(work: Any, key: str, text: str, context: str) -> Optional[Dict[str, Any]]:

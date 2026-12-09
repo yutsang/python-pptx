@@ -232,8 +232,10 @@ agent:
   # changes. Two more parts (2026-12-09): WRAP, a chat turn that went round in circles or used its steps is asked for an answer once more, with no tool,
   # instead of ending with nothing; TRIAGE, the survey is not asked to confirm a headline whose tie Python shows as agreeing in every period, and `done` is held
   # for the lines Python could not settle; EXPLAIN, a chat answer may carry an explanation (why a sentence was refused, what a figure is) that is not judged as
-  # a report sentence, every amount in it still has to be one the page or a tool returned. harness_off lists parts to leave out: notes, playbooks, recall,
-  # compact, hands, wrap, triage, explain. Try it alone first:
+  # a report sentence, every amount in it still has to be one the page or a tool returned.
+  # FOCUS (2026-12-09), what a chat turn has read stays in view: the open account's evidence is kept in every prompt of the turn and a call made twice with the same
+  # arguments is not run twice; a search for a cause looks at the account's own tab and the adjustments sheet first. harness_off lists parts to leave out:
+  # notes, playbooks, recall, compact, hands, wrap, triage, explain, focus. Try it alone first:
   #   python fdd_agent.py survey <databook> --ask --trail      (with harness: true)
   harness: false
   harness_off: []

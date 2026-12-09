@@ -231,7 +231,7 @@ class Flags(unittest.TestCase):
         self.assertEqual(F.harness_parts({"agent": {"harness": False}}), frozenset())
         self.assertEqual(F.harness_parts({"agent": {"harness": True}}), frozenset(F.HARNESS_PARTS))
         self.assertEqual(F.harness_parts({"agent": {"harness": True, "harness_off": ["compact", "Hands"]}}), frozenset(F.HARNESS_PARTS) - {"compact", "hands"})
-        self.assertEqual(F.harness_parts({"agent": {"harness": True, "harness_off": "notes; recall"}}), frozenset({"playbooks", "compact", "hands", "wrap", "triage", "explain"}))
+        self.assertEqual(F.harness_parts({"agent": {"harness": True, "harness_off": "notes; recall"}}), frozenset({"playbooks", "compact", "hands", "wrap", "triage", "explain", "focus"}))
         self.assertEqual(F.harness_parts({"agent": {"harness_off": ["notes"]}}), frozenset(), "harness_off alone turns nothing on")
 
     def test_the_harness_makes_explore_true_and_nothing_else_does(self):
@@ -781,6 +781,83 @@ class ChatTurns(unittest.TestCase):
         run = C.AgentController(self.source, self.model([self.ANSWER], seen3), budget=C.Budget(max_tokens=100)).run("x " * 400000)
         self.assertEqual((run.stop_reason, len(seen3)), (C.STOP_TOKENS, 0), "a prompt past WRAP_MAX_PROMPT is not sent however it is asked")
 
+    @staticmethod
+    def body_of(prompt, tool):
+        """How the prompt shows the result of `tool`: its first characters after RETURNED (a result in full starts with a brace, one that was pushed out with 'ok=')."""
+        i = prompt.index(f"TOOL {tool}(")
+        j = prompt.index("RETURNED:\n", i) + len("RETURNED:\n")
+        return prompt[j:j + 12]
+
+    def test_the_evidence_of_the_account_in_focus_stays_in_full_and_without_the_part_the_third_read_after_it_pushes_it_out(self):
+        """2026-12-09 (a review of the third run): the evidence read at the start of the turn was shown as 'ok=True refs=[...]' after the third tool, so the model asked for it again."""
+        reads = [{"tool": "inspect_sources", "args": {}}, {"tool": "get_account_components", "args": {"account": self.account}},
+                 {"tool": "get_account_components", "args": {"account": self.account, "page": 2}}]
+        done = {"answer": {"claims": [], "unresolved": [], "explanation": "Nothing more."}}
+        for parts, kept in ((frozenset({"focus", "explain"}), True), (frozenset({"explain"}), False)):
+            self.source.harness = parts
+            seen = []
+            C.AgentController(self.source, self.model(reads + [done], seen), budget=C.Budget(max_no_progress=10)).run(f"[{self.account}] Tell me about it")
+            self.assertEqual(len(seen), 4, parts)
+            shown = self.body_of(seen[3][1], "get_account_evidence")
+            self.assertEqual(shown.startswith("ok="), not kept, (parts, shown))
+
+    def test_the_same_call_twice_in_a_turn_is_not_run_again_and_the_model_is_told_where_its_result_is(self):
+        call = {"tool": "get_account_evidence", "args": {"account": self.account}}
+        for parts, once in ((frozenset({"focus"}), True), (frozenset(), False)):
+            self.source.harness = parts
+            seen = []
+            controller = C.AgentController(self.source, self.model([call, call, self.ANSWER], seen))
+            run = controller.run("Tell me about it")
+            ran = sum(1 for t in controller.transcript if t.get("tool") == "get_account_evidence")
+            self.assertEqual(ran, 1 if once else 2, parts)
+            self.assertEqual(bool(run.steps[1].get("repeated")), once)
+            self.assertEqual("was already read in this turn" in seen[2][1], once)
+
+    def test_reading_the_tab_with_the_hands_is_progress_and_a_range_read_twice_is_not(self):
+        """2026-12-09 (a review of the third run): map, grep and read return no F/D/N ref, so three different reads in a row counted as three steps that added nothing."""
+        self.source.harness = frozenset(H.PARTS)
+        seen = []
+        reads = [{"tool": "grep", "args": {"query": "甲公司"}}, {"tool": "grep", "args": {"query": "1300000"}}, {"tool": "grep", "args": {"query": "Receivables"}}]
+        run = C.AgentController(self.source, self.model(reads + [self.ANSWER], seen)).run("Who is the customer?")
+        self.assertEqual(run.stop_reason, C.STOP_ANSWERED, run.steps)
+        self.assertNotIn("wrapped", run.report, "three different reads are not going round in circles")
+        self.assertEqual(len(run.report.get("source_reads") or []), 3)
+
+    def test_a_search_for_a_cause_puts_the_accounts_own_tab_and_the_adjustments_sheet_before_a_longer_sentence_of_another_tab(self):
+        from openpyxl import Workbook
+        from test_agent_controller import session_for
+        from test_claims import build
+        from fdd_utils.agent import investigate as I
+        path = Path(self.tmp.name) / "rank.xlsx"
+        wb = Workbook()
+        wb.active.title = "AR"
+        wb.active["A5"] = "adjustment of the receivable"
+        wb.create_sheet("Revenue")["A1"] = "adjustment of revenue booked late in the quarter, a much longer sentence than the receivable's own note about it, for the ranking"
+        wb.create_sheet("ADJ")["A1"] = "adjustment note"
+        wb.save(path)
+        wb.close()
+        order = {}
+        for parts in (frozenset(), frozenset({"focus"})):
+            source = session_for(build(notes=None), str(path))
+            source.harness = parts
+            hits = I.search_notes(source, "adjustment", account=next(iter(source.contracts)), max_hits=3)["hits"]
+            order[bool(parts)] = [h["sheet"] for h in hits]
+        self.assertEqual(order[False][0], "Revenue", "as before: the longer sentence first")
+        self.assertEqual(order[True][-1], "Revenue")
+        self.assertEqual(set(order[True]), {"AR", "ADJ", "Revenue"})
+        self.assertTrue(I.in_scope_sheet("调整表", {"AR"}) and I.in_scope_sheet("AR", {"AR"}) and not I.in_scope_sheet("Revenue", {"AR"}))
+
+    def test_a_question_about_what_the_page_shows_is_told_the_context_has_the_reasons_and_only_with_the_part_on(self):
+        for parts, told in ((frozenset(H.PARTS), True), (frozenset(H.PARTS) - {"explain"}, False)):
+            self.source.harness = parts
+            seen = []
+            C.AgentController(self.source, self.model([self.ANSWER], seen)).run(f"[{self.account}] Why is this highlighted?\n\nCONTEXT FROM THE PAGE: why 调整")
+            self.assertEqual("this question is about what the page shows" in seen[0][1], told, parts)
+        self.source.harness = frozenset(H.PARTS)
+        seen = []
+        C.AgentController(self.source, self.model([self.ANSWER], seen)).run(f"[{self.account}] Tell me the balance\n\nCONTEXT FROM THE PAGE: why 调整 red")
+        self.assertNotIn("this question is about what the page shows", seen[0][1], "only the person's own words decide, not the page's context")
+
     EXPLAIN_ASKED = "[AR] Why was the sentence about net book value of 5.43亿元 refused? F96 is 27,892.9万元 on the page."
 
     def test_an_explanation_of_a_refusal_is_an_answer_and_its_refs_and_its_no_are_not_judged_as_report_text(self):
@@ -826,6 +903,31 @@ class ChatTurns(unittest.TestCase):
         self.assertEqual(run.report.get("refused_codes"), ["EMPTY_ANSWER"])
         self.assertNotIn("answer.explanation", C.system_prompt("ask", self.source, "Eng", harness=self.source.harness))
         self.assertIn("answer.explanation", C.system_prompt("ask", self.source, "Eng", harness=frozenset(H.PARTS)))
+
+    def test_a_number_that_is_a_row_a_limit_or_a_count_in_a_tool_result_is_no_figure_an_explanation_may_borrow(self):
+        """A review of 2026-12-09: the pool was every number of the result's JSON, so a limit of 40 columns let '40万元' through."""
+        result = {"data": {"max_cols": 40, "row": 12, "total_matches": 2025, "rows_after": 8, "text": "F96 A12 on 2025-12-31"}}
+        self.assertEqual(H.untraced_amounts("共40万元，另2025万元，8万元", "no figures here", result), ["40万元", "2025万元", "8万元"])
+        self.assertEqual(H.untraced_amounts("共40万元", "the page says 40万元", result), [])
+
+    def test_the_survey_is_told_where_to_spend_its_replies_with_only_the_triage_part_on(self):
+        from fdd_utils.agent import graph as G
+        source = SimpleNamespace(harness=frozenset({"triage"}), book_state=S.BookState(), source_version="v", history_source=None)
+        self.assertIn("TO ANSWER FOR", G.harness_addendum(source))
+        source.harness = frozenset()
+        self.assertEqual(G.harness_addendum(source), "")
+
+    def test_what_the_write_left_to_a_person_is_what_the_chat_is_shown_of_a_highlight_with_no_red_sentence(self):
+        from fdd_utils.ui import review_flow as RF
+        candidate = SimpleNamespace(flags=[{"kind": "deferred_note", "ref": "N3", "why": "a material note not stated", "text": "转入长期待摊费用，调增其他非流动资产"}],
+                                    invalid_reason="", context_changes=["the latest balance moved"])
+        turn = SimpleNamespace(accounts=["AR"], mode="edit", unresolved=["N3 was not stated: the note gives no amount"])
+        work = SimpleNamespace(turns=[turn])
+        lines = RF._left_to_a_person(work, "AR", candidate)
+        text = "\n".join(lines)
+        for want in ("deferred_note", "N3", "a material note not stated", "转入长期待摊费用", "left unresolved by the write", "the latest balance moved"):
+            self.assertIn(want, text)
+        self.assertEqual(RF._left_to_a_person(SimpleNamespace(turns=[]), "AR", SimpleNamespace(flags=[], invalid_reason="", context_changes=[])), [])
 
     def test_the_amounts_an_explanation_may_state_are_the_ones_in_the_page_or_a_tool_result_in_any_unit_to_the_precision_written(self):
         page = "refused: 房屋建筑物账面净值合计约5.43亿元 (F96 27,892.9万元)"

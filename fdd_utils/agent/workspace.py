@@ -818,6 +818,7 @@ class WorkSession:
         self.memory.issues.clear()
         for h in self.memory.history:
             h["stale"] = True
+        self.memory.summary, self.memory.summary_upto = "", 0       # a summary of the old chat names figures of the old reading (agent.harness compact)
         for turn in self.turns:
             if turn.source_version != self.source.source_version:
                 turn.stale = True

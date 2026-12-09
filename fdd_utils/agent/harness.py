@@ -25,7 +25,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
-PARTS = ("notes", "playbooks", "recall", "compact", "hands", "wrap", "triage", "explain")
+PARTS = ("notes", "playbooks", "recall", "compact", "hands", "wrap", "triage", "explain", "focus")
 MAX_NOTES_CHARS = 2400
 MAX_NOTE_CHARS = 240
 MAX_SCOPE_CHARS = 40
@@ -88,9 +88,34 @@ def log_path() -> Path:
     return Path(os.environ.get(LOG_ENV) or Path(__file__).resolve().parents[1] / "output" / "harness_events.jsonl")
 
 
-_NUMBER = re.compile(r"(?<![\d.,])\d[\d,]*(?:\.\d+)?")
-#: the units a figure is written in: yuan, thousand, ten thousand (万), hundred million (亿)
+_NUMBER = re.compile(r"(?<![A-Za-z\d.,])\d[\d,]*(?:\.\d+)?(?![\u5e74\u6708\u65e5]|-\d)")
+#: the units a figure is written in: yuan, thousand, ten thousand (\u4e07), hundred million (\u4ebf)
 _SCALES = (1.0, 1e3, 1e4, 1e8)
+#: keys of a tool result whose number is a position, a size or a count and never an amount (a row, a column limit, a number of hits, seconds)
+_NOT_AMOUNT = frozenset({"row", "rows", "col", "cols", "column", "max_cols", "max_rows", "rows_before", "rows_after", "seconds", "total_matches", "limit", "step",
+                         "index", "n", "count", "cells_scanned", "sheets_scanned", "match", "line", "address", "max_hits", "turn", "period_index"})
+
+
+def _numbers(obj: Any, out: set, key: str = "") -> None:
+    """The numbers of a page text or a tool result that could be amounts: a number in a string (a ref such as F96, a date, a part of a longer number are left out), a number
+    value of a key that is not a position or a count."""
+    if isinstance(obj, bool) or obj is None:
+        return
+    if isinstance(obj, (int, float)):
+        if key not in _NOT_AMOUNT:
+            out.add(abs(float(obj)))
+    elif isinstance(obj, str):
+        for m in _NUMBER.finditer(obj.replace("\uff0c", ",")):
+            try:
+                out.add(abs(float(m.group(0).replace(",", ""))))
+            except ValueError:
+                continue
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            _numbers(v, out, str(k))
+    elif isinstance(obj, (list, tuple)):
+        for v in obj:
+            _numbers(v, out, key)
 
 
 def untraced_amounts(text: str, *sources: Any) -> List[str]:
@@ -98,16 +123,13 @@ def untraced_amounts(text: str, *sources: Any) -> List[str]:
     written at. For an explanation (agent.harness "explain", 2026-12-09): it is not a sentence of the report and the claim verifier does not judge
     it, but a figure in it must still come from somewhere, either the page the person is looking at (the request carries the refused sentence and
     its figures) or a tool result. A sum the agent worked out in its head is the case this catches: it must come from compute_analysis. Only
-    amounts are looked at: a date, a ref or a count is no amount. Python reads the amounts; the agent never says which ones count."""
+    amounts are looked at: a date, a ref or a count is no amount. The sources are read as data, not as text: a row number, a column limit or a
+    count in a tool result is no figure the explanation may borrow (a review of 2026-12-09 pointed out that a 40 columns limit would have let a
+    "40\u4e07\u5143" through). Python reads the amounts; the agent never says which ones count."""
     from ..ai import claims as cl
     pool: set = set()
     for src in sources:
-        body = src if isinstance(src, str) else json.dumps(src, ensure_ascii=False, default=str)
-        for m in _NUMBER.finditer(body.replace("\uff0c", ",")):
-            try:
-                pool.add(abs(float(m.group(0).replace(",", ""))))
-            except ValueError:
-                continue
+        _numbers(src, pool)
     out: List[str] = []
     for span in cl.text_amounts(text):
         value, tol = abs(float(span["value"])), float(span.get("tolerance") or 0.5)

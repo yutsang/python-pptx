@@ -127,7 +127,7 @@ def explore(config: Optional[Dict[str, Any]] = None) -> bool:
 
 
 #: the parts of the harness (harness.py, PLAN_harness.md); agent.harness_off names the ones to leave out
-HARNESS_PARTS = ("notes", "playbooks", "recall", "compact", "hands", "wrap", "triage", "explain")
+HARNESS_PARTS = ("notes", "playbooks", "recall", "compact", "hands", "wrap", "triage", "explain", "focus")
 
 
 def harness_parts(config: Optional[Dict[str, Any]] = None) -> frozenset:

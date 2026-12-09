@@ -25,6 +25,7 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from ..ai import claims as cl
+from . import harness as H
 from ..ai import evidence_contract as ec
 from ..workbook.visibility import HiddenSheetError, filter_visible, refuse_hidden, sheet_states
 from .session import SourceSession
@@ -254,6 +255,21 @@ def _scan_text(session: SourceSession) -> Dict[str, Any]:
     return out
 
 
+_ADJUSTMENT_SHEET = re.compile(r"adj|\u8c03\u6574|\u8abf\u6574", re.I)
+
+
+def own_sheets(contract: Any) -> set:
+    """The sheets an account's own figures were read from (its tab, and any other its facts come from): what a search for a cause of THAT account looks at first."""
+    sheets = {str((contract.binding or {}).get("sheet") or "")}
+    sheets |= {str(f.get("sheet") or "") for f in contract.facts}
+    return {x for x in sheets if x}
+
+
+def in_scope_sheet(sheet: Any, own: set) -> bool:
+    """A sheet of the account itself or an adjustments sheet (where the notes to a balance sit); not the revenue tab when the account is a receivable."""
+    return str(sheet) in own or bool(_ADJUSTMENT_SHEET.search(str(sheet)))
+
+
 def search_notes(session: SourceSession, query: str, account: str = "", max_hits: int = 12, skip_financials: bool = False) -> Dict[str, Any]:
     terms = _terms(query)
     if not terms:
@@ -264,6 +280,10 @@ def search_notes(session: SourceSession, query: str, account: str = "", max_hits
         scan = dict(scan, cells=[c for c in scan["cells"] if "financials" not in str(c["sheet"]).casefold() and str(c["sheet"]).casefold() != own])
     key = _account(session, account) if account else ""
     max_hits = max(1, min(int(max_hits), 30))
+    contract = session.contracts[key] if key else None
+    # agent.harness "focus" (2026-12-09): among cells that hold the words equally well, those of the account's own tab and of an adjustments sheet come first. Until
+    # then a longer sentence of the revenue tab was ranked above the account's own note for a cause of a receivable, and was filed on the account as one of its notes.
+    own = own_sheets(contract) if (contract is not None and H.on(session, "focus")) else None
     scored = []
     for cell in scan["cells"]:
         low = cell["text"].lower()
@@ -272,9 +292,8 @@ def search_notes(session: SourceSession, query: str, account: str = "", max_hits
             continue
         # a sentence about the thing beats a bare label that happens to contain it
         scored.append((len(found) / len(terms), min(len(cell["text"]), 160), cell))
-    scored.sort(key=lambda x: (-x[0], -x[1], x[2]["sheet"], x[2]["address"]))
+    scored.sort(key=lambda x: (-x[0], 0 if (own is None or in_scope_sheet(x[2]["sheet"], own)) else 1, -x[1], x[2]["sheet"], x[2]["address"]))
     hits = []
-    contract = session.contracts[key] if key else None
     for score, _length, cell in scored[:max_hits]:
         hit = {"sheet": cell["sheet"], "address": cell["address"], "text": cell["text"][:300], "row_label": cell["label"] or None,
                "match": round(score, 2), "location": f"{cell['sheet']}!{cell['address']}"}

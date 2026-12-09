@@ -60,6 +60,10 @@ STOP_NO_PROGRESS = "no_progress"
 #: said to the model for its last reply of a chat turn that went round in circles or used its steps (agent.harness, part "wrap")
 #: the biggest prompt the last reply of a turn that ran out of tokens may be (estimated tokens): it passes the run's budget once, not the session's
 WRAP_MAX_PROMPT = 60_000
+#: agent.harness "focus": the most characters of the open account's evidence kept in every later prompt of a chat turn (the last three results are shown in full anyway)
+PIN_CHARS = 6000
+#: a question about what the page shows (why a sentence is red, what a highlight is): the turn is told to answer from the page's own findings
+_WHY_QUESTION = re.compile(r"why|highlight|reject|refus|\bred\b|orange|flag|\u4e3a\u4ec0\u4e48|\u70ba\u4ec0\u9ebc|\u539f\u56e0|\u62d2|\u7ea2|\u7d05|\u6a59|\u6807\u8bb0|\u6a19\u8a18|\u4ec0\u9ebd|\u4ec0\u4e48", re.I)
 WRAP_NOTE = ("CONTROLLER: no more tool calls. Answer now with what the tools returned: claims that cite their refs, and in `unresolved` what you could "
              "not settle and what would settle it. An answer that says what is missing is accepted.")
 STOP_REJECTED = "answer_not_acceptable"
@@ -600,6 +604,9 @@ def harness_rules(harness: frozenset) -> str:
                  "does not judge its sentences, it is never put into a comment, and Python checks one thing, that every amount in it is a figure the page\n"
                  "or a tool returned (a sum you worked out yourself is refused: ask compute_analysis). Use claims only for what the report itself\n"
                  "should say about the book, each with its cites; never put an explanation of a refusal in claims.\n")
+    if "focus" in harness:
+        text += ("WHAT YOU HAVE READ: the evidence of the account in focus stays in the prompt for the whole turn (cut at "
+                 f"{PIN_CHARS:,} characters), and so does any result you ask for again. The same call with the same arguments is not run twice: use what is shown, read something different, or answer.\n")
     if "recall" in harness:
         text += "recall(query) searches your own earlier work in this session (turns, notes, findings, steps) before you read the workbook again.\n"
     if "playbooks" in harness and P.names():
@@ -706,6 +713,9 @@ class AgentController:
         self.harness = H.parts_of(session)
         self._mode, self._focus_account = "", ""
         self._wrapping = False                  # the last reply of a chat turn that ran out of tokens may pass the budget once (WRAP_MAX_PROMPT)
+        self._focus = False                     # agent.harness "focus" in a chat turn (set by run)
+        self._pinned: set = set()
+        self._request = ""
         #: routing.RoutedModel when the model is one (the working session always passes one); None for a bare callable
         self.router: Optional[R.RoutedModel] = model if isinstance(model, R.RoutedModel) else None
         #: after an escalation the new model reads the hand-off and the steps taken since, not the conversation so far
@@ -755,6 +765,8 @@ class AgentController:
         self._mode, self._focus_account = mode, resolved_account or ""
         self._wrapping = False
         self._request = request
+        self._focus = mode == "ask" and bool(self.harness) and "focus" in self.harness
+        self._pinned: set = set()
         if mode == "ask" and self.harness and "compact" in self.harness and self.memory is not None:
             self._compact_history(run, usage)
         if mode == "ask":
@@ -766,6 +778,12 @@ class AgentController:
             if request.startswith("[") and chat_lookup.account:
                 chat_lookup.start()
                 no_progress, last_signature = 0, self._signature() + (len({(t.get("tool"), t.get("location"), t.get("query")) for t in chat_lookup.traces if t.get("ok")}),)
+            if self.harness and "explain" in self.harness and request.startswith("[") and _WHY_QUESTION.search(request.split("CONTEXT FROM THE PAGE", 1)[0]):
+                # 2026-12-09, the second paste: "why is this highlighted" came back with explained=0 and nothing the page had not said; a rule at the end of a long system
+                # prompt was not read. The turn is told, where the model is looking, that the page already holds the reasons.
+                self._note("CONTROLLER: this question is about what the page shows. The CONTEXT FROM THE PAGE in the request lists what the checks found and why (the "
+                           "refused sentences with their codes, what the write left to a person, the problems of the account). Read the account's evidence once if you need a figure, "
+                           "then answer in answer.explanation from that context; read more only for what it does not say.")
         if account and resolved_account is None:
             run.stop_reason, run.question = STOP_NEEDS_USER, f"The account '{account}' matches no single account in this workbook."
             return self._finish(run, usage, started)
@@ -825,21 +843,30 @@ class AgentController:
                 record["error"] = "a tool call in the wrap-up reply: no tool was run"
             elif "tool" in turn:
                 name, args = str(turn.get("tool")), (turn.get("args") if isinstance(turn.get("args"), dict) else {})
-                if chat_lookup is not None:
-                    from . import chat_lookup as L
-                    from .chat_lookup import CHAT_TOOLS, chat_allowed
-                    result = (T.call_tool(self.session, name, args) if name in CHAT_TOOLS or name in chat_allowed(self.harness) else
-                              T.ToolResult(name, False, error={"code": "CHAT_READ_ONLY", "message": "A question authorizes investigation, not comment/deck/source edits. Use the explicit edit or Apply action."}))
-                    chat_lookup.observe(name, args, result)
-                    if name in chat_allowed(self.harness) and name not in L.CHAT_HARNESS:
-                        H.log_event(self.session, "hands", by="chat", ok=result.ok, text=name + " " + json.dumps(args, ensure_ascii=False, default=str),
-                                    answer=str((result.error or {}).get("code") or ""))
+                repeat = self._repeat_of(name, args) if chat_lookup is not None else None
+                if repeat is not None:
+                    # the same call again adds nothing: its result is put back in full, and the turn is told (it counts as no progress, as a step that adds nothing does)
+                    self._pinned.add(id(repeat))
+                    self._note(f"CONTROLLER: {name} with these arguments was already read in this turn; its result is in this prompt in full. Use it, read something else, or answer.")
+                    H.log_event(self.session, "repeat", by="chat", ok=True, text=name + " " + json.dumps(args, ensure_ascii=False, default=str))
+                    record.update(tool=name, args=args, ok=True, repeated=True)
+                    codes = []
                 else:
-                    result = T.call_tool(self.session, name, args)
-                self._absorb(name, args, result)
-                record.update(tool=name, args=args, ok=result.ok, error=(result.error or {}).get("code"))
-                codes = self._tool_codes(result)
-                self.transcript.append({"tool": name, "args": args, "result": result.to_dict()})
+                    if chat_lookup is not None:
+                        from . import chat_lookup as L
+                        from .chat_lookup import CHAT_TOOLS, chat_allowed
+                        result = (T.call_tool(self.session, name, args) if name in CHAT_TOOLS or name in chat_allowed(self.harness) else
+                                  T.ToolResult(name, False, error={"code": "CHAT_READ_ONLY", "message": "A question authorizes investigation, not comment/deck/source edits. Use the explicit edit or Apply action."}))
+                        chat_lookup.observe(name, args, result)
+                        if name in chat_allowed(self.harness) and name not in L.CHAT_HARNESS:
+                            H.log_event(self.session, "hands", by="chat", ok=result.ok, text=name + " " + json.dumps(args, ensure_ascii=False, default=str),
+                                        answer=str((result.error or {}).get("code") or ""))
+                    else:
+                        result = T.call_tool(self.session, name, args)
+                    self._absorb(name, args, result)
+                    record.update(tool=name, args=args, ok=result.ok, error=(result.error or {}).get("code"))
+                    codes = self._tool_codes(result)
+                    self.transcript.append({"tool": name, "args": args, "result": result.to_dict()})
             elif "answer" in turn and mode == "ask":
                 proposed = turn.get("answer")
                 gap = (isinstance(proposed, dict) and bool(proposed.get("unresolved")) and
@@ -2373,6 +2400,28 @@ class AgentController:
         H.log_event(self.session, "compact", by="chat", ok=how == "model", turns=len(entries), how=how, chars=len(text), text=text)
         memory.summary, memory.summary_upto = text, len(entries)
 
+    def _pins(self, tool_items: List[Dict[str, Any]]) -> set:
+        """agent.harness "focus": what stays in full in every prompt of a chat turn besides the last three results: the latest evidence and components of the account in
+        focus, and a result the model asked for again. 2026-12-09: the account's evidence was read first and pushed out by the third read after it, the model saw
+        'ok=True refs=[F1, F10 ...]', asked for it again (get_account_evidence three times in a turn) and pushed out the next result in its turn."""
+        keep = set(self._pinned)
+        for tool in ("get_account_evidence", "get_account_components"):
+            for item in reversed(tool_items):
+                if item["tool"] == tool and item["result"].get("ok") and self._focus_account and (
+                        self.session.resolve_account(str(item["args"].get("account") or "")) == self._focus_account):
+                    keep.add(id(item))
+                    break
+        return keep
+
+    def _repeat_of(self, name: str, args: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """agent.harness "focus": the earlier result of the same tool with the same arguments in this turn, when there is one that worked (the call is then not run again)."""
+        if not self._focus or name in ("remember", "forget"):
+            return None
+        for item in reversed(self.transcript[self.view_from:]):
+            if item.get("tool") == name and item.get("args") == args and item["result"].get("ok"):
+                return item
+        return None
+
     def _render(self, goal: str) -> str:
         parts = [f"REQUEST: {goal}"]
         remembered = self._history_block()
@@ -2393,12 +2442,20 @@ class AgentController:
         visible = self.transcript[self.view_from:]
         tool_items = [t for t in visible if "tool" in t]
         recent = {id(t) for t in tool_items[-3:]}
+        pinned = self._pins(tool_items) if self._focus else set()
         for item in visible:
             if "note" in item:
                 parts.append(item["note"])
                 continue
-            body = _truncate(item["result"], 12000 if item["tool"] == "get_account_evidence" else 5000) if id(item) in recent else (
-                f"ok={item['result']['ok']} refs={item['result']['basis'][:12]} error={item['result']['error']}")
+            if id(item) in recent:
+                body = _truncate(item["result"], 12000 if item["tool"] == "get_account_evidence" else 5000)
+            elif id(item) in pinned:
+                body = _truncate(item["result"], PIN_CHARS)
+            elif self._focus:
+                body = (f"ok={item['result']['ok']} refs={item['result']['basis'][:12]} error={item['result']['error']} "
+                        "(read earlier in this turn: the same call is not run again; ask for a narrower part if you need it)")
+            else:
+                body = f"ok={item['result']['ok']} refs={item['result']['basis'][:12]} error={item['result']['error']}"
             parts.append(f"TOOL {item['tool']}({json.dumps(item['args'], ensure_ascii=False)}) RETURNED:\n{body}")
         parts.append("Your next JSON object:")
         return "\n\n".join(parts)
