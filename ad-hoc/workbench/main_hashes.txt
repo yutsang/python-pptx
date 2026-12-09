@@ -107,7 +107,7 @@ c4670b552c571ac5  ad-hoc/workbench/test_extraction_reuse.py
 0c9ed7955f0caf61  ad-hoc/workbench/test_findings.py
 c8a274b7adbc9995  ad-hoc/workbench/test_findings_metrics.py
 c00b78eef047e6a1  ad-hoc/workbench/test_graph.py
-07447b141b59fd1e  ad-hoc/workbench/test_harness.py
+e4667ac80f01b82f  ad-hoc/workbench/test_harness.py
 0b2528040b377ece  ad-hoc/workbench/test_image_support.py
 d34e1d085fb1f4f0  ad-hoc/workbench/test_import_audit.py
 ecd49c8639bae238  ad-hoc/workbench/test_issue_cases.py
@@ -150,7 +150,7 @@ d5462d50663df4cd  fdd_utils/agent/activity.py
 6c071c4c7c231294  fdd_utils/agent/book.py
 abab959d72f133c3  fdd_utils/agent/chat_lookup.py
 f3ca1dfbc0703956  fdd_utils/agent/codemap.py
-4b2c9cd0fd897d21  fdd_utils/agent/controller.py
+32328d54847d5655  fdd_utils/agent/controller.py
 9285f0f6fc2f779f  fdd_utils/agent/dispatch.py
 07e89b790b16242e  fdd_utils/agent/explore.py
 ddb43adab55d3ff5  fdd_utils/agent/export.py
@@ -158,7 +158,7 @@ ddb43adab55d3ff5  fdd_utils/agent/export.py
 a3d9a0d40e7344bd  fdd_utils/agent/findings_metrics.py
 1de90ba69918f849  fdd_utils/agent/flag.py
 20d11ab441b74777  fdd_utils/agent/graph.py
-a247aba3b800e83a  fdd_utils/agent/harness.py
+02f1e8cada0afe55  fdd_utils/agent/harness.py
 f7ac51b82c68d254  fdd_utils/agent/investigate.py
 43fa36162cb138f9  fdd_utils/agent/issues.py
 1305ee126e9f381a  fdd_utils/agent/knowledge.py

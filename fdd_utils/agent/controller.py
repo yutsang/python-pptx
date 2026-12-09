@@ -62,6 +62,8 @@ STOP_NO_PROGRESS = "no_progress"
 WRAP_MAX_PROMPT = 60_000
 #: agent.harness "focus": the most characters of the open account's evidence kept in every later prompt of a chat turn (the last three results are shown in full anyway)
 PIN_CHARS = 6000
+#: and of a result the model asked for again, kept in full (the two latest)
+PIN_CHARS_AGAIN = 3000
 #: a question about what the page shows (why a sentence is red, what a highlight is): the turn is told to answer from the page's own findings
 _WHY_QUESTION = re.compile(r"why|highlight|reject|refus|\bred\b|orange|flag|\u4e3a\u4ec0\u4e48|\u70ba\u4ec0\u9ebc|\u539f\u56e0|\u62d2|\u7ea2|\u7d05|\u6a59|\u6807\u8bb0|\u6a19\u8a18|\u4ec0\u9ebd|\u4ec0\u4e48", re.I)
 WRAP_NOTE = ("CONTROLLER: no more tool calls. Answer now with what the tools returned: claims that cite their refs, and in `unresolved` what you could "
@@ -608,7 +610,7 @@ def harness_rules(harness: frozenset) -> str:
                  "(the ref and where), and what to do about it. Do not copy the refused sentence (the person is looking at it) or the verifier's wording.\n")
     if "focus" in harness:
         text += ("WHAT YOU HAVE READ: the evidence of the account in focus stays in the prompt for the whole turn (cut at "
-                 f"{PIN_CHARS:,} characters), and so does any result you ask for again. The same call with the same arguments is not run twice: use what is shown, read something different, or answer.\n")
+                 f"{PIN_CHARS:,} characters), and so do the last two results you asked for again. The same call with the same arguments is not run twice: use what is shown, read something different, or answer.\n")
     if "recall" in harness:
         text += "recall(query) searches your own earlier work in this session (turns, notes, findings, steps) before you read the workbook again.\n"
     if "playbooks" in harness and P.names():
@@ -716,7 +718,7 @@ class AgentController:
         self._mode, self._focus_account = "", ""
         self._wrapping = False                  # the last reply of a chat turn that ran out of tokens may pass the budget once (WRAP_MAX_PROMPT)
         self._focus = False                     # agent.harness "focus" in a chat turn (set by run)
-        self._pinned: set = set()
+        self._pinned: List[int] = []
         self._request = ""
         #: routing.RoutedModel when the model is one (the working session always passes one); None for a bare callable
         self.router: Optional[R.RoutedModel] = model if isinstance(model, R.RoutedModel) else None
@@ -768,7 +770,7 @@ class AgentController:
         self._wrapping = False
         self._request = request
         self._focus = mode == "ask" and bool(self.harness) and "focus" in self.harness
-        self._pinned: set = set()
+        self._pinned = []
         if mode == "ask" and self.harness and "compact" in self.harness and self.memory is not None:
             self._compact_history(run, usage)
         if mode == "ask":
@@ -848,7 +850,9 @@ class AgentController:
                 repeat = self._repeat_of(name, args) if chat_lookup is not None else None
                 if repeat is not None:
                     # the same call again adds nothing: its result is put back in full, and the turn is told (it counts as no progress, as a step that adds nothing does)
-                    self._pinned.add(id(repeat))
+                    if id(repeat) in self._pinned:
+                        self._pinned.remove(id(repeat))
+                    self._pinned.append(id(repeat))
                     self._note(f"CONTROLLER: {name} with these arguments was already read in this turn; its result is in this prompt in full. Use it, read something else, or answer.")
                     H.log_event(self.session, "repeat", by="chat", ok=True, text=name + " " + json.dumps(args, ensure_ascii=False, default=str))
                     record.update(tool=name, args=args, ok=True, repeated=True)
@@ -2404,17 +2408,18 @@ class AgentController:
         H.log_event(self.session, "compact", by="chat", ok=how == "model", turns=len(entries), how=how, chars=len(text), text=text)
         memory.summary, memory.summary_upto = text, len(entries)
 
-    def _pins(self, tool_items: List[Dict[str, Any]]) -> set:
-        """agent.harness "focus": what stays in full in every prompt of a chat turn besides the last three results: the latest evidence and components of the account in
-        focus, and a result the model asked for again. 2026-12-09: the account's evidence was read first and pushed out by the third read after it, the model saw
-        'ok=True refs=[F1, F10 ...]', asked for it again (get_account_evidence three times in a turn) and pushed out the next result in its turn."""
-        keep = set(self._pinned)
-        for tool in ("get_account_evidence", "get_account_components"):
-            for item in reversed(tool_items):
-                if item["tool"] == tool and item["result"].get("ok") and self._focus_account and (
-                        self.session.resolve_account(str(item["args"].get("account") or "")) == self._focus_account):
-                    keep.add(id(item))
-                    break
+    def _pins(self, tool_items: List[Dict[str, Any]]) -> Dict[int, int]:
+        """agent.harness "focus": what stays in the prompt of a chat turn besides the last three results, as {id of the transcript item: the most characters shown}: the latest evidence of
+        the account in focus (PIN_CHARS), and the two results the model asked for again (PIN_CHARS_AGAIN). 2026-12-09: the evidence was read first and pushed out by the third read
+        after it, the model saw 'ok=True refs=[F1, F10 ...]', asked for it again (get_account_evidence three times in a turn) and pushed out the next result in its turn. A review of
+        the same day measured what this costs: every later prompt of the turn carries what is pinned (an evidence view is 5,100 characters at the median and 14,200 at most on a real
+        book, components 3,200), and the budget counts every prompt, so the components are not pinned (a second request for them is answered by the repeat rule) and the pins have a cap."""
+        keep: Dict[int, int] = {i: PIN_CHARS_AGAIN for i in self._pinned[-2:]}
+        for item in reversed(tool_items):
+            if item["tool"] == "get_account_evidence" and item["result"].get("ok") and self._focus_account and (
+                    self.session.resolve_account(str(item["args"].get("account") or "")) == self._focus_account):
+                keep[id(item)] = PIN_CHARS
+                break
         return keep
 
     def _repeat_of(self, name: str, args: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -2446,7 +2451,7 @@ class AgentController:
         visible = self.transcript[self.view_from:]
         tool_items = [t for t in visible if "tool" in t]
         recent = {id(t) for t in tool_items[-3:]}
-        pinned = self._pins(tool_items) if self._focus else set()
+        pinned = self._pins(tool_items) if self._focus else {}
         for item in visible:
             if "note" in item:
                 parts.append(item["note"])
@@ -2454,7 +2459,7 @@ class AgentController:
             if id(item) in recent:
                 body = _truncate(item["result"], 12000 if item["tool"] == "get_account_evidence" else 5000)
             elif id(item) in pinned:
-                body = _truncate(item["result"], PIN_CHARS)
+                body = _truncate(item["result"], pinned[id(item)])
             elif self._focus:
                 body = (f"ok={item['result']['ok']} refs={item['result']['basis'][:12]} error={item['result']['error']} "
                         "(read earlier in this turn: the same call is not run again; ask for a narrower part if you need it)")
@@ -2614,7 +2619,8 @@ class AgentController:
                          "(not judged as report text; a figure in it must be one the page or a tool returned).") if (self._mode == "ask" and "explain" in self.harness) else ""
                 return False, "the verifier did not accept: " + " | ".join(bad)[:900] + again + R.next_step_hint(self._gate_codes), None
         if explanation:
-            loose = H.untraced_amounts(explanation, getattr(self, "_request", ""), [t.get("result") or t.get("note") for t in self.transcript])
+            # the page and the tools' results only: a CONTROLLER note carries the figure of a refused explanation (and the refusal says it), which would let it back in on the next try
+            loose = H.untraced_amounts(explanation, getattr(self, "_request", ""), [t.get("result") for t in self.transcript if t.get("result")])
             if loose:
                 self._gate_codes = ["EXPLANATION_FIGURE"]
                 self.last_draft = {"claims": stamped, "objections": [f"EXPLANATION_FIGURE: {loose}"]}

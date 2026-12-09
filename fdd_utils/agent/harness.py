@@ -88,16 +88,20 @@ def log_path() -> Path:
     return Path(os.environ.get(LOG_ENV) or Path(__file__).resolve().parents[1] / "output" / "harness_events.jsonl")
 
 
-_NUMBER = re.compile(r"(?<![A-Za-z\d.,])\d[\d,]*(?:\.\d+)?(?![\u5e74\u6708\u65e5]|-\d)")
-#: the units a figure is written in: yuan, thousand, ten thousand (\u4e07), hundred million (\u4ebf)
-_SCALES = (1.0, 1e3, 1e4, 1e8)
+#: a number, whole: not followed by a digit (a greedy match that is refused by the lookahead backs up to a shorter one, and "2026年" gave 202), nor by a date unit
+_NUMBER = re.compile(r"(?<![\d.,])\d[\d,]*(?:\.\d+)?(?![\d]|[\u5e74\u6708\u65e5]|-\d)")
+#: a date, taken out before numbers are read: 2026-03-31, 2026/3/31, 2026\u5e743\u670831\u65e5, 2026\u5e743\u6708, 3\u670831\u65e5
+_DATE = re.compile(r"\d{4}\s*[-/.\u5e74]\s*\d{1,2}(?:\s*[-/.\u6708]\s*\d{1,2}\s*\u65e5?|\s*\u6708)?|\d{1,2}\s*\u6708\s*\d{1,2}\s*\u65e5")
+#: the units a figure is written in: yuan, thousand, million (English "12.3 million"), ten thousand (\u4e07), hundred million (\u4ebf)
+_SCALES = (1.0, 1e3, 1e4, 1e6, 1e8)
 #: keys of a tool result whose number is a position, a size or a count and never an amount (a row, a column limit, a number of hits, seconds)
 _NOT_AMOUNT = frozenset({"row", "rows", "col", "cols", "column", "max_cols", "max_rows", "rows_before", "rows_after", "seconds", "total_matches", "limit", "step",
-                         "index", "n", "count", "cells_scanned", "sheets_scanned", "match", "line", "address", "max_hits", "turn", "period_index"})
+                         "index", "n", "count", "cells_scanned", "sheets_scanned", "match", "line", "address", "max_hits", "turn", "period_index",
+                         "months", "month", "pct", "chars", "page", "pages", "offset", "width", "height", "truncated"})
 
 
 def _numbers(obj: Any, out: set, key: str = "") -> None:
-    """The numbers of a page text or a tool result that could be amounts: a number in a string (a ref such as F96, a date, a part of a longer number are left out), a number
+    """The numbers of a page text or a tool result that could be amounts: a number in a string (a ref such as F96 and a date are left out), a number
     value of a key that is not a position or a count."""
     if isinstance(obj, bool) or obj is None:
         return
@@ -105,7 +109,7 @@ def _numbers(obj: Any, out: set, key: str = "") -> None:
         if key not in _NOT_AMOUNT:
             out.add(abs(float(obj)))
     elif isinstance(obj, str):
-        for m in _NUMBER.finditer(obj.replace("\uff0c", ",")):
+        for m in _NUMBER.finditer(_DATE.sub(" ", obj.replace("\uff0c", ","))):
             try:
                 out.add(abs(float(m.group(0).replace(",", ""))))
             except ValueError:

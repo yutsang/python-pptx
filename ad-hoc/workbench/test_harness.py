@@ -801,6 +801,21 @@ class ChatTurns(unittest.TestCase):
             shown = self.body_of(seen[3][1], "get_account_evidence")
             self.assertEqual(shown.startswith("ok="), not kept, (parts, shown))
 
+    def test_only_the_evidence_is_pinned_and_a_result_pushed_out_that_is_asked_for_again_comes_back_for_the_two_latest_asks(self):
+        """A review of the same day: every pinned result is carried by every later prompt and the budget counts each one, so the components are not pinned."""
+        self.source.harness = frozenset({"focus", "explain"})
+        done = {"answer": {"claims": [], "unresolved": [], "explanation": "Nothing more."}}
+        comp = {"tool": "get_account_components", "args": {"account": self.account}}
+        reads = [comp, {"tool": "inspect_sources", "args": {}}, {"tool": "get_account_components", "args": {"account": self.account, "page": 2}},
+                 {"tool": "get_account_components", "args": {"account": self.account, "page": 3}}, comp]
+        seen = []
+        C.AgentController(self.source, self.model(reads + [done], seen), budget=C.Budget(max_no_progress=10)).run(f"[{self.account}] Tell me about it")
+        self.assertEqual(len(seen), 6)
+        self.assertTrue(self.body_of(seen[4][1], "get_account_evidence").startswith("{"), "the evidence is pinned")
+        self.assertTrue(self.body_of(seen[4][1], "get_account_components").startswith("ok="), "the components are not: five reads later they are the refs only")
+        self.assertIn("was already read in this turn", seen[5][1], "asking again is answered by the repeat rule, which puts the result back")
+        self.assertTrue(self.body_of(seen[5][1], "get_account_components").startswith("{"))
+
     def test_the_same_call_twice_in_a_turn_is_not_run_again_and_the_model_is_told_where_its_result_is(self):
         call = {"tool": "get_account_evidence", "args": {"account": self.account}}
         for parts, once in ((frozenset({"focus"}), True), (frozenset(), False)):
@@ -928,6 +943,19 @@ class ChatTurns(unittest.TestCase):
         self.assertEqual(run.report.get("refused_codes"), ["EMPTY_ANSWER"])
         self.assertNotIn("answer.explanation", C.system_prompt("ask", self.source, "Eng", harness=self.source.harness))
         self.assertIn("answer.explanation", C.system_prompt("ask", self.source, "Eng", harness=frozenset(H.PARTS)))
+
+    def test_a_date_is_no_amount_a_refused_figure_does_not_come_back_through_the_refusal_and_a_million_is_one(self):
+        """A review of the same day, three holes of untraced_amounts: a date gave 202, 3, 0 and 31 by backing up from 2026年 (so '202万元' passed), the CONTROLLER note that refuses a
+        figure carried the figure into the pool of the next try, and the English 'million' was no scale."""
+        self.assertEqual(H.untraced_amounts("共202万元", "截至2026年3月31日，2026-03-31"), ["202万元"])
+        self.assertEqual(H.untraced_amounts("共31万元，3万元，0.5万元", "截至2026年3月31日，2026-03-31"), ["31万元", "3万元", "0.5万元"])
+        self.assertEqual(H.untraced_amounts("CNY 12.3 million", "the source says 12.3 million"), [])
+        self.source.harness = frozenset(H.PARTS)
+        bad = {"answer": {"claims": [], "unresolved": [], "explanation": "Both phases add up to 9.99亿元."}}
+        seen = []
+        run = C.AgentController(self.source, self.model([bad, bad, bad], seen)).run(self.EXPLAIN_ASKED)
+        self.assertEqual(run.report.get("refused_codes"), ["EXPLANATION_FIGURE"] * 3, "the same figure is refused every time, whatever the refusal said")
+        self.assertNotEqual(run.stop_reason, C.STOP_ANSWERED)
 
     def test_a_number_that_is_a_row_a_limit_or_a_count_in_a_tool_result_is_no_figure_an_explanation_may_borrow(self):
         """A review of 2026-12-09: the pool was every number of the result's JSON, so a limit of 40 columns let '40万元' through."""
