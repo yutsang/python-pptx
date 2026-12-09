@@ -92,6 +92,76 @@ class Buyside(unittest.TestCase):
             with mock.patch.object(C, "_compact", return_value="{}"), mock.patch.object(C, "length_line", return_value="LEN"), mock.patch.object(C, "style_examples", return_value=[]):
                 self.assertNotIn("THE ADVISER'S NOTE", C.AgentController._writer_user(ctl, "write it", "OTHER", {}, [], [], {}, []), "only the account it is about")
 
+    def test_the_rules_of_proportion_working_notes_negatives_what_moved_it_and_the_table_are_the_advisers_only(self):
+        adviser, plain = C.writer_system_prompt("Chi", True), C.writer_system_prompt("Chi")
+        for rule in ("10. PROPORTION", "11. THE PREPARER'S WORKING NOTES", "12. ONE SENTENCE FOR THE SAME REASON", "13. NEGATIVES AND FLOWS",
+                     "14. WHAT MOVED IT", "15. TABLE"):
+            self.assertIn(rule, adviser)
+            self.assertNotIn(rule, plain)
+        self.assertLess(adviser.index("9. ONE PARAGRAPH"), adviser.index("10. PROPORTION"))
+        self.assertIn("累计亏损X万元, 较上年末扩大/收窄Y万元", adviser)
+        self.assertIn("Borrow its terms", adviser, "the house style is borrowed from, not followed")
+        self.assertNotIn("Follow its order", adviser)
+
+    def test_phrasing_comes_before_patterns_and_a_loss_is_written_as_a_loss(self):
+        session = SimpleNamespace(mappings=load_mappings())
+        chinese = C.style_examples(session, "未分配利润", "Chi")
+        self.assertTrue(chinese and "累计亏损" in chinese[0], chinese)
+        self.assertFalse([x for x in chinese if "N/A" in x], "an N/A is not a sentence")
+        self.assertTrue(C.style_examples(session, "CIP", "Chi"), "an account that had only English wording has Chinese now")
+
+    def test_a_fixed_asset_account_that_is_land_and_buildings_borrows_the_investment_propertys_wording(self):
+        mappings = load_mappings()
+        land = SimpleNamespace(facts=[{"role": "component", "line": "土地使用权"}, {"role": "component", "line": "仓库"}])
+        furniture = SimpleNamespace(facts=[{"role": "component", "line": "办公家具"}, {"role": "component", "line": "电子设备"}])
+        borrowed = C.style_examples(SimpleNamespace(mappings=mappings, contracts={"固定资产": land}), "固定资产", "Chi", limit=6)
+        own = C.style_examples(SimpleNamespace(mappings=mappings, contracts={"固定资产": furniture}), "固定资产", "Chi", limit=6)
+        self.assertTrue(any(x.startswith("[IP ") for x in borrowed), borrowed)
+        self.assertFalse(any(x.startswith("[IP ") for x in own), own)
+        self.assertTrue(C.style_examples(SimpleNamespace(mappings=mappings), "固定资产", "Chi"), "no contract to look at: the account's own wording stands")
+
+    def test_the_lenses_of_an_account_are_offered_to_the_buyside_writer_and_never_to_the_plain_one(self):
+        from unittest import mock
+        session = SimpleNamespace(mappings=load_mappings())
+        lenses = C.account_lenses(session, "Fin Exp")
+        self.assertTrue(any("汇兑损益" in x for x in lenses), lenses)
+        self.assertEqual(C.account_lenses(session, "no such account"), [])
+        for buyside in (True, False):
+            ctl = mock.MagicMock()
+            ctl.buyside, ctl.language, ctl.research, ctl.issues = buyside, "Chi", False, {}
+            ctl.session = SimpleNamespace(survey_insights={}, mappings=load_mappings())
+            ctl._earlier_answer.return_value = ""
+            ctl._must, ctl._plan = [], {}
+            with mock.patch.object(C, "_compact", return_value="{}"), mock.patch.object(C, "length_line", return_value="LEN"), \
+                    mock.patch.object(C, "style_examples", return_value=[]), mock.patch.object(C, "table_planned", return_value=True):
+                prompt = C.AgentController._writer_user(ctl, "write it", "Fin Exp", {}, [], [], {}, [])
+            self.assertEqual("BUYER'S LENSES" in prompt, buyside)
+            self.assertEqual("TABLE: the deck draws a table" in prompt, buyside, "the plain writer is told nothing of a table")
+
+    def test_a_table_is_planned_by_the_decks_own_rule_and_not_when_the_deck_draws_none(self):
+        from unittest import mock
+        import pandas as pd
+        from fdd_utils.pptx import helpers as H
+
+        def frame(*amounts):
+            df = pd.DataFrame({"x": [1]})
+            df.attrs["presentation_detail_table"] = {"periods": ["2025-12-31"], "rows": [{"label": f"l{i}", "values": {"2025-12-31": a}} for i, a in enumerate(amounts)],
+                                                     "total_row": {"values": {"2025-12-31": sum(amounts)}}}
+            return df
+        contracts = {"营业收入": SimpleNamespace(statement_type="IS"), "管理费用": SimpleNamespace(statement_type="IS")}
+        session = SimpleNamespace(mappings=load_mappings(), contracts=contracts, in_scope=lambda k: True, bs_is_results=None,
+                                  dfs={"营业收入": frame(400000.0, 400000.0, 400000.0), "管理费用": frame(*([18000.0] * 11))})
+        with mock.patch("fdd_utils.pptx.payloads._load_pptx_settings", return_value={}):
+            self.assertTrue(C.table_planned(session, "营业收入"))
+            self.assertFalse(C.table_planned(session, "管理费用"), "eleven lines of a few thousand yuan are not a table")
+            self.assertFalse(C.table_planned(session, "no such account"))
+        with mock.patch("fdd_utils.pptx.payloads._load_pptx_settings", return_value={"presentation_tables": {"enabled": False}}):
+            self.assertFalse(C.table_planned(session, "营业收入"), "a deck that draws no table")
+        with mock.patch("fdd_utils.pptx.payloads._load_pptx_settings", return_value={"presentation_tables": {"style": "sublist"}}):
+            self.assertFalse(C.table_planned(session, "营业收入"), "the sublist style folds the lines into the paragraph")
+        self.assertFalse(C.table_planned(SimpleNamespace(), "营业收入"), "not knowing changes nothing in what the writer is told")
+        self.assertTrue(H.presentation_tables_in_force({}))
+
     def test_the_flag_is_off_unless_the_config_says_so(self):
         self.assertFalse(F.buyside({}))
         self.assertFalse(F.buyside({"agent": {"buyside": False}}))

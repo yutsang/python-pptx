@@ -1127,6 +1127,26 @@ class PreparedWrite(unittest.TestCase):
         self.assertEqual([m["ref"] for m in C.AgentController._unaddressed(must, said, {"verdicts": [{"verdict": "failed"}]}, [])], ["N3"],
                          "a sentence the verifier refused states nothing")
 
+    def test_one_adjustment_in_several_periods_is_one_point_answered_by_any_one_of_its_refs(self):
+        """2026-12-09, a review of the last deck: 其他流动资产, 应交税费 and 营业成本 read the adjustments of four periods out one by one."""
+        def note(ref, period, amount, text="「Audit ADJ#4」待抵扣进项税重分类至其他非流动资产"):
+            return {"ref": ref, "kind": "adjustment", "period": period, "text": f"{text} {amount}万元"}
+        view = {"account": "其他流动资产", "periods": ["2023-12-31", "2024-12-31", "2025-12-31"],
+                "totals": [{"period": "2025-12-31", "basis": "authority_adjusted", "yuan": 1000000.0}],
+                "notes": [note("N1", "2023-12-31", "+20.0"), note("N2", "2024-12-31", "+25.5"), note("N3", "2025-12-31", "+30.0"),
+                          note("N4", "2025-12-31", "-12.0", "「Mgt ADJ#9」押金重分类")]}
+        must = C.AgentController.__new__(C.AgentController)._must_address(view)
+        self.assertEqual([m["ref"] for m in must], ["N3", "N4"], "the latest period stands for the group; another adjustment is its own point")
+        self.assertEqual(must[0]["also"], ["N1", "N2"])
+        self.assertIn("the same adjustment in 2 other period(s)", must[0]["why"])
+        self.assertNotIn("also", must[1])
+        ok = {"verdicts": [{"verdict": "verified"}]}
+        self.assertEqual([m["ref"] for m in C.AgentController._unaddressed(must, [{"text": "x", "cites": ["N1"]}], ok, [])], ["N4"],
+                         "citing any one note of the group answers it")
+        self.assertEqual([m["ref"] for m in C.AgentController._unaddressed(must, [{"text": "x", "cites": []}], ok, ["N2：待抵扣进项税未提供凭证"])], ["N4"],
+                         "so does naming one in 'unresolved'")
+        self.assertEqual([m["ref"] for m in C.AgentController._unaddressed(must, [{"text": "x", "cites": []}], ok, [])], ["N3", "N4"])
+
     def test_a_figure_in_thousands_written_in_ten_thousands_is_the_figure_of_the_note(self):
         must = [{"ref": "N2", "why": "adjustment of 14% of the balance", "text": "「2023」「示意性调整后」：长期应付款 +442.27千元",
                  "amounts": [442270.0], "account": "长期应付款"}]

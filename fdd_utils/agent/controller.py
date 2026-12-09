@@ -457,8 +457,10 @@ BUYSIDE_RULES = (
     "   (inference=true): worded as a possibility, resting on the figures it cites, with no figure of its own; the deck marks it for a person.\n"
     "   Where something is left to confirm, end with it (建议向管理层确认…, 建议贵方将…予以扣除). Where there is nothing to add, add nothing: no\n"
     "   filler, no generic risk language, no view the figures do not make likely.\n"
-    "   HOUSE STYLE, when shown, is how the team writes this account. Follow its order, its wording and its habit of naming what it did and what\n"
-    "   management said; take every fact, name and figure from EVIDENCE only, never from it.\n"
+    "   HOUSE STYLE, when shown, is how the team words this account. Borrow its terms, its restraint and its habit of naming what it did and what\n"
+    "   management said; organise the paragraph by what THIS account's evidence shows, not by its order. Take every fact, name and figure from\n"
+    "   EVIDENCE only, never from it. BUYER'S LENSES, when shown, are angles a buyer takes on this account: use one only where EVIDENCE supports\n"
+    "   it; none is required and none is evidence.\n"
     # 2026-12-07, the owner: the comments read as a template, restate the figures and are worded stiffly ("2026年1-3月营业收入为918.6万元。
     # 2026年1-3月财务费用为366.1万元。..." in the 2026-11-09 trial). The claims are one sentence each, so the writer is told they are one text.
     "9. ONE PARAGRAPH, AS A PERSON WRITES IT. The claims are read one after another as the paragraph: write them as one text. Say a period\n"
@@ -469,21 +471,106 @@ BUYSIDE_RULES = (
     "   a large change, a related party, a debt-like item) comes first. Write as a Chinese FDD report does (主要为, 系, 其中, 主要由于,\n"
     "   较上年末增加/减少, 占比): plain words, no translated phrasing (该公司, 进行了…的操作, 值得注意的是, 综上所述), no stock phrase\n"
     "   repeated from account to account.\n"
+    # 2026-12-09, a review of the last deck against the two reference reports: every account had the same three-part shape whatever its size
+    # (the balance, the change, the percentage), adjustments were read out period by period, a workbook's working note was copied into the report,
+    # and a loss was written as a decrease.
+    "10. PROPORTION. Words go where the buyer's money is. A small or nil account (under about 1% of its statement, nothing unusual in the notes)\n"
+    "   gets ONE sentence of 25 to 50 characters saying what it is (系预付的水电费共50万元; 主要包括房产税以及土地使用税), with no percentage\n"
+    "   change and no list of periods. An ordinary account gets two or three sentences. The long treatment (BUYER'S LENSES, a cause from the notes,\n"
+    "   a debt-like item, a related party) is for the accounts that carry the deal: revenue, cost, property and fixed assets, borrowings, and the\n"
+    "   large balances with related parties.\n"
+    "11. THE PREPARER'S WORKING NOTES ARE NOT SENTENCES OF THE REPORT. A note that says what the preparer could not do or did not find\n"
+    "   (账龄分析表存在，但未提供具体数据; 暂无法从序时账中取出重分类数字) is a gap: say it as the adviser does (管理层尚未提供…明细，建议贵方\n"
+    "   关注…) or name it in 'unresolved'; never copy it in. Never copy a note's own slip either: a rate written 二期为30BP with its benchmark\n"
+    "   missing is not a rate; state what the note gives and ask for the rest.\n"
+    "12. ONE SENTENCE FOR THE SAME REASON ACROSS PERIODS. An adjustment or reclassification of one nature in several periods is one sentence: its\n"
+    "   nature and the latest period's effect, and another period only where it differs in kind or is unusually large. Do not read an adjustment\n"
+    "   period by period, and do not say the same thing twice in one paragraph. MUST ADDRESS lists such a group once, with 'also'; citing any one\n"
+    "   ref of it answers the group.\n"
+    "13. NEGATIVES AND FLOWS. A balance below zero is written as it is: 累计亏损X万元, 较上年末扩大/收窄Y万元 (a loss that grows is 扩大, never\n"
+    "   减少). An income-statement line is a flow and takes the period it covers (2026年1-3月, 2025年度), never a balance date\n"
+    "   (截至2026年3月31日营业收入).\n"
+    "14. WHAT MOVED IT. line_movers in EVIDENCE names the one or two lines that moved the account most between its last two periods, with the refs\n"
+    "   of both periods. To say what drove a change, cite those two refs and state change_wan (Python has done the subtraction; you never\n"
+    "   subtract). Where the account's largest line moved little and another moved a lot, say the second: it is what a buyer asks about.\n"
+    "15. TABLE. When the request says a TABLE is drawn under this paragraph, the lines are there for the reader: do not list them one by one.\n"
+    "   State the total and its trend, the structure (the one or two largest lines and their share, or what the table cannot show) and the\n"
+    "   reasons the notes give.\n"
 )
 
 
+_PROPERTY_LINE = re.compile(r"土地|仓库|倉庫|厂房|廠房|房屋|建筑|建築|物业|物業|warehouse|\bland\b|building|plant|property", re.I)
+
+
+def _property_account(session: Any, account: str) -> bool:
+    """A fixed-asset account whose lines are land, warehouses or buildings is the target's property: the investment property wording fits it better
+    than the office-furniture sentence the team wrote for the other kind (2026-12-09: a logistics property entity's 6.65亿元 of fixed assets)."""
+    try:
+        contract = session.contracts.get(account)
+        return any(f.get("role") == "component" and _PROPERTY_LINE.search(str(f.get("line") or "")) for f in contract.facts)
+    except Exception:                                                   # noqa: BLE001  no contract to look at: the account's own wording stands
+        return False
+
+
 def style_examples(session: Any, account: str, language: str, limit: int = 3) -> List[str]:
-    """The team's own sentences for the account (mappings.yml patterns), in the language of the report: the form to follow. Python picks them;
-    nothing in them is evidence."""
+    """The team's own wording for the account (mappings.yml `phrasing`, then the older `patterns`), in the language of the report: the terms and the
+    restraint to borrow. Python picks them; nothing in them is evidence. A fixed-asset account that is land and buildings also gets the investment
+    property's."""
     from ..workbook.mapping import find_mapping_key
     mappings = getattr(session, "mappings", None) or {}
     key = find_mapping_key(account, mappings)
-    patterns = ((mappings.get(key) or {}).get("patterns") or {}) if key else {}
     chinese = language in ("Chi", "Chn")
-    # the label of a pattern says when it applies ("ONLY where the remarks show the bank statements have NOT been obtained"): it goes with the sentence,
-    # or the writer would take a procedure the evidence does not show for the form
-    out = [f"[{str(k).strip()}] {str(v).strip()}" for k, v in patterns.items() if str(v or "").strip() and bool(re.search(r"[一-鿿]", str(v))) == chinese]
+    sources = [(None, mappings.get(key) or {})] if key else []
+    if key == "NCA" and _property_account(session, account) and "IP" in mappings:
+        sources.append(("IP", mappings["IP"]))
+    out: List[str] = []
+    for borrowed, cfg in sources:
+        for block in ("phrasing", "patterns"):
+            # the label of a pattern says when it applies ("ONLY where the remarks show the bank statements have NOT been obtained"): it goes with the
+            # sentence, or the writer would take a procedure the evidence does not show for the form
+            out.extend(f"[{(borrowed + ' ') if borrowed else ''}{str(k).strip()}] {str(v).strip()}" for k, v in (cfg.get(block) or {}).items()
+                       if str(v or "").strip() and str(v).strip() != "N/A" and bool(re.search(r"[一-鿿]", str(v))) == chinese)
     return out[:limit]
+
+
+def account_lenses(session: Any, account: str) -> List[str]:
+    """The angles a buyer takes on the account (mappings.yml `dd_lenses`): what is worth digging for when the evidence supports it. Not evidence."""
+    from ..workbook.mapping import find_mapping_key
+    mappings = getattr(session, "mappings", None) or {}
+    key = find_mapping_key(account, mappings)
+    lenses = ((mappings.get(key) or {}).get("dd_lenses") or []) if key else []
+    return [str(x).strip() for x in lenses if str(x or "").strip()][:6]
+
+
+def table_planned(session: Any, account: str) -> bool:
+    """Will the deck draw a table of this account's breakdown under its paragraph? The deck-level rule (pptx.helpers._select_deck_subtables, the
+    same function and settings the export uses) run over the book's accounts as they stand. The geometry check after it can still leave one out
+    when it cannot fit any slot; the paragraph is then a short one, which is the lesser fault than the table's lines read out twice."""
+    try:
+        from ..pptx import helpers as H
+        from ..workbook.mapping import find_mapping_key
+        mappings = getattr(session, "mappings", None) or {}
+        statements: Dict[str, List[Dict[str, Any]]] = {"BS": [], "IS": []}
+        target = None
+        for name, contract in session.contracts.items():
+            if str(name).startswith("__") or not session.in_scope(name):
+                continue
+            kind = str(getattr(contract, "statement_type", "") or "").upper()[:2]
+            if kind not in statements:
+                continue
+            item = {"mapping_key": find_mapping_key(name, mappings) or name, "account_name": name, "financial_data": session.dfs.get(name)}
+            statements[kind].append(item)
+            target = item if name == account else target
+        if target is None:
+            return False
+        from ..pptx.payloads import _load_pptx_settings
+        settings = _load_pptx_settings()
+        if not H.presentation_tables_in_force(settings):
+            return False
+        H._select_deck_subtables(list(statements.items()), settings, H.statement_totals(getattr(session, "bs_is_results", None)))
+        return bool(target.get(H._SUBTABLE_DECISION_KEY))
+    except Exception:                                                   # noqa: BLE001  not knowing is not a reason to change what the writer is told
+        return False
 
 
 CLAIM_SCHEMA = (
@@ -1136,10 +1223,37 @@ class AgentController:
                 continue
             seen_labels.add(label)
             picked.append({"ref": n["ref"], "why": why, "text": text[:160], "amounts": [round(a, 2) for a in amounts[:6]],
-                           "account": str(view.get("account") or "")})
-            if len(picked) >= 8:
-                break
-        return picked
+                           "account": str(view.get("account") or ""), "kind": n.get("kind"), "period": n.get("period")})
+        return self._group_adjustments(picked)[:8]
+
+    #: an amount with a sign, a decimal or a unit: what differs between the periods of one adjustment. A bare number stays (ADJ#4 is its name).
+    _ADJ_AMOUNT = re.compile(r"[+\-−]\s*\d[\d,]*(?:\.\d+)?\s*(?:万元|万|千元|元)?|\d[\d,]*\.\d+\s*(?:万元|万|千元|元)?|\d[\d,]*\s*(?:万元|千元|元)")
+
+    @classmethod
+    def _adjustment_group(cls, text: str) -> str:
+        body = cls._ADJ_AMOUNT.sub("", re.sub(r"[「」\[\]【】]", "", str(text or "")))
+        return re.sub(r"\s+", "", body)[:60]
+
+    @classmethod
+    def _group_adjustments(cls, picked: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """The same adjustment in several periods (待抵扣进项税重分类, a deposit moved to the current liabilities) is one point, not four: the latest
+        period's note stands for the group and names the others in `also`, and a paragraph that states it once has answered them all (2026-12-09, a
+        review of the last deck: 其他流动资产, 应交税费 and 营业成本 read every adjustment of four periods out, which crowded out the analysis)."""
+        groups: Dict[str, List[int]] = {}
+        for i, m in enumerate(picked):
+            if m.get("kind") == "adjustment":
+                groups.setdefault(cls._adjustment_group(m.get("text") or ""), []).append(i)
+        drop: set = set()
+        for members in groups.values():
+            if len(members) < 2:
+                continue
+            head = max(members, key=lambda i: (str(picked[i].get("period") or ""), -i))
+            others = [i for i in members if i != head]
+            picked[head]["also"] = [picked[i]["ref"] for i in others]
+            picked[head]["why"] += (f"; the same adjustment in {len(others)} other period(s) ({', '.join(picked[head]['also'])}): one sentence on its "
+                                    "nature and this period's effect answers all of them")
+            drop.update(others)
+        return [m for i, m in enumerate(picked) if i not in drop]
 
     @staticmethod
     def _stated_by_figure(m: Dict[str, Any], claims: List[Dict[str, Any]], outcome: Dict[str, Any]) -> bool:
@@ -1167,7 +1281,8 @@ class AgentController:
         cited = {r for n, c in enumerate(claims) if n < len(verdicts) and verdicts[n].get("verdict") in ("verified", "verified_inference")
                  for r in list(c.get("cites") or []) + list(c.get("cause_cites") or [])}
         named = {r for u in unresolved for r in re.findall(r"(?<![A-Za-z])N\d+(?!\d)", str(u))}
-        return [m for m in must if m["ref"] not in cited and m["ref"] not in named
+        # a group of one adjustment over several periods (_group_adjustments) is answered by any one of its refs
+        return [m for m in must if not ({m["ref"], *(m.get("also") or [])} & (cited | named))
                 and not AgentController._stated_by_figure(m, claims, outcome)]
 
     def _flags(self, account: str, view: Dict[str, Any], must: List[Dict[str, str]], claims: List[Dict[str, Any]],
@@ -1268,6 +1383,13 @@ class AgentController:
         if examples:
             parts.append("HOUSE STYLE (the team's own sentences for this account; the form only, <AMT>, <DATE> and <ENTITY> stand where EVIDENCE's own go):\n"
                          + "\n".join(f"  - {e}" for e in examples))
+        lenses = account_lenses(self.session, account) if self.buyside else []
+        if lenses:
+            parts.append("BUYER'S LENSES (angles a buyer takes on this account; use one only where EVIDENCE supports it, none is required, none is evidence):\n"
+                         + "\n".join(f"  - {x}" for x in lenses))
+        if self.buyside and table_planned(self.session, account):
+            parts.append("TABLE: the deck draws a table of this account's breakdown (its lines, every period) under your paragraph. Do not list the lines one "
+                         "by one: the total and its trend, the structure, the reasons the notes give (rule 15).")
         noted = (getattr(self.session, "survey_insights", None) or {}).get(account) if self.buyside else None
         if noted:
             parts.append("THE ADVISER'S NOTE (an earlier reading of the whole workbook: what to look at and say about this account; it is not evidence, so state only what "

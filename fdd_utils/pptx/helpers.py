@@ -781,6 +781,19 @@ def _select_presentation_tables(
     return kept, dropped
 
 
+def presentation_tables_in_force(settings: Optional[Dict[str, Any]] = None) -> bool:
+    """Does this machine's deck draw table SHAPES for a breakdown at all: pptx.presentation_tables.enabled (default on; FDD_SUBTABLES=0/1 in the
+    environment overrides it, as PowerPointGenerator._presentation_tables_enabled does) and style "table" (the "sublist" style folds the lines into
+    the paragraph's own text). The agent's writer asks this to know whether its paragraph will have a table under it."""
+    override = os.environ.get("FDD_SUBTABLES")
+    tables = (settings or {}).get("presentation_tables") or {}
+    if override is not None and str(override).strip() != "":
+        enabled = str(override).strip().lower() not in ("0", "false", "no", "off")
+    else:
+        enabled = bool(tables.get("enabled", True))
+    return enabled and str(tables.get("style", "table") or "table").strip().lower() != "sublist"
+
+
 #: Set on every account the deck-level pass has ruled on. Its ABSENCE is what
 #: tells _plan_slot_distribution no such pass ran (a single-statement caller,
 #: or a diagnostic), so it can fall back to deciding for itself.

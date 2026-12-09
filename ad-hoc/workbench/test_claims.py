@@ -2473,6 +2473,7 @@ class ReviewOfTheLastTwoBlockedAccounts20261209(unittest.TestCase):
 
     def test_a_label_written_as_the_verb_is_not_a_line_the_sentence_names(self):
         for text in ("2025年12月31日已计提费用70.0万元", "2025年12月31日余额70.0万元，并按月计提", "2025年12月31日余额70.0万元，计提比例较高",
+                     "2025年12月31日余额70.0万元，主要系本期新增计提质保尾款所致",      # the sentence of the review: 新增计提 is the verb
                      "2025年12月31日余额70.0万元，尚未计提的部分较少"):
             v = self.check(text)
             self.assertNotIn("LINE_NOT_CITED", codes(v), (text, v["findings"]))
@@ -2508,6 +2509,73 @@ class ReviewOfTheLastTwoBlockedAccounts20261209(unittest.TestCase):
         reviews = [{"clause": "余额130.0万元，主要系租金回款延迟所致。", "supported": False, "category": "reasoning", "tone": "inference"},
                    {"clause": "余额130.0万元，增加主要系租户扩租所致。", "supported": False, "category": "reasoning"}]
         self.assertEqual([cat for _t, cat in H._build_clause_segments(text, reviews)], ["inference", "reasoning"])
+
+
+class FlowsHaveNoBalanceDate20261209(unittest.TestCase):
+    """目标公司2026年3月31日营业收入为918.6万元: the figure is the quarter's and every other rule passed it."""
+    Q = "2026-03-31"
+
+    def setUp(self):
+        self.income = build([("租赁收入", "detail", {self.Q: 9186000}), ("Total", "total", {self.Q: 9186000})], account="营业收入", sheet="OI",
+                            statement="IS", periods=(self.Q,), notes=None)
+
+    def check(self, text, c=None):
+        c = c or self.income
+        return verdict(text, c, [ref(c, self.Q)], [self.Q])
+
+    def test_a_balance_date_written_against_a_flow_is_refused_and_the_period_it_covers_is_not(self):
+        self.assertIn("FLOW_AS_BALANCE_DATE", codes(self.check("目标公司2026年3月31日营业收入为918.6万元")))
+        self.assertIn("FLOW_AS_BALANCE_DATE", codes(self.check("截至2026年3月31日的营业收入为918.6万元")))
+        for text in ("2026年1-3月营业收入为918.6万元", "截至2026年3月31日止三个月营业收入为918.6万元", "2026年3月31日止期间营业收入为918.6万元"):
+            self.assertNotIn("FLOW_AS_BALANCE_DATE", codes(self.check(text)), text)
+
+    def test_the_account_name_counts_as_the_flow_word_and_a_balance_is_never_asked_this(self):
+        fe = build([("利息支出", "detail", {self.Q: 3661000}), ("Total", "total", {self.Q: 3661000})], account="财务费用", sheet="FE",
+                   statement="IS", periods=(self.Q,), notes=None)
+        self.assertIn("FLOW_AS_BALANCE_DATE", codes(self.check("2026年3月31日财务费用为366.1万元", fe)))
+        ar = build([("甲公司", "detail", {self.Q: 9186000}), ("Total", "total", {self.Q: 9186000})], account="应收账款", sheet="AR", periods=(self.Q,), notes=None)
+        self.assertNotIn("FLOW_AS_BALANCE_DATE", codes(self.check("2026年3月31日应收账款余额918.6万元，其中收入占比较高", ar)))
+
+    def test_it_is_a_reading_of_the_prose_so_it_stays_orange_until_a_person_or_the_agent_says_it_is_wrong(self):
+        self.assertIn("FLOW_AS_BALANCE_DATE", cl.JUDGEABLE)
+
+
+class LineMovers20261209(unittest.TestCase):
+    """The lines that moved an account most are named in its evidence with the refs of both periods, so that a writer need not subtract."""
+
+    def fe(self, **kw):
+        rows = [("利息支出", "detail", {P1: 13286000, P2: 13743000}), ("汇兑损益", "detail", {P1: -4204000, P2: 6138000}),
+                ("其他", "detail", {P1: 100000, P2: 120000}), ("Total", "total", {P1: 9182000, P2: 20001000})]
+        return build(rows, account="财务费用", sheet="FE", statement="IS", notes=None, **kw)
+
+    def test_the_line_that_moved_most_is_named_with_the_refs_of_both_periods_and_its_change(self):
+        c = self.fe()
+        movers = cl.evidence_view(c)["line_movers"]
+        self.assertEqual((movers["from"], movers["to"]), (P1, P2))
+        self.assertEqual([m["line"] for m in movers["lines"]], ["汇兑损益"], "the interest moved 45.7万元, under 3% of the account")
+        m = movers["lines"][0]
+        self.assertEqual((m["from_ref"], m["to_ref"], m["change_wan"]), (ref(c, P1, "汇兑损益"), ref(c, P2, "汇兑损益"), 1034.2))
+
+    def test_a_sentence_that_cites_the_two_refs_and_states_the_change_is_verified_and_a_wrong_change_is_not(self):
+        c = self.fe()
+        m = cl.evidence_view(c)["line_movers"]["lines"][0]
+        cites = [m["from_ref"], m["to_ref"]]
+        self.assertEqual(verdict("2025年度汇兑损益较上年增加1,034.2万元", c, cites, [P1, P2], "movement")["verdict"], "verified")
+        self.assertNotEqual(verdict("2025年度汇兑损益较上年增加978.8万元", c, cites, [P1, P2], "movement")["verdict"], "verified")
+
+    def test_a_line_of_a_roll_forward_block_is_not_a_mover(self):
+        rows = [("原值-装修支出", "detail", {P1: 244000, P2: 734000}), ("摊销额-装修支出", "detail", {P1: 0, P2: -673000}),
+                ("租赁中介费", "detail", {P1: 195000, P2: 0}), ("Total", "total", {P1: 439000, P2: 61000})]
+        c = build(rows, account="长期待摊费用", sheet="LD", statement="BS", notes=None)
+        self.assertEqual([m["line"] for m in cl.evidence_view(c)["line_movers"]["lines"]], ["租赁中介费"])
+
+    def test_no_movers_where_the_detail_cannot_explain_the_total_or_the_periods_differ_in_length(self):
+        rows = [("利息支出", "detail", {P1: 13286000, P2: 13743000}), ("汇兑损益", "detail", {P1: -4204000, P2: 6138000}), ("Total", "total", {P1: 9082000, P2: 19881000})]
+        untied = build(rows, account="财务费用", sheet="FE", statement="IS", notes=None, financials={P1: 5000000, P2: 7000000})
+        self.assertNotIn("line_movers", cl.evidence_view(untied))
+        small = build([("甲", "detail", {P1: 100000, P2: 110000}), ("乙", "detail", {P1: 90000, P2: 95000}), ("Total", "total", {P1: 190000, P2: 205000})],
+                      account="管理费用", sheet="GA", statement="IS", notes=None)
+        self.assertNotIn("line_movers", cl.evidence_view(small), "changes under 50,000 yuan are not what moved it")
 
 
 def self_text():

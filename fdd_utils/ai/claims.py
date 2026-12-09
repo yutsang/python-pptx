@@ -617,7 +617,7 @@ _GENERIC_LINE = re.compile(r"^(?:原值|净值|账面价值|账面净值|累计�
 #: word that makes it one, or before a word that makes it a noun for a policy ("计提比例", "计提方法"). "其中计提50.0万元" quotes the line and is
 #: still held to its figure, and a figure written after the verb is still checked against the facts by every other rule (AMOUNT_ELSEWHERE).
 _VERB_LINE = frozenset({"计提", "转回", "转销", "核销", "摊销", "冲回", "结转", "偿还", "归还", "收回", "支付", "重分类"})
-_VERB_BEFORE = re.compile(r"(?:按月|按季|按年|按期|已经|已|拟|需要|需|应|将|未|尚未|继续|持续|分期|全额|足额|及时|如数|逐步|不再|重新|须|会|可|并)$")
+_VERB_BEFORE = re.compile(r"(?:新增|本期|当期|当年|按月|按季|按年|按期|已经|已|拟|需要|需|应|将|未|尚未|继续|持续|分期|全额|足额|及时|如数|逐步|不再|重新|须|会|可|并)$")
 _VERB_AFTER = re.compile(r"^(?:了|的|比例|政策|方法|标准|基础|率|情况|是否|完整|不足|充分)")
 
 
@@ -627,6 +627,9 @@ def _used_as_verb(text: str, label: str) -> bool:
         _VERB_BEFORE.search(text[max(0, at - 6):at]) or _VERB_AFTER.match(text[at + len(label):at + len(label) + 4]) for at in places)
 
 
+#: a point date written directly against a flow word ("2026年3月31日营业收入", "截至2026年3月31日的财务费用"): the flow has no balance date. A period's end
+#: ("截至2026年3月31日止三个月", "2026年3月31日止期间") is followed by 止 or 期间 and does not match.
+_FLOW_AT_DATE = re.compile(r"(?:\d{4}年\d{1,2}月\d{1,2}日|\d{4}-\d{2}-\d{2})(?!止)\s*(?:的)?\s*(?:营业收入|营业成本|收入|成本|费用|利润|税金及附加)")
 _ADJUST_WORDS = ("调增", "调减")
 _ORG = re.compile(r"[一-鿿A-Za-z（）()·]{2,40}?(?:股份有限公司|有限责任公司|有限公司|分公司|公司|银行|事务所|集团)")
 _ORG_END = re.compile(r"(?:股份有限公司|有限责任公司|有限公司|分公司|公司|银行|事务所|集团)$")
@@ -1623,6 +1626,12 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
                "State what the separate table shows on its own basis, or provide a dated reconciliation before describing the adjusted make-up.")
     claim_periods = set(claim["periods"])
     latest_declared = max(claim_periods) if claim_periods else None
+    # An income-statement line is a flow: it covers a period (2026年1-3月, 2025年度), it has no balance date. "目标公司2026年3月31日营业收入为918.6万元"
+    # passed every other rule (the figure was the quarter's) and read as a balance sheet line (2026-12-09, a review of the last deck). Only a date written
+    # straight against the account's name or a flow word, and not as a period's end ("截至2026年3月31日止三个月"), is refused.
+    if str(contract.statement_type or "").upper().startswith("IS") and _FLOW_AT_DATE.search(text.replace(contract.account, "营业收入")):
+        fail("FLOW_AS_BALANCE_DATE", "binding", f"{contract.account} is a flow: write the period it covers (2026年1-3月, 2025年度, "
+             "the three months ended 31 March 2026), not a balance date")
 
     amounts, percents = text_amounts(text), text_percents(text)
     if amounts:
@@ -2663,7 +2672,7 @@ _RED_DIMENSIONS = ("amounts", "arithmetic", "binding", "citations")
 #: the evidence (check_reading). A sentence refused for these alone is orange until the agent has confirmed it is wrong (red) or
 #: read it right (cleared). Refusals about the figures themselves (a figure no cited fact has, a unit, a sign, a percentage, the
 #: deck's basis) are never the agent's to clear.
-JUDGEABLE = frozenset({"WRONG_PERIOD", "PERIOD_UNBOUND", "MOVEMENT_END_UNSTATED", "WRONG_LINE", "LINE_NOT_CITED", "COMPOSITION_BASIS",
+JUDGEABLE = frozenset({"WRONG_PERIOD", "PERIOD_UNBOUND", "MOVEMENT_END_UNSTATED", "WRONG_LINE", "LINE_NOT_CITED", "COMPOSITION_BASIS", "FLOW_AS_BALANCE_DATE",
                        "COMPOSITION_EXCEEDS_BALANCE", "SUM_STATED", "REST_NOT_REMAINDER", "REST_INCOMPLETE"})
 #: flags on a verified sentence that a person should read: orange in the deck. note_amount, note_wording_unchecked and
 #: detail_caveat were here until 2026-11-09: a sentence-level review of the client file found them on 33 to 55 right
@@ -2777,6 +2786,41 @@ def _supporting_view(contract: EvidenceContract, totals: Dict[str, float], shown
     return out
 
 
+#: a line of a roll-forward block ("原值-固定资产修理支出", "摊销额-…"): the block's own arithmetic, not a line that moved the account
+_ROLLFORWARD_LINE = re.compile(r"^\s*(?:原值|累计折旧|累计摊销|摊销额|折旧额|净值|账面价值|账面净值|减值准备|期初|期末|本期增加|本期减少|本年增加|本年减少)\s*[-－:：]")
+
+
+def _line_movers(contract: EvidenceContract, live: Dict[Any, Dict[str, Any]], shown_periods: List[str], *, top: int = 2,
+                 floor: float = 50000.0, share: float = 0.03) -> Optional[Dict[str, Any]]:
+    """The lines that moved the account most between its last two shown periods, for the writer to cite (2026-12-09, a review: 财务费用 rose by
+    978.8万元 and the paragraph said the interest rose; the 汇兑损益 line that went from a gain to a loss was in the evidence and the writer never
+    said it, because working out a line's change itself is what the verifier refuses to let it do unseen). Python subtracts: each mover carries
+    the refs of the line in both periods, and the verifier already allows the difference of two cited figures of one line in consecutive periods
+    (implicit_movement). Only where both periods allow the tab's detail to explain the total and the movement is computed; the two largest changes
+    that are at least `floor` and `share` of the account; top-level lines only, a sub-line is inside its parent's figure."""
+    if len(shown_periods) < 2:
+        return None
+    before, latest = shown_periods[-2], shown_periods[-1]
+    perms = contract.permissions or {}
+    if not (perms.get(before) or {}).get("explain_with_detail") or not (perms.get(latest) or {}).get("explain_with_detail") \
+            or not (perms.get(latest) or {}).get("compute_movement"):
+        return None
+    scale = max((abs(contract.total(p, BASIS_ADJUSTED) or contract.total(p, BASIS_RAW) or 0.0) for p in (before, latest)), default=0.0)
+    moves = []
+    for entry in live.values():
+        a, b = entry["facts"].get(before), entry["facts"].get(latest)
+        if a is None or b is None or a.get("nested_in") or b.get("nested_in") or _ROLLFORWARD_LINE.match(str(entry["line"] or "")):
+            continue
+        moves.append((abs(b["value"] - a["value"]), entry["line"], a, b))
+    moves.sort(key=lambda m: -m[0])
+    chosen = [m for m in moves[:top] if m[0] >= max(floor, share * scale)]
+    if not chosen:
+        return None
+    return {"from": before, "to": latest,
+            "lines": [{"line": line, "from_ref": a["ref"], "to_ref": b["ref"], "from_wan": _wan(a["value"]), "to_wan": _wan(b["value"]),
+                       "change_wan": _wan(b["value"] - a["value"])} for _size, line, a, b in chosen]}
+
+
 def evidence_view(contract: EvidenceContract, *, max_lines: int = 30, min_lines: int = 8, material_share: float = 0.01,
                   component_periods: int = 3) -> Dict[str, Any]:
     """The compact evidence an author is given. What decides whether a claim may be made
@@ -2881,6 +2925,7 @@ def evidence_view(contract: EvidenceContract, *, max_lines: int = 30, min_lines:
                                      "accounts": [contract.account] + [g.get("from_account") or g["line"] for g in mates]})
     rest_refs |= {g["ref"] for g in group_totals}
     material_left = sum(1 for k in left if weight(live[k]) >= material_share)    # lines the thirty-line cap kept out
+    movers = _line_movers(contract, live, shown_periods)
     return {
         "account": contract.account, "source_version": contract.source_version, "periods": contract.periods,
         "permissions": {p: {k: v for k, v in perm.items() if k != "reasons"} | {"why": perm.get("reasons")}
@@ -2894,6 +2939,7 @@ def evidence_view(contract: EvidenceContract, *, max_lines: int = 30, min_lines:
                    **({"source": f"{n['sheet']}!{n['address']}"} if n.get("sheet") and n.get("address") else {})} for n in contract.notes],
         "totals": [fact_view(f) for f in contract.facts if f["role"] == ROLE_TOTAL],
         "components": {"periods": shown_periods, "lines": rows_out, **({"rest": rest} if rest else {})},
+        **({"line_movers": movers} if movers else {}),
         **({"supporting_tables": tables} if tables else {}),
         **({"supporting_tables_not_shown": n_tables - len(tables)} if n_tables > len(tables) else {}),
         **({"related": related} if related else {}),

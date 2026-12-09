@@ -1,5 +1,8 @@
 # Account definitions: the canonical key of each account, its statement type and category, and the names it goes by in a workbook (aliases).
 # `patterns` are the project team's reference sentences for the account (house style); the agent reads its evidence, not these.
+# `phrasing` (2026-12-09) is the same kind of sentence in the report's own language where `patterns` has none, or says something else (a loss written as a
+# loss): the terms and the restraint to borrow, never a template to fill. `dd_lenses` are the angles a buyer takes on the account, offered to the writer to use
+# only where the evidence supports them. Neither is evidence, and nothing in them may be copied as a fact.
 Cash:
   type: BS
   category: Current assets
@@ -57,6 +60,10 @@ IP:
       As regards the land use right, the land is located in <ENTITY> for industrial use, with land-use life of 50 years (until <DATE>). The investment properties were fully mortgaged for <ENTITY> bank loans. The original cost also comprised <AMT> of deed tax (<PCT> of the land premium). The land is depreciated using the straight-line method of 50-year useful life with no residual value. The original cost of the warehouses was <AMT>, depreciated using the straight-line method of 20-year useful life with a <PCT> residual rate
     Pattern 2: |
       截至<DATE>末，<ENTITY>账面价值为<AMT>，包括土地成本<AMT>、仓库建造成本和后期改造成本<AMT>。土地使用权相关成本的折旧年限为33年，无残值，仓库建造成本的折旧年限为20年、预计净残值率<PCT>。<ENTITY>已作为公司长期借款的抵押物
+  dd_lenses:
+    - "土地与仓库的账面价值构成及折旧、摊销年限"
+    - "在建转固与后期改造"
+    - "抵押及使用受限情况"
 IA:
   type: BS
   category: Non-current assets
@@ -74,6 +81,10 @@ NCA:
       the balance as at <DATE> mainly represented the net book values of electronic devices and office equipment, which amounted to <AMT> and <AMT> respectively. Electronic equipment and office equipment were both depreciated using the straight-line method over a 3-year useful life with a <PCT> residual value
     Pattern 2: |
       主要包括办公家具以及电子设备账面价值<AMT>。公司的固定资产折旧年限为3年，无净残值
+  dd_lenses:
+    - "资产类别（土地、房屋建筑物、设备）的账面净值与折旧、摊销年限"
+    - "在建转固与后期改造"
+    - "抵押及使用受限情况"
 NCL:
   type: BS
   category: Non-current liabilities
@@ -92,6 +103,9 @@ Long-term loans:
       the balance as at <DATE> represented the loan owed to <ENTITY> amounting to about <AMT> that would be due beyond 1 year. The weighted average interest rate during the Period was about <PCT>
     Pattern 2: |
       截至<DATE>末，<ENTITY>借款余额主要包括<AMT>长期借款。该笔借款授信额度合计<AMT>，已提款<AMT>，借款期为<DATE>至<DATE>。该笔借款的抵押物主要包括土地使用权
+  dd_lenses:
+    - "一年内到期借款的偿付资金安排"
+    - "抵押物、担保及利率基准（有说明时才写）"
 NCL due within one year:
   type: BS
   category: Current liabilities
@@ -114,6 +128,9 @@ Other NCA:
       the balance as at <DATE> represented the levelling impact of revenue recognition in the rent-free period of <AMT>; it will not be given any value in the NAV calculation
     Pattern 2: |
       系待抵扣增值税进项税额<AMT>
+  dd_lenses:
+    - "待抵扣进项税的回流节奏"
+    - "在交割净资产（NAV）估值中是否有实际变现价值"
 Long-term deferred expenses:
   type: BS
   category: Non-current assets
@@ -121,6 +138,8 @@ Long-term deferred expenses:
   patterns:
     Pattern 1: |
       主要包括仓库修缮支付的<AMT>费用和租赁佣金<AMT>组成。资本化的仓库修缮支出的摊销期为三年、租赁佣金的摊销期与租赁期一致
+  dd_lenses:
+    - "长期待摊费用及直线法应收在交割净资产（NAV）估值中是否有实际变现价值"
 Other CA:
   type: BS
   category: Current assets
@@ -139,6 +158,9 @@ AP:
   patterns:
     Pattern 1: |
       截至<DATE>，应付账款余额主要为应付工程尾款共计<AMT>，以及应付<ENTITY>费<AMT>
+  dd_lenses:
+    - "工程质保尾款、应付关联方款项是否构成交割时的债务类项目（debt-like items）"
+    - "账龄与逾期情况"
 Advances:
   type: BS
   category: Current liabilities
@@ -197,6 +219,9 @@ OP:
       the balance as at <DATE> mainly entailed: <AMT> of borrowings from related parties (interest-free, to be settled prior to the proposed transaction); <AMT> of accrued expenses for consulting fees, accounting service fees, and property management fees; <AMT> of interest payables arising from bank loans
     Pattern 2: |
       截至<DATE>末，其他应付款余额主要包括应付关联方<ENTITY>的往来款<AMT>、租户押金<AMT>、银行借款利息<AMT>以及预提费用<AMT>
+  dd_lenses:
+    - "应付关联方往来款、押金、质保金是否构成交割时的债务类项目（debt-like items）"
+    - "借款利息与预提费用的构成"
 Capital:
   type: BS
   category: Equity
@@ -216,6 +241,9 @@ Reserve:
   patterns:
     Pattern 1: |
       the accumulated reserve fund amounted to <AMT> as at <DATE>
+  phrasing:
+    Phrasing 1: |
+      截至<DATE>，盈余公积余额为<AMT>
 Capital reserve:
   type: BS
   category: Equity
@@ -230,6 +258,13 @@ R/E:
   patterns:
     Pattern 1: N/A
  
+  phrasing:
+    Phrasing 1 (累计亏损；负数不写“减少”): |
+      截至<DATE>，未分配利润为累计亏损<AMT>，较上年末扩大<AMT>（亏损变大为扩大，变小为收窄）
+    Phrasing 2 (累计盈余): |
+      截至<DATE>，未分配利润为<AMT>，较上年末增加<AMT>
+  dd_lenses:
+    - "累计亏损的变动来源（当期净亏损、分红、调整）"
 OI:
   type: IS
   category: Revenue
@@ -240,6 +275,11 @@ OI:
       <ENTITY> mainly generated revenue from leasing income and property management service income with around a <PCT> ratio. Total revenue was about <AMT>, <AMT> and <AMT> in <DATE>, <DATE> and <DATE> respectively. Project was <PCT> leased to entities under <ENTITY> since <DATE>. The increase in revenue was mainly driven by the steady annual escalation in both leasing income and property management service income
     Pattern 2: |
       <ENTITY>主要从租金收入及物业管理费收入产生营业收入，比例约为<PCT>。营业收入分别为<AMT>、<AMT>、<AMT>，于<DATE>、<DATE>、<DATE>期间产生。主要租户为<ENTITY>，占比<PCT>。营业收入增长主要由新租户陆续入驻及单价稳步上升驱动
+  dd_lenses:
+    - "出租率与租金单价的变动对收入的影响"
+    - "免租期按直线法确认收入的调整（账面收入与现金收入的差异）"
+    - "租户集中度及关联方租户"
+    - "收入构成（租赁、物管、其他）各自的变化"
 OC:
   type: IS
   category: Expenses
@@ -250,6 +290,10 @@ OC:
       mainly comprised depreciation and amortisation expenses of <AMT>, property management costs of <AMT>, maintenance fees of <AMT>, and other office expenses incurred for daily operation, which were accounted for on an accrual basis. <AMT>, <AMT>, and <AMT> of property management service costs were incurred in <DATE>, <DATE>, and <DATE> respectively
     Pattern 2: |
       主要包括房屋折旧费用、物业管理费、租赁佣金以及水电费成本等。其中折旧摊销分别为<AMT>、<AMT>、<AMT>，于<DATE>、<DATE>、<DATE>期间发生。物业管理费按租金收入和营运收益的固定比例收取
+  dd_lenses:
+    - "折旧摊销、物业管理费、租赁佣金各自占成本的比重及其变化"
+    - "毛利为负或毛利率明显下降时的原因"
+    - "关联方物业管理费、资产管理费的计费方式与金额"
 Tax and Surcharges:
   type: IS
   category: Expenses
@@ -279,6 +323,13 @@ Fin Exp:
       mainly represented <AMT>, <AMT> and <AMT> of interest expense incurred in <DATE>, <DATE> and <DATE> respectively, as well as interest income, bank charges, and net gain (or loss) on exchange differences. The weighted average interest rate during the Period was about <PCT>
     Pattern 2: |
       主要为银行借款产生的利息支出，<DATE>、<DATE>、<DATE>分别为<AMT>、<AMT>、<AMT>。尽调期间内随着借款本金的下降，每年的利息费用呈下降趋势
+  phrasing:
+    Phrasing 1 (先说明哪一项解释了变动): |
+      财务费用<AMT>，其中利息支出<AMT>、汇兑损益<AMT>；较上年增加／减少<AMT>，主要由于<变动最大的明细行>的变化
+  dd_lenses:
+    - "利息支出与汇兑损益各自对变动的贡献（先看变动最大的明细行）"
+    - "外币借款的汇率敞口"
+    - "利息资本化转为费用化的时点"
 Selling cost:
   type: IS
   category: Expenses
@@ -447,6 +498,11 @@ CIP:
     Pattern 2: |
       there was no balance as at <DATE> as construction was completed in <DATE>. The balance as at <DATE> represented the construction cost of Phase I and Phase II of the project
 
+  phrasing:
+    Phrasing 1: |
+      截至<DATE>余额主要为<工程名称>的建造成本。公司按工程部在系统中维护的施工进度归集工程成本，由财务部相应计提
+    Phrasing 2: |
+      截至<DATE>无余额，因<工程名称>已于<DATE>完工；截至<DATE>余额为一期及二期的工程建造成本
 DTA:
   type: BS
   category: Non-current assets
@@ -457,6 +513,11 @@ DTA:
     Pattern 2: |
       the balance as at <DATE> mainly arose from the impact of revenue recognition in the rent-free period and accrued but not-paid liabilities
 
+  phrasing:
+    Phrasing 1: |
+      截至<DATE>余额主要来自免租期收入确认的影响、尚未利用的税务亏损以及已计提未支付的负债
+    Phrasing 2: |
+      截至<DATE>余额主要来自免租期收入确认的影响以及已计提未支付的负债
 DTL:
   type: BS
   category: Non-current liabilities
@@ -497,6 +558,11 @@ Long-term payables:
     Pattern 2: |
       系2013年收到的政府扶持资金<AMT>，其在相关资产使用期限内（即50年）平均分摊
 
+  phrasing:
+    Phrasing 1 (租户押金／保证金，仅当底稿载明): |
+      余额主要为收取的租户押金／保证金<AMT>；其中一年内到期的<AMT>已重分类至一年内到期的非流动负债
+  dd_lenses:
+    - "押金与保证金的退还时间及是否构成债务类项目"
 OCI:
   type: BS
   category: Equity
@@ -506,6 +572,9 @@ OCI:
     Pattern 1: |
       the balance represented the translation differences arising from the translation of offshore USD financial statements to CNY
 
+  phrasing:
+    Phrasing 1: |
+      余额为境外美元财务报表折算为人民币产生的外币报表折算差额
 Other CL:
   type: BS
   category: Current liabilities
@@ -526,3 +595,8 @@ Other NCL:
       represented tenant deposits amounting to <AMT>
     Pattern 2: |
       the balance of <AMT> represented lease deposit of the subsidiaries under the principal tenant
+  phrasing:
+    Phrasing 1: |
+      系租户押金<AMT>
+    Phrasing 2: |
+      截至<DATE>余额<AMT>系子公司向主要租户收取的租赁押金
