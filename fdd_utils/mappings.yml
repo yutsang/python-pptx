@@ -259,8 +259,8 @@ R/E:
     Pattern 1: N/A
  
   phrasing:
-    Phrasing 1 (累计亏损；负数不写“减少”): |
-      截至<DATE>，未分配利润为累计亏损<AMT>，较上年末扩大<AMT>（亏损变大为扩大，变小为收窄）
+    Phrasing 1 (累计亏损；亏损变大写扩大、变小写收窄，负数不写“减少”): |
+      截至<DATE>，未分配利润为累计亏损<AMT>，较上年末扩大<AMT>
     Phrasing 2 (累计盈余): |
       截至<DATE>，未分配利润为<AMT>，较上年末增加<AMT>
   dd_lenses:
@@ -276,10 +276,9 @@ OI:
     Pattern 2: |
       <ENTITY>主要从租金收入及物业管理费收入产生营业收入，比例约为<PCT>。营业收入分别为<AMT>、<AMT>、<AMT>，于<DATE>、<DATE>、<DATE>期间产生。主要租户为<ENTITY>，占比<PCT>。营业收入增长主要由新租户陆续入驻及单价稳步上升驱动
   dd_lenses:
-    - "出租率与租金单价的变动对收入的影响"
-    - "免租期按直线法确认收入的调整（账面收入与现金收入的差异）"
-    - "租户集中度及关联方租户"
-    - "收入构成（租赁、物管、其他）各自的变化"
+    - "收入构成（租赁、物管、其他）各自的金额及变动（只写底稿有数的明细行）"
+    - "免租期按直线法确认收入的调整（调整说明有载明时）"
+    - "租户集中度及关联方租户（明细行列有租户时）"
 OC:
   type: IS
   category: Expenses
@@ -292,7 +291,7 @@ OC:
       主要包括房屋折旧费用、物业管理费、租赁佣金以及水电费成本等。其中折旧摊销分别为<AMT>、<AMT>、<AMT>，于<DATE>、<DATE>、<DATE>期间发生。物业管理费按租金收入和营运收益的固定比例收取
   dd_lenses:
     - "折旧摊销、物业管理费、租赁佣金各自占成本的比重及其变化"
-    - "毛利为负或毛利率明显下降时的原因"
+    - "毛利及毛利率的变动（原因只写底稿有说明的）"
     - "关联方物业管理费、资产管理费的计费方式与金额"
 Tax and Surcharges:
   type: IS
@@ -500,9 +499,9 @@ CIP:
 
   phrasing:
     Phrasing 1: |
-      截至<DATE>余额主要为<工程名称>的建造成本。公司按工程部在系统中维护的施工进度归集工程成本，由财务部相应计提
+      截至<DATE>余额主要为<工程名称>的建造成本
     Phrasing 2: |
-      截至<DATE>无余额，因<工程名称>已于<DATE>完工；截至<DATE>余额为一期及二期的工程建造成本
+      截至<DATE>无余额，因<工程名称>已于<DATE>完工转入<科目>
 DTA:
   type: BS
   category: Non-current assets
@@ -514,10 +513,10 @@ DTA:
       the balance as at <DATE> mainly arose from the impact of revenue recognition in the rent-free period and accrued but not-paid liabilities
 
   phrasing:
-    Phrasing 1: |
-      截至<DATE>余额主要来自免租期收入确认的影响、尚未利用的税务亏损以及已计提未支付的负债
-    Phrasing 2: |
-      截至<DATE>余额主要来自免租期收入确认的影响以及已计提未支付的负债
+    Phrasing 1 (项目只写底稿载明的): |
+      截至<DATE>余额主要来自<产生递延所得税资产的项目>
+    Phrasing 2 (项目只写底稿载明的): |
+      截至<DATE>余额主要来自<项目一>以及<项目二>
 DTL:
   type: BS
   category: Non-current liabilities
@@ -574,7 +573,7 @@ OCI:
 
   phrasing:
     Phrasing 1: |
-      余额为境外美元财务报表折算为人民币产生的外币报表折算差额
+      余额为境外<主体>的财务报表折算为人民币产生的外币报表折算差额
 Other CL:
   type: BS
   category: Current liabilities
@@ -599,4 +598,4 @@ Other NCL:
     Phrasing 1: |
       系租户押金<AMT>
     Phrasing 2: |
-      截至<DATE>余额<AMT>系子公司向主要租户收取的租赁押金
+      截至<DATE>余额<AMT>系<主体>向租户收取的租赁押金（仅当底稿载明）

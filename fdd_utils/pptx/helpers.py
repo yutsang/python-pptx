@@ -635,8 +635,11 @@ def _select_presentation_tables(
        least `share_balance` of its side of the balance sheet, 管理费用 and
        销售费用 the same lines and at least `share_income` of revenue or of
        cost. An account in no tier gets no table. The share is only tested
-       when `totals` (statement_totals) is given; without it the lines are
-       the only test and the reason says the size was not checked.
+       when `totals` (statement_totals) is given and the statement carries the
+       line it is read against; without one the lines are the only test, and
+       NOTHING records that (an account can be drawn that was never size-tested;
+       a review of 2026-12-09 found this comment promising a reason that was
+       never written). inspect_databook 3c does not pass totals at all.
     4. **There is only so much page.** `max_per_deck` (3) caps them; tier,
        then _STATEMENT_PRIORITY, then _TABLE_PRIORITY_DEFAULT decide which
        survive.
@@ -751,7 +754,7 @@ def _select_presentation_tables(
                     dropped.append((item, f"{label} is {best:.1%} of {'/'.join(known)} (its largest total over the periods, against the statement's), under "
                                           f"share_{side}={shares[side]:.0%}: not material enough for a table"))
                     continue
-            # no total to read it against: admitted on its lines, which the log says
+            # no total to read it against: admitted on its lines, and nothing says so (see the docstring)
         admitted.append((item, table, tier, n_sub))
 
     if max_tables == 0:

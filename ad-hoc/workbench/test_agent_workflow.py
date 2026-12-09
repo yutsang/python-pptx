@@ -1147,6 +1147,34 @@ class PreparedWrite(unittest.TestCase):
                          "so does naming one in 'unresolved'")
         self.assertEqual([m["ref"] for m in C.AgentController._unaddressed(must, [{"text": "x", "cites": []}], ok, [])], ["N3", "N4"])
 
+    def test_the_notes_of_a_real_book_carry_the_period_in_their_name_and_are_still_one_adjustment(self):
+        """A review of the company's run, 2026-12-09: its notes are 「2025」…, 「3M26」「示意性调整后」：其他流动资产 +5,893.93千元; the period in the key made every
+        period a group of its own and the grouping merged nothing there. Two notes of one period are two adjustments and are not merged."""
+        def note(ref, period, tag, text):
+            return {"ref": ref, "kind": "adjustment", "period": period, "text": f"「{tag}」「示意性调整后」：{text}"}
+        view = {"account": "其他流动资产", "periods": ["2024-12-31", "2025-12-31", "2026-03-31"],
+                "totals": [{"period": "2026-03-31", "basis": "authority_adjusted", "yuan": 5894000.0}],
+                "notes": [note("N1", "2024-12-31", "2024", "其他流动资产 +1,200.50千元"), note("N2", "2025-12-31", "2025", "其他流动资产 +589.39千元"),
+                          note("N3", "2026-03-31", "3M26", "其他流动资产 +5,893.93千元"),
+                          note("N4", "2026-03-31", "3M26", "待抵扣进项税 -300.00千元"), note("N5", "2026-03-31", "3M26", "待抵扣进项税 -310.00千元")]}
+        must = C.AgentController.__new__(C.AgentController)._must_address(view)
+        refs = {m["ref"]: m for m in must}
+        self.assertEqual(refs["N3"]["also"], ["N1", "N2"], "one adjustment of the account across three periods")
+        self.assertNotIn("N1", refs)
+        self.assertIn("N4", refs)
+        self.assertIn("N5", refs, "the same words twice in one period are two adjustments")
+        self.assertNotIn("also", refs["N4"])
+
+    def test_a_paragraph_that_cites_one_note_of_a_group_is_not_flagged_for_the_others(self):
+        must = [{"ref": "N3", "why": "w", "text": "t", "also": ["N1", "N2"], "amounts": [], "account": "a"}]
+        c = C.AgentController.__new__(C.AgentController)
+        c._research_open = []
+        ok = {"verdicts": [{"verdict": "verified", "findings": []}]}
+        flags = c._flags("a", {}, must, [{"text": "x", "cites": ["N1"]}], ok, [], False)
+        self.assertNotIn("deferred_note", [f["kind"] for f in flags])
+        flags = c._flags("a", {}, must, [{"text": "x", "cites": []}], ok, [], False)
+        self.assertIn("deferred_note", [f["kind"] for f in flags])
+
     def test_a_figure_in_thousands_written_in_ten_thousands_is_the_figure_of_the_note(self):
         must = [{"ref": "N2", "why": "adjustment of 14% of the balance", "text": "「2023」「示意性调整后」：长期应付款 +442.27千元",
                  "amounts": [442270.0], "account": "长期应付款"}]

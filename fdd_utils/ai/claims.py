@@ -617,8 +617,8 @@ _GENERIC_LINE = re.compile(r"^(?:原值|净值|账面价值|账面净值|累计�
 #: word that makes it one, or before a word that makes it a noun for a policy ("计提比例", "计提方法"). "其中计提50.0万元" quotes the line and is
 #: still held to its figure, and a figure written after the verb is still checked against the facts by every other rule (AMOUNT_ELSEWHERE).
 _VERB_LINE = frozenset({"计提", "转回", "转销", "核销", "摊销", "冲回", "结转", "偿还", "归还", "收回", "支付", "重分类"})
-_VERB_BEFORE = re.compile(r"(?:新增|本期|当期|当年|按月|按季|按年|按期|已经|已|拟|需要|需|应|将|未|尚未|继续|持续|分期|全额|足额|及时|如数|逐步|不再|重新|须|会|可|并)$")
-_VERB_AFTER = re.compile(r"^(?:了|的|比例|政策|方法|标准|基础|率|情况|是否|完整|不足|充分)")
+_VERB_BEFORE = re.compile(r"(?:新增|按月|按季|按年|按期|已经|已|拟|需要|需|应|将|未|尚未|继续|持续|分期|全额|足额|及时|如数|逐步|不再|重新|须|会|可|并)$")
+_VERB_AFTER = re.compile(r"^(?:了|比例|政策|方法|标准|基础|率|情况|是否|完整|不足|充分)")
 
 
 def _used_as_verb(text: str, label: str) -> bool:
@@ -627,9 +627,15 @@ def _used_as_verb(text: str, label: str) -> bool:
         _VERB_BEFORE.search(text[max(0, at - 6):at]) or _VERB_AFTER.match(text[at + len(label):at + len(label) + 4]) for at in places)
 
 
-#: a point date written directly against a flow word ("2026年3月31日营业收入", "截至2026年3月31日的财务费用"): the flow has no balance date. A period's end
-#: ("截至2026年3月31日止三个月", "2026年3月31日止期间") is followed by 止 or 期间 and does not match.
-_FLOW_AT_DATE = re.compile(r"(?:\d{4}年\d{1,2}月\d{1,2}日|\d{4}-\d{2}-\d{2})(?!止)\s*(?:的)?\s*(?:营业收入|营业成本|收入|成本|费用|利润|税金及附加)")
+#: a point date written directly against a flow word ("2026年3月31日营业收入", "截至2026年3月31日的财务费用", "截至2026年3月31日，目标公司营业收入",
+#: "目标公司营业收入于2026年3月31日为…"): the flow has no balance date. A period's end ("截至2026年3月31日止三个月", "2026年3月31日止期间") is followed
+#: by 止 and does not match, and neither does the END of a range ("2026年1月1日至2026年3月31日的营业收入", "计提至2026年3月31日的费用", a date after 至
+#: (but 截至 is not one) or 到), which is a period written out. The first version had neither the comma nor 于 (a review of 2026-12-09 found "截至…日，目标公司营业收入" passing)
+#: and flagged both range ends.
+_FLOW_WORD = r"(?:营业收入|营业成本|收入|成本|费用|利润|税金及附加)"
+_FLOW_DATE = r"(?<!(?<!截)至)(?<!到)(?:\d{4}年\d{1,2}月\d{1,2}日|\d{4}-\d{2}-\d{2})(?!止)"
+_FLOW_AT_DATE = re.compile(_FLOW_DATE + r"\s*(?:[，,]\s*(?:目标公司|标的公司|项目公司|该公司|本公司|公司|本集团|集团)?)?\s*(?:的)?\s*" + _FLOW_WORD
+                           + "|" + _FLOW_WORD + r"\s*(?:于|在|截至)\s*" + _FLOW_DATE)
 _ADJUST_WORDS = ("调增", "调减")
 _ORG = re.compile(r"[一-鿿A-Za-z（）()·]{2,40}?(?:股份有限公司|有限责任公司|有限公司|分公司|公司|银行|事务所|集团)")
 _ORG_END = re.compile(r"(?:股份有限公司|有限责任公司|有限公司|分公司|公司|银行|事务所|集团)$")
@@ -948,9 +954,25 @@ def direction_words(text: str) -> List[Dict[str, Any]]:
     # refused as claiming an increase, 2026-11-09 review)
     # "同期新增租赁面积仅53,975平方米": a word whose first number is an area or a count speaks of that, not of an amount (a right sentence on a
     # revenue fall was marked DIRECTION_UNBOUND for this 新增, a book in the app, 2026-12-07)
-    return [{"start": m.start(), "end": m.end(), "sign": _DIRECTION_WORDS[m.group(0).lower()], "word": m.group(0)}
+    return [{"start": m.start(), "end": m.end(), "sign": _loss_sign(text, m), "word": m.group(0)}
             for m in _DIRECTION_RE.finditer(text) if not re.search(r"(?:无|未|没有|并无|尚无|不)\s*$", text[max(0, m.start() - 3):m.start()])
             and not _COUNT_AFTER.match(text[m.end():])]
+
+
+#: Words that speak of the SIZE of something. Beside a loss the size and the figure move the other way: a deficit of -7,067.7 against -6,362.1 is
+#: 扩大 (the figure fell by 705.6), and 收窄 is the figure rising. The prompt teaches "累计亏损X万元，较上年末扩大Y万元" for a balance below zero
+#: (2026-12-09, BUYSIDE_RULES 13), and the verifier read 扩大 as a rise of the figure and refused it as SIGN_ERROR, while the wording the rule forbids
+#: (减少) passed. Only these two words turn, and only in a sentence that says 亏损 before them; 增加 / 减少 are read as before.
+_SIZE_WORDS = {"扩大": 1, "收窄": -1}
+
+
+def _loss_sign(text: str, match: "re.Match[str]") -> int:
+    sign = _DIRECTION_WORDS[match.group(0).lower()]
+    if match.group(0) in _SIZE_WORDS:
+        start = max([m.end() for m in re.finditer(r"[。；;\n]", text[:match.start()])] + [0])
+        if "亏损" in text[start:match.start()]:
+            return -sign
+    return sign
 
 
 _COUNT_AFTER = re.compile(r"[^，,。；;\d%元]{0,12}?\d[\d,]*(?:\.\d+)?\s*(?:平方米|平米|㎡|亩|家|户|人|名|间|套|台|辆|吨|笔|份|张|个(?!百分点))")
@@ -2792,19 +2814,22 @@ _ROLLFORWARD_LINE = re.compile(r"^\s*(?:原值|累计折旧|累计摊销|摊销�
 
 def _line_movers(contract: EvidenceContract, live: Dict[Any, Dict[str, Any]], shown_periods: List[str], *, top: int = 2,
                  floor: float = 50000.0, share: float = 0.03) -> Optional[Dict[str, Any]]:
-    """The lines that moved the account most between its last two shown periods, for the writer to cite (2026-12-09, a review: 财务费用 rose by
+    """The lines that moved the account most between the latest two shown periods that can be compared, for the writer to cite (2026-12-09, a review: 财务费用 rose by
     978.8万元 and the paragraph said the interest rose; the 汇兑损益 line that went from a gain to a loss was in the evidence and the writer never
     said it, because working out a line's change itself is what the verifier refuses to let it do unseen). Python subtracts: each mover carries
     the refs of the line in both periods, and the verifier already allows the difference of two cited figures of one line in consecutive periods
     (implicit_movement). Only where both periods allow the tab's detail to explain the total and the movement is computed; the two largest changes
     that are at least `floor` and `share` of the account; top-level lines only, a sub-line is inside its parent's figure."""
-    if len(shown_periods) < 2:
-        return None
-    before, latest = shown_periods[-2], shown_periods[-1]
     perms = contract.permissions or {}
-    if not (perms.get(before) or {}).get("explain_with_detail") or not (perms.get(latest) or {}).get("explain_with_detail") \
-            or not (perms.get(latest) or {}).get("compute_movement"):
+    # the latest pair of shown periods the permissions let it compare. A year against the quarter after it is not a movement (compute_movement is
+    # False), and a review of the company's run (2026-12-09) found every income-statement account with a quarter last gave nothing for that
+    # reason, so the pair before it is the one it speaks of: the year against the year before.
+    pair = next(((a, b) for a, b in reversed(list(zip(shown_periods, shown_periods[1:])))
+                 if (perms.get(a) or {}).get("explain_with_detail") and (perms.get(b) or {}).get("explain_with_detail")
+                 and (perms.get(b) or {}).get("compute_movement")), None)
+    if pair is None:
         return None
+    before, latest = pair
     scale = max((abs(contract.total(p, BASIS_ADJUSTED) or contract.total(p, BASIS_RAW) or 0.0) for p in (before, latest)), default=0.0)
     moves = []
     for entry in live.values():

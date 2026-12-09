@@ -2484,6 +2484,11 @@ class ReviewOfTheLastTwoBlockedAccounts20261209(unittest.TestCase):
         # the figure written after the verb is still a figure: 50.0 is the line's, not the cited total's
         self.assertIn("AMOUNT_ELSEWHERE", codes(self.check("2025年12月31日已计提50.0万元")))
 
+    def test_the_label_as_a_noun_of_the_make_up_is_still_the_line_whatever_comes_before_or_after_it(self):
+        # a review of the company's run, 2026-12-09: the first version let both through (的 after it, 本期 before it) and the line went unquoted
+        for text in ("2025年12月31日余额70.0万元，其余主要为计提的款项", "2025年12月31日余额70.0万元，主要由其他明细20.0万元及本期计提构成"):
+            self.assertIn("LINE_NOT_CITED", codes(self.check(text)), text)
+
     def test_only_the_verb_words_are_let_through_and_a_counterparty_is_not(self):
         v = verdict("2024年末甲公司与乙公司合计100.0万元", build(), [ref(build(), P1)], [P1], "composition")
         self.assertIn("LINE_NOT_CITED", codes(v))
@@ -2536,6 +2541,14 @@ class FlowsHaveNoBalanceDate20261209(unittest.TestCase):
         ar = build([("甲公司", "detail", {self.Q: 9186000}), ("Total", "total", {self.Q: 9186000})], account="应收账款", sheet="AR", periods=(self.Q,), notes=None)
         self.assertNotIn("FLOW_AS_BALANCE_DATE", codes(self.check("2026年3月31日应收账款余额918.6万元，其中收入占比较高", ar)))
 
+    def test_the_comma_and_the_date_after_the_account_are_caught_and_the_end_of_a_range_is_not(self):
+        # a review of the company's run, 2026-12-09: the first two passed, the rest were refused although each is a period written out
+        for text in ("截至2026年3月31日，目标公司营业收入为918.6万元", "目标公司营业收入于2026年3月31日为918.6万元", "截至2026年3月31日，营业收入为918.6万元"):
+            self.assertIn("FLOW_AS_BALANCE_DATE", codes(self.check(text)), text)
+        for text in ("2026-01-01至2026-03-31营业收入为918.6万元", "2026年1月1日至2026年3月31日的营业收入为918.6万元",
+                     "管理层已计提至2026年3月31日的费用，本期营业收入为918.6万元", "2026年1月1日至3月31日营业收入为918.6万元"):
+            self.assertNotIn("FLOW_AS_BALANCE_DATE", codes(self.check(text)), text)
+
     def test_it_is_a_reading_of_the_prose_so_it_stays_orange_until_a_person_or_the_agent_says_it_is_wrong(self):
         self.assertIn("FLOW_AS_BALANCE_DATE", cl.JUDGEABLE)
 
@@ -2563,6 +2576,17 @@ class LineMovers20261209(unittest.TestCase):
         self.assertEqual(verdict("2025年度汇兑损益较上年增加1,034.2万元", c, cites, [P1, P2], "movement")["verdict"], "verified")
         self.assertNotEqual(verdict("2025年度汇兑损益较上年增加978.8万元", c, cites, [P1, P2], "movement")["verdict"], "verified")
 
+    def test_a_quarter_last_does_not_hide_the_movement_of_the_year_before_it(self):
+        """A review of the company's run, 2026-12-09: with 2026-03-31 as the last period the pair (year, quarter) is no movement and every
+        income-statement account got nothing; the latest pair that can be compared is the one it names."""
+        y1, y2, q = "2024-12-31", "2025-12-31", "2026-03-31"
+        rows = [("利息支出", "detail", {y1: 13286000, y2: 13743000, q: 3400000}), ("汇兑损益", "detail", {y1: -4204000, y2: 6138000, q: 500000}),
+                ("Total", "total", {y1: 9082000, y2: 19881000, q: 3900000})]
+        c = build(rows, account="财务费用", sheet="FE", statement="IS", notes=None, periods=(y1, y2, q))
+        movers = cl.evidence_view(c)["line_movers"]
+        self.assertEqual((movers["from"], movers["to"]), (y1, y2))
+        self.assertEqual([(m["line"], m["change_wan"]) for m in movers["lines"]], [("汇兑损益", 1034.2)])
+
     def test_a_line_of_a_roll_forward_block_is_not_a_mover(self):
         rows = [("原值-装修支出", "detail", {P1: 244000, P2: 734000}), ("摊销额-装修支出", "detail", {P1: 0, P2: -673000}),
                 ("租赁中介费", "detail", {P1: 195000, P2: 0}), ("Total", "total", {P1: 439000, P2: 61000})]
@@ -2580,6 +2604,38 @@ class LineMovers20261209(unittest.TestCase):
 
 def self_text():
     return "2025年12月31日应收账款余额130.0万元，主要系租金回款延迟所致"
+
+
+class DeficitWording20261209(unittest.TestCase):
+    """BUYSIDE_RULES 13 teaches "累计亏损X万元，较上年末扩大Y万元" for a balance below zero and the verifier refused it as SIGN_ERROR (扩大 read as a rise of
+    the figure) while 减少, the word the rule forbids, passed. Found by a review of the company's run (the retained-earnings account was not drafted)."""
+
+    def build_deficit(self, before, after):
+        rows = [("未分配利润", "detail", {P1: before, P2: after}), ("Total", "total", {P1: before, P2: after})]
+        c = build(rows=rows, notes=[], account="未分配利润")
+        cl.standard_derived(c)
+        move = [d["ref"] for d in c.derived if d.get("kind") == cl.KIND_MOVEMENT]
+        return c, [ref(c, P1), ref(c, P2)] + move
+
+    def say(self, c, cites, word, lead="累计亏损{bal}万元，较上年末", bal="7,067.7"):
+        return verdict(f"截至2025年12月31日，未分配利润为{lead.format(bal=bal)}{word}705.6万元。", c, cites, [P1, P2], kind="movement")
+
+    def test_a_deficit_that_grows_is_kuoda_and_the_figure_falling_is_what_proves_it(self):
+        c, cites = self.build_deficit(-63_621_000, -70_677_000)
+        v = self.say(c, cites, "扩大")
+        self.assertEqual(v["verdict"], "verified", v["findings"])
+        self.assertIn("SIGN_ERROR", codes(self.say(c, cites, "收窄")), "the other word is the wrong one for this movement")
+
+    def test_a_deficit_that_shrinks_is_shouzhai_and_kuoda_is_wrong(self):
+        c, cites = self.build_deficit(-70_677_000, -63_621_000)
+        self.assertEqual(self.say(c, cites, "收窄", bal="6,362.1")["verdict"], "verified")
+        self.assertIn("SIGN_ERROR", codes(self.say(c, cites, "扩大", bal="6,362.1")), "before the fix this passed: 扩大 was read as the figure rising")
+
+    def test_without_a_loss_in_the_sentence_the_words_are_read_as_before(self):
+        c, cites = self.build_deficit(-63_621_000, -70_677_000)
+        self.assertIn("SIGN_ERROR", codes(self.say(c, cites, "扩大", lead="-7,067.7万元，较上年末")))
+        c, cites = self.build_deficit(100_000, 700_000)
+        self.assertEqual(verdict("未分配利润较上年末扩大60.0万元。", c, cites, [P1, P2], kind="movement")["verdict"], "verified")
 
 
 if __name__ == "__main__":

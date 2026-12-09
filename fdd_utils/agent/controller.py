@@ -478,7 +478,7 @@ BUYSIDE_RULES = (
     "   gets ONE sentence of 25 to 50 characters saying what it is (系预付的水电费共50万元; 主要包括房产税以及土地使用税), with no percentage\n"
     "   change and no list of periods. An ordinary account gets two or three sentences. The long treatment (BUYER'S LENSES, a cause from the notes,\n"
     "   a debt-like item, a related party) is for the accounts that carry the deal: revenue, cost, property and fixed assets, borrowings, and the\n"
-    "   large balances with related parties.\n"
+    "   large balances with related parties. A short paragraph still states every note in MUST ADDRESS or names it in 'unresolved'.\n"
     "11. THE PREPARER'S WORKING NOTES ARE NOT SENTENCES OF THE REPORT. A note that says what the preparer could not do or did not find\n"
     "   (账龄分析表存在，但未提供具体数据; 暂无法从序时账中取出重分类数字) is a gap: say it as the adviser does (管理层尚未提供…明细，建议贵方\n"
     "   关注…) or name it in 'unresolved'; never copy it in. Never copy a note's own slip either: a rate written 二期为30BP with its benchmark\n"
@@ -490,7 +490,7 @@ BUYSIDE_RULES = (
     "13. NEGATIVES AND FLOWS. A balance below zero is written as it is: 累计亏损X万元, 较上年末扩大/收窄Y万元 (a loss that grows is 扩大, never\n"
     "   减少). An income-statement line is a flow and takes the period it covers (2026年1-3月, 2025年度), never a balance date\n"
     "   (截至2026年3月31日营业收入).\n"
-    "14. WHAT MOVED IT. line_movers in EVIDENCE names the one or two lines that moved the account most between its last two periods, with the refs\n"
+    "14. WHAT MOVED IT. line_movers in EVIDENCE names the one or two lines that moved the account most between the two periods it names (from, to), with the refs\n"
     "   of both periods. To say what drove a change, cite those two refs and state change_wan (Python has done the subtraction; you never\n"
     "   subtract). Where the account's largest line moved little and another moved a lot, say the second: it is what a buyer asks about.\n"
     "15. TABLE. When the request says a TABLE is drawn under this paragraph, the lines are there for the reader: do not list them one by one.\n"
@@ -1229,9 +1229,14 @@ class AgentController:
     #: an amount with a sign, a decimal or a unit: what differs between the periods of one adjustment. A bare number stays (ADJ#4 is its name).
     _ADJ_AMOUNT = re.compile(r"[+\-−]\s*\d[\d,]*(?:\.\d+)?\s*(?:万元|万|千元|元)?|\d[\d,]*\.\d+\s*(?:万元|万|千元|元)?|\d[\d,]*\s*(?:万元|千元|元)")
 
+    #: the tag of a note that says WHICH PERIOD (or which stage) it is of, not which adjustment: 「2025」, 「2024-12-31」, 「3M26」, 「示意性调整后」. A review of
+    #: the company's run (2026-12-09) found the grouping merged nothing on the real book: its notes are 「2025」…, 「3M26」「示意性调整后」：其他流动资产 +5,893.93千元,
+    #: and the period in the key made every period its own group. An entry's own name (「Audit ADJ#4」) is not a period and stays.
+    _ADJ_PERIOD_TAG = re.compile(r"「\s*(?:FY\s*)?\d{4}[^」]{0,12}」|「\s*\d{0,2}[MQHY]{1,2}\s*\d{1,4}\s*」|「[^」]{0,12}调整后」")
+
     @classmethod
     def _adjustment_group(cls, text: str) -> str:
-        body = cls._ADJ_AMOUNT.sub("", re.sub(r"[「」\[\]【】]", "", str(text or "")))
+        body = cls._ADJ_AMOUNT.sub("", re.sub(r"[「」\[\]【】]", "", cls._ADJ_PERIOD_TAG.sub("", str(text or ""))))
         return re.sub(r"\s+", "", body)[:60]
 
     @classmethod
@@ -1245,7 +1250,8 @@ class AgentController:
                 groups.setdefault(cls._adjustment_group(m.get("text") or ""), []).append(i)
         drop: set = set()
         for members in groups.values():
-            if len(members) < 2:
+            # two notes of ONE period with the same words are two adjustments, not one adjustment seen twice
+            if len(members) < 2 or len({str(picked[i].get("period") or "") for i in members}) < len(members):
                 continue
             head = max(members, key=lambda i: (str(picked[i].get("period") or ""), -i))
             others = [i for i in members if i != head]
@@ -1294,7 +1300,7 @@ class AgentController:
         verdicts = outcome.get("verdicts") or []
         cited = {r for c in claims for r in list(c.get("cites") or []) + list(c.get("cause_cites") or [])}
         for m in must:
-            if m["ref"] not in cited and not self._stated_by_figure(m, claims, outcome):
+            if not ({m["ref"], *(m.get("also") or [])} & cited) and not self._stated_by_figure(m, claims, outcome):
                 flags.append({"kind": "deferred_note", "ref": m["ref"], "why": m["why"], "text": m["text"]})
         for n, v in enumerate(verdicts):
             codes = {f.get("code") for f in v.get("findings") or []}
