@@ -348,11 +348,13 @@ class Comments(unittest.TestCase):
 
     def setUp(self):
         """No model here: the reading of what the person means, which the page asks a model for and takes whatever it says (no list of words behind it, 2026-12-09),
-        is answered as a model would, by the test: a message that asks for a shorter or a longer comment is an edit, any other is a question. A test that wants
+        is answered as a model would, by the test: a message that asks for a shorter or a longer comment is an edit, a yes to a reading that waits applies it, any other is a question. A test that wants
         another answer patches it again."""
         from unittest import mock
 
-        def model_reads(work, key, text, context):
+        def model_reads(work, key, text, context, waiting=""):
+            if waiting and re.fullmatch(r"yes|ok", text.strip(), re.I):
+                return {"intent": "apply"}                                      # a yes to a reading that waits, as the model would answer it
             return {"intent": "edit" if re.search(r"shorter|longer", text) else "question", "instruction": text}
         patcher = mock.patch.object(RF, "_read_intent", side_effect=model_reads)
         patcher.start()
@@ -1111,6 +1113,25 @@ class AccountTable(unittest.TestCase):
                          "under their parent, in the sheet's order; 丙公司 is nil in every period and is not there")
         self.assertEqual(list(new["2025-12-31"]), [100.0, 60.0, 40.0, 50.0, 50.0, 150.0])
         self.assertNotIn("__non_additive", new.columns)
+
+    def test_a_line_is_the_decks_by_its_place_in_the_sheet_and_a_nil_one_is_dropped_but_the_total_stays(self):
+        """A review of 2026-12-09 (A.5): the deck's rows were found by name, so a line called 合计 or 审计费 that the deck shows in one block let every line of
+        that name through from the other blocks; and the lines nil in every period (the deck's own table has them too) were all there."""
+        from fdd_utils.ui import views as V
+        rows = ["一期", "审计费", "合计", "二期", "审计费", "合计"]
+        analysis = pd.DataFrame({"Description": rows, "__source_row_idx": [4, 5, 6, 7, 8, 9],
+                                 "2025-12-31": [10.0, 10.0, 10.0, 0.0, 0.0, 0.0]})
+        types = {"一期": "detail", "二期": "detail", "审计费": "detail", "合计": "total"}
+        analysis.attrs["row_types_by_description"] = types
+        deck = analysis.iloc[[0, 2]].copy()                                  # the deck shows 一期 and its 合计
+        deck.attrs.update({"prompt_analysis_df": analysis, "row_types_by_description": types})
+        shown = V.build_account_display_dataframe(deck, split_rhs=True, with_breakdown=True)
+        self.assertEqual(list(shown["Description"]), ["一期", "↳ 审计费", "合计"], "the nil 二期 block is not let in by the name of its 合计 or 审计费")
+        zero = analysis.assign(**{"2025-12-31": 0.0}).iloc[[0, 1, 2]].copy()
+        nil = zero.copy()
+        nil.attrs.update({"prompt_analysis_df": zero, "row_types_by_description": types})
+        only = V.build_account_display_dataframe(nil, split_rhs=True, with_breakdown=True)
+        self.assertEqual(list(only["Description"]), ["合计"], "an account that is nil says so by its total")
 
     def test_a_range_the_agent_bound_shows_its_tie_and_columns_that_share_a_name_stay_two_columns(self):
         """A review of the company's run, 2026-12-09: the facts of a bound range carry `tie` and `column_index`, not adjusted_check, so every such table

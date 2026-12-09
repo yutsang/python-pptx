@@ -162,15 +162,6 @@ GRID_CHAT_HEIGHT = 592
 PENDING = "ws_pending"      # {account: {"candidate": the new draft, "previous": the draft it would replace or None}}: written by the agent, not yet kept
 PANES = [5, 3]              # left (the workbook's tab over the comment), right (the chat)
 
-#: what a person types to take what the agent proposed: no model is asked, the reading the agent prepared is applied
-_YES = {"yes", "y", "yep", "yeah", "ok", "okay", "sure", "apply", "applyit", "doit", "go", "goahead", "好", "好的", "好啊", "可以", "行", "是", "是的",
-        "係", "对", "對", "确定", "確定", "应用", "應用", "套用", "照做", "就这样", "就這樣"}
-
-
-def is_yes(text: str) -> bool:
-    return re.sub(r"[\s.!！。,，~～]+", "", str(text).strip().lower()) in _YES
-
-
 def _box(height: int) -> Any:
     """A scrolling box of a fixed height; a Streamlit old enough to have no such container gets a plain one."""
     try:
@@ -427,25 +418,6 @@ def _via(work: Any) -> str:
     return f"{getattr(work, 'model_type', '') or 'agent.models.primary'} / {getattr(work, 'model_name', '') or 'default model'}"
 
 
-_INVESTIGATION_OFFER = re.compile(r"(?:can|could|shall|would|will|want|like me to|let me|I.ll).{0,100}(?:investigate|look into|look up|look at|check|read|search)|(?:investigate|look into|look at|check|read|search).{0,80}(?:if you|shall I|would you|want me)|(?:可以|要不要|是否|我会|我會|我来|我來).{0,60}(?:查|核实|核實|检查|檢查|底稿|工作表)", re.I)
-
-
-def _offered_investigation(key: str, session_state: Any) -> str:
-    """The last offer on THIS account; an unrelated pending reading is not consent."""
-    messages = [m for m in session_state.get(THREAD, []) if m.get("account") == key]
-    if messages and messages[-1].get("role") == "user":
-        messages = messages[:-1]                 # _answer has already appended the acknowledgement
-    last = messages[-1] if messages else {}
-    return str(last.get("text") or "") if last.get("role") == "assistant" and _INVESTIGATION_OFFER.search(str(last.get("text") or "")) else ""
-
-
-def _proposal_target(text: str, key: str, waiting: List[str], session_state: Any) -> str:
-    if not is_yes(text) or key not in waiting:
-        return ""
-    explicit = re.sub(r"[\s.!！。,，]+", "", text.lower()) in {"apply", "applyit", "应用", "應用", "套用"}
-    return key if explicit or not _offered_investigation(key, session_state) else ""
-
-
 TRIES = 3                   # a question the model did not answer (the provider refused or did not reply) is asked again, up to this many times in all
 
 
@@ -453,17 +425,20 @@ INTENT_SYSTEM = (
     "You read what a person typed to the agent that helps them review ONE account of a financial due diligence report, and decide what they mean.\n"
     "You are given their message, the conversation so far about this account, and what the page shows them (the comment's sentences the verifier\n"
     "refused or could not check, the problems found with the account). Resolve what they refer to (\"the second sentence\", \"that\", \"it\", \"the\n"
-    "loan\") from the conversation and the page.\n"
+    "loan\", \"yes\") from the conversation and the page.\n"
     "intent is one of:\n"
     "  edit      they want the comment changed: rewrite, shorten, add a view or a point, remove a sentence, correct a statement, emphasise something.\n"
     "  question  they ask about a figure, a reason, or where something is in the workbook; nothing is to be changed.\n"
     "  reading   they talk about how the workbook's tab was read: a column, a row, a heading, a category, a counterparty's grouping.\n"
+    "  apply     only when A READING IS WAITING is shown: they accept the reading the agent proposed (yes, ok, apply it, do that: in any words or\n"
+    "            language), and say nothing else that asks for something more.\n"
     "Questions and requests to investigate/check a rejected sentence default to read-only investigation, not a rewrite.\n"
-    "An acknowledgement after an offered investigation means investigate now, not accept a reading or change a comment.\n"
+    "An acknowledgement after the agent's offer to investigate means investigate now (a question), not accept a reading or change a comment.\n"
     "  clarify   you cannot tell what they want or which sentence or figure they mean: ask ONE short question, offering the two likeliest readings.\n"
     "instruction: for edit, question and reading, their request restated so that it stands on its own, with what they referred to named (quote the\n"
     "sentence); in their language. ask: for clarify, the question, in their language.\n"
-    'Reply with exactly one JSON object: {"intent": "edit" | "question" | "reading" | "clarify", "instruction": "...", "ask": "..."}.'
+    "rejected: true when the message is about a sentence the verifier refused or could not check (why, what to check, how to fix it), otherwise false.\n"
+    'Reply with exactly one JSON object: {"intent": "edit" | "question" | "reading" | "apply" | "clarify", "instruction": "...", "ask": "...", "rejected": true | false}.'
 )
 
 
@@ -522,9 +497,10 @@ def _left_to_a_person(work: Any, key: str, candidate: Any) -> List[str]:
     return lines
 
 
-def _read_intent(work: Any, key: str, text: str, context: str) -> Optional[Dict[str, Any]]:
-    """One small call: what the person means (edit, question, reading, or a question back). None when the reply cannot be read or the call fails, and
-    the caller falls back to the words (a question mark, the workbook's tab) as before."""
+def _read_intent(work: Any, key: str, text: str, context: str, waiting: str = "") -> Optional[Dict[str, Any]]:
+    """One small call: what the person means (edit, question, reading, apply the reading that waits, or a question back). `waiting` is the reading the
+    agent proposed for this account, in words, when there is one: only then is "apply" an answer. None when the reply cannot be read or the call fails:
+    the person is asked to say it again, and nothing is done on a guess (2026-12-09, the owner: the model controls it, no list of words stands in)."""
     import json
     try:
         router = work._router()
@@ -534,12 +510,14 @@ def _read_intent(work: Any, key: str, text: str, context: str) -> Optional[Dict[
         if candidate is not None and candidate.claims:
             from ..ai import claims as cl
             current = "THE COMMENT NOW:\n" + cl.render_claims(candidate.claims)[:900] + "\n\n"
-        reply = router.call_as(role, INTENT_SYSTEM, f"ACCOUNT: {key}\n\n{current}{context}\n\nTHE PERSON TYPED:\n{text}", 400, "intent")
+        pending = f"A READING IS WAITING for this account (the agent proposed it and has not applied it): {waiting}\n\n" if waiting else ""
+        reply = router.call_as(role, INTENT_SYSTEM, f"ACCOUNT: {key}\n\n{current}{pending}{context}\n\nTHE PERSON TYPED:\n{text}", 400, "intent")
         m = re.search(r"\{.*\}", str((reply or {}).get("content") or ""), re.S)
         data = json.loads(m.group(0)) if m else None
-    except Exception:                                                       # noqa: BLE001 -- the words decide, as they did before
+    except Exception:                                                       # noqa: BLE001 -- nothing is done on a guess
         return None
-    if not isinstance(data, dict) or str(data.get("intent") or "").lower() not in ("edit", "question", "reading", "clarify"):
+    allowed = ("edit", "question", "reading", "clarify") + (("apply",) if waiting else ())
+    if not isinstance(data, dict) or str(data.get("intent") or "").lower() not in allowed:
         return None
     data["intent"] = str(data["intent"]).lower()
     return data if (data["intent"] != "clarify" or str(data.get("ask") or "").strip()) else None
@@ -570,16 +548,27 @@ def _write_beside(work: Any, key: str, instruction: str, session_state: Any) -> 
     return _turn_text(turn, _via(work)) + "\n\nThe comment stays as it was.", failed
 
 
+APPLY_READING = "\x00apply-the-reading"      # what _reply returns for the person's yes to a reading that waits: _answer applies it (no second call)
+
+
+def _reading_waiting(work: Any, key: str) -> str:
+    """The reading the agent proposed for this account and the person has not applied, in words; empty when there is none."""
+    proposal = work.source.proposals.get(key) if hasattr(work.source, "proposals") else None
+    if not proposal or proposal.get("found_by") == FOUND_BY_THE_PAGE:
+        return ""
+    return reading_text(proposal.get("layout") or {})
+
+
 def _reply(work: Any, key: str, text: str, session_state: Any, accounts: Optional[List[str]] = None) -> Any:
-    """What the person typed is read by the model (_read_intent): a question is answered read-only, an edit is written beside the existing comment."""
+    """What the person typed is read by the model (_read_intent): a question is answered read-only, an edit is written beside the existing comment, a yes
+    to a reading that waits applies it. No list of words stands in for the model, a yes included."""
     context = _context_for(work, key, session_state, accounts)
-    offered = _offered_investigation(key, session_state) if is_yes(text) else ""
-    intent = None if offered else _read_intent(work, key, text, context)
+    intent = _read_intent(work, key, text, context, _reading_waiting(work, key))
     if intent and intent["intent"] == "clarify":
         return str(intent["ask"]).strip(), False
-    if offered:
-        kind, said = "question", f"Investigate the active workbook now, read-only, following this offer: {offered}"
-    elif intent:
+    if intent and intent["intent"] == "apply":
+        return APPLY_READING, False
+    if intent:
         # the model that read the intent decides (2026-12-09, the owner: what a person means is the model's to understand, not a list of words). A wrong
         # "edit" costs a new comment beside the old one, which the person abandons; it never replaces anything, and the verifier has checked it.
         kind, said = ("edit" if intent["intent"] == "edit" else "question"), (str(intent.get("instruction") or "").strip() or text)
@@ -591,7 +580,7 @@ def _reply(work: Any, key: str, text: str, session_state: Any, accounts: Optiona
     if kind == "question":
         turn = work.ask(f"[{key}] {request}")
         answer = _turn_text(turn, _via(work))
-        if offered or re.search(r"reject|refus|sentence|unverif|\bred\b|orange|拒|句|红|紅|橙", text, re.I):
+        if intent.get("rejected") is True:                                  # the model says the question is about a sentence the verifier refused
             from ..agent.chat_lookup import rejected_details, rejection_text
             candidate = work.source.candidates.get(key)
             details = rejected_details((candidate.outcome.get("verdicts") if candidate else None) or [], getattr(candidate, "claims", None), work.source.contracts)
@@ -745,26 +734,21 @@ def _current_text(work: Any, key: str) -> str:
     return cl.render_claims(candidate.claims) if candidate is not None and candidate.claims else ""
 
 
-def _answer(work: Any, accounts: List[str], current: str, text: str, waiting: List[str], session_state: Any) -> None:
+def _answer(work: Any, accounts: List[str], current: str, text: str, session_state: Any) -> None:
     """What was typed, answered inside the box of messages: the person's line appears at once and the agent's turn shows its spinner under it."""
     named = _named(text, accounts)
     about = named[0] if len(named) == 1 else current
     _say("user", text, about)
     with st.chat_message("user"):
         st.markdown(f"**{about}** · {text}")
-    target = _proposal_target(text, about, waiting, session_state)
-    if target or (waiting and is_yes(text) and not _offered_investigation(about, session_state)):
-        if target:
-            apply_proposal(work, target, session_state)
-        else:
-            _say("assistant", "Readings wait for " + ", ".join(waiting) + ". Press Apply on the one you mean, or say its name.")
-        st.rerun()
-        return
     with st.chat_message("assistant"):
         live = st.empty()
         with _rolling(live):
             answer, _failed = _tries(work, session_state, lambda: _reply(work, about, text, session_state, accounts), "The agent is working on it…")
-        _say("assistant", answer, about)
+        if answer != APPLY_READING:
+            _say("assistant", answer, about)
+    if answer == APPLY_READING:
+        apply_proposal(work, about, session_state)              # the reading was prepared while the agent talked: no model call, no wait
     st.rerun()
 
 
@@ -867,7 +851,7 @@ def _chat(work: Any, accounts: List[str], current: str, session_state: Any, heig
             _make_deck(work, session_state)
             return
         if text:
-            _answer(work, accounts, current, text, waiting, session_state)
+            _answer(work, accounts, current, text, session_state)
             return
         for account in waiting:                              # the readings still waiting, last in the room where the person is looking
             _proposal(work, account, session_state)

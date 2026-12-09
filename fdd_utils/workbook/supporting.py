@@ -28,6 +28,17 @@ _RATE_HEADER = ("%", "率", "rate", "比例", "占比")
 # amount and scaled with the table's 千元 into hundreds of thousands of yuan (client file, 2026-11-09)
 _COUNT_HEADER = ("月数", "年限", "期限", "天数", "面积", "数量", "单价", "平方米", "㎡", "months", "useful life", "years of", "area",
                  "quantity", "unit price")
+_ROW_MEASURE = re.compile("|".join([re.escape(w) for w in ("%", "率", "占比", "比例", "单价", "面积", "数量", "平方米", "㎡", "月数", "年限", "天数")]
+                                   + [r"\b" + w + r"\b" for w in ("rate", "ratio", "unit price", "area", "quantity")]), re.I)
+
+
+def _names_a_measure(label: str) -> bool:
+    """A ROW that is a rate, a price or a count, not money: the column test above (`_COUNT_HEADER`, `_RATE_HEADER`) never saw it, so a table of
+    revenue by kind with 出租率 (92.4%) and a unit price (0.68 元/平方米/日) under it had both scaled by its 千元 and shown as 0.09 and 0.07万元
+    (a review of 2026-12-09, A.5). English words are whole words: "Corporate" is not a rate."""
+    return bool(_ROW_MEASURE.search(str(label or "")))
+
+
 _THOUSAND = ("千元", "'000", "’000", "k cny")
 # columns that number or date an entry rather than measure it (a voucher listing has them all)
 _CODE_HEADER = ("凭证", "编码", "编号", "代码", "序号", "期间", "日期", "code", "no.", "voucher", "date", "account no")
@@ -107,6 +118,29 @@ def _components(grid: List[List[bool]], exclude: Sequence[Region], row_gap: int 
                         queue.append((ny, nx))
             boxes.append((r0, r1, c0, c1))
     return boxes
+
+
+def _split_at_gaps(grid: List[List[bool]], region: Region, exclude: Sequence[Region], gap: int = 2) -> List[Region]:
+    """A region cut where `gap` or more columns are blank in every row of it. `_components` joins two cells that share a row with up to
+    two blank columns between them (a table has blank cells inside it), which also joins two tables laid side by side with two blank
+    columns between: the left table's labels then carried the right table's figures (a review of 2026-12-09, A.5: a pivot of
+    deposits by kind beside a list of customers, each customer given the figure of a kind). A single blank column stays inside its
+    table: a spacer between the label and its amounts is common."""
+    r0, r1, c0, c1 = region
+    used = [any(c < len(grid[r]) and grid[r][c] and not _inside(r, c, exclude) for r in range(r0, r1 + 1)) for c in range(c0, c1 + 1)]
+    parts: List[Region] = []
+    start, blank = c0, 0
+    for i, has in enumerate(used):
+        c = c0 + i
+        if has:
+            if blank >= gap and c - blank > start:
+                parts.append((r0, r1, start, c - blank - 1))
+                start = c
+            blank = 0
+        else:
+            blank += 1
+    parts.append((r0, r1, start, c1))
+    return parts
 
 
 def _unit(texts: Iterable[str], default: float) -> float:
@@ -256,7 +290,7 @@ def read_block(raw: pd.DataFrame, region: Region, *, periods: Sequence[str], mul
     rows: List[Dict[str, Any]] = []
     for r in range(first_data, r1 + 1):
         label = text[(r, label_col)]
-        if not label or any(w in label.lower() for w in _WORKING):
+        if not label or any(w in label.lower() for w in _WORKING) or _names_a_measure(label):
             continue
         values = {}
         for col in columns:
@@ -329,11 +363,17 @@ def find_supporting_blocks(raw: pd.DataFrame, exclude: Sequence[Region], *, peri
         return []
     grid = _filled(raw)
     out = []
-    for region in _components(grid, exclude):
-        r0, r1, c0, c1 = region
-        if r1 - r0 < 2 or c1 - c0 < 1:
-            continue
-        block = read_block(raw, region, periods=periods, multiplier=multiplier)
+    read: List[Tuple[Region, Optional[Dict[str, Any]]]] = []
+    for whole in _components(grid, exclude):
+        parts = _split_at_gaps(grid, whole, exclude)
+        halves = [(part, read_block(raw, part, periods=periods, multiplier=multiplier)) if part[1] - part[0] >= 2 and part[3] - part[2] >= 1 else (part, None)
+                  for part in parts] if len(parts) > 1 else []
+        if sum(1 for _part, block in halves if block is not None) >= 2:
+            read.extend(halves)                          # two tables side by side: each is read on its own
+        elif whole[1] - whole[0] >= 2 and whole[3] - whole[2] >= 1:
+            # one table and something that is not (a column of remarks beside it): the region is read whole, as it was before the split existed
+            read.append((whole, read_block(raw, whole, periods=periods, multiplier=multiplier)))
+    for region, block in read:
         if block is None or _names_another_entity(block["title"], entity) or _is_template(block):
             continue
         block["size"] = max((abs(v) for x in block["rows"] for v in x["values"].values()), default=0.0)

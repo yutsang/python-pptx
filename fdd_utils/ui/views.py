@@ -252,9 +252,19 @@ def build_account_display_dataframe(df: pd.DataFrame | None, split_rhs: bool = F
                 types = dict(df.attrs.get("row_types_by_description") or analysis_df.attrs.get("row_types_by_description") or {})
                 periods = [c for c in display_df.columns if re.match(r"\d{4}-\d{2}-\d{2}", str(c))]
                 moved = display_df[periods].apply(pd.to_numeric, errors="coerce").fillna(0).abs().sum(axis=1) > 0 if periods else pd.Series(False, index=display_df.index)
+                if INTERNAL_ROW_KEY in df.columns and INTERNAL_ROW_KEY in display_df.columns:
+                    # the deck's rows by their place in the sheet: by name, a line called 合计 or 审计费 that the deck shows in one block lets every line
+                    # of that name in the other blocks through (a review of 2026-12-09, A.5; two to three lines an account on the books here)
+                    shown = set(pd.to_numeric(df[INTERNAL_ROW_KEY], errors="coerce").dropna().astype(int))
+                    keep = pd.to_numeric(display_df[INTERNAL_ROW_KEY], errors="coerce").fillna(-1).astype(int).isin(shown)
                 extra = (~keep) & moved & labels.map(lambda value: types.get(value, "") in ("breakdown", "detail"))
                 display_df[_NON_ADDITIVE_COLUMN] = extra
                 keep = keep | extra
+                # a line that is nil in every period says nothing the account's total does not (the deck's own table drops it too); the total stays,
+                # and so does the table when nothing else would be left of it
+                dead = keep & ~moved & labels.map(lambda value: types.get(value, "") != "total")
+                if (keep & ~dead).any():
+                    keep = keep & ~dead
             filtered_df = display_df[keep].copy()
             if not filtered_df.empty:
                 display_df = filtered_df

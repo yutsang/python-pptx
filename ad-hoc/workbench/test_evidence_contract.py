@@ -376,6 +376,44 @@ class SupportingTables(unittest.TestCase):
         self.assertEqual(labels[:6], ["一期土地使用权", "一期房屋建筑物", "一期合计", "二期土地使用权", "二期房屋建筑物", "二期合计"])
         self.assertEqual(labels[-1], "合计")
 
+    def test_two_tables_side_by_side_are_two_blocks_each_with_its_own_labels(self):
+        # a review of 2026-12-09 (A.5): a list of customers with a pivot of deposits by kind two blank columns to its right was ONE block, and each
+        # customer was given the figure of a kind
+        from fdd_utils.workbook import supporting as sp
+        grid = [[None] * 9 for _ in range(7)]
+        grid[1][0:3] = ["客户", None, "金额"]
+        grid[1][5:7] = ["类别", "短期"]
+        for i, (name, amount, kind, short) in enumerate([("客户甲", 1000.0, "押金及保证金", 400.0), ("客户乙", 2000.0, "预提费用", 900.0),
+                                                         ("客户丙", 3000.0, "Grand Total", 1300.0)], start=2):
+            grid[i][0], grid[i][2], grid[i][5], grid[i][6] = name, amount, kind, short
+        grid[5][0], grid[5][2] = "合计", 6000.0
+        found = sp.find_supporting_blocks(pd.DataFrame(grid), [], periods=[P1, P2], multiplier=1.0)
+        by_labels = sorted(tuple(r["label"] for r in b["rows"]) for b in found)
+        self.assertEqual(by_labels, [("客户甲", "客户乙", "客户丙", "合计"), ("押金及保证金", "预提费用", "Grand Total")])
+        # one blank column between a label and its amounts is a spacer, not two tables
+        one = [[None] * 6 for _ in range(6)]
+        one[1][0:4] = ["项目", None, "原值", "净值"]
+        one[2][0:4] = ["房屋", None, 300.0, 250.0]
+        one[3][0:4] = ["设备", None, 200.0, 150.0]
+        found = sp.find_supporting_blocks(pd.DataFrame(one), [], periods=[P1, P2], multiplier=1000.0)
+        self.assertEqual(len(found), 1)
+        self.assertEqual([r["label"] for r in found[0]["rows"]], ["房屋", "设备"])
+
+    def test_a_rate_or_a_price_row_is_no_amount_and_a_line_with_corporate_in_its_name_is(self):
+        # the same review: 出租率 (92.4%) and a unit price under revenue by kind were scaled by the table's 千元 and shown as 0.09 and 0.07万元
+        from fdd_utils.workbook import supporting as sp
+        grid = [[None] * 6 for _ in range(10)]
+        grid[1][1:4] = ["项目", "2025-12-31", "2024-12-31"]
+        grid[2][1:4] = ["租金收入", 1000.0, 900.0]
+        grid[3][1:4] = ["物业管理费收入", 500.0, 450.0]
+        grid[4][1:4] = ["出租率", 0.924, 0.9]
+        grid[5][1:4] = ["平均单价（元/平方米/日）", 0.68, 0.66]
+        grid[6][1:4] = ["Corporate income tax", 120.0, 110.0]
+        grid[7][1:4] = ["合计", 1500.0, 1350.0]
+        found = sp.find_supporting_blocks(pd.DataFrame(grid), [], periods=["2025-12-31", "2024-12-31"], multiplier=1000.0)
+        labels = [r["label"] for r in found[0]["rows"]]
+        self.assertEqual(labels, ["租金收入", "物业管理费收入", "Corporate income tax", "合计"])
+
     def test_a_table_whose_lines_do_not_repeat_keeps_its_labels(self):
         from fdd_utils.workbook import supporting as sp
         grid = [[None] * 6 for _ in range(8)]

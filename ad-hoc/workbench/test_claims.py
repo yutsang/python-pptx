@@ -2550,6 +2550,16 @@ class FlowsHaveNoBalanceDate20261209(unittest.TestCase):
                      "管理层已计提至2026年3月31日的费用，本期营业收入为918.6万元", "2026年1月1日至3月31日营业收入为918.6万元"):
             self.assertNotIn("FLOW_AS_BALANCE_DATE", codes(self.check(text)), text)
 
+    def test_a_range_is_a_period_whichever_way_it_is_written(self):
+        # a review of 2026-12-09 (A.2): the start of a range (营业收入在2026年1月1日至…期间) and both ends joined by a dash or a wave were refused
+        for text in ("2026年1月1日-2026年3月31日营业收入为918.6万元", "2026年1月1日—2026年3月31日营业收入为918.6万元",
+                     "2026-01-01—2026-03-31营业收入为918.6万元", "2026年1月1日～2026年3月31日的营业收入为918.6万元",
+                     "营业收入在2026年1月1日至2026年3月31日期间为918.6万元", "营业收入于2026年1月1日至2026年3月31日期间为918.6万元",
+                     "营业收入在2026年1月1日起至2026年3月31日止三个月为918.6万元", "营业收入在2026年1月1日到2026年3月31日期间为918.6万元"):
+            self.assertNotIn("FLOW_AS_BALANCE_DATE", codes(self.check(text)), text)
+        for text in ("2026年3月31日营业收入为918.6万元", "营业收入于2026年3月31日为918.6万元", "营业收入在2026-03-31为918.6万元"):
+            self.assertIn("FLOW_AS_BALANCE_DATE", codes(self.check(text)), text)
+
     def test_it_is_a_reading_of_the_prose_so_it_stays_orange_until_a_person_or_the_agent_says_it_is_wrong(self):
         self.assertIn("FLOW_AS_BALANCE_DATE", cl.JUDGEABLE)
 
@@ -2632,11 +2642,28 @@ class DeficitWording20261209(unittest.TestCase):
         self.assertEqual(self.say(c, cites, "收窄", bal="6,362.1")["verdict"], "verified")
         self.assertIn("SIGN_ERROR", codes(self.say(c, cites, "扩大", bal="6,362.1")), "before the fix this passed: 扩大 was read as the figure rising")
 
-    def test_without_a_loss_in_the_sentence_the_words_are_read_as_before(self):
+    def test_the_figures_decide_what_the_word_is_about_not_the_words_of_the_sentence(self):
+        # 亏损 written AFTER 扩大 (a review of 2026-12-09, A.1): the first fix looked only before the word and refused this right sentence
         c, cites = self.build_deficit(-63_621_000, -70_677_000)
-        self.assertIn("SIGN_ERROR", codes(self.say(c, cites, "扩大", lead="-7,067.7万元，较上年末")))
+        self.assertEqual(verdict("截至2025年12月31日，未分配利润为-7,067.7万元，较上年末扩大705.6万元的累计亏损。", c, cites, [P1, P2],
+                                 kind="movement")["verdict"], "verified")
+        self.assertEqual(self.say(c, cites, "扩大", lead="-7,067.7万元，较上年末")["verdict"], "verified")
+        self.assertIn("SIGN_ERROR", codes(self.say(c, cites, "收窄", lead="-7,067.7万元，较上年末")))
+
+    def test_a_loss_in_another_clause_does_not_turn_a_word_about_a_positive_line(self):
+        # the same review: "目标公司仍处于亏损状态，但营业收入规模较上年扩大…" has 亏损 in a clause about the company and 扩大 about the revenue
         c, cites = self.build_deficit(100_000, 700_000)
-        self.assertEqual(verdict("未分配利润较上年末扩大60.0万元。", c, cites, [P1, P2], kind="movement")["verdict"], "verified")
+        up = "目标公司2025年度仍处于亏损状态，但未分配利润规模较上年末{w}60.0万元。"
+        self.assertEqual(verdict(up.format(w="扩大"), c, cites, [P1, P2], kind="movement")["verdict"], "verified")
+        self.assertIn("SIGN_ERROR", codes(verdict(up.format(w="收窄"), c, cites, [P1, P2], kind="movement")))
+        c, cites = self.build_deficit(700_000, 100_000)
+        down = "在当期亏损背景下，截至2025年12月31日未分配利润较上年末{w}60.0万元。"
+        self.assertEqual(verdict(down.format(w="收窄"), c, cites, [P1, P2], kind="movement")["verdict"], "verified")
+        self.assertIn("SIGN_ERROR", codes(verdict(down.format(w="扩大"), c, cites, [P1, P2], kind="movement")))
+
+    def test_a_balance_that_crosses_zero_is_read_by_its_figure(self):
+        c, cites = self.build_deficit(-10_000_000, 70_000_000)
+        self.assertEqual(verdict("未分配利润较上年末扩大8,000.0万元。", c, cites, [P1, P2], kind="movement")["verdict"], "verified")
 
 
 if __name__ == "__main__":

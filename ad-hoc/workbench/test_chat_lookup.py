@@ -134,24 +134,61 @@ class ChatRouting(unittest.TestCase):
         turn = SimpleNamespace(text="Looked in workbook", unresolved=[], question="", report={}, ok=True, stop_reason="")
         return SimpleNamespace(ask=mock.Mock(return_value=turn), edit=mock.Mock(), source=SimpleNamespace(candidates={}, contracts={}))
 
-    def test_ok_after_investigation_offer_is_a_query_even_with_pending_reading(self):
-        state = {RF.THREAD: [{"role": "assistant", "account": "AR", "text": "I can investigate the source tab if you want."},
-                             {"role": "user", "account": "AR", "text": "ok"}]}
-        self.assertEqual(RF._proposal_target("ok", "AR", ["AR"], state), "")
-        self.assertEqual(RF._proposal_target("apply", "AR", ["AR"], state), "AR")
+    def work_with_reading(self, found_by="agent"):
         work = self.work()
-        with mock.patch.object(RF, "_context_for", return_value=""), mock.patch.object(RF, "_read_intent") as intent:
-            RF._reply(work, "AR", "ok", state)
-        intent.assert_not_called()
-        work.edit.assert_not_called()
-        request = work.ask.call_args.args[0]
-        self.assertIn("[AR] Investigate the active workbook now, read-only", request)
-        self.assertIn("source tab", request)
+        work.source.proposals = {"AR": {"layout": {"item_col": "C", "category_col": "B", "block_headings": False}, "found_by": found_by}}
+        return work
 
-    def test_yes_after_proposal_still_accepts_only_the_current_accounts_reading(self):
-        state = {RF.THREAD: [{"role": "assistant", "account": "AR", "text": "I propose reading column C as the counterparty."}]}
-        self.assertEqual(RF._proposal_target("yes", "AR", ["AR"], state), "AR")
-        self.assertEqual(RF._proposal_target("yes", "AP", ["AR"], state), "")
+    def test_a_yes_is_read_by_the_model_like_any_other_message_and_applies_the_reading_that_waits(self):
+        """2026-12-09, the owner: no list of words decides what a person means, a yes included (a review: is_yes and a pattern for the agent's offer stood
+        in front of the model)."""
+        work = self.work_with_reading()
+        seen = {}
+
+        def reads(work_, key, text, context, waiting=""):
+            seen.update(text=text, waiting=waiting)
+            return {"intent": "apply"}
+        with mock.patch.object(RF, "_context_for", return_value=""), mock.patch.object(RF, "_read_intent", side_effect=reads):
+            answer, failed = RF._reply(work, "AR", "好的，就照你說的", {})
+        self.assertEqual((answer, failed), (RF.APPLY_READING, False))
+        self.assertIn("C", seen["waiting"], "the model is told which reading waits")
+        work.ask.assert_not_called()
+        work.edit.assert_not_called()
+
+    def test_the_same_yes_after_an_offer_to_investigate_is_a_question_and_a_page_reading_never_waits_in_the_chat(self):
+        work = self.work_with_reading()
+        with mock.patch.object(RF, "_context_for", return_value=""), mock.patch.object(
+                RF, "_read_intent", return_value={"intent": "question", "instruction": "Investigate the source tab now, read-only"}):
+            RF._reply(work, "AR", "ok", {})
+        work.ask.assert_called_once()
+        self.assertIn("Investigate the source tab", work.ask.call_args.args[0])
+        self.assertEqual(RF._reading_waiting(work, "AR"), RF.reading_text(work.source.proposals["AR"]["layout"]))
+        page = self.work_with_reading(found_by=RF.FOUND_BY_THE_PAGE)
+        self.assertEqual(RF._reading_waiting(page, "AR"), "", "a reading the page found is a card on the tab: a yes in the chat does not take it")
+        self.assertEqual(RF._reading_waiting(work, "AP"), "")
+
+    def test_apply_is_an_answer_only_when_a_reading_waits(self):
+        work = self.work()
+        reply = {"choices": [{"message": {"content": '{"intent": "apply"}'}}], "content": '{"intent": "apply"}'}
+        router = SimpleNamespace(roles=("primary",), call_as=mock.Mock(return_value=reply))
+        work._router = lambda: router
+        work.source.candidates = {}
+        self.assertIsNone(RF._read_intent(work, "AR", "yes", "", ""), "nothing waits: apply is not an answer")
+        self.assertEqual(RF._read_intent(work, "AR", "yes", "", "item C")["intent"], "apply")
+        self.assertIn("A READING IS WAITING", router.call_as.call_args.args[2])
+
+    def test_the_model_says_whether_a_question_is_about_a_refused_sentence_not_a_list_of_words(self):
+        sentence = "The exact refused sentence."
+        for flag, shown in ((True, True), (False, False)):
+            with self.subTest(rejected=flag):
+                work = self.work()
+                work.source.candidates["AR"] = SimpleNamespace(claims=[{"account": "AR", "text": sentence, "cites": ["F1"]}],
+                                                                outcome={"verdicts": [{"account": "AR", "text": sentence, "verdict": "failed",
+                                                                                      "findings": [{"code": "CAUSE_UNSUPPORTED", "message": "No note", "severity": "failed"}]}]})
+                with mock.patch.object(RF, "_context_for", return_value=""), mock.patch.object(
+                        RF, "_read_intent", return_value={"intent": "question", "instruction": "what is the balance", "rejected": flag}):
+                    answer, _ = RF._reply(work, "AR", "what is the balance of the sentence", {})
+                self.assertEqual("CAUSE_UNSUPPORTED" in answer, shown)
 
     def test_when_the_intent_could_not_be_read_nothing_is_written_or_answered_on_a_guess(self):
         """2026-12-09, the owner: no fallback to a list of words, the model controls it. The person is asked to say it again."""
@@ -205,7 +242,7 @@ class ChatRouting(unittest.TestCase):
         work.source.candidates["AR"] = SimpleNamespace(claims=[{"account": "AR", "text": sentence, "cites": ["F1"]}],
                                                         outcome={"verdicts": [{"account": "AR", "text": sentence, "verdict": "failed",
                                                                               "findings": [{"code": "CAUSE_UNSUPPORTED", "message": "No source note supports this explanation", "severity": "failed"}]}]})
-        with mock.patch.object(RF, "_context_for", return_value=""), mock.patch.object(RF, "_read_intent", return_value={"intent": "question", "instruction": "why was this sentence rejected"}):
+        with mock.patch.object(RF, "_context_for", return_value=""), mock.patch.object(RF, "_read_intent", return_value={"intent": "question", "instruction": "why was this sentence rejected", "rejected": True}):
             answer, failed = RF._reply(work, "AR", "why was this sentence rejected", {})
         self.assertFalse(failed)
         self.assertIn(sentence, answer)

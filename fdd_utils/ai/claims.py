@@ -630,10 +630,16 @@ def _used_as_verb(text: str, label: str) -> bool:
 #: a point date written directly against a flow word ("2026年3月31日营业收入", "截至2026年3月31日的财务费用", "目标公司营业收入于2026年3月31日为…"): the flow has
 #: no balance date. A period's end ("截至2026年3月31日止三个月", "2026年3月31日止期间") is followed by 止 and does not match, and neither does the END of a
 #: range ("2026年1月1日至2026年3月31日的营业收入", "计提至2026年3月31日的费用": a date after 至 (but 截至 is not one) or 到), which is a period written out.
+#: A range is a period whichever way it is written, so a date that opens one (followed by 至 / 到 / 起 or a dash) and a date that closes one (after a dash or
+#: wave: "2026年1月1日-2026年3月31日营业收入", "营业收入在2026年1月1日至2026年3月31日期间") are not points either; the first fix knew only 至 and 到 before
+#: the date and 止 after it, and a review of 2026-12-09 showed eight right wordings refused.
 #: Not caught on purpose: "截至2026年3月31日，营业收入为…" with a comma, which is how a year-to-date figure is written and is often right (a first version
-#: caught it, and flagged 80 generated sentences a book and a test's right sentences).
+#: caught it, and flagged 80 generated sentences a book and a test's right sentences), and the same date with a word between it and the flow word
+#: ("截至2026年3月31日目标公司营业收入"): any list of such words is a list of guesses, and a flow figure read as a balance is still caught by the checks of
+#: its period and its figure.
 _FLOW_WORD = r"(?:营业收入|营业成本|收入|成本|费用|利润|税金及附加)"
-_FLOW_DATE = r"(?<!(?<!截)至)(?<!到)(?:\d{4}年\d{1,2}月\d{1,2}日|\d{4}-\d{2}-\d{2})(?!止)"
+_FLOW_DATE = (r"(?<!(?<!截)至)(?<!到)(?<![-—–－~～])(?:\d{4}年\d{1,2}月\d{1,2}日|\d{4}-\d{2}-\d{2})"
+              r"(?!止)(?!\s*[至到起\-—–－~～])")
 _FLOW_AT_DATE = re.compile(_FLOW_DATE + r"\s*(?:的)?\s*" + _FLOW_WORD + "|" + _FLOW_WORD + r"\s*(?:于|在)\s*" + _FLOW_DATE)
 _ADJUST_WORDS = ("调增", "调减")
 _ORG = re.compile(r"[一-鿿A-Za-z（）()·]{2,40}?(?:股份有限公司|有限责任公司|有限公司|分公司|公司|银行|事务所|集团)")
@@ -953,25 +959,25 @@ def direction_words(text: str) -> List[Dict[str, Any]]:
     # refused as claiming an increase, 2026-11-09 review)
     # "同期新增租赁面积仅53,975平方米": a word whose first number is an area or a count speaks of that, not of an amount (a right sentence on a
     # revenue fall was marked DIRECTION_UNBOUND for this 新增, a book in the app, 2026-12-07)
-    return [{"start": m.start(), "end": m.end(), "sign": _loss_sign(text, m), "word": m.group(0)}
+    return [{"start": m.start(), "end": m.end(), "sign": _DIRECTION_WORDS[m.group(0).lower()], "word": m.group(0)}
             for m in _DIRECTION_RE.finditer(text) if not re.search(r"(?:无|未|没有|并无|尚无|不)\s*$", text[max(0, m.start() - 3):m.start()])
             and not _COUNT_AFTER.match(text[m.end():])]
 
 
-#: Words that speak of the SIZE of something. Beside a loss the size and the figure move the other way: a deficit of -7,067.7 against -6,362.1 is
-#: 扩大 (the figure fell by 705.6), and 收窄 is the figure rising. The prompt teaches "累计亏损X万元，较上年末扩大Y万元" for a balance below zero
-#: (2026-12-09, BUYSIDE_RULES 13), and the verifier read 扩大 as a rise of the figure and refused it as SIGN_ERROR, while the wording the rule forbids
-#: (减少) passed. Only these two words turn, and only in a sentence that says 亏损 before them; 增加 / 减少 are read as before.
-_SIZE_WORDS = {"扩大": 1, "收窄": -1}
+#: Words that speak of the SIZE of something, not of where its figure sits on the number line. Beside a balance below zero the two move apart: a
+#: deficit of -7,067.7 against -6,362.1 is 扩大 (the figure fell by 705.6) and 收窄 is the figure rising. The prompt teaches "累计亏损X万元，较上年末
+#: 扩大Y万元" (BUYSIDE_RULES 13) and the verifier read 扩大 as a rise of the figure, refusing it as SIGN_ERROR while the wording the rule forbids (减少)
+#: passed (2026-12-09). The first fix turned the word when the sentence said 亏损 before it; a review the same day showed a sentence that says
+#: 亏损 of the company and 扩大 of its revenue turned wrongly, and 亏损 written after the word not at all. The words of the sentence cannot say what
+#: the word is about; the cited figures can: a movement whose two ends are both below zero is read by its size (`magnitude`), any other by its figure.
+_SIZE_WORDS = {"扩大", "收窄"}
 
 
-def _loss_sign(text: str, match: "re.Match[str]") -> int:
-    sign = _DIRECTION_WORDS[match.group(0).lower()]
-    if match.group(0) in _SIZE_WORDS:
-        start = max([m.end() for m in re.finditer(r"[。；;\n]", text[:match.start()])] + [0])
-        if "亏损" in text[start:match.start()]:
-            return -sign
-    return sign
+def _size_change(before: Optional[float], after: Optional[float], value: float) -> float:
+    """The movement of a quantity's size: |after| - |before| when both ends are below zero, otherwise the movement itself."""
+    if before is not None and after is not None and before < 0 and after < 0:
+        return abs(after) - abs(before)
+    return value
 
 
 _COUNT_AFTER = re.compile(r"[^，,。；;\d%元]{0,12}?\d[\d,]*(?:\.\d+)?\s*(?:平方米|平米|㎡|亩|家|户|人|名|间|套|台|辆|吨|笔|份|张|个(?!百分点))")
@@ -1146,6 +1152,12 @@ def verify_directions(text: str, line_names: List[str], amount_truths: List[Dict
                 return {_sign(narrowed[0]["value"])}
         return None
 
+    def readings(w: Dict[str, Any], truths: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """扩大 / 收窄 speak of the size of the quantity: the cited movements as they move its size (see _SIZE_WORDS)."""
+        if w["word"] in _SIZE_WORDS:
+            return [{**t, "value": t["magnitude"]} if t.get("magnitude") is not None else t for t in truths]
+        return truths
+
     seen_unsupported = set()
     adjusted = set()
     for i in infos:
@@ -1166,7 +1178,7 @@ def verify_directions(text: str, line_names: List[str], amount_truths: List[Dict
         w, subject, line = i["w"], i["subject"], i["line"]
         if not subject or id(i) in adjusted:
             continue
-        truths = _pick(share_truths if subject == "share" else amount_truths, line)
+        truths = readings(w, _pick(share_truths if subject == "share" else amount_truths, line))
         signs = {_sign(t["value"]) for t in truths}
         if len(signs) > 1 and subject != "share":
             signs = by_written_amount(w, truths) or signs
@@ -1198,11 +1210,11 @@ def verify_directions(text: str, line_names: List[str], amount_truths: List[Dict
         w, line = i["w"], i["line"]
         if i["subject"] or id(i) in adjusted:
             continue
-        truths = _pick(amount_truths, line) + [t for t in share_truths if not line or t["line"] == line]
+        truths = readings(w, _pick(amount_truths, line) + [t for t in share_truths if not line or t["line"] == line])
         signs = {_sign(t["value"]) for t in truths}
         others = [o for o in result_words if o is not i and o["w"]["sign"] != w["sign"]]
         if len(signs) > 1:
-            bound = by_written_amount(w, _pick(amount_truths, line))
+            bound = by_written_amount(w, readings(w, _pick(amount_truths, line)))
             if bound:                                # the written amount says which movement: a mismatch is a sign error
                 signs, others = bound, []
         if not truths and note_signs and w["sign"] in note_signs:
@@ -2304,10 +2316,12 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
     up, down = _has(text, _UP), _has(text, _DOWN)
     if percents or up or down or cited_derived or _has(text, _ANNUAL_ANY):
         checked.add("arithmetic")
-    amount_truths = [{"line": "", "value": d["value"], "ref": d["ref"], "periods": list(d.get("periods") or [])}
+    amount_truths = [{"line": "", "value": d["value"], "ref": d["ref"], "periods": list(d.get("periods") or []),
+                      "magnitude": _size_change(d.get("base"), d.get("end"), d["value"])}
                      for d in cited_derived if d.get("kind") == KIND_MOVEMENT and d.get("value") is not None]
     amount_truths += [{"line": a["line"] if a["role"] in _LINE_ROLES else "", "value": b["value"] - a["value"],
-                       "ref": f"movement({a['ref']},{b['ref']})", "periods": [a["period"], b["period"]]} for a, b in pairs]
+                       "ref": f"movement({a['ref']},{b['ref']})", "periods": [a["period"], b["period"]],
+                       "magnitude": _size_change(a["value"], b["value"], b["value"] - a["value"])} for a, b in pairs]
     if True:
         # the sentence decides how a deduction line's share is read: a minus sign on any percentage means signed,
         # none means its size (as an unsigned share is accepted as the size above)
