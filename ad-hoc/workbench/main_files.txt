@@ -128,6 +128,7 @@ ad-hoc/workbench/test_sheet_visibility.py
 ad-hoc/workbench/test_slim_compare.py
 ad-hoc/workbench/test_stale_files.py
 ad-hoc/workbench/test_state.py
+ad-hoc/workbench/test_subtable_selection.py
 ad-hoc/workbench/test_tab_context.py
 ad-hoc/workbench/test_text_transfer.py
 ad-hoc/workbench/test_ui_jobs.py

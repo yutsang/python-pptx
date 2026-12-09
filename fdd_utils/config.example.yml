@@ -278,29 +278,59 @@ pptx:
     # _append_table_accounts_to_distribution) -- set false to compare.
     # FDD_SUBTABLES=0/1 in the environment overrides whatever is here.
     enabled: true
-    # Fewest components a breakdown must have before it is worth a table.
+    # Which accounts get a table at all (2026-12-09, after a review of the two
+    # reference reports: of 86 pages only 营业收入 and 营业成本 ever had one,
+    # and a real export drew five, four of them on one slide). An account in
+    # helpers._TABLE_TIERS only: 营业收入/营业成本 (tier 1), fixed assets and
+    # investment property (2), 应收/应付/其他应付/长期应付 (3, and at least
+    # share_balance of that side of the balance sheet), 管理费用/销售费用 (4,
+    # and at least share_income of revenue or of cost). Never a table, the
+    # `never` list below. Only the SUBSTANTIAL lines count against the lines
+    # a table needs: a line is the tail (folded into 其他) when it is under
+    # row_floor in every period or under row_share of the account in every
+    # period. inspect_databook's 3c prints the reason for every account.
+    #
+    # Substantial lines a tier 1 account needs (营业收入, 营业成本).
     # Below this the lead-in sentence already names every one of them, so
     # the table is pure repetition -- a real export drew a 2-row
-    # 管理费用 table under "主要包括管理费用-行政及管理层调整". 3 drops six
-    # of that deck's seventeen tables. Set 2 for the old behaviour.
+    # 管理费用 table under "主要包括管理费用-行政及管理层调整". Set 2 for the old
+    # behaviour.
     min_rows: 3
+    # Substantial lines for fixed assets / investment property, and for the
+    # tiers that must also reach a share of their statement.
+    min_rows_other: 4
+    min_rows_conditional: 5
+    # A line under this (raw currency units, the scale the frames use) in
+    # every period, or under row_share of its account in every period, is
+    # the tail and is not counted.
+    row_floor: 50000
+    row_share: 0.03
+    # Size an account must reach in its statement (tested only when the deck
+    # embeds the statement; otherwise the lines are the only test).
+    share_balance: 0.05
+    share_income: 0.10
+    # Never a table whatever the sheet carries (mapping keys): a sentence says
+    # it better, and for 财务费用 the table beside the statement flips the sign.
+    # never: [Tax and Surcharges, Tax payable, Fin Exp, Cash, Prepayments, Other CL]
     # Tables in the WHOLE deck, both statements together (not per statement).
     # Enforced by _select_deck_subtables before either statement is planned,
     # since the per-statement planner runs BS first and cannot see the budget.
-    max_per_deck: 5
+    # 5 until 2026-12-09; the reference reports have 0 to 2 an entity.
+    max_per_deck: 3
     # Lines a drawn table shows above its total (2026-10-20). Past this the
     # smallest lines are folded into one 其他/Others line, so the total still
     # ties; children (indented drill-downs) go first. Adjustment lines are
     # always kept. Roll-forward and grouped tables (原值/累计折旧/净值) are
     # never folded. 0 = show every line the sheet has (the old behaviour).
     max_rows: 8
-    # When more accounts qualify than max_per_deck allows, the INCOME
-    # STATEMENT is served first and the balance sheet takes what is left --
-    # a BS account's question is "how much", which the embedded BS grid
-    # already answers, while an IS account's is "made of what". This order is
-    # helpers._STATEMENT_PRIORITY and is strict: an income statement with 5
-    # qualifying accounts leaves the balance sheet none. inspect_databook's
-    # 3c prints every rejection, so check there before an expensive run.
+    # When more accounts qualify than max_per_deck allows, the tier decides
+    # first, then the INCOME STATEMENT before the balance sheet (a BS
+    # account's question is "how much", which the embedded BS grid already
+    # answers, while an IS account's is "made of what"; helpers.
+    # _STATEMENT_PRIORITY). Until 2026-12-09 this order was strict and the
+    # only thing that decided, which is how five tables filled a deck.
+    # inspect_databook's 3c prints every rejection, so check there before an
+    # expensive run.
     #
     # Within a statement, ranking falls to this list of mapping keys
     # (mappings.yml, not sheet names); blank = helpers._TABLE_PRIORITY_DEFAULT.

@@ -1641,7 +1641,10 @@ def check_subtable_readiness(databook_path: str, dfs: Dict[str, pd.DataFrame]) -
         settings = gen.pptx_settings
         tables_cfg = (settings.get("presentation_tables") or {})
         print(f"\n  [3] selection  min_rows={tables_cfg.get('min_rows', 3)}  "
-              f"max_per_deck={tables_cfg.get('max_per_deck', 5)}   (income statement first)")
+              f"max_per_deck={tables_cfg.get('max_per_deck', 3)}   (tier first: 营业收入/营业成本, then fixed assets and investment property, "
+              f"then 应收/应付/其他应付/长期应付, then 管理费用/销售费用; an account in no tier or on the never list gets none)"
+              f"\n      The size of an account against its statement is read at the deck export, from the statements it embeds: "
+              f"it is NOT tested here, so an account that passes below on its lines can still be left out of the deck as too small.")
 
         # Run the deck-level selector itself, on both statements at once,
         # exactly as export_pptx_from_structured_data_combined does -- the cap
@@ -1687,9 +1690,9 @@ def check_subtable_readiness(databook_path: str, dfs: Dict[str, pd.DataFrame]) -
         if drawn_total != len(ok):
             print("     A rejected account is NOT losing content: it keeps its full commentary"
                   "\n     and returns to normal packing, with a dangling '明细如下：' trimmed."
-                  "\n     Tune with pptx.presentation_tables.min_rows / max_per_deck;"
-                  "\n     min_rows=2 + a large max_per_deck is the old draw-everything"
-                  "\n     behaviour.")
+                  "\n     Tune with pptx.presentation_tables.min_rows / min_rows_other /"
+                  "\n     min_rows_conditional / row_floor / row_share / share_balance /"
+                  "\n     share_income / never / max_per_deck (config.example.yml).")
 
 
 def check_statement_table_units(bs_is_results: Dict[str, Any]) -> None:

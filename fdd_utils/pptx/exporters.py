@@ -131,9 +131,11 @@ def export_pptx_from_structured_data_combined(
         # planned -- the cap is per DECK and the income statement outranks the
         # balance sheet, neither of which can be honoured from inside the
         # per-statement planner that runs BS first. See _select_deck_subtables.
-        from .helpers import _select_deck_subtables
+        from .helpers import _select_deck_subtables, statement_totals
+        # The statements the deck embeds say how large an account is: a table of 应付账款 is worth a slot at 20% of the liabilities and
+        # not at 0.4% of them. Without a statement (a deck of schedule tabs only) the lines of the table are the only test.
         for rejected_item, reason in _select_deck_subtables(
-            [("BS", bs_data), ("IS", is_data)], generator.pptx_settings,
+            [("BS", bs_data), ("IS", is_data)], generator.pptx_settings, statement_totals(bs_is_results),
         ):
             _stage_log(
                 f"Subtable not drawn for "

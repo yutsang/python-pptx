@@ -546,27 +546,100 @@ _TABLE_PRIORITY_DEFAULT = (
 #: rejection, so a balance-sheet shutout is visible before the deck is built.
 _STATEMENT_PRIORITY = ("IS", "BS")
 
+#: 2026-12-09, a review of the two reference reports (86 pages) against a real export: of the 12 + 9 entities' IS pages, only 营业收入 and
+#: 营业成本 ever carried a table, the balance sheet none; the export drew five on one entity, four of them on one slide (管理费用 of
+#: 20.5万 as an 11-line table of a few thousand yuan each, 税金及附加 as a 3-line table under a sentence that had already given the three
+#: figures, 财务费用 with the opposite sign to the statement). The two rules above (min_rows 3, five a deck, IS before BS) let every IS
+#: account in. They are kept as the outer limits and a TIER is now asked first: which accounts may have a table at all, how many lines of
+#: it must be substantial, and for the balance-sheet and expense accounts how large the account is in its statement. This replaces, for
+#: the cap, the owner's earlier "全deck5個而且優先是is" (the five was a ceiling for a deck that drew everything it could, which is not
+#: what the reference reports show); the order among the tables that are drawn is by tier first, then the statement, then the list above.
+#:
+#: (tier, mapping keys, the setting that holds the lines needed, which statement total the account must reach a share of)
+_TABLE_TIERS = (
+    (1, ("OI", "OC"), "min_rows", None),
+    (2, ("NCA", "IP"), "min_rows_other", None),
+    (3, ("AR", "AP", "OP", "Long-term payables"), "min_rows_conditional", "balance"),
+    (4, ("GA", "Selling cost"), "min_rows_conditional", "income"),
+)
+
+#: Never a table, whatever the sheet carries: a sentence says it better, and for 财务费用 a table of its three or four items beside the
+#: statement flips the sign (an expense shown positive under a statement that shows it negative). Overridable, the list of mapping keys,
+#: as pptx.presentation_tables.never.
+_TABLE_NEVER_DEFAULT = ("Tax and Surcharges", "Tax payable", "Fin Exp", "Cash", "Prepayments", "Other CL")
+
+#: Which total of the balance sheet an account's size is read against.
+_BALANCE_SIDE = {"AR": "assets", "NCA": "assets", "IP": "assets", "AP": "liabilities", "OP": "liabilities",
+                 "Long-term payables": "liabilities"}
+
+_STATEMENT_TOTAL_LABELS = (
+    ("assets", "balance_sheet", re.compile(r"^(total assets|资产总计|资产合计|总资产|資產總計|資產合計|資產總額)$", re.I)),
+    ("liabilities", "balance_sheet", re.compile(r"^(total liabilities|负债合计|负债总计|负债总额|總負債|負債合計|負債總計)$", re.I)),
+    ("revenue", "income_statement", re.compile(r"^(营业收入|营业总收入|營業收入|operating income|operating revenue|revenue|total revenue|turnover)$", re.I)),
+    ("cost", "income_statement", re.compile(r"^(营业成本|營業成本|operating costs?|cost of (goods )?sold|cost of sales|cost of revenue|cogs)$", re.I)),
+)
+
+
+def statement_totals(bs_is_results: Optional[Dict[str, Any]]) -> Dict[str, float]:
+    """{"assets", "liabilities", "revenue", "cost"} from the balance sheet and the income statement the deck embeds: the largest absolute
+    figure of the line over its periods (its latest period can be nil or a part year, and a share is only ever asked of the size of an
+    account, not of a period). A line the statement does not carry is absent, and the selection then skips the test that needed it."""
+    out: Dict[str, float] = {}
+    for name, frame_key, label in _STATEMENT_TOTAL_LABELS:
+        frame = (bs_is_results or {}).get(frame_key)
+        if frame is None or getattr(frame, "empty", True) or len(frame.columns) < 2:
+            continue
+        label_col = frame.columns[0]
+        peak = 0.0
+        for _i, row in frame.iterrows():
+            text = re.sub(r"[\s:：]+", " ", str(row[label_col] or "")).strip()
+            if not label.match(text):
+                continue
+            for column in frame.columns[1:]:
+                value = row[column]
+                if isinstance(value, (int, float)) and value == value:
+                    peak = max(peak, abs(float(value)))
+        if peak > 0:
+            out[name] = peak
+    return out
+
 
 def _select_presentation_tables(
     candidates: List[Tuple[Dict[str, Any], Dict[str, Any]]],
     settings: Optional[Dict[str, Any]] = None,
+    totals: Optional[Dict[str, float]] = None,
 ) -> Tuple[List[Tuple[Dict[str, Any], Dict[str, Any]]], List[Tuple[Dict[str, Any], str]]]:
     """Which table-bearing accounts actually get a native table.
 
     Every account that CAN have a table used to get one. A real entity
     export then put 17 tables on 6 slides -- five on one page -- and read as
-    a data dump rather than a report. Two independent reasons an account
-    should not spend a whole slot on a table:
+    a data dump rather than a report. Reasons an account should not spend a
+    whole slot on a table:
 
     1. **The table says nothing the sentence didn't.** 管理费用's read
        "主要包括管理费用-行政及管理层调整。明细如下：" above a table whose
-       two rows were 管理费用-行政 and 管理层调整. Same for 长期借款, 预付
-       款项, 销售费用, 货币资金, 应付账款 -- six of the seventeen. A table
-       earns its space by showing MORE than a sentence can carry, and a
-       sentence carries about three components comfortably; hence min_rows.
-    2. **There is only so much page.** Past a handful, tables stop being
-       exhibits and become the deck. max_per_deck caps them; _STATEMENT_
-       PRIORITY then _TABLE_PRIORITY_DEFAULT decide which survive.
+       two rows were 管理费用-行政 and 管理层调整. A table earns its space by
+       showing MORE than a sentence can carry, and a sentence carries about
+       three components comfortably. Lines that are small in every period
+       (under `row_floor`, or under `row_share` of the account in every
+       period) are the tail the table would fold into 其他, so only the
+       SUBSTANTIAL lines are counted against the lines a table needs; the
+       folded 其他 line itself does not count.
+    2. **Some accounts are never a table** (`never`; 税金及附加, 应交税费,
+       财务费用, 货币资金, 预付款项, 其他流动负债): a sentence is clearer, and
+       for 财务费用 the table beside the statement flips the sign.
+    3. **Only a few accounts are one in a due-diligence report at all**
+       (_TABLE_TIERS): 营业收入 and 营业成本 from `min_rows` lines, fixed
+       assets and investment property from `min_rows_other`, 应收/应付/其他应付/
+       长期应付 from `min_rows_conditional` and only when the account is at
+       least `share_balance` of its side of the balance sheet, 管理费用 and
+       销售费用 the same lines and at least `share_income` of revenue or of
+       cost. An account in no tier gets no table. The share is only tested
+       when `totals` (statement_totals) is given; without it the lines are
+       the only test and the reason says the size was not checked.
+    4. **There is only so much page.** `max_per_deck` (3) caps them; tier,
+       then _STATEMENT_PRIORITY, then _TABLE_PRIORITY_DEFAULT decide which
+       survive.
 
     The cap is DECK-wide, so this has to be called once with both statements'
     accounts (see _select_deck_subtables) -- capping each statement separately
@@ -591,12 +664,27 @@ def _select_presentation_tables(
             return default
         return value if value >= 0 else default
 
-    min_rows = _int_setting("min_rows", 3)
-    max_tables = _int_setting("max_per_deck", 5)
+    def _float_setting(name: str, default: float) -> float:
+        try:
+            value = float(tables.get(name, default))
+        except (TypeError, ValueError):
+            return default
+        return value if value >= 0 else default
+
+    needed_rows = {"min_rows": _int_setting("min_rows", 3),
+                   "min_rows_other": _int_setting("min_rows_other", 4),
+                   "min_rows_conditional": _int_setting("min_rows_conditional", 5)}
+    max_tables = _int_setting("max_per_deck", 3)
+    row_floor = _float_setting("row_floor", 50000.0)       # raw yuan, the unit every account's frame uses
+    row_share = _float_setting("row_share", 0.03)
+    shares = {"balance": _float_setting("share_balance", 0.05), "income": _float_setting("share_income", 0.10)}
+    never = tables.get("never")
+    never = {str(k).strip().lower() for k in (never if isinstance(never, (list, tuple)) else _TABLE_NEVER_DEFAULT)}
     priority = tables.get("priority")
     if not isinstance(priority, (list, tuple)) or not priority:
         priority = _TABLE_PRIORITY_DEFAULT
     rank_of = {str(key).strip().lower(): i for i, key in enumerate(priority)}
+    tier_of = {str(k).strip().lower(): (tier, rule, side) for tier, keys, rule, side in _TABLE_TIERS for k in keys}
 
     kept: List[Tuple[Dict[str, Any], Dict[str, Any]]] = []
     dropped: List[Tuple[Dict[str, Any], str]] = []
@@ -607,43 +695,82 @@ def _select_presentation_tables(
         # strength of its own headings.
         return len([r for r in (table.get("rows") or []) if not r.get("is_header")])
 
-    substantial: List[Tuple[Dict[str, Any], Dict[str, Any]]] = []
+    def _peak(values: Dict[str, Any]) -> float:
+        return max((abs(float(v)) for v in (values or {}).values() if isinstance(v, (int, float)) and v == v), default=0.0)
+
+    def _substantial_count(table: Dict[str, Any]) -> int:
+        """Lines that are not the tail: at least row_floor in some period AND at least row_share of the account's own total in some
+        period. A table with no total of its own is judged on the floor alone."""
+        total = {p: abs(float(v)) for p, v in ((table.get("total_row") or {}).get("values") or {}).items()
+                 if isinstance(v, (int, float)) and v == v}
+        count = 0
+        for row in table.get("rows") or []:
+            if row.get("is_header"):
+                continue
+            values = {p: abs(float(v)) for p, v in (row.get("values") or {}).items() if isinstance(v, (int, float)) and v == v}
+            if not values or max(values.values()) < row_floor:
+                continue
+            if total and not any(v >= row_share * total[p] for p, v in values.items() if total.get(p)):
+                continue
+            count += 1
+        return count
+
+    def _account_size(table: Dict[str, Any]) -> float:
+        size = _peak((table.get("total_row") or {}).get("values"))
+        if size:
+            return size
+        return sum(_peak(r.get("values")) for r in (table.get("rows") or []) if not r.get("is_header"))
+
+    def _key_of(item: Dict[str, Any]) -> str:
+        return str(item.get("mapping_key") or item.get("account_name") or "").strip().lower()
+
+    admitted: List[Tuple[Dict[str, Any], Dict[str, Any], int, int]] = []
     for item, table in candidates:
-        n_rows = _component_count(table)
-        if n_rows < min_rows:
-            dropped.append((
-                item,
-                f"only {n_rows} component(s), below min_rows={min_rows} -- "
-                f"the lead-in sentence already names them",
-            ))
+        key = _key_of(item)
+        label = str(item.get("mapping_key") or item.get("account_name") or key)
+        if key in never:
+            dropped.append((item, f"{label} is never drawn as a table (pptx.presentation_tables.never): a sentence says it more clearly"))
             continue
-        substantial.append((item, table))
+        if key not in tier_of:
+            dropped.append((item, f"{label} is in no tier: only {', '.join(k for _t, keys, _r, _s in _TABLE_TIERS for k in keys)} may have a table"))
+            continue
+        tier, rule, side = tier_of[key]
+        n_all, n_sub = _component_count(table), _substantial_count(table)
+        if n_sub < needed_rows[rule]:
+            dropped.append((item, f"only {n_sub} substantial line(s) of {n_all} (a line is substantial from {row_floor:,.0f} and "
+                                  f"{row_share:.0%} of the account in some period), {rule}={needed_rows[rule]} needed -- "
+                                  f"the lead-in sentence already names them"))
+            continue
+        if side:
+            names = (_BALANCE_SIDE.get(next((k for k in _BALANCE_SIDE if k.lower() == key), ""), "assets"),) if side == "balance" else ("revenue", "cost")
+            known = {name: (totals or {})[name] for name in names if (totals or {}).get(name)}
+            if known:
+                size = _account_size(table)
+                best = max(size / total for total in known.values())
+                if best < shares[side]:
+                    dropped.append((item, f"{label} is {best:.1%} of {'/'.join(known)} (its largest total over the periods, against the statement's), under "
+                                          f"share_{side}={shares[side]:.0%}: not material enough for a table"))
+                    continue
+            # no total to read it against: admitted on its lines, which the log says
+        admitted.append((item, table, tier, n_sub))
 
     if max_tables == 0:
-        return [], dropped + [(item, "max_per_deck=0") for item, _ in substantial]
+        return [], dropped + [(item, "max_per_deck=0") for item, _t, _tier, _n in admitted]
 
-    def _sort_key(pair: Tuple[Dict[str, Any], Dict[str, Any]]) -> Tuple[int, int, int, str]:
-        item, table = pair
-        key = str(item.get("mapping_key") or item.get("account_name") or "").strip().lower()
+    def _sort_key(entry: Tuple[Dict[str, Any], Dict[str, Any], int, int]) -> Tuple[int, int, int, int, str]:
+        item, table, tier, n_sub = entry
+        key = _key_of(item)
         statement = str(item.get("_statement_type") or "").strip().upper()
         statement_rank = (_STATEMENT_PRIORITY.index(statement)
                           if statement in _STATEMENT_PRIORITY else len(_STATEMENT_PRIORITY))
-        # Absent from the priority list is not a demerit against a LOWER-
-        # ranked listed account, only against the listed ones -- so unlisted
-        # accounts sort after the list and among themselves by how much their
-        # table actually shows.
-        return (statement_rank, rank_of.get(key, len(rank_of)),
-                -_component_count(table), key)
+        return (tier, statement_rank, rank_of.get(key, len(rank_of)), -n_sub, key)
 
-    ordered = sorted(substantial, key=_sort_key)
-    kept = ordered[:max_tables]
-    for item, table in ordered[max_tables:]:
-        statement = str(item.get("_statement_type") or "").strip().upper()
-        note = f" -- {statement} ranks after {_STATEMENT_PRIORITY[0]}" if statement == "BS" else ""
+    ordered = sorted(admitted, key=_sort_key)
+    kept = [(item, table) for item, table, _tier, _n in ordered[:max_tables]]
+    for item, table, tier, n_sub in ordered[max_tables:]:
         dropped.append((
             item,
-            f"over max_per_deck={max_tables} "
-            f"({_component_count(table)} component(s), ranked below the ones kept){note}",
+            f"over max_per_deck={max_tables} (tier {tier}, {n_sub} substantial line(s), ranked below the ones kept)",
         ))
 
     # Restore the statement's own reading order: the ranking decides WHICH
@@ -663,6 +790,7 @@ _SUBTABLE_DECISION_KEY = "_subtable_ok"
 def _select_deck_subtables(
     statements: List[Tuple[str, List[Dict[str, Any]]]],
     settings: Optional[Dict[str, Any]] = None,
+    totals: Optional[Dict[str, float]] = None,
 ) -> List[Tuple[Dict[str, Any], str]]:
     """Rules on the WHOLE deck's tables at once, tagging each account.
 
@@ -688,7 +816,7 @@ def _select_deck_subtables(
             item["_statement_type"] = statement_type
             candidates.append((item, table))
 
-    kept, dropped = _select_presentation_tables(candidates, settings)
+    kept, dropped = _select_presentation_tables(candidates, settings, totals)
     keep_ids = {id(item) for item, _table in kept}
     for item, _table in candidates:
         item[_SUBTABLE_DECISION_KEY] = id(item) in keep_ids

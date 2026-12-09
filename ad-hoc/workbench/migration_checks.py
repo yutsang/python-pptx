@@ -38,6 +38,7 @@ SUITES = [
     "test_evidence_contract",
     "test_sheet_visibility",
     "test_tab_context",
+    "test_subtable_selection",
     "test_same_tab_support",
     "test_extraction_reuse",
     "test_variants_build",
