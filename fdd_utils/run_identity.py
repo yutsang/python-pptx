@@ -14,7 +14,7 @@ summary the deck shipped with, and a guarantee that a re-export calls no model.
 * ``section_summaries.json`` -- written by ``build_section_summaries``
   (fdd_utils/ui/pptx_export.py) on the CLI and in the app alike.
 * ``checkpoint.jsonl`` -- already carries each account's frame fingerprint
-  (fdd_utils/ai/evidence.py), which is what lets a run with no identity file,
+  (fdd_utils/agent/session.py: frame_fingerprint), which is what lets a run with no identity file,
   e.g. one started from the app, still be checked account by account.
 
 ``inspect_databook.py --from-run`` reads all three; ``offline_provider_block``

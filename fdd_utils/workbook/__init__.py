@@ -131,17 +131,6 @@ from .preflight import (  # noqa: F401
     _strip_leading_date_fragment,
     _visible_non_blank_sheets,
 )
-from .table_debug import (  # noqa: F401
-    RowClassification,
-    TableInspection,
-    TableSection,
-    clear_workbook_caches,
-    get_table_inspection,
-    inspect_sheet,
-    inspect_workbook,
-    _find_header_rows,
-    _is_subtotal_or_total,
-)
 from .text_export import (  # noqa: F401
     TrimmedSheet,
     export_selected_tabs_to_file,
@@ -303,6 +292,7 @@ from .reconcile import (  # noqa: F401
     _should_compare_income_statement_as_absolute,
 )
 from .flow import (  # noqa: F401
+    clear_workbook_caches,
     logger,
     process_workbook_data,
 )

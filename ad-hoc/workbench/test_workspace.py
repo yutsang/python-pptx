@@ -681,7 +681,7 @@ class BaseRun(unittest.TestCase):
     def setUp(self):
         import pandas as pd
         from fdd_utils.agent.export import session_delivery
-        from fdd_utils.ai.evidence import frame_fingerprint
+        from fdd_utils.agent.session import frame_fingerprint
         from fdd_utils.agent.session import check_base_run
         self.check, self.delivery, self.fp = check_base_run, session_delivery, frame_fingerprint
         self.dfs = {"A": pd.DataFrame({"x": [1.0, 2.0]}), "B": pd.DataFrame({"x": [3.0, 4.0]})}

@@ -130,7 +130,7 @@ aeb8855218ccbc60  ad-hoc/workbench/test_ui_jobs.py
 1445790a8b9870df  ad-hoc/workbench/test_variants_build.py
 c4f388463da35639  ad-hoc/workbench/test_verify_update.py
 34ce76f9c6fb357a  ad-hoc/workbench/test_workbench_connectivity.py
-3f74350f975d8294  ad-hoc/workbench/test_workspace.py
+c182ccba628795ea  ad-hoc/workbench/test_workspace.py
 2765dfd791de3ce8  ad-hoc/workbench/test_workspace_flows.py
 de3d26947dc46728  ad-hoc/workbench/text_transfer.py
 e37208dd5d138b45  ad-hoc/workbench/trial_digest.py
@@ -168,7 +168,7 @@ f7ac51b82c68d254  fdd_utils/agent/investigate.py
 e88d25966e8f568e  fdd_utils/agent/playbooks.py
 ac2e2ad1af7b3a8f  fdd_utils/agent/probe.py
 1023a739f75995ce  fdd_utils/agent/routing.py
-cefef27e48f77730  fdd_utils/agent/session.py
+9d290c92942d3a6e  fdd_utils/agent/session.py
 90dc4f7cbf797fa9  fdd_utils/agent/state.py
 6aeb76a49cd8d85c  fdd_utils/agent/summary.py
 ec704e0e4a47b19f  fdd_utils/agent/tab_context.py
@@ -179,7 +179,6 @@ ec704e0e4a47b19f  fdd_utils/agent/tab_context.py
 fcdd5e76d0411437  fdd_utils/ai/claims.py
 38d7f7c636d93cea  fdd_utils/ai/client.py
 4a3d10c245f82315  fdd_utils/ai/config.py
-881a6e52b2a39211  fdd_utils/ai/evidence.py
 0e3a673b077436f2  fdd_utils/ai/evidence_contract.py
 6293b58d622ed656  fdd_utils/ai/facts.py
 d27c5fb6bc59717b  fdd_utils/ai/response_cache.py
@@ -203,7 +202,7 @@ c60c8844096964e7  fdd_utils/pptx/helpers.py
 1e2f68fbae3708a5  fdd_utils/pptx/payloads.py
 49d35ecbae00e993  fdd_utils/pptx/text.py
 892b54127e07d4f6  fdd_utils/report_lengths.yml
-a5b44950958ba1f2  fdd_utils/run_identity.py
+3382f189ca5121b5  fdd_utils/run_identity.py
 3a3f1cfcc2334223  fdd_utils/text_metrics.py
 dca9057cb84bc7b0  fdd_utils/ui/__init__.py
 14c7f1cd40fa18ba  fdd_utils/ui/agent_panel.py
@@ -219,13 +218,13 @@ fe31e7b4c0360e94  fdd_utils/ui/sidebar.py
 a9187a0e68f8285f  fdd_utils/ui/state.py
 90d13b3706384d43  fdd_utils/ui/views.py
 a380cad8f6129707  fdd_utils/usage_ledger.py
-d04ddb7918fb8dbd  fdd_utils/workbook/__init__.py
+805273c5cdb4a01b  fdd_utils/workbook/__init__.py
 3bdea9e88314c151  fdd_utils/workbook/analysis.py
 295763451eee1259  fdd_utils/workbook/authority.py
 3e31102939cf0ce8  fdd_utils/workbook/databook.py
 c2af722b1e599803  fdd_utils/workbook/digest.py
 e9bb5da0eb5a5ab6  fdd_utils/workbook/entity.py
-88595bf1a8cddbab  fdd_utils/workbook/flow.py
+09b13e42ab0048e6  fdd_utils/workbook/flow.py
 a622d4e3ea13ccf0  fdd_utils/workbook/image_support.py
 eef1a1f86d8abc8b  fdd_utils/workbook/inspector.py
 4f9b0d9a4d003120  fdd_utils/workbook/mapping.py
@@ -237,7 +236,6 @@ c983408f2a67e05a  fdd_utils/workbook/schedules.py
 cef061bf76d0d2d4  fdd_utils/workbook/selection.py
 bb75e295ea0212ad  fdd_utils/workbook/statements.py
 fe8408b972ffaa19  fdd_utils/workbook/supporting.py
-71a74324e78211cf  fdd_utils/workbook/table_debug.py
 5f905d0deafbfcf1  fdd_utils/workbook/text_export.py
 ccb21a6f980d0970  fdd_utils/workbook/visibility.py
 1d6db011140a2ccf  inspect_databook.py

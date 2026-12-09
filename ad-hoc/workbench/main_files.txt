@@ -194,7 +194,6 @@ fdd_utils/ai/__init__.py
 fdd_utils/ai/claims.py
 fdd_utils/ai/client.py
 fdd_utils/ai/config.py
-fdd_utils/ai/evidence.py
 fdd_utils/ai/evidence_contract.py
 fdd_utils/ai/facts.py
 fdd_utils/ai/response_cache.py
@@ -256,7 +255,6 @@ fdd_utils/workbook/schedules.py
 fdd_utils/workbook/selection.py
 fdd_utils/workbook/statements.py
 fdd_utils/workbook/supporting.py
-fdd_utils/workbook/table_debug.py
 fdd_utils/workbook/text_export.py
 fdd_utils/workbook/visibility.py
 inspect_databook.py

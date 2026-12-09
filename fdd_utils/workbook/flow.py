@@ -7,6 +7,9 @@ from .databook import build_dataframe_variants_from_normalized_results, extract_
 from .reconcile import reconcile_financial_statements
 from .digest import DIGEST_KEY, mark_reached
 from .authority import apply_financials_authority
+from .inspector import load_workbook_frames, profile_workbook
+from .preflight import _build_workbook_preflight_cached
+from .schedules import _build_indent_signal_index, _build_workbook_style_index
 import contextlib
 import io
 import logging
@@ -234,3 +237,16 @@ def process_workbook_data(
         "debug_output": debug_buffer.getvalue() if debug_buffer else "",
         "timings": {**timings, "total": time.perf_counter() - process_started},
     }
+
+
+def clear_workbook_caches():
+    """Clear all lru_cache entries for workbook profiling and loading."""
+    load_workbook_frames.cache_clear()
+    profile_workbook.cache_clear()
+    _build_workbook_preflight_cached.cache_clear()
+    # The openpyxl styles pass and its indent view were missing here: a new
+    # upload reusing a path already seen in this process kept the old file's
+    # indent/bold/outline signals. Now that the workbook profile is rebuilt per
+    # run from these caches, this is the invalidation that matters.
+    _build_workbook_style_index.cache_clear()
+    _build_indent_signal_index.cache_clear()
