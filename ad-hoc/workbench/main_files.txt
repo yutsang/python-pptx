@@ -157,11 +157,13 @@ fdd_utils/agent/chat_lookup.py
 fdd_utils/agent/codemap.py
 fdd_utils/agent/controller.py
 fdd_utils/agent/dispatch.py
+fdd_utils/agent/editorial.py
 fdd_utils/agent/explore.py
 fdd_utils/agent/export.py
 fdd_utils/agent/findings.py
 fdd_utils/agent/findings_metrics.py
 fdd_utils/agent/flag.py
+fdd_utils/agent/grading.py
 fdd_utils/agent/graph.py
 fdd_utils/agent/harness.py
 fdd_utils/agent/investigate.py

@@ -203,6 +203,32 @@ def apply_proposal(work: Any, key: str, session_state: Any) -> bool:
     return True
 
 
+def _auto(work: Any, key: str, session_state: Any) -> bool:
+    """agent.harness "autoapply": a reading proposed for `key` is applied here without a press of Apply when harness.autoapply says it can be (it moves
+    labels only, the tab ties) and is taken back by it when a total moved. The chat says which. True when the page must be drawn again."""
+    from ..agent import harness as HN
+    if not HN.on(work.source, "autoapply") or key not in work.source.proposals:
+        return False
+    lay = dict(work.source.proposals[key].get("layout") or {})
+    accepted = [a for a, c in work.source.candidates.items() if c.accepted]
+    with st.spinner("Reading the tab…"):
+        result = HN.autoapply(work, key)
+    if result.get("applied"):
+        (session_state.get(PENDING) or {}).pop(key, None)
+        session_state["layout_overrides"] = dict(work.layout_overrides)
+        stands = _accept_again(work, accepted)
+        if work.source.candidates:
+            session_state["pptx_ready"] = False
+        _say("assistant", f"I read {key} with {reading_text(lay)}: {result.get('rows')} rows get a new label, the figures and the totals did not move."
+             + (f" The comment of {', '.join(stands)} stands." if stands else "") + " Take it back from the tab if it is not what you want.", key)
+        return True
+    if result.get("reverted"):
+        _say("assistant", f"I tried to read {key} with {reading_text(lay)} and put it back: the total of {', '.join(result.get('moved') or [])} moved. "
+             "It stays as it was read.", key)
+        return True
+    return False
+
+
 def _accept_again(work: Any, accepted: List[str]) -> List[str]:
     """A reading moves labels and nothing else, but the rebinding that follows it asks again for every draft whose account's other lines moved
     (measured on a real book: 8 lines new and 8 gone in one account, its draft kept and verified, its acceptance withdrawn). The person who
@@ -854,6 +880,8 @@ def _chat(work: Any, accounts: List[str], current: str, session_state: Any, heig
             _answer(work, accounts, current, text, session_state)
             return
         for account in waiting:                              # the readings still waiting, last in the room where the person is looking
+            if _auto(work, account, session_state):
+                st.rerun()
             _proposal(work, account, session_state)
 
 
@@ -889,6 +917,8 @@ def _described(work: Any, key: str) -> Optional[Dict[str, Any]]:
 def _card(work: Any, key: str, d: Dict[str, Any], session_state: Any, ahead: bool) -> None:
     """What Python found in the tab, as a card with Apply (nothing at all when it found nothing)."""
     _detect(work, key, d, ahead)
+    if _auto(work, key, session_state):
+        st.rerun()
     _proposal(work, key, session_state, in_chat=False)
 
 
@@ -1130,6 +1160,9 @@ def _issues(work: Any, key: str, found: List[Any], notes: List[str], session_sta
     refused = _refused_details(pending["candidate"] if pending else work.source.candidates.get(key))
     blocked, review = [m for sev, m in found if sev == "blocked"], [m for sev, m in found if sev == "review"]
     quiet = [t for t in [_looked_text(work, key)] + _key_finding_lines(work, key) if t]
+    # agent.harness "editor": what the editor, reading the whole statement side by side, would have a person settle about this account
+    quiet += [f"Editor ({n.get('kind')}{'' if n.get('sentence') is None else ', sentence ' + str(int(n['sentence']) + 1)}): {n.get('note')}"
+              + (f" Ask: {n['ask']}" if n.get("ask") else "") for n in (getattr(work.source, "editorial", None) or {}).get(key, [])]
     if not (refused or blocked or review or notes or quiet):
         return
     counted = ([f"{len(refused)} refused sentence{'s' if len(refused) != 1 else ''}"] if refused else []) + ([f"{len(blocked)} blocks the deck"] if blocked else []) \

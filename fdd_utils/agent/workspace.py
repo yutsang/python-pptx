@@ -370,6 +370,23 @@ class WorkSession:
                             "sections": {s: {"dropped": e["dropped"], "calls": e["calls"], "error": e["error"]} for s, e in result.items()}})
         return result
 
+    def editorial_review(self, role: str = "escalation", accounts: Optional[List[str]] = None) -> Dict[str, Any]:
+        """agent.harness "editor": the finished paragraphs of each statement read side by side by one model (editorial.py). Rewrites nothing; its notes
+        are kept on the source session by account, where the page shows them and the delivery sidecar lists them as information."""
+        from . import editorial as ED
+        router = self._router()
+        if role not in router.roles:
+            role = R.ROLE_PRIMARY
+        keys = [k for k in (accounts or self.entity_accounts()) if k in self.source.contracts]
+        result = ED.review(self.source, router, role=role, accounts=keys)
+        self.source.editorial = ED.by_account(result)
+        self.events.append({"at": _now(), "type": "editorial", "role": role,
+                            "sections": {s: {"notes": len(e["notes"]), "dropped": e["dropped"], "calls": e["calls"], "error": e["error"]} for s, e in result.items()}})
+        from . import harness as HN
+        HN.log_event(self.source, "editor", notes=sum(len(e["notes"]) for e in result.values()), dropped=sum(e["dropped"] for e in result.values()),
+                     calls=sum(e["calls"] for e in result.values()), error="; ".join(e["error"] for e in result.values() if e["error"]))
+        return result
+
     def draft_entity(self, accounts: Optional[List[str]] = None, instruction: str = "", on_account: Optional[Callable[..., Any]] = None,
                      on_review: Optional[Callable[..., Any]] = None, instructions: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
         """Every in-scope account written from its own evidence, one edit turn each, accepted when the verifier passes it.
@@ -995,6 +1012,7 @@ class WorkSession:
             "events": self.events[-200:], "usage": self.usage_total, "model_calls": self.model_calls, "max_model_calls": self.max_model_calls,
             "budget": self.shared.to_dict(), "routing": self.policy.mode, "deck": self.deck,
             "plan": self.plan, "overview": self.source.overview,
+            **({"editorial": self.source.editorial} if getattr(self.source, "editorial", None) else {}),
             **({"book_state": self.source.book_state.to_dict()} if F.explore(self.config) and getattr(self.source, "book_state", None) is not None else {}),
             **({"harness": {"summary": self.memory.summary, "summary_upto": self.memory.summary_upto}} if self.memory.summary and F.harness_parts(self.config) else {}),
         }
@@ -1059,6 +1077,7 @@ class WorkSession:
             self.policy.escalate_tasks = list(self.policy.escalate_tasks or []) + ["dispatched"]
         if same:
             self.source.overview = dict(data.get("overview") or {})
+            self.source.editorial = dict(data.get("editorial") or {})
         mem = data.get("memory") or {}
         self.memory.history = list(mem.get("history") or [])
         saved = data.get("harness") or {}

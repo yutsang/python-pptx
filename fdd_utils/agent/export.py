@@ -19,6 +19,7 @@ from typing import Any, Dict, Iterable, List, Optional
 
 from ..ai import claims as cl
 from ..delivery import Finding, banner, decide_delivery, labelled_path, relabel_deck
+from . import harness as H
 from .session import SourceSession
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -45,7 +46,7 @@ def merged_results(session: SourceSession, accounts: List[str], first_generation
     results = {} if first_generation else copy.deepcopy(session.base_results or {})
     for account in accounts:
         candidate = session.candidates[account]
-        results[account] = cl.to_legacy_result(account, candidate.claims, candidate.outcome, flags=candidate.flags)
+        results[account] = cl.to_legacy_result(account, candidate.claims, candidate.outcome, flags=candidate.flags, grade=H.on(session, "grade"))
     if "__run_health__" not in results:
         results["__run_health__"] = {"zero_successful_calls": False, "accounts_on_fallback_bullet": [], "accounts_on_passthrough": [],
                                      "accounts_on_error_text": [], "accounts_without_prompt": [], "agent_path": True}
@@ -116,6 +117,10 @@ def session_delivery(session: SourceSession, results: Dict[str, Any], edited: It
                      "the sheet may belong to another entity or period")] if pairing["suspect"] else []
     edited = set(edited)
     extra += review_findings(session, [a for a in edited if a in results])
+    for account, notes in sorted((getattr(session, "editorial", None) or {}).items()):
+        # agent.harness "editor": what the editor would have a person settle, as information (it never changes the deck's status)
+        for note in notes:
+            extra.append(Finding("EDITORIAL_NOTE", "info", f"[{note.get('kind')}] {note.get('note')}" + (f" Ask: {note['ask']}" if note.get("ask") else ""), account))
     if first_generation:
         # nothing from a base run is in this deck, so nothing about one applies; the summary band is the written overview
         # (each sentence verified against its account), or else the exporter's splice
@@ -126,9 +131,18 @@ def session_delivery(session: SourceSession, results: Dict[str, Any], edited: It
             candidate = session.candidates.get(account)
             if candidate is not None and not candidate.validated:
                 failed = sum(1 for v in (candidate.outcome or {}).get("verdicts") or [] if v.get("verdict") in ("failed", "unverified"))
-                extra.append(Finding("ACCOUNT_NOT_ACCEPTED", "blocked", f"in the draft with {failed} sentence(s) the verifier rejected, "
-                                     "marked (red: a figure the databook does not support, or a sentence the agent read and found wrong; orange: refused only for how its "
-                                     "prose was read, which no one has read); a person corrects them before delivery", account))
+                if H.on(session, "grade"):
+                    # agent.harness "grade" (the owner, 2026-12-10): a sentence the databook does not support is orange and goes into the deck for a person to
+                    # read; only one a fact of the databook contradicts is red, and only red stops the deck
+                    red = sum(1 for r in ((results.get(account) or {}).get("agent_4_validation") or {}).get("clause_reviews") or []
+                              if r.get("category") == "hallucination")
+                    extra.append(Finding("ACCOUNT_NOT_ACCEPTED", "blocked" if red else "review",
+                                         f"in the draft with {failed} sentence(s) marked: {red} red (a fact of the databook contradicts it), {failed - red} orange "
+                                         "(nothing in the databook supports it, or it could not be checked); a person reads them before delivery", account))
+                else:
+                    extra.append(Finding("ACCOUNT_NOT_ACCEPTED", "blocked", f"in the draft with {failed} sentence(s) the verifier rejected, "
+                                         "marked (red: a figure the databook does not support, or a sentence the agent read and found wrong; orange: refused only for how its "
+                                         "prose was read, which no one has read); a person corrects them before delivery", account))
             elif candidate is not None and not candidate.accepted:
                 extra.append(Finding("ACCOUNT_NOT_ACCEPTED", "blocked", "every sentence verified, but the write ended before the draft "
                                      "was accepted (a material note or the latest balance left unaddressed): a person completes it", account))

@@ -231,7 +231,7 @@ class Flags(unittest.TestCase):
         self.assertEqual(F.harness_parts({"agent": {"harness": False}}), frozenset())
         self.assertEqual(F.harness_parts({"agent": {"harness": True}}), frozenset(F.HARNESS_PARTS))
         self.assertEqual(F.harness_parts({"agent": {"harness": True, "harness_off": ["compact", "Hands"]}}), frozenset(F.HARNESS_PARTS) - {"compact", "hands"})
-        self.assertEqual(F.harness_parts({"agent": {"harness": True, "harness_off": "notes; recall"}}), frozenset({"playbooks", "compact", "hands", "wrap", "triage", "explain", "focus"}))
+        self.assertEqual(F.harness_parts({"agent": {"harness": True, "harness_off": "notes; recall"}}), frozenset({"playbooks", "compact", "hands", "wrap", "triage", "explain", "focus", "grade", "autoapply", "leads", "editor"}))
         self.assertEqual(F.harness_parts({"agent": {"harness_off": ["notes"]}}), frozenset(), "harness_off alone turns nothing on")
 
     def test_the_harness_makes_explore_true_and_nothing_else_does(self):
@@ -1103,6 +1103,131 @@ class ChatTurns(unittest.TestCase):
         self.assertNotIn("bind", L.chat_allowed(frozenset(H.PARTS)))
         self.assertNotIn("unbind", L.chat_allowed(frozenset(H.PARTS)))
         self.assertEqual(L.chat_allowed(frozenset({"notes"})), frozenset({"remember", "forget"}))
+
+
+class AutoApply(unittest.TestCase):
+    """agent.harness "autoapply" (2026-12-10): a reading that only moves labels is applied without a person, checked against every account's totals, and
+    taken back when one moved."""
+
+    @staticmethod
+    def contract(value):
+        return SimpleNamespace(facts=[{"role": "total", "period": "2025-12-31", "basis": "authority_adjusted", "value": value}])
+
+    def work(self, after, parts=frozenset({"autoapply"}), proposal=None):
+        source = SimpleNamespace(harness=parts, source_version="abcdef012345", book_state=None,
+                                 contracts={"A": self.contract(100.0), "B": self.contract(50.0)},
+                                 proposals={"A": proposal or {"layout": {"item_col": "C", "category_col": "B"}, "figures_changed": False,
+                                                              "rows_relabelled": 3, "headings": 1, "total_ties_before": {"checked": True, "ties": True}}})
+        calls = {"set": 0, "clear": 0}
+        original = dict(source.contracts)
+
+        def set_layout(key, item_col="", category_col="", block_headings=False):
+            calls["set"] += 1
+            source.proposals.pop(key, None)
+            source.contracts = {"A": self.contract(after.get("A", 100.0)), "B": self.contract(after.get("B", 50.0))}
+            return {"ok": True}
+
+        def clear_layout(key):
+            calls["clear"] += 1
+            source.contracts = dict(original)
+            return {"ok": True}
+        return SimpleNamespace(source=source, set_layout=set_layout, clear_layout=clear_layout), calls
+
+    def test_a_reading_that_moves_no_total_is_applied_and_logged(self):
+        work, calls = self.work({})
+        result = H.autoapply(work, "A")
+        self.assertTrue(result["applied"], result)
+        self.assertEqual((calls["set"], calls["clear"]), (1, 0))
+        self.assertEqual(result["rows"], 3)
+
+    def test_a_reading_after_which_a_total_moved_is_taken_back_and_not_tried_again(self):
+        work, calls = self.work({"B": 51.0})                       # an account the reading was not about moved
+        result = H.autoapply(work, "A")
+        self.assertFalse(result["applied"])
+        self.assertEqual(result["moved"], ["B"])
+        self.assertEqual((calls["set"], calls["clear"]), (1, 1))
+        self.assertEqual(work.source.contracts["B"].facts[0]["value"], 50.0, "taken back")
+        work.source.proposals["A"] = {"layout": {"item_col": "C"}, "figures_changed": False, "rows_relabelled": 3}
+        self.assertFalse(H.autoapply(work, "A")["applied"])
+        self.assertEqual(calls["set"], 1, "the page draws again and again: a reading taken back is not applied again")
+
+    def test_what_may_move_a_figure_or_does_not_tie_is_left_for_a_person(self):
+        for proposal in ({"layout": {"item_col": "C"}, "figures_changed": True, "rows_relabelled": 3},
+                         {"layout": {"item_col": "C"}, "figures_changed": False, "rows_relabelled": 0},
+                         {"layout": {"item_col": "C"}, "figures_changed": False, "rows_relabelled": 2, "total_ties_before": {"checked": True, "ties": False}},
+                         {"layout": {"item_col": "C"}, "rows_relabelled": 2}):
+            work, calls = self.work({}, proposal=proposal)
+            self.assertFalse(H.autoapply(work, "A")["applied"], proposal)
+            self.assertEqual(calls["set"], 0, proposal)
+
+    def test_off_nothing_is_applied(self):
+        work, calls = self.work({}, parts=frozenset())
+        self.assertEqual(H.autoapply(work, "A"), {"applied": False, "why": "off"})
+        self.assertEqual(calls["set"], 0)
+
+
+class Editorial(unittest.TestCase):
+    """agent.harness "editor" (2026-12-10): the finished paragraphs of a statement read side by side by one model; Python holds every note it writes."""
+
+    def session(self):
+        def candidate(texts):
+            return SimpleNamespace(claims=[{"text": t} for t in texts], outcome={"verdicts": [{"verdict": "verified"} for _ in texts]}, unresolved=[])
+        accounts = {"应收账款": ["2025年12月31日应收账款余额130.0万元。", "主要为应收甲公司70.0万元。"],
+                    "其他应收款": ["2025年12月31日其他应收款余额50.0万元。", "主要为应收甲公司30.0万元。"],
+                    "营业收入": ["2025年营业收入为900.0万元。"]}
+        contracts = {k: SimpleNamespace(statement_type="BS" if k != "营业收入" else "IS") for k in accounts}
+        session = SimpleNamespace(contracts=contracts, candidates={k: candidate(v) for k, v in accounts.items()})
+        session.resolve_account = lambda name: next((k for k in accounts if k == str(name).strip()), None)
+        return session
+
+    @staticmethod
+    def router(reply, calls):
+        def call_as(role, system, user, max_tokens, purpose):
+            calls.append((role, purpose, user))
+            return {"content": json.dumps(reply, ensure_ascii=False)}
+        return SimpleNamespace(call_as=call_as, roles=["primary", "escalation"])
+
+    def test_a_note_is_kept_only_when_python_can_hold_it(self):
+        from fdd_utils.agent import editorial as ED
+        good = {"account": "应收账款", "sentence": 1, "kind": "repeat", "note": "应收甲公司在两个科目下都写了", "ask": "", "also": "其他应收款"}
+        replies = [good,
+                   dict(good, account="不存在的科目"), dict(good, kind="praise"), dict(good, sentence=9), dict(good, also=""),
+                   dict(good, kind="confirm", note="应收甲公司999.0万元是否可收回", also="", sentence=None),       # an amount no paragraph writes
+                   dict(good, kind="confirm", note="应收甲公司70.0万元是否可收回", also="", sentence=0),
+                   dict(good, note="x" * 300)]
+        calls = []
+        result = ED.review(self.session(), self.router({"notes": replies}, calls), role="escalation", accounts=["应收账款", "其他应收款", "营业收入"])
+        bs = result["BS"]
+        self.assertEqual([(n["account"], n["kind"]) for n in bs["notes"]], [("应收账款", "repeat"), ("应收账款", "confirm")])
+        self.assertEqual(bs["dropped"], 6)
+        self.assertEqual(bs["calls"], 1)
+        self.assertEqual(len(calls), 1, "the income statement has one paragraph: nothing to read it beside")
+        self.assertEqual(calls[0][1], "editor")
+        self.assertIn("[1] (ok) 主要为应收甲公司70.0万元。", calls[0][2])
+
+    def test_an_unreadable_or_failed_reply_is_an_error_and_no_notes(self):
+        from fdd_utils.agent import editorial as ED
+
+        def boom(*a):
+            raise RuntimeError("gateway")
+        result = ED.review(self.session(), SimpleNamespace(call_as=boom), role="escalation", accounts=["应收账款", "其他应收款"])
+        self.assertEqual((result["BS"]["notes"], bool(result["BS"]["error"])), ([], True))
+        calls = []
+        garbage = SimpleNamespace(call_as=lambda *a: {"content": "no json here"})
+        self.assertEqual(ED.review(self.session(), garbage, role="escalation", accounts=["应收账款", "其他应收款"])["BS"]["notes"], [])
+
+
+class AuthorityReport(unittest.TestCase):
+    def test_the_report_counts_what_the_agent_decided_on_its_own(self):
+        import harness_report as HR
+        rows = [{"kind": "grade", "account": "A", "asked": 2, "contradicts": 1, "cleared": 1, "not_held": 0},
+                {"kind": "autoapply", "account": "A", "applied": True, "rows": 5},
+                {"kind": "autoapply", "account": "B", "applied": False, "reverted": True, "moved": "C"},
+                {"kind": "editor", "notes": 3, "dropped": 1, "calls": 2}]
+        text = "\n".join(HR.authority_lines(rows))
+        self.assertIn("confirmed a contradiction 1, found none 1", text)
+        self.assertIn("1 applied, 1 taken back", text)
+        self.assertIn("EDITOR: 3 note(s) kept, 1 dropped", text)
 
 
 if __name__ == "__main__":

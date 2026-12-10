@@ -42,6 +42,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from ..ai import claims as cl
+from . import grading as GR
 from . import harness as H
 from . import knowledge as K
 from . import playbooks as P
@@ -802,6 +803,7 @@ class AgentController:
         self.rejections = 0
         #: agent.harness: the parts on for this session (harness.py), the mode of the turn and the account it is about (the notes and the playbook)
         self.harness = H.parts_of(session)
+        self.grade = "grade" in self.harness              # agent.harness "grade": a second agent reads a sentence before it is red (grading.py)
         self._mode, self._focus_account = "", ""
         self._wrapping = False                  # the last reply of a chat turn that ran out of tokens may pass the budget once (WRAP_MAX_PROMPT)
         self._focus = False                     # agent.harness "focus" in a chat turn (set by run)
@@ -1395,6 +1397,13 @@ class AgentController:
             line_state = line_state_text(getattr(self.session, "book_state", None), account)
             if line_state:
                 parts.append(line_state)
+        if "leads" in self.harness:
+            # agent.harness "leads" (the owner, 2026-12-10): what the survey and the chat wrote down about this account reaches its writer, as a lead;
+            # the verifier is as it was, so a lead that the evidence does not bear out cannot become a sentence
+            contract = self.session.contracts.get(account)
+            leads = H.render_leads(H.leads_for(self.session, account, [str((getattr(contract, "binding", None) or {}).get("sheet") or "")]))
+            if leads:
+                parts.append(leads)
         examples = style_examples(self.session, account, self.language) if self.buyside else []
         if examples:
             parts.append("HOUSE STYLE (the team's own sentences for this account; the form only, <AMT>, <DATE> and <ENTITY> stand where EVIDENCE's own go):\n"
@@ -1740,6 +1749,50 @@ class AgentController:
         run.report["judged"] = judge
         record["judge"] = judge
         return out, changed, feedback
+
+    def _second_reader(self, run: AgentRun, account: str, claims: List[Dict[str, Any]], outcome: Dict[str, Any], usage: Dict[str, Any],
+                       record: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], bool, Dict[int, str]]:
+        """agent.harness "grade": the refused sentences that could be red (grading.pick) are looked up in the databook (grading.hints) and read by the
+        stronger model, which says whether a fact of the workbook contradicts each one and names it; Python holds the answer (grading.apply). What
+        does not hold changes nothing. Returns (claims, changed, {index: what to tell the writer})."""
+        picked = GR.pick(outcome)
+        contract = self.session.contracts.get(account)
+        if not picked or contract is None:
+            return claims, False, {}
+        lines = [f"ACCOUNT: {account}; the account's periods: {', '.join(contract.periods)}"]
+        for n in picked:
+            c, v = claims[n], outcome["verdicts"][n]
+            lines.append(f"[{n}] {c.get('text')}")
+            lines.append(f"    declared periods: {', '.join(c.get('periods') or [])}")
+            lines.append("    the checker's complaints: " + " | ".join(
+                f"{f['code']} ({cl.finding_grade(f)}): {str(f.get('message') or '')[:240]}" for f in v.get("findings") or [] if f.get("severity") in ("failed", "review")))
+            lines.append("    CITED FACTS:")
+            lines.extend("      " + self._judge_fact(contract, str(r)) for r in c.get("cites") or [])
+            others = [f for f in contract.facts if f.get("period") in (c.get("periods") or contract.periods[-1:]) and f.get("ref") not in (c.get("cites") or [])
+                      and f.get("role") in ("total", "component")][:10]
+            if others:
+                lines.append("    OTHER FACTS of the same periods:")
+                lines.extend("      " + self._judge_fact(contract, str(f["ref"])) for f in others)
+            found = GR.hints(self.session, c)
+            if found:
+                lines.append("    HINTS (Python searched the workbook for the sentence's figures):")
+                lines.extend("      " + h for h in found)
+        role = R.ROLE_ESCALATION if (self.router is not None and R.ROLE_ESCALATION in self.router.roles) else ""
+        stop_before = run.stop_reason
+        called = self._call_model(run, GR.GRADE_SYSTEM, "\n".join(lines) + "\n\n" + GR.GRADE_PROTOCOL + "Your JSON object:", 2000, usage,
+                                  role=role or (R.ROLE_PRIMARY if self.router is not None else ""), purpose="grade")
+        if called is None:
+            if run.stop_reason not in (STOP_SESSION, STOP_TOKENS):
+                run.stop_reason = stop_before
+            run.report["graded"] = {"asked": len(picked), "unavailable": True}
+            H.log_event(self.session, "grade", account=account, asked=len(picked), unavailable=True)
+            return claims, False, {}
+        turn, _error = parse_turn(called[0])
+        out, counts, feedback = GR.apply(claims, outcome, picked, turn, contract, by=called[1] or "model")
+        run.report["graded"] = counts
+        record["graded"] = counts
+        H.log_event(self.session, "grade", account=account, **counts)
+        return out, counts["contradicts"] + counts["cleared"] > 0, feedback
 
     def _required_unstated(self, required: List[str], claims: List[Dict[str, Any]], outcome: Dict[str, Any],
                            view: Dict[str, Any], account: Optional[str] = None) -> List[str]:
@@ -2125,6 +2178,7 @@ class AgentController:
         bad_replies, last_failed = 0, None
         inference_asked = False
         judged_once = False
+        graded_once = False
         judge_feedback: Dict[int, str] = {}
         judged_texts: Dict[str, Dict[str, Any]] = {}          # what the agent found of a sentence stays with its words
         self._bonus_rounds = 0
@@ -2245,6 +2299,24 @@ class AgentController:
                                 record.update(verified=outcome.get("verified"), failed=outcome.get("failed"), unverified=outcome.get("unverified"))
                             if judge_feedback:
                                 self._bonus_rounds = 1          # the writer answers what the reading found, once, beyond the usual rounds
+                    if (self.grade and not result.ok and not graded_once and self.rejections + 1 >= self.budget.max_rejections
+                            and not (review is not None and review["status"] == "objected")):
+                        # the second agent: before a sentence is red, the databook is searched for what backs it and another reading decides whether a fact
+                        # of the databook contradicts it (agent.harness "grade", the owner, 2026-12-10)
+                        graded_once = True
+                        claims, changed, grade_feedback = self._second_reader(run, account, claims, outcome, usage, record)
+                        judged_texts.update({str(c.get("text")): c["judged"] for c in claims if c.get("judged")})
+                        if changed:
+                            result = T.call_tool(self.session, "validate_candidate", {"account": account, "claims": claims})
+                            self._absorb("validate_candidate", {"account": account, "claims": claims}, result)
+                            outcome = (result.data or {}).get("outcome") or {}
+                            missing = self._required_unstated(required, claims, outcome, view, account)
+                            unaddressed = self._unaddressed(self._must, claims, outcome, unresolved)
+                            record.update(verified=outcome.get("verified"), failed=outcome.get("failed"), unverified=outcome.get("unverified"))
+                        if grade_feedback and not judge_feedback:
+                            judge_feedback = {n: t for n, t in grade_feedback.items() if "contradicts it" in t}
+                            if judge_feedback:
+                                self._bonus_rounds = 1
                     if review is not None and review["status"] == "objected" and pre_review is not None:
                         # this draft answers the reviewer: settled only by a change the reviewer accepts, never by a repeat
                         return self._settle_review(run, account, view, claims, pre_review, result.ok and not missing and not unaddressed, review,

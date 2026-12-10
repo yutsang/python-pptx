@@ -469,6 +469,7 @@ class SourceSession:
         self.base_summaries = base_summaries or {}
         #: the executive summary of each statement written from the finished paragraphs (overview.py), {"BS": text, "IS": text}
         self.overview: Dict[str, str] = {}
+        self.editorial: Dict[str, List[Dict[str, Any]]] = {}         # agent.harness "editor": the editor's notes by account (editorial.py)
         #: whether the base run is shown to describe THIS workbook (check_base_run); None when there is no base run
         self.base_run_check = base_run_check
         self.reconciliation = reconciliation
@@ -610,6 +611,7 @@ class SourceSession:
                 setattr(self, name, getattr(fresh, name))
         self.text_cache = {}
         self.overview = {}                                  # written from the old reading; the next export splices until it is rewritten
+        self.editorial = {}                                 # and so are the notes read beside those paragraphs
         self.baseline = before
         return before
 

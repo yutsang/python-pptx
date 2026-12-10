@@ -92,8 +92,28 @@ def summarise(rows: List[Dict[str, Any]]) -> str:
     figures = [n for n in notes if re.search(r"\d", n["text"])]
     out.append(f"notes at the end: {len(notes)}, {sum(len(n['text']) for n in notes)} of 2,400 characters; {len(figures)} hold a digit")
     out += [f"  {n['id']} [{n['scope']}] ({n['by']}) {n['text']}" for n in notes]
-    out += book_lines(rows) + chat_lines(rows, comp) + survey_lines(rows) + findings_lines(rows)
+    out += book_lines(rows) + chat_lines(rows, comp) + survey_lines(rows) + findings_lines(rows) + authority_lines(rows)
     return "\n".join(out)
+
+
+def authority_lines(rows: List[Dict[str, Any]]) -> List[str]:
+    """What the agent decided on its own (2026-12-10): the second agent's reading before red, the readings applied without Apply, the editor's notes."""
+    out: List[str] = []
+    grade = [r for r in rows if r.get("kind") == "grade"]
+    if grade:
+        out.append(f"SECOND AGENT BEFORE RED: {len(grade)} account(s) read, {sum(int(r.get('asked') or 0) for r in grade)} sentence(s): "
+                   f"confirmed a contradiction {sum(int(r.get('contradicts') or 0) for r in grade)}, found none {sum(int(r.get('cleared') or 0) for r in grade)}, "
+                   f"reading did not hold {sum(int(r.get('not_held') or 0) for r in grade)}, model unavailable {sum(bool(r.get('unavailable')) for r in grade)}")
+    auto = [r for r in rows if r.get("kind") == "autoapply"]
+    if auto:
+        out.append(f"READINGS APPLIED WITHOUT A PERSON: {sum(bool(r.get('applied')) for r in auto)} applied, {sum(bool(r.get('reverted')) for r in auto)} taken back "
+                   f"(a total moved), {sum(not r.get('applied') and not r.get('reverted') for r in auto)} left for a person")
+        out += [f"  {r.get('account')}: {'applied, ' + str(r.get('rows')) + ' rows' if r.get('applied') else r.get('why') or 'taken back: ' + str(r.get('moved'))}" for r in auto[-8:]]
+    editor = [r for r in rows if r.get("kind") == "editor"]
+    if editor:
+        e = editor[-1]
+        out.append(f"EDITOR: {e.get('notes')} note(s) kept, {e.get('dropped')} dropped by Python, {e.get('calls')} call(s)" + (f", error: {e.get('error')}" if e.get("error") else ""))
+    return out
 
 
 def book_lines(rows: List[Dict[str, Any]]) -> List[str]:

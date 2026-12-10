@@ -97,6 +97,8 @@ class BookResult:
     stopped: str = ""
     overview: Dict[str, str] = field(default_factory=dict)
     overview_error: str = ""
+    editorial: Dict[str, Any] = field(default_factory=dict)       # agent.harness "editor": {section: its notes, what was dropped}
+    editorial_error: str = ""
     export: Optional[Dict[str, Any]] = None
     ai_results: Dict[str, Any] = field(default_factory=dict)
     issue_cases: int = 0
@@ -336,6 +338,15 @@ def run_book(work: Any, accounts: Optional[List[str]] = None, *, on_account: Opt
         except R.BudgetExhausted as exc:
             result.overview_error = str(exc)
     phases["overview"] = time.perf_counter() - phase
+    if H.on(work.source, "editor") and not result.stopped:
+        phase = time.perf_counter()
+        try:
+            result.editorial = work.editorial_review("escalation", keys)
+        except R.BudgetExhausted as exc:
+            result.editorial_error = str(exc)
+        except Exception as exc:                                            # noqa: BLE001 -- the editor is an addition: the deck is made without it
+            result.editorial_error = f"{type(exc).__name__}: {exc}"
+        phases["editor"] = time.perf_counter() - phase
     phase = time.perf_counter()
     if deck:
         result.export = work.export(out_path=out_path, first_generation=True)
@@ -362,4 +373,5 @@ def redraft(work: Any, account: str, guidance: str = "") -> Dict[str, Any]:
     candidate = work.source.candidates.get(key)
     if candidate is None or not candidate.claims:
         return {}
-    return cl.to_legacy_result(key, candidate.claims, candidate.outcome, flags=candidate.flags)
+    from . import harness as H
+    return cl.to_legacy_result(key, candidate.claims, candidate.outcome, flags=candidate.flags, grade=H.on(work.source, "grade"))

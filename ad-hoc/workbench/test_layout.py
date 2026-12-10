@@ -350,6 +350,22 @@ class OnARealBook(unittest.TestCase):
                 work.set_layout(key, s["item_col"], "")
         self.assertEqual(load.call_count, 1)
 
+    def test_autoapply_reads_a_real_tab_the_way_a_person_pressing_apply_would(self):
+        found = find_reading()
+        if not found:
+            self.skipTest("no workbook with an account whose label column repeats beside a text column that does not")
+        from fdd_utils.agent import harness as HN
+        path, key, s = found
+        work = self.open(path)
+        work.source.harness = frozenset({"autoapply"})
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            work.propose_layout(key, s["item_col"], s["category_col"])
+            before = HN.contract_totals(work.source)
+            result = HN.autoapply(work, key)
+        self.assertEqual(result.get("applied"), True, result)
+        self.assertEqual(list(work.layout_overrides.values()), [s])
+        self.assertEqual(HN.contract_totals(work.source), before, "the totals of every account are what they were")
+
     def test_applying_a_reading_moves_the_labels_and_nothing_else_and_taking_it_back_restores_them(self):
         found = find_reading()
         if not found:

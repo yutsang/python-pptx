@@ -235,7 +235,14 @@ agent:
   # a report sentence, every amount in it still has to be one the page or a tool returned.
   # FOCUS (2026-12-09), what a chat turn has read stays in view: the open account's evidence is kept in every prompt of the turn and a call made twice with the same
   # arguments is not run twice; a search for a cause looks at the account's own tab and the adjustments sheet first. harness_off lists parts to leave out:
-  # notes, playbooks, recall, compact, hands, wrap, triage, explain, focus. Try it alone first:
+  # notes, playbooks, recall, compact, hands, wrap, triage, explain, focus, grade, autoapply, leads, editor. Four parts that give the agent more of the decisions
+  # (2026-12-10): GRADE, orange is a sentence the workbook does not support and only red is one a FACT of the workbook contradicts; before a sentence is red the
+  # workbook is searched for its figures and a second model reads it (it can clear it to orange, or make an unsupported one red only by naming a fact Python can
+  # check), and a deck with orange sentences only is "review required", not blocked; AUTOAPPLY, a reading of a tab that only moves labels is applied without
+  # pressing Apply when the tab ties, every account's totals are read again, and it is taken back when one moved; LEADS, what the agent wrote down about an account
+  # reaches its writer as a lead (never cited, never a source of a figure); EDITOR, after the accounts are written one model reads each statement's paragraphs
+  # side by side and lists what a person should settle (repeats, bases, causes stated as fact, questions for management; it rewrites nothing, and the notes are
+  # information in the delivery sidecar and in the account's expander on the page). Try it alone first:
   #   python fdd_agent.py survey <databook> --ask --trail      (with harness: true)
   harness: false
   harness_off: []

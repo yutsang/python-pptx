@@ -24,6 +24,7 @@ from typing import Any, Callable, Dict, List, Optional
 from ..ai import claims as cl
 from ..ai import evidence_contract as ec
 from ..delivery import decide_delivery
+from . import harness as _harness
 from . import investigate as I
 from .session import account_profile, Candidate, SourceSession, capture_cite_ids, capture_context, claims_digest
 from .summary import build_numerical_summary
@@ -207,7 +208,7 @@ def validate_candidate(session: SourceSession, account: str, claims: List[Dict[s
     cite_ids = capture_cite_ids(session.contracts[key], stamped)
     session.candidates[key] = Candidate(key, stamped, outcome, session.source_version, claims_digest(stamped), cite_ids=cite_ids,
                                         context=capture_context(session.contracts[key], stamped, cite_ids, account_profile(session, key)))
-    legacy = {key: cl.to_legacy_result(key, stamped, outcome),
+    legacy = {key: cl.to_legacy_result(key, stamped, outcome, grade=_harness.on(session, "grade")),
               "__run_health__": {"zero_successful_calls": False, "accounts_on_fallback_bullet": [], "accounts_on_passthrough": [],
                                  "accounts_on_error_text": [], "accounts_without_prompt": []}}
     preview = decide_delivery(ai_results=legacy, scope="account")

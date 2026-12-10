@@ -809,6 +809,9 @@ class ClaimFinding:
     dimension: str
     severity: str          # "failed" | "info"
     message: str
+    #: for a failed finding: "contradicts" (a fact of the workbook says otherwise) or "unsupported" (nothing in the workbook backs it, or the
+    #: sentence is wrong in form). Read by to_legacy_result under agent.harness "grade"; otherwise it decides nothing.
+    grade: str = ""
 
     def to_dict(self) -> Dict[str, str]:
         return dict(self.__dict__)
@@ -1598,11 +1601,13 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
     checked: set = set()
     cleared = claim["judged"] if (claim.get("judged") or {}).get("verdict") == "faithful" else None
 
-    def fail(code: str, dim: str, message: str) -> None:
+    def fail(code: str, dim: str, message: str, contradicts: Optional[bool] = None) -> None:
         if cleared is not None and code in JUDGEABLE:      # the reading was done by the agent and checked against the evidence (check_reading)
             findings.append(ClaimFinding("BINDING_JUDGED", dim, "info", f"{code}: {message[:200]} (read by the agent, checked by Python)"))
             return
-        findings.append(ClaimFinding(code, dim, "failed", message))
+        # a site that knows better than its code says so (AMOUNT_UNMATCHED against a note's own figure contradicts; against nothing it does not)
+        grade = "contradicts" if (code in GRADE_CONTRADICTS if contradicts is None else contradicts) else "unsupported"
+        findings.append(ClaimFinding(code, dim, "failed", message, grade))
 
     def info(code: str, dim: str, message: str) -> None:
         findings.append(ClaimFinding(code, dim, "info", message))
@@ -1821,7 +1826,8 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
                     and 0 < abs(abs(a["value"]) - target) <= max(2 * span["tolerance"], 1.0)), None)
         if off is not None:
             fail("AMOUNT_UNMATCHED", "amounts",
-                 f"'{span['written']}' ({_fmt(target)} yuan) is not what the cited note {off[0]} gives ({off[1]['written']}): write the note's figure")
+                 f"'{span['written']}' ({_fmt(target)} yuan) is not what the cited note {off[0]} gives ({off[1]['written']}): write the note's figure",
+                 contradicts=True)
         elif elsewhere is not None or stated_in is not None:
             where = (f"it equals {elsewhere.get('ref')} ({elsewhere.get('account')} {elsewhere.get('period')} {elsewhere.get('basis')} "
                      f"{elsewhere.get('line') or elsewhere.get('kind') or 'total'}), which is not cited") if elsewhere is not None else ""
@@ -1976,7 +1982,7 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
                  f"'{span['written']}' does not match any ratio Python derived from the cited facts"
                  + (f" (they give {shown})" if shown else " (no ratio is cited)")
                  + "; a ratio of two other figures is not one Python derived: cite the derived ratio, or write the two amounts and leave "
-                   "the percentage out")
+                   "the percentage out", contradicts=bool(pct_candidates))
             continue
         mention = attached_period(text, span["start"], span["end"], pct_mentions)
         named = attached_label(masked_text, span["start"], line_names)
@@ -2719,6 +2725,29 @@ _RED_DIMENSIONS = ("amounts", "arithmetic", "binding", "citations")
 #: deck's basis) are never the agent's to clear.
 JUDGEABLE = frozenset({"WRONG_PERIOD", "PERIOD_UNBOUND", "MOVEMENT_END_UNSTATED", "WRONG_LINE", "LINE_NOT_CITED", "COMPOSITION_BASIS", "FLOW_AS_BALANCE_DATE",
                        "COMPOSITION_EXCEEDS_BALANCE", "SUM_STATED", "REST_NOT_REMAINDER", "REST_INCOMPLETE"})
+#: agent.harness "grade" (2026-12-10, the owner: a sentence the workbook does not support is orange; only one a FACT of the workbook contradicts is red,
+#: and red is rare because the agent first looks in the databook for what backs it and a second agent reads it). The codes that fail a sentence, by what
+#: they say about it. CONTRADICTS: a fact in the evidence says otherwise (a sign, a unit, a period or line the figure is not, a sum that does not add up,
+#: a cause the cited note reverses). Everything else fails a sentence for want of support or form (a figure no cited fact carries, a ref that does not
+#: exist, a cause with no note, an internal name in the prose). A site can say otherwise for one finding (fail(..., contradicts=...)).
+GRADE_CONTRADICTS = frozenset({
+    "SIGN_ERROR", "GAIN_LOSS_REVERSED", "UNIT_ERROR", "NOTE_FIGURE_ROUNDED", "WRONG_PERIOD", "WRONG_LINE", "WRONG_OPERATION", "WRONG_BASIS",
+    "WRONG_ACCOUNT", "SUM_STATED", "REST_NOT_REMAINDER", "REST_INCOMPLETE", "COMPOSITION_EXCEEDS_BALANCE", "COMPOSITION_BASIS", "GROSS_AS_MAKE_UP",
+    "ADJUSTMENT_DENIED", "CAUSE_CONTRADICTS_NOTE", "PERCENT_OVER_SIGN_CHANGE", "TERM_NOT_IN_NOTE", "DIRECTION_UNSUPPORTED", "ANNUALIZED_AS_FORECAST"})
+GRADE_UNSUPPORTED = frozenset({
+    "AMOUNT_UNCITED", "AMOUNT_UNMATCHED", "AMOUNT_ELSEWHERE", "PERCENT_UNMATCHED", "PERCENT_ZERO_DENOMINATOR", "LINE_NOT_CITED", "UNKNOWN_REF",
+    "NO_CONTRACT", "STALE_SOURCE", "INTERNAL_TERMS_IN_TEXT", "WORKBOOK_META", "PERIODS_UNDECLARED", "MOVEMENT_END_UNSTATED", "MOVEMENT_NOT_PERMITTED",
+    "DETAIL_NOT_PERMITTED", "NIL_NOT_PERMITTED", "TOTAL_NOT_DESCRIBABLE", "DERIVED_NOT_VALID", "ANNUALIZATION_UNSUPPORTED", "ANNUALIZATION_UNLABELLED",
+    "CAUSE_UNSUPPORTED", "CAUSE_NOTE_UNRELATED", "FLOW_AS_BALANCE_DATE", "PERIOD_UNBOUND"})
+#: what the second agent's reading of a refused sentence leaves in claim["judged"]["verdict"] under "grade" (check_reading's "faithful" and "wrong" stay as they were)
+JUDGED_CONTRADICTS, JUDGED_NOT_CONTRADICTED = "contradicts", "not_contradicted"
+
+
+def finding_grade(finding: Dict[str, Any]) -> str:
+    """"contradicts" or "unsupported" for a failed finding as a dict (a session saved before the grade existed has none: the code's own)."""
+    return str(finding.get("grade") or ("contradicts" if finding.get("code") in GRADE_CONTRADICTS else "unsupported"))
+
+
 #: flags on a verified sentence that a person should read: orange in the deck. note_amount, note_wording_unchecked and
 #: detail_caveat were here until 2026-11-09: a sentence-level review of the client file found them on 33 to 55 right
 #: sentences per arm against 9 to 22 real problems, so the orange told a person nothing. They stay on the candidate and in
@@ -2727,7 +2756,7 @@ HIGHLIGHT_FLAGS = ("cause_not_proven", "lead_left_to_person", "review_objection"
 
 
 def to_legacy_result(account: str, claims: List[Dict[str, Any]], outcome: Dict[str, Any],
-                     flags: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+                     flags: Optional[List[Dict[str, Any]]] = None, grade: bool = False) -> Dict[str, Any]:
     """A pipeline-shaped result for one account, so the payload builder, the deck's highlighting and delivery.decide_delivery
     read an agent-written paragraph the way they read a pipeline one, with the pipeline's meaning of the colours: red
     (`hallucination`, which gates delivery) for a figure the databook contradicts, orange (`reasoning`) for an inference, a
@@ -2743,8 +2772,15 @@ def to_legacy_result(account: str, claims: List[Dict[str, Any]], outcome: Dict[s
     for n, (claim, verdict) in enumerate(zip(claims, outcome["verdicts"])):
         if verdict["verdict"] in ("failed", "unverified"):
             failed = [f for f in verdict["findings"] if f["severity"] == "failed"]
-            confirmed = (claim.get("judged") or {}).get("verdict") == "wrong"
+            judged = (claim.get("judged") or {}).get("verdict")
+            confirmed = judged in ("wrong", JUDGED_CONTRADICTS)
             red = next((f for f in failed if f.get("dimension") in _RED_DIMENSIONS and (f.get("code") not in JUDGEABLE or confirmed)), None)
+            if grade and red is not None:
+                # red is a fact the workbook contradicts; a sentence it merely does not support is orange. The second agent can confirm a
+                # contradiction the codes did not see (judged contradicts, checked by Python) or find there is none (not_contradicted).
+                red = None if judged == JUDGED_NOT_CONTRADICTED else (red if (judged == JUDGED_CONTRADICTS or finding_grade(red) == "contradicts") else next(
+                    (f for f in failed if f.get("dimension") in _RED_DIMENSIONS and finding_grade(f) == "contradicts"
+                     and (f.get("code") not in JUDGEABLE or confirmed)), None))
             first = red or next((f for f in verdict["findings"] if f["severity"] in ("failed", "review")), {})
             category = "hallucination" if red else "reasoning"
             supported, reason, code = False, first.get("message", ""), first.get("code")

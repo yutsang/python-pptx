@@ -2693,5 +2693,55 @@ class DeficitWording20261209(unittest.TestCase):
         self.assertNotIn("SIGN_ERROR", codes(said))
 
 
+class Grade20261210(unittest.TestCase):
+    """agent.harness "grade" (the owner, 2026-12-10): orange is a sentence the workbook does not support, red is one a fact of the workbook contradicts."""
+
+    @staticmethod
+    def legacy(code, *, judged=None, grade=True, grade_of=None, dim="amounts"):
+        finding = {"code": code, "dimension": dim, "severity": "failed", "message": "m"}
+        if grade_of is not None:
+            finding["grade"] = grade_of
+        claim = {"text": "营业收入为100万元。", "id": "c1"}
+        if judged:
+            claim["judged"] = {"verdict": judged}
+        outcome = {"verdicts": [{"verdict": "failed", "claim_id": "c1", "findings": [finding]}], "ok": False}
+        return cl.to_legacy_result("营业收入", [claim], outcome, grade=grade)["agent_4_validation"]["clause_reviews"][0]["category"]
+
+    def test_every_code_that_fails_a_sentence_is_graded(self):
+        import re
+        source = open(cl.__file__, encoding="utf-8").read()
+        used = set(re.findall(r'fail\("([A-Z_]+)"', source)) | set(re.findall(r'\("failed", "([A-Z_]+)"', source))
+        graded = cl.GRADE_CONTRADICTS | cl.GRADE_UNSUPPORTED
+        self.assertFalse(used - graded, f"a code that fails a sentence and says nothing about whether the workbook contradicts it: {sorted(used - graded)}")
+        self.assertFalse(cl.GRADE_CONTRADICTS & cl.GRADE_UNSUPPORTED)
+
+    def test_a_figure_nothing_supports_is_red_before_and_orange_with_grade(self):
+        self.assertEqual(self.legacy("AMOUNT_UNMATCHED", grade=False), "hallucination")
+        self.assertEqual(self.legacy("AMOUNT_UNMATCHED", grade=True), "reasoning")
+        self.assertEqual(self.legacy("CAUSE_UNSUPPORTED", dim="causal", grade=True), "reasoning")
+
+    def test_what_a_fact_contradicts_stays_red(self):
+        for code in ("SIGN_ERROR", "UNIT_ERROR", "GAIN_LOSS_REVERSED", "WRONG_ACCOUNT", "ADJUSTMENT_DENIED"):
+            self.assertEqual(self.legacy(code, grade=True), "hallucination", code)
+
+    def test_a_site_that_knows_better_than_its_code_says_so(self):
+        self.assertEqual(self.legacy("AMOUNT_UNMATCHED", grade=True, grade_of="contradicts"), "hallucination")
+        self.assertEqual(self.legacy("AMOUNT_UNMATCHED", grade=True, grade_of="unsupported"), "reasoning")
+
+    def test_the_second_agent_can_confirm_a_contradiction_or_find_none(self):
+        self.assertEqual(self.legacy("AMOUNT_UNMATCHED", judged=cl.JUDGED_CONTRADICTS), "hallucination")
+        self.assertEqual(self.legacy("SIGN_ERROR", judged=cl.JUDGED_NOT_CONTRADICTED), "reasoning")
+        self.assertEqual(self.legacy("SIGN_ERROR", judged=cl.JUDGED_NOT_CONTRADICTED, grade=False), "hallucination", "off, nothing changes")
+
+    def test_the_real_verifier_grades_what_it_finds(self):
+        rows = [("营业收入", "detail", {P1: 1_000_000, P2: 2_000_000}), ("Total", "total", {P1: 1_000_000, P2: 2_000_000})]
+        c = build(rows=rows, notes=[], account="营业收入")
+        cl.standard_derived(c)
+        said = verdict("2025年12月31日营业收入为999.0万元。", c, [ref(c, P2)], [P2], kind="amount")
+        findings = [f for f in said["findings"] if f["severity"] == "failed"]
+        self.assertTrue(findings, said)
+        self.assertEqual({f["code"]: f["grade"] for f in findings}, {"AMOUNT_UNMATCHED": "unsupported"})
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

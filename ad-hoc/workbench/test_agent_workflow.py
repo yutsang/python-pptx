@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 import sys
 import tempfile
@@ -23,7 +24,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parents[1]))
 
-from fdd_utils.agent import controller as C  # noqa: E402
+from fdd_utils.agent import controller as C
+from fdd_utils.agent import harness as H  # noqa: E402
 from fdd_utils.agent import routing as R  # noqa: E402
 from fdd_utils.agent import tools as T  # noqa: E402
 from fdd_utils.agent import workspace as W  # noqa: E402
@@ -1001,6 +1003,131 @@ class PreparedWrite(unittest.TestCase):
         work.edit("撰写应收账款的段落", ACCOUNT)
         from entity_trial import deck_marks
         self.assertEqual([m["colour"] for m in deck_marks(ACCOUNT, work.source.candidates[ACCOUNT])], ["orange"])
+
+    # -- 2026-12-10, agent.harness "grade": orange is a sentence nothing supports, red is one a fact contradicts, a second agent reads before red ------
+
+    GRADE_OFF = ["notes", "playbooks", "recall", "compact", "hands", "wrap", "triage", "explain", "focus", "autoapply", "leads", "editor"]
+
+    def _graded_work(self, writer, grade=True):
+        tmp = tempfile.mkdtemp(prefix="grade_")
+        book = os.path.join(tmp, "wb.xlsx")
+        write_book(book)
+        source = session_on(book)
+        source.load_params = {"workbook": book}
+        agent = {"repair_inference": False, "judge_binding": True}
+        if grade:
+            agent.update(harness=True, harness_off=self.GRADE_OFF)
+        return W.WorkSession(source, model=writer, model_name="m", policy=R.Policy(mode="single"), budget=C.Budget(max_steps=8, max_rejections=1),
+                             prepare=True, config={"agent": agent})
+
+    UNSUPPORTED = "2025年12月31日应收账款余额999.0万元"
+
+    def _grade_writer(self, reader):
+        def fn(system, user, n):
+            if "decide ONE thing" in system:
+                return reader(user)
+            view = writer_view(user)
+            bad = amount_claim(view, P2, self.UNSUPPORTED)
+            return {"fix": [{"index": 0, "claim": bad}]} if "REJECTED" in user else {"draft": {"claims": [bad], "unresolved": []}}
+        return Writer(fn)
+
+    def test_a_figure_nothing_supports_is_orange_with_grade_and_red_without(self):
+        from entity_trial import deck_marks
+        reads = []
+        work = self._graded_work(self._grade_writer(lambda user: reads.append(user) or {"verdicts": [{"index": 0, "contradicts": False, "why": "no fact says otherwise"}]}))
+        turn = work.edit("撰写应收账款的段落", ACCOUNT)
+        self.assertEqual(turn.report["graded"], {"asked": 1, "contradicts": 0, "cleared": 1, "not_held": 0})
+        self.assertIn("HINTS", reads[0], "Python searched the workbook for the figure before the second agent read it")
+        self.assertEqual([m["colour"] for m in deck_marks(ACCOUNT, work.source.candidates[ACCOUNT], grade=True)], ["orange"])
+        off = self._graded_work(self._grade_writer(lambda user: self.fail("nobody reads with grade off")), grade=False)
+        off.edit("撰写应收账款的段落", ACCOUNT)
+        self.assertEqual([m["colour"] for m in deck_marks(ACCOUNT, off.source.candidates[ACCOUNT])], ["red"], "before, a figure nothing supports was red")
+
+    def test_the_second_agent_makes_it_red_only_with_a_fact_python_can_point_at(self):
+        from entity_trial import deck_marks
+
+        def reader_with(ref):
+            return lambda user: {"verdicts": [{"index": 0, "contradicts": True, "ref": ref(user), "why": "the balance is another figure"}]}
+        work = self._graded_work(self._grade_writer(reader_with(lambda user: re.search(r"\n\s+(F\d+): 2025-12-31", user).group(1))))
+        turn = work.edit("撰写应收账款的段落", ACCOUNT)
+        self.assertEqual(turn.report["graded"]["contradicts"], 1, turn.report["graded"])
+        self.assertEqual([m["colour"] for m in deck_marks(ACCOUNT, work.source.candidates[ACCOUNT], grade=True)], ["red"])
+        made_up = self._graded_work(self._grade_writer(reader_with(lambda user: "F9999")))
+        turn = made_up.edit("撰写应收账款的段落", ACCOUNT)
+        self.assertEqual(turn.report["graded"]["contradicts"], 0)
+        self.assertEqual(turn.report["graded"]["not_held"], 1, "a ref that is not a fact of the account holds for nothing")
+        self.assertEqual([m["colour"] for m in deck_marks(ACCOUNT, made_up.source.candidates[ACCOUNT], grade=True)], ["orange"])
+
+    def test_an_unavailable_second_agent_leaves_the_grade_the_codes_gave(self):
+        from entity_trial import deck_marks
+
+        def fn(system, user, n):
+            if "decide ONE thing" in system:
+                raise RuntimeError("gateway down")
+            view = writer_view(user)
+            bad = amount_claim(view, P2, self.UNSUPPORTED)
+            return {"fix": [{"index": 0, "claim": bad}]} if "REJECTED" in user else {"draft": {"claims": [bad], "unresolved": []}}
+        work = self._graded_work(Writer(fn))
+        work.edit("撰写应收账款的段落", ACCOUNT)
+        self.assertEqual([m["colour"] for m in deck_marks(ACCOUNT, work.source.candidates[ACCOUNT], grade=True)], ["orange"])
+
+    # -- 2026-12-10, agent.harness "leads": the book's notes about an account reach its writer, as leads and nothing more --------------------------
+
+    def _leads_work(self, writer, on=True):
+        work = self._graded_work(writer, grade=False)
+        off = [p for p in self.GRADE_OFF + ["grade"] if p != "leads"] if on else self.GRADE_OFF + ["grade", "leads"]
+        work.source.harness = frozenset(set(H.PARTS) - set(off))
+        work.config = {"agent": {"repair_inference": False}}
+        return work
+
+    def test_a_note_of_the_book_about_the_account_is_shown_to_its_writer_as_a_lead_and_changes_no_verdict(self):
+        users = []
+
+        def fn(system, user, n):
+            users.append(user)
+            view = writer_view(user)
+            return {"draft": {"claims": [amount_claim(view, P2, GOOD)], "unresolved": []}}
+        work = self._leads_work(Writer(fn))
+        notes = H.notes_of(work.source, build=True)
+        self.assertTrue(notes.add("账龄在T:W列，单位千元", scope=ACCOUNT, by="survey")[0])
+        self.assertTrue(notes.add("固定资产的折旧见另一页", scope="固定资产", by="survey")[0])
+        turn = work.edit("撰写应收账款的段落", ACCOUNT)
+        prompt = users[0]
+        self.assertIn("BOOK LEADS", prompt)
+        self.assertIn("账龄在T:W列，单位千元", prompt)
+        self.assertNotIn("固定资产的折旧见另一页", prompt, "a note about another account is not this account's lead")
+        self.assertIn("do not cite it", prompt)
+        self.assertTrue(turn.ok, "a sentence of the evidence is verified as it was")
+
+    def test_with_leads_off_the_writer_never_sees_the_notes(self):
+        users = []
+
+        def fn(system, user, n):
+            users.append(user)
+            return {"draft": {"claims": [amount_claim(writer_view(user), P2, GOOD)], "unresolved": []}}
+        work = self._leads_work(Writer(fn), on=False)
+        H.notes_of(work.source, build=True).add("账龄在T:W列，单位千元", scope=ACCOUNT, by="survey")
+        work.edit("撰写应收账款的段落", ACCOUNT)
+        self.assertNotIn("BOOK LEADS", users[0])
+        self.assertNotIn("账龄在T:W列", users[0])
+
+    # -- 2026-12-10, agent.harness "grade" in the delivery decision, and "editor" notes as information ----------------------------------------------
+
+    def _delivery(self, grade):
+        from fdd_utils.agent import export as EX
+        work = self._graded_work(self._grade_writer(lambda user: {"verdicts": [{"index": 0, "contradicts": False, "why": "nothing says otherwise"}]}), grade=grade)
+        work.edit("撰写应收账款的段落", ACCOUNT)
+        work.source.editorial = {ACCOUNT: [{"account": ACCOUNT, "sentence": 0, "kind": "confirm", "note": "账龄需向管理层确认", "ask": ""}]}
+        results = EX.merged_results(work.source, [ACCOUNT], first_generation=True)
+        return EX.session_delivery(work.source, results, edited=[ACCOUNT], first_generation=True)
+
+    def test_a_deck_with_only_orange_sentences_is_for_review_not_blocked_and_with_grade_off_it_is_as_before(self):
+        on = {f.code: f for f in self._delivery(True).findings if f.account == ACCOUNT}
+        self.assertEqual(on["ACCOUNT_NOT_ACCEPTED"].severity, "review", on)
+        self.assertIn("0 red", on["ACCOUNT_NOT_ACCEPTED"].message)
+        self.assertEqual(on["EDITORIAL_NOTE"].severity, "info", "an editor's note informs and decides nothing")
+        off = {f.code: f for f in self._delivery(False).findings if f.account == ACCOUNT}
+        self.assertEqual(off["ACCOUNT_NOT_ACCEPTED"].severity, "blocked", "before, any refused sentence blocked the deck")
 
     def test_python_sentences_verify_in_english_and_for_an_income_statement_line(self):
         work = self._work(Writer(lambda *a: {}))

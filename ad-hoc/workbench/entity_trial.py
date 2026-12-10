@@ -314,7 +314,7 @@ def run_arm(name: str, setup: Dict[str, Any], cfg: Dict[str, Any], databook: str
                                      "sources": sources_for_review(work.source, key, c),
                                      "flags": list((c.flags if c is not None else []) or []),
                                      "refusals": refusals(c) if not (c is not None and c.accepted and c.validated) else [],
-                                     "deck_marks": deck_marks(key, c), "plan": (turn.report or {}).get("plan") or {}}
+                                     "deck_marks": deck_marks(key, c, grade="grade" in (getattr(work.source, "harness", None) or ())), "plan": (turn.report or {}).get("plan") or {}}
             marks.append(books.calls)
             clock.append(time.perf_counter())
             result.update(done=len(per), ok=sum(p["ok"] for p in per), books=A._books_delta(books, 0))
@@ -357,7 +357,7 @@ def run_arm(name: str, setup: Dict[str, Any], cfg: Dict[str, Any], databook: str
                                review_cost=round((row.get("review_cost") or 0) + (spent.get("cost") or 0), 4))
                 if key in result["_texts"]:
                     result["_texts"][key].update(review=review, flags=list((c.flags if c is not None else []) or []),
-                                                 deck_marks=deck_marks(key, c))
+                                                 deck_marks=deck_marks(key, c, grade="grade" in (getattr(work.source, "harness", None) or ())))
         if overview != "none" and not result.get("stopped"):
             # the summary band from the finished paragraphs; with two models, the cheaper one's is written too, for comparison,
             # and the stronger one's (written last) is what the deck carries
@@ -415,13 +415,13 @@ def run_arm(name: str, setup: Dict[str, Any], cfg: Dict[str, Any], databook: str
     return result
 
 
-def deck_marks(account: str, candidate: Any) -> List[Dict[str, Any]]:
+def deck_marks(account: str, candidate: Any, grade: bool = False) -> List[Dict[str, Any]]:
     """The sentences the deck colours, with the colour and the reason, as the export decides them (claims.to_legacy_result):
     what a person is actually shown, which the state's flags alone are not (most flags no longer colour a sentence)."""
     from fdd_utils.ai import claims as cl
     if candidate is None or not candidate.claims or not (candidate.outcome or {}).get("verdicts"):
         return []
-    reviews = cl.to_legacy_result(account, candidate.claims, candidate.outcome, flags=candidate.flags)["agent_4_validation"]["clause_reviews"]
+    reviews = cl.to_legacy_result(account, candidate.claims, candidate.outcome, flags=candidate.flags, grade=grade)["agent_4_validation"]["clause_reviews"]
     colour = {"hallucination": "red", "reasoning": "orange"}
     return [{"claim": n, "colour": colour[r["category"]], "text": r["clause"], "why": str(r.get("reason") or "")[:200]}
             for n, r in enumerate(reviews) if r["category"] in colour]

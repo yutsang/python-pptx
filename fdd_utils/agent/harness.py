@@ -25,7 +25,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
-PARTS = ("notes", "playbooks", "recall", "compact", "hands", "wrap", "triage", "explain", "focus")
+PARTS = ("notes", "playbooks", "recall", "compact", "hands", "wrap", "triage", "explain", "focus", "grade", "autoapply", "leads", "editor")
 MAX_NOTES_CHARS = 2400
 MAX_NOTE_CHARS = 240
 MAX_SCOPE_CHARS = 40
@@ -408,3 +408,111 @@ def _run(source: Any, name: str, args: Dict[str, Any], history: Optional[Iterabl
     if book is None:
         return {"ok": False, "text": f"no playbook {_clean(args.get('name'))[:40]!r}; they are: {', '.join(P.names())}"}
     return {"ok": True, "text": P.render(book)}
+
+
+# ---------------------------------------------------------------------------------------------------------------------------
+# autoapply: a reading of a tab that only moves labels is applied by the agent, checked, and taken back when anything moved
+# ---------------------------------------------------------------------------------------------------------------------------
+
+def contract_totals(source: Any) -> Dict[str, List[Tuple[str, str, float]]]:
+    """Every account's totals as (period, basis, yuan): what a reading of a tab must leave exactly where it was."""
+    out: Dict[str, List[Tuple[str, str, float]]] = {}
+    for key, contract in (getattr(source, "contracts", None) or {}).items():
+        out[str(key)] = sorted((str(f.get("period")), str(f.get("basis")), round(float(f["value"]), 2)) for f in contract.facts
+                               if f.get("role") == "total" and f.get("value") is not None)
+    return out
+
+
+def autoapply(work: Any, key: str) -> Dict[str, Any]:
+    """agent.harness "autoapply" (the owner, 2026-12-10: the model can control much now): the reading proposed for `key` (an item and a category
+    column, or the ready-made block's headings) is applied without a person pressing Apply, when it is the kind that cannot move a figure and the tab
+    ties; every account's totals are read again after it and the reading is taken back, with the reason, when any of them moved. A reading that was
+    taken back, or refused, is not tried again for the session (the page would otherwise apply and revert on every draw).
+    {"applied": True, ...} | {"applied": False, "why": ...} | {"applied": False, "reverted": True, "moved": [...]}"""
+    source = work.source
+    if not on(source, "autoapply"):
+        return {"applied": False, "why": "off"}
+    skipped = getattr(source, "autoapply_skipped", None)
+    if skipped is None:
+        skipped = {}
+        try:
+            source.autoapply_skipped = skipped
+        except Exception:                                                    # noqa: BLE001 -- a source that takes no attribute is asked every time
+            pass
+    if key in skipped:
+        return {"applied": False, "why": skipped[key]}
+    proposal = (getattr(source, "proposals", None) or {}).get(key)
+    if not proposal:
+        return {"applied": False, "why": "no proposal"}
+
+    def refuse(why: str) -> Dict[str, Any]:
+        skipped[key] = why
+        log_event(source, "autoapply", account=key, applied=False, why=why)
+        return {"applied": False, "why": why}
+    if proposal.get("figures_changed") is not False:
+        return refuse("the proposal does not say that no figure moves")
+    if int(proposal.get("rows_relabelled") or 0) < 1:
+        return refuse("the proposal relabels no row")
+    tie = proposal.get("total_ties_before") or {}
+    if tie.get("checked") and not tie.get("ties"):
+        return refuse("the tab's rows do not add up to its total before the reading: a person looks at it")
+    layout = proposal.get("layout") or {}
+    before = contract_totals(source)
+    try:
+        result = work.set_layout(key, layout.get("item_col", ""), layout.get("category_col", ""), bool(layout.get("block_headings")))
+    except Exception as exc:                                                 # noqa: BLE001 -- the reading failed: it stays a proposal for a person
+        return refuse(f"the reading failed: {type(exc).__name__}: {str(exc)[:160]}")
+    if not result.get("ok"):
+        return refuse(f"the reading failed: {str(result.get('error'))[:160]}")
+    after = contract_totals(source)
+    moved = sorted(a for a, rows in before.items() if a in after and after[a] != rows)
+    if moved:
+        try:
+            work.clear_layout(key)
+        except Exception:                                                    # noqa: BLE001
+            pass
+        skipped[key] = "a total moved: " + ", ".join(moved)
+        log_event(source, "autoapply", account=key, applied=False, reverted=True, moved=",".join(moved))
+        return {"applied": False, "reverted": True, "moved": moved, "why": skipped[key]}
+    log_event(source, "autoapply", account=key, applied=True, rows=proposal.get("rows_relabelled"), headings=proposal.get("headings"))
+    return {"applied": True, "layout": layout, "rows": proposal.get("rows_relabelled"), "headings": proposal.get("headings")}
+
+
+# ---------------------------------------------------------------------------------------------------------------------------
+# leads: the book's notes that are about an account, shown to its writer as leads
+# ---------------------------------------------------------------------------------------------------------------------------
+
+MAX_LEADS = 5
+MAX_LEADS_CHARS = 900
+
+
+def leads_for(source: Any, account: str, labels: Sequence[str] = ()) -> List[Dict[str, Any]]:
+    """The notes of the book that are about `account` (or its tab: `labels`): the account's name in the note's scope or the note's scope in its name,
+    or its name in the note's words. At most MAX_LEADS and MAX_LEADS_CHARS characters, the latest first."""
+    notes = notes_of(source, build=False)
+    if notes is None:
+        return []
+    names = [_norm(x) for x in (account, *labels) if str(x or "").strip()]
+    out: List[Dict[str, Any]] = []
+    used = 0
+    for n in reversed(notes.items):
+        scope, text = _norm(str(n.get("scope") or "")), _norm(str(n.get("text") or ""))
+        about = any(k and ((scope and (k in scope or (len(scope) >= 2 and scope in k))) or (len(k) >= 2 and k in text)) for k in names)
+        if not about:
+            continue
+        if used + len(str(n.get("text") or "")) > MAX_LEADS_CHARS or len(out) >= MAX_LEADS:
+            break
+        out.append(n)
+        used += len(str(n.get("text") or ""))
+    return list(reversed(out))
+
+
+def render_leads(items: Sequence[Dict[str, Any]]) -> str:
+    """What the writer is told about them: never evidence, never cited, no figure of the paragraph comes from one."""
+    if not items:
+        return ""
+    lines = ["BOOK LEADS (what the agent wrote down while it read this whole workbook. A lead, not a fact and not evidence: do not cite it, and no figure "
+             "of yours may come from it. Use it to decide what to look for in EVIDENCE; state only what the refs in EVIDENCE support, and where EVIDENCE "
+             "does not bear a lead out, put the question in 'unresolved'):"]
+    lines += [f"  {n['id']}" + (f" [{n['scope']}]" if n.get("scope") else "") + f" {n['text']}" for n in items]
+    return "\n".join(lines)
