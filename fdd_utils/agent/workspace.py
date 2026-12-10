@@ -366,8 +366,9 @@ class WorkSession:
                                             "annualization": self.source.contracts[k].annualization}) for k in keys}
         result = _write(self.source, router, role=role, language=self.source.language, accounts=keys, period_labels=labels, chars=chars)
         self.source.overview = {s: e["text"] for s, e in result.items() if e.get("text")}
-        from .export import claims_digest
-        self.source.overview_basis = {k: claims_digest(self.source.candidates[k].claims) for k in keys if k in self.source.candidates}
+        from .export import candidate_digest, _has_overview_line
+        self.source.overview_basis = {k: candidate_digest(self.source.candidates[k]) for k in keys
+                                      if k in self.source.candidates and _has_overview_line(self.source, k)}      # only what it was written from
         self.events.append({"at": _now(), "type": "overview", "role": role,
                             "sections": {s: {"dropped": e["dropped"], "calls": e["calls"], "error": e["error"]} for s, e in result.items()}})
         return result
@@ -907,7 +908,7 @@ class WorkSession:
                        cause_cites=[mapping.get(r, r) for r in c.get("cause_cites") or []], source_version=self.source.source_version)
                   for c in candidate.claims]
         outcome = cl.verify_candidate(claims, self.source.contracts, default_account=key)
-        if not outcome["ok"]:
+        if not outcome["ok"] and not self._only_what_was_kept_fails(candidate, outcome):
             codes = sorted(outcome.get("by_code") or {})
             candidate.invalid_reason = "checked again against the new sources: " + ", ".join(codes)
             candidate.accepted = False
@@ -924,6 +925,23 @@ class WorkSession:
             candidate.accepted = False
             return {**effect, "status": "carried_changed", "reasons": changes}
         return {**effect, "status": "carried", "reasons": []}
+
+    @staticmethod
+    def _only_what_was_kept_fails(candidate: Candidate, outcome: Dict[str, Any]) -> bool:
+        """A draft whose refused sentences a person (or the lead model) kept still fails when it is checked again, and nothing it cites has moved:
+        that is the state it was kept in, not a reason to throw it away. It stands while the sentences that fail now are the ones kept, each for no
+        finding it was not kept for."""
+        overruled = {o.get("claim"): set(o.get("verifier") or []) for o in ((candidate.review or {}).get("overruled") or []) if isinstance(o.get("claim"), int)}
+        if not overruled:
+            return False
+        failing = [(n, v) for n, v in enumerate(outcome.get("verdicts") or []) if v.get("verdict") not in ("verified", "verified_inference")]
+        if not failing:
+            return False
+        for n, verdict in failing:
+            codes = {f.get("code") for f in verdict.get("findings") or [] if f.get("severity") in ("failed", "review")}
+            if n not in overruled or not codes <= overruled[n]:
+                return False
+        return True
 
     def _refile_note(self, contract: Any, meta: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """A remark a search filed, looked for again: the same text must still be in a visible cell."""

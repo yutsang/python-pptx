@@ -46,17 +46,61 @@ def claims_digest(claims: List[Dict[str, Any]]) -> str:
     return hashlib.sha1(cl.render_claims(claims or []).encode("utf-8")).hexdigest()[:16]
 
 
-def overview_is_current(session: SourceSession) -> bool:
-    """The written overview still describes the paragraphs: every account it was written from still has the paragraph it had. A session saved
-    before this was kept (no basis) is not current, so the export splices as it did."""
-    basis = getattr(session, "overview_basis", None) or {}
-    if not getattr(session, "overview", None) or not basis:
+def candidate_digest(candidate: Any) -> str:
+    """What the overview rests on in one account: the paragraph and whether it is in the deck."""
+    return claims_digest(getattr(candidate, "claims", None)) + (":in" if getattr(candidate, "accepted", True) else ":out")
+
+
+def _has_overview_line(session: SourceSession, account: str) -> bool:
+    """Would overview.py have a line for this account (a validated paragraph and a balance that is not nil)?"""
+    from .overview import _account_line
+    try:
+        return _account_line(session, account, {}) is not None
+    except Exception:
         return False
+
+
+def overview_state(session: SourceSession) -> str:
+    """'none' (no overview), 'unknown' (one written before the session recorded what it rested on), 'current', or 'stale': an account it was
+    written from has another paragraph, is out of the deck, or no longer validates; or an account that would have a line now has no mention in it."""
+    if not getattr(session, "overview", None):
+        return "none"
+    basis = getattr(session, "overview_basis", None) or {}
+    if not basis:
+        return "unknown"
     for account, digest in basis.items():
         candidate = session.candidates.get(account)
-        if candidate is None or claims_digest(candidate.claims) != digest:
-            return False
-    return True
+        if candidate is None or not getattr(candidate, "validated", True):
+            return "stale"
+        now = candidate_digest(candidate) if ":" in str(digest) else claims_digest(candidate.claims)         # 11723d8 kept the paragraph's digest alone
+        if now != digest:
+            return "stale"
+    for account, candidate in session.candidates.items():
+        if account not in basis and getattr(candidate, "validated", False) and _has_overview_line(session, account):
+            return "stale"
+    return "current"
+
+
+def overview_is_current(session: SourceSession) -> bool:
+    return overview_state(session) == "current"
+
+
+def summary_source(session: SourceSession, first_generation: bool) -> Optional[Dict[str, str]]:
+    """The summaries the exporter is handed. The first generation of a book takes the written overview unless the paragraphs it came from have
+    changed since (a deck is made again after an edit and the session still says first generation); a later export takes it only when it is
+    known to be current, and else the base run's summaries."""
+    state = overview_state(session)
+    if first_generation:
+        return (session.overview if state != "stale" else None) or None
+    return (session.overview if state == "current" else None) or session.base_summaries or None
+
+
+def kept_claims(candidate: Any) -> List[int]:
+    """The sentences a person kept against the verifier (Keep anyway): they are orange in the deck, with who kept them."""
+    review = getattr(candidate, "review", None) or {}
+    if review.get("status") != "kept_by_person":
+        return []
+    return [o["claim"] for o in (review.get("overruled") or []) if isinstance(o.get("claim"), int)]
 
 
 def merged_results(session: SourceSession, accounts: List[str], first_generation: bool = False) -> Dict[str, Any]:
@@ -65,10 +109,8 @@ def merged_results(session: SourceSession, accounts: List[str], first_generation
     results = {} if first_generation else copy.deepcopy(session.base_results or {})
     for account in accounts:
         candidate = session.candidates[account]
-        review = getattr(candidate, "review", None) or {}
-        kept = [o["claim"] for o in (review.get("overruled") or []) if review.get("status") == "kept_by_person" and isinstance(o.get("claim"), int)]
         results[account] = cl.to_legacy_result(account, candidate.claims, candidate.outcome, flags=candidate.flags, grade=H.on(session, "grade"),
-                                               kept=kept)
+                                               kept=kept_claims(candidate))
     if "__run_health__" not in results:
         results["__run_health__"] = {"zero_successful_calls": False, "accounts_on_fallback_bullet": [], "accounts_on_passthrough": [],
                                      "accounts_on_error_text": [], "accounts_without_prompt": [], "agent_path": True}
@@ -146,9 +188,11 @@ def session_delivery(session: SourceSession, results: Dict[str, Any], edited: It
     if first_generation:
         # nothing from a base run is in this deck, so nothing about one applies; the summary band is the written overview
         # (each sentence verified against its account), or else the exporter's splice
-        if not session.overview:
+        if overview_state(session) in ("none", "stale"):
             extra.append(Finding("SUMMARY_SPLICED", "review", "the executive summary band is the exporter's splice of each account's first "
-                                 "sentence; no summary was written for this first generation"))
+                                 "sentence; no summary was written for this first generation" if overview_state(session) == "none" else
+                                 "the executive summary band is the exporter's splice of each account's first sentence; the summary that was "
+                                 "written no longer matches the paragraphs after an edit"))
         for account in results:
             candidate = session.candidates.get(account)
             if candidate is not None and not candidate.validated:
@@ -236,9 +280,7 @@ def export_session_deck(session: SourceSession, accounts: List[str], out_path: s
         language="chinese" if is_chinese else "english",
         temp_path=session.financials_from or session.workbook_path, selected_sheet=session.financials_sheet,
         is_chinese_databook=is_chinese, bs_is_results=session.bs_is_results, model_type=None,
-        skip_summary_ai=True,
-        pre_generated_summaries=((session.overview or None) if first_generation else ((session.overview if overview_is_current(session) else None)
-                                                                            or session.base_summaries or None)),
+        skip_summary_ai=True, pre_generated_summaries=summary_source(session, first_generation),
         mappings=session.mappings,
         financials_from=session.financials_from, delivery=delivery)
 

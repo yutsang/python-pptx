@@ -54,7 +54,7 @@ b02b26aecbdfa09a  ad-hoc/workbench/config_report.py
 c802b64742a0fe61  ad-hoc/workbench/contract_report.py
 ea1a879600ccce64  ad-hoc/workbench/databook_dump.py
 1793e861fb54e544  ad-hoc/workbench/deck_peek.py
-1abc234ab29a549b  ad-hoc/workbench/entity_trial.py
+78692d63dd3319aa  ad-hoc/workbench/entity_trial.py
 caf352fbbf48736d  ad-hoc/workbench/export_calibration_sample.py
 b1889951521900a2  ad-hoc/workbench/extract_private_settings.py
 4e5c332f2f12c73f  ad-hoc/workbench/flow_helpers.py
@@ -101,7 +101,7 @@ abf0a649725fb5b9  ad-hoc/workbench/test_codemap.py
 6cc98a71567cf381  ad-hoc/workbench/test_date_labels.py
 0c1b503211658fe2  ad-hoc/workbench/test_deck_lineage.py
 5cd6129431f72c6d  ad-hoc/workbench/test_deck_peek.py
-657df3adccb7e5ce  ad-hoc/workbench/test_deck_review.py
+45de37cf320b2911  ad-hoc/workbench/test_deck_review.py
 f85bfb788a5ef6b9  ad-hoc/workbench/test_delivery_decision.py
 54bc4577b6e46b85  ad-hoc/workbench/test_evidence_contract.py
 78d180183bc055ef  ad-hoc/workbench/test_explore.py
@@ -135,7 +135,7 @@ aeb8855218ccbc60  ad-hoc/workbench/test_ui_jobs.py
 1445790a8b9870df  ad-hoc/workbench/test_variants_build.py
 c4f388463da35639  ad-hoc/workbench/test_verify_update.py
 34ce76f9c6fb357a  ad-hoc/workbench/test_workbench_connectivity.py
-c182ccba628795ea  ad-hoc/workbench/test_workspace.py
+5bee85bd2c986822  ad-hoc/workbench/test_workspace.py
 2765dfd791de3ce8  ad-hoc/workbench/test_workspace_flows.py
 de3d26947dc46728  ad-hoc/workbench/text_transfer.py
 e37208dd5d138b45  ad-hoc/workbench/trial_digest.py
@@ -155,11 +155,11 @@ d5462d50663df4cd  fdd_utils/agent/activity.py
 ce6135db387b5410  fdd_utils/agent/book.py
 abab959d72f133c3  fdd_utils/agent/chat_lookup.py
 f3ca1dfbc0703956  fdd_utils/agent/codemap.py
-e7c32edf93cd618c  fdd_utils/agent/controller.py
+f0bb3355ef3b60af  fdd_utils/agent/controller.py
 9285f0f6fc2f779f  fdd_utils/agent/dispatch.py
 05d376acdc66a8ed  fdd_utils/agent/editorial.py
 07e89b790b16242e  fdd_utils/agent/explore.py
-f3b4bfe1acf6f0e7  fdd_utils/agent/export.py
+fb81e341449bd821  fdd_utils/agent/export.py
 0b6075236faea609  fdd_utils/agent/findings.py
 a3d9a0d40e7344bd  fdd_utils/agent/findings_metrics.py
 e91e18c8e03dc99e  fdd_utils/agent/flag.py
@@ -171,7 +171,7 @@ a84abc305c47f663  fdd_utils/agent/issues.py
 1305ee126e9f381a  fdd_utils/agent/knowledge.py
 5304d9a04a1576cb  fdd_utils/agent/layout.py
 4430d127323d844d  fdd_utils/agent/lengths.py
-811c8b8234056d2e  fdd_utils/agent/overview.py
+7d6d0bb52c3422ec  fdd_utils/agent/overview.py
 e88d25966e8f568e  fdd_utils/agent/playbooks.py
 ac2e2ad1af7b3a8f  fdd_utils/agent/probe.py
 2583997ca94aea92  fdd_utils/agent/routing.py
@@ -181,7 +181,7 @@ ac2e2ad1af7b3a8f  fdd_utils/agent/probe.py
 4b087fa05496fe52  fdd_utils/agent/tab_context.py
 391713e519aaf22f  fdd_utils/agent/tools.py
 7df31f64b2e31af9  fdd_utils/agent/updates.py
-92377c0504e2228e  fdd_utils/agent/workspace.py
+4f452acac5065e7d  fdd_utils/agent/workspace.py
 08382465795c3f7e  fdd_utils/ai/__init__.py
 5a1edee7f00e2118  fdd_utils/ai/claims.py
 38d7f7c636d93cea  fdd_utils/ai/client.py
@@ -204,7 +204,7 @@ c188f17cc8412323  fdd_utils/pptx/gen_packing.py
 4ea0adc9baa51665  fdd_utils/pptx/gen_summary.py
 19ddac86eb37fc0e  fdd_utils/pptx/gen_tables.py
 b53adc3922d9fa49  fdd_utils/pptx/generation.py
-b906a0034ce0a4c8  fdd_utils/pptx/helpers.py
+07d2329b6c1abbcc  fdd_utils/pptx/helpers.py
 178ffacebc603aef  fdd_utils/pptx/lineage.py
 b384be28fcdabb50  fdd_utils/pptx/payloads.py
 49d35ecbae00e993  fdd_utils/pptx/text.py
@@ -220,7 +220,7 @@ d2c0c482cf955f20  fdd_utils/ui/ai_panel.py
 527b6bd16f9b0898  fdd_utils/ui/jobs_view.py
 ac334b7b9f9acd67  fdd_utils/ui/pptx_export.py
 db03b72f649c4f25  fdd_utils/ui/processed.py
-5ae214bb157c9e36  fdd_utils/ui/review_flow.py
+cc48d5ca8c050432  fdd_utils/ui/review_flow.py
 fe31e7b4c0360e94  fdd_utils/ui/sidebar.py
 a9187a0e68f8285f  fdd_utils/ui/state.py
 34ba070ccd213c27  fdd_utils/ui/views.py

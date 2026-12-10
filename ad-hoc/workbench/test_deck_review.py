@@ -527,27 +527,181 @@ class TitlesAndSummaryOfTheSecondReview(unittest.TestCase):
 class OverviewStaysWhileTheParagraphsDo(unittest.TestCase):
     """The executive summary written from the finished paragraphs was used only by the first export; a later one spliced the first sentence of each
     account instead, which read as sentences of different accounts taking turns. It is used again while every paragraph it was written from still reads
-    the same."""
+    the same, and not after one was edited, taken out of the deck or stopped validating, or an account it did not mention gained a line. A review of
+    2026-12-11 found the first generation of a book (the path of the app's Make the deck, every time) never asked."""
 
-    def session(self, text="2025年末余额为70.0万元。"):
+    def session(self, text="2025年末余额为70.0万元。", accepted=True, validated=True):
         from types import SimpleNamespace
         claims = [{"account": "AR", "kind": "amount", "text": text}]
-        return SimpleNamespace(candidates={"AR": SimpleNamespace(claims=claims)}, overview={"BS": "摘要"}, overview_basis={})
+        candidate = SimpleNamespace(claims=claims, accepted=accepted, validated=validated)
+        return SimpleNamespace(candidates={"AR": candidate}, contracts={}, overview={"BS": "摘要"}, overview_basis={}, base_summaries={"BS": "旧摘要"})
+
+    def basis(self, session):
+        from fdd_utils.agent.export import candidate_digest
+        session.overview_basis = {"AR": candidate_digest(session.candidates["AR"])}
+        return session
 
     def test_an_overview_is_current_until_a_paragraph_it_came_from_is_edited(self):
-        from fdd_utils.agent.export import claims_digest, overview_is_current
+        from fdd_utils.agent.export import overview_is_current, overview_state
         session = self.session()
-        self.assertFalse(overview_is_current(session), "nothing recorded what it was written from")
-        session.overview_basis = {"AR": claims_digest(session.candidates["AR"].claims)}
+        self.assertEqual(overview_state(session), "unknown", "nothing recorded what it was written from")
+        self.assertFalse(overview_is_current(session))
+        self.basis(session)
         self.assertTrue(overview_is_current(session))
         session.candidates["AR"].claims[0]["text"] = "2025年末余额为71.0万元。"
-        self.assertFalse(overview_is_current(session))
+        self.assertEqual(overview_state(session), "stale")
+
+    def test_a_basis_saved_by_the_previous_commit_still_reads(self):
+        from fdd_utils.agent.export import claims_digest, overview_state
+        session = self.session()
+        session.overview_basis = {"AR": claims_digest(session.candidates["AR"].claims)}
+        self.assertEqual(overview_state(session), "current")
+        session.candidates["AR"].claims[0]["text"] = "2025年末余额为71.0万元。"
+        self.assertEqual(overview_state(session), "stale")
 
     def test_an_account_that_is_gone_is_not_current(self):
-        from fdd_utils.agent.export import claims_digest, overview_is_current
+        from fdd_utils.agent.export import overview_state
+        session = self.basis(self.session())
+        session.overview_basis["AP"] = "x"
+        self.assertEqual(overview_state(session), "stale")
+
+    def test_an_account_taken_out_of_the_deck_or_no_longer_validating_is_stale(self):
+        from fdd_utils.agent.export import overview_state
+        out = self.basis(self.session())
+        out.candidates["AR"].accepted = False
+        self.assertEqual(overview_state(out), "stale", "the overview still names an account that is not in the deck")
+        invalid = self.basis(self.session())
+        invalid.candidates["AR"].validated = False
+        self.assertEqual(overview_state(invalid), "stale")
+
+    def test_the_first_generation_does_not_use_an_overview_that_is_stale(self):
+        """The app's Make the deck is a first generation every time (no base run), so it is the path an edit goes through."""
+        from fdd_utils.agent.export import summary_source
+        session = self.basis(self.session())
+        self.assertEqual(summary_source(session, first_generation=True), {"BS": "摘要"})
+        session.candidates["AR"].claims[0]["text"] = "2025年末余额为71.0万元。"
+        self.assertIsNone(summary_source(session, first_generation=True), "the exporter splices from the paragraphs as they are now")
+        self.assertEqual(summary_source(session, first_generation=False), {"BS": "旧摘要"})
+
+    def test_a_session_saved_before_the_basis_was_kept_still_uses_its_overview_in_the_first_generation(self):
+        from fdd_utils.agent.export import summary_source
         session = self.session()
-        session.overview_basis = {"AR": claims_digest(session.candidates["AR"].claims), "AP": "x"}
-        self.assertFalse(overview_is_current(session))
+        self.assertEqual(summary_source(session, first_generation=True), {"BS": "摘要"})
+        self.assertEqual(summary_source(session, first_generation=False), {"BS": "旧摘要"}, "a later export needs to know it is current")
+
+    def test_an_account_that_gained_a_line_after_the_overview_was_written_makes_it_stale(self):
+        from types import SimpleNamespace
+        from unittest import mock
+        from fdd_utils.agent import export as E
+        session = self.basis(self.session())
+        session.candidates["AP"] = SimpleNamespace(claims=[{"text": "应付账款为10.0万元。"}], accepted=True, validated=True)
+        with mock.patch("fdd_utils.agent.overview._account_line", side_effect=lambda s, k, labels: {"account": k} if k == "AP" else None):
+            self.assertEqual(E.overview_state(session), "stale")
+        with mock.patch("fdd_utils.agent.overview._account_line", return_value=None):
+            self.assertEqual(E.overview_state(session), "current", "a paragraph the overview never mentions changes nothing for it")
+
+
+class AKeptSentenceIsOrangeEverywhere(unittest.TestCase):
+    """Keep anyway: orange in the deck (11723d8) and now orange where the person made the choice, and the paragraph survives the workbook being
+    read again while what it cites has not moved."""
+
+    def candidate(self, kept=True):
+        from types import SimpleNamespace
+        verdicts = [{"verdict": "verified", "text": "甲。", "claim_id": "c0", "findings": []},
+                    {"verdict": "failed", "text": "乙。", "claim_id": "c1", "findings": [{"code": "SIGN_ERROR", "severity": "failed", "message": "x", "dimension": "amounts"}]}]
+        review = {"status": "kept_by_person", "overruled": [{"claim": 1, "verifier": ["SIGN_ERROR"]}]} if kept else {}
+        return SimpleNamespace(outcome={"verdicts": verdicts}, review=review, claims=[{"text": "甲。"}, {"text": "乙。"}], flags=[])
+
+    def test_the_page_colours_a_kept_sentence_orange_and_a_refused_one_red(self):
+        from fdd_utils.ui import review_flow as R
+        self.assertEqual(R._coloured("甲。乙。", self.candidate(kept=True)), "甲。:orange[乙。]")
+        self.assertEqual(R._coloured("甲。乙。", self.candidate(kept=False)), "甲。:red[乙。]")
+
+    def test_the_trial_report_marks_a_kept_sentence_as_the_deck_does(self):
+        import entity_trial
+        self.assertEqual([m["colour"] for m in entity_trial.deck_marks("AR", self.candidate(kept=False), grade=True)], ["red"])
+        self.assertEqual([m["colour"] for m in entity_trial.deck_marks("AR", self.candidate(kept=True), grade=True)], ["orange"])
+
+    def test_only_what_was_kept_failing_again_is_the_state_it_was_kept_in(self):
+        from fdd_utils.agent.workspace import WorkSession
+        candidate = self.candidate(kept=True)
+        same = {"ok": False, "verdicts": candidate.outcome["verdicts"]}
+        self.assertTrue(WorkSession._only_what_was_kept_fails(candidate, same))
+        other_claim = {"ok": False, "verdicts": [{"verdict": "failed", "findings": [{"code": "AMOUNT_UNMATCHED", "severity": "failed"}]}] + candidate.outcome["verdicts"][1:]}
+        self.assertFalse(WorkSession._only_what_was_kept_fails(candidate, other_claim), "another sentence fails now")
+        other_code = {"ok": False, "verdicts": [candidate.outcome["verdicts"][0], {"verdict": "failed", "findings": [{"code": "AMOUNT_UNMATCHED", "severity": "failed"}]}]}
+        self.assertFalse(WorkSession._only_what_was_kept_fails(candidate, other_code), "the kept sentence fails for something it was not kept for")
+        self.assertFalse(WorkSession._only_what_was_kept_fails(self.candidate(kept=False), same), "nobody kept anything")
+
+
+class OverviewBandSaysEachThingOnce(unittest.TestCase):
+    """Slide 4 of a client deck (2026-12-11): the summary band said the operating costs twice, "for the 1 month ended" and "for the 1 months ended",
+    two sentences the exact-text check let both through; and the label that wording came from was wrong for one month."""
+
+    def test_a_sentence_that_says_again_what_an_earlier_one_said_is_left_out(self):
+        from fdd_utils.agent.overview import kept_sentences
+        ok = {"verdict": "verified"}
+        claims = [{"text": "Operating costs for the 1 month ended 31 January 2026 were 130.1万元, mainly building depreciation.", "cites": ["F1"]},
+                  {"text": "Taxes and surcharges for the same period were 23.5万元.", "cites": ["F2"]},
+                  {"text": "Operating costs for the 1 months ended 31 January 2026 were 130.1万元.", "cites": ["F1"]},
+                  {"text": "The same 130.1万元 is also what the cost note names.", "cites": ["F1", "N1"]}]
+        kept = kept_sentences(claims, [ok] * 4, budget=2000)
+        self.assertEqual([" ".join(c["text"].split()[:2]) for c, _v in kept], ["Operating costs", "Taxes and", "The same"],
+                         "the repeat of F1's amount is out; a sentence that cites more than the first one did is another statement")
+
+    def test_a_refused_sentence_and_an_exact_repeat_are_still_left_out(self):
+        from fdd_utils.agent.overview import kept_sentences
+        claims = [{"text": "甲为10.5万元。", "cites": ["F1"]}, {"text": "甲为10.5万元。", "cites": ["F1"]}, {"text": "乙为20.5万元。", "cites": ["F2"]}]
+        kept = kept_sentences(claims, [{"verdict": "verified"}, {"verdict": "verified"}, {"verdict": "failed"}], budget=2000)
+        self.assertEqual(len(kept), 1)
+
+    def test_one_month_is_not_months(self):
+        from types import SimpleNamespace
+        from fdd_utils.agent.controller import AgentController
+        for months, words in ((1, "the 1 month ended 31 January 2026"), (3, "the 3 months ended 31 March 2026")):
+            end = {1: "2026-01-31", 3: "2026-03-31"}[months]
+            me = SimpleNamespace(language="Eng", session=SimpleNamespace(contracts={"OC": SimpleNamespace(statement_type="IS")}))
+            labels = AgentController._period_labels(me, "OC", {"periods": [end], "annualization": {"months": months}})
+            self.assertEqual(labels[end], words)
+
+
+class TableSizeIsTheNet(unittest.TestCase):
+    """A table with no total of its own is sized as the account's balance is: its lines of one period with their signs, or the row the table calls
+    the net. Added by absolute value, +100,000 three times against -90,000 three times read as 570,000 (a net of 30,000) and a cost / depreciation /
+    net book value table as three times its net (reviews of 2026-12-10, 2026-12-11)."""
+
+    def kept(self, rows, assets=10000000.0, key="AP"):
+        kept, dropped = H._select_presentation_tables([({"mapping_key": key, "_statement_type": "BS"}, {"rows": rows})], None, {"liabilities": assets, "assets": assets})
+        return kept, dropped
+
+    def test_offsetting_lines_are_their_net(self):
+        rows = [{"label": f"up{i}", "values": {"2025-12-31": 100000.0}} for i in range(3)] + [{"label": f"down{i}", "values": {"2025-12-31": -90000.0}} for i in range(3)]
+        kept, dropped = self.kept(rows)
+        self.assertEqual(kept, [], "a net of 30,000 is 0.3% of 10,000,000")
+        self.assertIn("not material enough", dropped[0][1])
+
+    def test_a_net_row_is_the_account_and_is_not_added_to_what_it_sums(self):
+        rows = [{"label": "原值", "values": {"2025-12-31": 150000.0}}, {"label": "原值二", "values": {"2025-12-31": 150000.0}},
+                {"label": "累计折旧", "values": {"2025-12-31": -50000.0}}, {"label": "累计折旧二", "values": {"2025-12-31": -50000.0}},
+                {"label": "净值", "values": {"2025-12-31": 200000.0}}]
+        kept, dropped = self.kept(rows)
+        self.assertEqual(kept, [], "200,000 is 2%, not the 6% that adding the three sections made")
+        self.assertIn("not material enough", dropped[0][1])
+
+    def test_a_balance_that_is_material_stays_material(self):
+        rows = [{"label": f"line{i}", "values": {"2025-12-31": 120000.0}} for i in range(5)]
+        kept, _dropped = self.kept(rows)
+        self.assertEqual(len(kept), 1, "600,000 is 6% of 10,000,000")
+
+    def test_infinity_and_true_are_not_figures(self):
+        rows = [{"label": "a", "values": {"2025-12-31": float("inf")}}, {"label": "b", "values": {"2025-12-31": True}}]
+        rows += [{"label": f"line{i}", "values": {"2025-12-31": 99999.0}} for i in range(5)]
+        kept, dropped = self.kept(rows, assets=1e12)
+        self.assertEqual(kept, [], "an infinite cell must not make the account infinitely large")
+        self.assertIn("not material enough", dropped[0][1])
+        kept, _dropped = self.kept([{"label": f"l{i}", "values": {"2025-12-31": 99999.0}} for i in range(5)] + [{"label": "t", "values": {"2025-12-31": True}}],
+                                   assets=9999910.0)
+        self.assertEqual(kept, [], "499,995 against a 5% line of 499,995.5: a True is not one more")
 
 
 class TableSizeIsOnePeriod(unittest.TestCase):

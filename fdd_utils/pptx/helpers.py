@@ -24,6 +24,7 @@ from ..workbook import find_mapping_key
 import traceback
 from .text import detect_chinese_text, get_font_name_for_text, get_font_size_for_text, get_line_spacing_for_text, get_space_after_for_text, get_space_before_for_text
 from .payloads import _load_pptx_settings, _looks_like_blocked_ai_content, _merge_nested_dict, _normalize_slide_commentary_text, _split_text_sentences, _translate_statement_row_label
+import math
 import os
 import re
 import logging
@@ -735,14 +736,17 @@ def _select_presentation_tables(
         # strength of its own headings.
         return len([r for r in (table.get("rows") or []) if not r.get("is_header")])
 
+    def _finite(v: Any) -> bool:
+        """A number a figure can be: not a missing value, not infinite, and not a True that Python counts as 1."""
+        return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
     def _peak(values: Dict[str, Any]) -> float:
-        return max((abs(float(v)) for v in (values or {}).values() if isinstance(v, (int, float)) and v == v), default=0.0)
+        return max((abs(float(v)) for v in (values or {}).values() if _finite(v)), default=0.0)
 
     def _substantial_count(table: Dict[str, Any]) -> int:
         """Lines that are not the tail: at least row_floor in some period AND at least row_share of the account's own total in some
         period. A table with no total of its own is judged on the floor alone."""
-        total = {p: abs(float(v)) for p, v in ((table.get("total_row") or {}).get("values") or {}).items()
-                 if isinstance(v, (int, float)) and v == v}
+        total = {p: abs(float(v)) for p, v in ((table.get("total_row") or {}).get("values") or {}).items() if _finite(v)}
         count = 0
         for row in table.get("rows") or []:
             if row.get("is_header"):
@@ -759,17 +763,24 @@ def _select_presentation_tables(
         size = _peak((table.get("total_row") or {}).get("values"))
         if size:
             return size
-        # No total of its own: the account is the lines of ONE period added up, the period in which that is largest. Adding each line's own peak
-        # put lines that peak in different periods together, so five lines of 60,000 in five different years read as a 300,000 account (a review
-        # of 2026-12-10).
+        # No total of its own. A row the table calls the net (净值, Net book value) is the account. Else the account is its lines of ONE period
+        # added with their signs, the period in which that is largest: a balance is a net, so a credit note or an accumulated depreciation takes
+        # away from it. Adding each line's own peak put lines that peak in different periods together (five lines of 60,000 in five years read
+        # as 300,000), and adding absolute values read +100,000 x3 against -90,000 x3 (a net of 30,000) as 570,000 (reviews of 2026-12-10).
+        net_label = re.compile(r"(^\W*net\b|net book|carrying (?:amount|value)|净值|净额|账面价值|账面净值|賬面價值|淨值)", re.IGNORECASE)
         per_period: Dict[str, float] = {}
+        net_rows: List[Dict[str, Any]] = []
         for row in (table.get("rows") or []):
             if row.get("is_header"):
                 continue
+            if net_label.search(str(row.get("label") or "")):
+                net_rows.append(row)
             for period, value in (row.get("values") or {}).items():
-                if isinstance(value, (int, float)) and value == value:
-                    per_period[period] = per_period.get(period, 0.0) + abs(float(value))
-        return max(per_period.values(), default=0.0)
+                if _finite(value):
+                    per_period[period] = per_period.get(period, 0.0) + float(value)
+        if net_rows:
+            return max((_peak(r.get("values")) for r in net_rows), default=0.0)
+        return max((abs(v) for v in per_period.values()), default=0.0)
 
     def _key_of(item: Dict[str, Any]) -> str:
         return str(item.get("mapping_key") or item.get("account_name") or "").strip().lower()

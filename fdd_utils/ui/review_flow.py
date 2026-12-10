@@ -278,8 +278,12 @@ def _coloured(text: str, candidate: Any) -> str:
     """The comment with each sentence the verifier refused in red, and each it could not check or that is the agent's own inference (a cause the notes do
     not state, offered as a possibility) in orange, where it stands in the paragraph: as the deck colours them. Run again on every draft the agent writes,
     before and after Keep."""
-    for verdict in ((candidate.outcome.get("verdicts") if candidate else None) or []):
+    from ..agent.export import kept_claims
+    kept = set(kept_claims(candidate)) if candidate else set()                  # a sentence the person kept against the verifier is orange, as in the deck
+    for n, verdict in enumerate((candidate.outcome.get("verdicts") if candidate else None) or []):
         colour = {"failed": "red", "unverified": "orange", "verified_inference": "orange"}.get(verdict.get("verdict"))
+        if colour == "red" and n in kept:
+            colour = "orange"
         sentence = str(verdict.get("text") or "").strip()
         if colour and sentence and sentence in text and "\n" not in sentence:
             text = text.replace(sentence, f":{colour}[{sentence.replace(chr(92), chr(92) * 2).replace('[', chr(92) + '[').replace(']', chr(92) + ']')}]", 1)

@@ -421,7 +421,9 @@ def deck_marks(account: str, candidate: Any, grade: bool = False) -> List[Dict[s
     from fdd_utils.ai import claims as cl
     if candidate is None or not candidate.claims or not (candidate.outcome or {}).get("verdicts"):
         return []
-    reviews = cl.to_legacy_result(account, candidate.claims, candidate.outcome, flags=candidate.flags, grade=grade)["agent_4_validation"]["clause_reviews"]
+    from fdd_utils.agent.export import kept_claims
+    reviews = cl.to_legacy_result(account, candidate.claims, candidate.outcome, flags=candidate.flags, grade=grade,
+                                  kept=kept_claims(candidate))["agent_4_validation"]["clause_reviews"]
     colour = {"hallucination": "red", "reasoning": "orange"}
     return [{"claim": n, "colour": colour[r["category"]], "text": r["clause"], "why": str(r.get("reason") or "")[:200]}
             for n, r in enumerate(reviews) if r["category"] in colour]

@@ -117,6 +117,33 @@ def _check(session: Any, claims: List[Dict[str, Any]], allowed: Dict[str, set]) 
     return out
 
 
+_AMOUNT_TOKEN = re.compile(r"\d[\d,]*\.\d+|\d{1,3}(?:,\d{3})+")
+
+
+def kept_sentences(claims: List[Dict[str, Any]], verdicts: List[Dict[str, Any]], budget: float) -> List[tuple]:
+    """The verified sentences that go into the band: each once, in the order written, up to the band's size. A sentence is left out when it says
+    again what an earlier one said: the same text, or the same amounts about the same cited figures (the same operating costs written twice as "the
+    1 month ended" and "the 1 months ended" on a client deck, 2026-12-11)."""
+    kept: List[tuple] = []
+    seen: set = set()
+    said: List[tuple] = []                       # (amounts, cites) of each kept sentence
+    used = 0
+    for c, v in zip(claims, verdicts):
+        text_ = str(c.get("text") or "").strip()
+        if v.get("verdict") not in ("verified", "verified_inference") or text_ in seen:
+            continue                # a sentence written twice was kept twice on the client file
+        amounts, cites = frozenset(_AMOUNT_TOKEN.findall(text_)), frozenset(c.get("cites") or [])
+        if amounts and any(amounts <= a and cites <= k for a, k in said):
+            continue
+        if kept and used + len(text_) > budget * 1.15:
+            break                   # the band's size, not the prompt's request: one model wrote 271 characters for 140
+        kept.append((c, v))
+        seen.add(text_)
+        said.append((amounts, cites))
+        used += len(text_)
+    return kept
+
+
 def write_overview(session: Any, router: Any, *, role: str, language: str, accounts: List[str], period_labels: Dict[str, Dict[str, str]],
                    chars: int = 140) -> Dict[str, Any]:
     """{section: {"text", "claims", "dropped", "calls", "error"}} for BS and IS, written by `role` (primary / escalation)."""
@@ -161,17 +188,8 @@ def write_overview(session: Any, router: Any, *, role: str, language: str, accou
                     + "\n".join(f"  [{n}] {claims[n].get('text')} -- " + "; ".join(f.get("message", "")[:160] for f in v.get("findings") or []
                                                                                  if f.get("severity") in ("failed", "review"))
                                 for n, v in failed))
-        kept, seen, used = [], set(), 0
         budget = chars if language in ("Chi", "Chn") else chars * 4      # the band holds about this much (English: ~4 chars a word)
-        for c, v in zip(claims, verdicts):
-            text_ = str(c.get("text") or "").strip()
-            if v.get("verdict") not in ("verified", "verified_inference") or text_ in seen:
-                continue                # a sentence written twice was kept twice on the client file
-            if kept and used + len(text_) > budget * 1.15:
-                break                   # the band's size, not the prompt's request: one model wrote 271 characters for 140
-            kept.append((c, v))
-            seen.add(text_)
-            used += len(text_)
+        kept = kept_sentences(claims, verdicts, budget)
         joiner = "" if language in ("Chi", "Chn") else " "
         entry.update(text=joiner.join(str(c["text"]).strip() for c, _v in kept), claims=[c for c, _v in kept],
                      dropped=len(claims) - len(kept))

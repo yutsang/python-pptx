@@ -307,6 +307,30 @@ class SourceMoves(unittest.TestCase):
         self.assertEqual(candidate.source_version, self.source.source_version)
         self.assertNotEqual(self.source.source_version, old_version)
 
+    def keep_a_refused_sentence(self):
+        """A second sentence with a figure the workbook does not hold, kept by the person (the page's Keep anyway)."""
+        from fdd_utils.agent.session import Candidate
+        from fdd_utils.ai import claims as cl
+        from fdd_utils.ui import review_flow as R
+        old = self.source.candidates[ACCOUNT]
+        claims = old.claims + [dict(old.claims[0], text="2025年12月31日应收账款余额999.9万元")]
+        outcome = cl.verify_candidate(claims, self.source.contracts, default_account=ACCOUNT)
+        self.assertFalse(outcome["ok"], "the second sentence must be refused for the test to mean anything")
+        candidate = Candidate(ACCOUNT, claims, outcome, self.source.source_version, W.claims_digest(claims), cite_ids=old.cite_ids, context=old.context)
+        R._override(candidate)
+        self.source.candidates[ACCOUNT] = candidate
+        candidate.accepted = True
+        return candidate
+
+    def test_a_sentence_the_person_kept_survives_the_workbook_being_read_again_while_what_it_cites_has_not_moved(self):
+        candidate = self.keep_a_refused_sentence()
+        self.assertTrue(candidate.validated and candidate.accepted)
+        with self.change_file():
+            effects = self.work.refresh()["candidate_effects"]
+        self.assertEqual([e["status"] for e in effects], ["carried"], effects)
+        self.assertTrue(self.source.candidates[ACCOUNT].accepted)
+        self.assertEqual(self.source.candidates[ACCOUNT].review["status"], "kept_by_person")
+
     def test_a_change_to_a_figure_the_draft_cites_invalidates_it_and_says_which(self):
         moved = [("甲公司", "detail", {P1: 600000, P2: 700000}), ("乙公司", "detail", {P1: 400000, P2: 300000}),
                  ("丙公司", "detail", {P1: 0, P2: 300000}), ("Total", "total", {P1: 1000000, P2: 1500000})]

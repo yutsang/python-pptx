@@ -1176,7 +1176,7 @@ class AgentController:
             elif m == 12:
                 out[p] = f"{y}年度" if chinese else f"FY{y}"
             elif p == latest and months and int(months) == m:
-                out[p] = f"{y}年1-{m}月" if chinese else f"the {int(months)} months ended {_date_words(p, False)}"
+                out[p] = f"{y}年1-{m}月" if chinese else f"the {int(months)} month{'' if int(months) == 1 else 's'} ended {_date_words(p, False)}"
             else:
                 out[p] = f"截至{_date_words(p, True)}止期间" if chinese else f"the period ended {_date_words(p, False)}"
         return out
