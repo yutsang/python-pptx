@@ -81,8 +81,14 @@ def resolved_mapping_keys(resolution: Optional[Dict[str, Any]]) -> ResolvedKeys:
         if not isinstance(info, dict) or not info.get("mapping_key"):
             continue
         name = str(info.get("sheet_name") or key).strip()
+        # "manual_override" and "manual_dynamic_override" (a Financials line with no mapping of its own) are both a person's choice.
+        by_hand = str(info.get("resolution_method") or "").startswith("manual_")
+        # One account per tab, the first the resolver listed: that is the one the workbook is read for (databook.py skips a tab it has seen), so
+        # the deck's key for the tab is the same one. A person's choice for a tab takes it from an automatic one.
+        if name in out and not (by_hand and name not in manual):
+            continue
         out[name] = str(info["mapping_key"])
-        if info.get("resolution_method") == "manual_override":
+        if by_hand:
             manual.add(name)
     out.manual = frozenset(manual)
     return out

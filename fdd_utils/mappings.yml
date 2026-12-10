@@ -54,7 +54,7 @@ IP:
   type: BS
   category: Non-current assets
   aliases: ["IP", "Investment Property", "Investment properties", "Investment property", "Investment Properties",
-    "投资物业", "投资性房地产", "投資性房地產"]
+    "投资性房地产", "投資性房地產", "投资物业"]
   patterns:
     Pattern 1: |
       As regards the land use right, the land is located in <ENTITY> for industrial use, with land-use life of 50 years (until <DATE>). The investment properties were fully mortgaged for <ENTITY> bank loans. The original cost also comprised <AMT> of deed tax (<PCT> of the land premium). The land is depreciated using the straight-line method of 50-year useful life with no residual value. The original cost of the warehouses was <AMT>, depreciated using the straight-line method of 20-year useful life with a <PCT> residual rate
@@ -297,7 +297,7 @@ Tax and Surcharges:
   type: IS
   category: Expenses
   aliases: ["Tax and Surcharges", "Tax and surcharges", "Taxes and Surcharges", "Taxes and surcharges",
-            "Tax and surcharge", "Taxes and surcharge", "税金及附加", "稅金及附加"]
+            "Tax and surcharge", "Taxes and surcharge", "营业税金及附加", "税金及附加", "稅金及附加"]
   patterns:
     Pattern 1: |
       mainly comprised RET of <AMT>, LUT of <AMT>, and other tax and surcharges of <AMT> incurred during the Period for land and properties owned
@@ -332,9 +332,11 @@ Fin Exp:
 Selling cost:
   type: IS
   category: Expenses
-  aliases: ["Selling cost", "Selling costs", "销售费用", "Selling and distribution expenses",
-            "S&D expenses", "S&D expense", "Selling & distribution expenses",
-            "Distribution expenses", "销售及分销费用", "Selling expense", "Selling expenses"]
+  # 销售费用 stands twice on purpose: the Chinese name of an English alias is the nearest Chinese alias to it (pptx.payloads._find_chinese_display_name),
+  # and the reviewer's name for every one of these is 销售费用; 销售及分销费用 stays an alias for matching a tab of that name.
+  aliases: ["Selling cost", "Selling costs", "销售费用", "Selling expense", "Selling expenses", "Selling and distribution expenses",
+            "Selling & distribution expenses", "S&D expenses", "S&D expense", "销售费用",
+            "Distribution expenses", "销售及分销费用"]
   patterns:
     Pattern 1: |
       represented leasing commission of <AMT>, <AMT> and <AMT> in <DATE>, <DATE> and <DATE> respectively

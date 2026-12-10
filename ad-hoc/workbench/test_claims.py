@@ -2762,6 +2762,14 @@ class PercentageShownAsWritten20261210(unittest.TestCase):
         movement = next(d for d in cl.evidence_view(c)["derived"] if d["kind"] == "movement")
         self.assertEqual(movement["pct_text"], "-25.0%")
 
+    def test_a_rise_of_more_than_ten_times_is_not_offered_as_a_percentage(self):
+        rows = [("甲公司", "detail", {P1: 100000, P2: 3426200}), ("Total", "total", {P1: 100000, P2: 3426200})]
+        c = build(rows)
+        cl.standard_derived(c)
+        movement = next(d for d in cl.evidence_view(c)["derived"] if d["kind"] == "movement")
+        self.assertNotIn("pct_text", movement)
+        self.assertNotIn("pct", movement)
+
     def test_a_zero_base_has_no_percentage(self):
         rows = [("甲公司", "detail", {P1: 0, P2: 150000}), ("Total", "total", {P1: 0, P2: 150000})]
         c = build(rows)
@@ -2769,6 +2777,49 @@ class PercentageShownAsWritten20261210(unittest.TestCase):
         movement = next((d for d in cl.evidence_view(c)["derived"] if d["kind"] == "movement"), None)
         if movement is not None:
             self.assertNotIn("pct_text", movement)
+
+
+class PriorYearWrittenAsPriorYear20261210(unittest.TestCase):
+    """"较上年增加264.3万元（上年为负30.9万元）" was refused WRONG_PERIOD, the figure read as the sentence's own year, and it held a client deck back. 上年 is the
+    year before the one the sentence is about."""
+
+    def setUp(self):
+        rows = [("坏账损失", "detail", {P1: -309000, P2: 1000000}), ("办公费", "detail", {P1: 0, P2: 1334000}), ("Total", "total", {P1: -309000, P2: 2334000})]
+        self.c = build(rows, statement="IS", periods=(P1, P2), account="管理费用", sheet="GA", notes=None)
+        cl.standard_derived(self.c)
+        self.cites = [ref(self.c, P1), ref(self.c, P2)] + [d["ref"] for d in self.c.derived if d.get("kind") == cl.KIND_MOVEMENT and not d.get("line")]
+
+    def check(self, text):
+        return verdict(text, self.c, self.cites, [P1, P2], "movement")
+
+    def test_the_year_before_is_the_period_before(self):
+        for text in ("2025年度管理费用为233.4万元，较上年增加264.3万元（上年为负30.9万元）。",
+                     "2025年度管理费用为233.4万元，较上年增加264.3万元，上年为负30.9万元。",
+                     "2025年度管理费用为233.4万元，较上年同期增加264.3万元（上年同期为负30.9万元）。"):
+            self.assertEqual(self.check(text)["verdict"], "verified", (text, self.check(text)["findings"]))
+
+    def test_a_figure_that_is_neither_year_is_still_refused(self):
+        v = self.check("2025年度管理费用为233.4万元，较上年增加264.3万元（上年为负50.0万元）。")
+        self.assertNotEqual(v["verdict"], "verified", v["findings"])
+
+
+class SameSentenceTwice20261210(unittest.TestCase):
+    """An account's paragraph held one sentence twice, word for word. The deck gets it once, with the verdict the first one has."""
+
+    def test_the_deck_text_has_a_repeated_sentence_once_and_the_reviews_stay_in_step(self):
+        rows = [("甲公司", "detail", {P1: 600000, P2: 700000}), ("Total", "total", {P1: 600000, P2: 700000})]
+        c = build(rows)
+        sentence = {"account": c.account, "kind": "amount", "text": "2025年12月31日应收账款余额为70.0万元。", "periods": [P2], "cites": [ref(c, P2)]}
+        other = {"account": c.account, "kind": "amount", "text": "2024年12月31日应收账款余额为60.0万元。", "periods": [P1], "cites": [ref(c, P1)]}
+        claims = [dict(sentence), other, dict(sentence)]
+        for claim in claims:
+            claim["source_version"] = c.source_version
+        outcome = cl.verify_candidate(claims, {c.account: c}, default_account=c.account)
+        result = cl.to_legacy_result(c.account, claims, outcome)
+        final = result["final"]
+        self.assertEqual(final.count("2025年12月31日应收账款余额为70.0万元"), 1, final)
+        self.assertIn("2024年12月31日应收账款余额为60.0万元", final)
+        self.assertEqual([r["clause"] for r in result["agent_4_validation"]["clause_reviews"]], [sentence["text"], other["text"]])
 
 
 if __name__ == "__main__":

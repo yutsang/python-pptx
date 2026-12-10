@@ -221,10 +221,14 @@ class _PackingMixin:
                 slots_with_table.add(key)
 
         def _open_new_slot(item: Dict[str, Any], block_pt: float) -> Optional[Tuple[int, str]]:
+            # Never a slot BEHIND the flow: a free slot before the cursor (an empty first page the packer skipped) would put a later account
+            # ahead of the ones already placed (a reviewer's repro, 2026-12-10).
+            reading = [(si, n) for si in range(max_slides) for n in self._slot_names_for_actual_slide(start_slide - 1 + si, start_slide)]
+            behind = set(reading[:reading.index(cursor) + 1]) if cursor in reading else set()
             for slide_idx in range(max_slides):
                 actual_slide_idx = start_slide - 1 + slide_idx
                 for slot_name in self._slot_names_for_actual_slide(actual_slide_idx, start_slide):
-                    if (slide_idx, slot_name) in used:
+                    if (slide_idx, slot_name) in used or (slide_idx, slot_name) in behind:
                         continue
                     used.add((slide_idx, slot_name))
                     for i, (s, n, accounts) in enumerate(result):

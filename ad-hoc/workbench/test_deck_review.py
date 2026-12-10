@@ -109,10 +109,11 @@ class HeaderPeriods(unittest.TestCase):
     def test_a_fiscal_year_that_does_not_end_in_december(self):
         """The same columns for a year ending 31 March: 2025-12-31 is nine months into FY26, not a whole year."""
         f = lambda label, chinese: H._format_header_period(label, chinese, "IS", (3, 31))
-        self.assertEqual([f(d, True) for d in ("2024-03-31", "2025-06-30", "2025-12-31", "2026-01-31")], ["2024年", "2026年1-3月", "2026年1-9月", "2026年1-10月"])
+        # In Chinese too: 2026年1-3月 reads as January to March 2026, and these months are counted from the fiscal year's start (2026-12-10 review).
+        self.assertEqual([f(d, True) for d in ("2024-03-31", "2025-06-30", "2025-12-31", "2026-01-31")], ["FY24", "3M26", "9M26", "10M26"])
         self.assertEqual([f(d, False) for d in ("2024-03-31", "2025-06-30", "2025-12-31", "2026-01-31")], ["FY24", "3M26", "9M26", "10M26"])
         self.assertEqual(H._format_header_period("2025-12-31", False, "IS", (6, 30)), "6M26")
-        self.assertEqual(H._format_header_period("2025-09-30", True, "IS", (9, 30)), "2025年")
+        self.assertEqual(H._format_header_period("2025-09-30", True, "IS", (9, 30)), "FY25")
 
     def test_a_date_that_is_no_period_end_is_shown_as_the_date(self):
         self.assertEqual(H._format_header_period("2025-12-15", True, "IS"), "2025年12月15日")
@@ -253,6 +254,18 @@ class PackerSlots(unittest.TestCase):
         self.assertEqual([n for s, n, _a in plan if s == 1].count("R"), 1, "the empty entry is filled, not doubled")
         self.assertFalse(any(s == 2 and accounts for s, _n, accounts in plan))
 
+    def test_a_free_slot_behind_the_flow_is_not_opened_for_a_later_account(self):
+        """The packer's pool left (0, single) empty and wrote (1, L): the next account goes after the pool's, not into the empty first page."""
+        generator = self.generator()
+        cap_l = self.cap(generator, 1, "L")
+        generator._estimate_lead_in_pt = lambda item, chinese: 0.9 * cap_l
+        generator._estimate_table_account_parts_pt = lambda item, table, chinese: (0.3 * cap_l, 0.1 * cap_l, 0.1 * cap_l)
+        pool = [(0, "single", []), (1, "L", [self.item("前一"), self.item("前二")]), (1, "R", [])]
+        plan = generator._append_table_accounts_to_distribution([self.item("营业收入")], pool, max_slides=4, start_slide=5, is_chinese_databook=True)
+        placed = self.placed(plan)
+        self.assertNotIn(0, [s for s, _n, _a in placed], placed)
+        self.assertIn((1, "R", [("营业收入", None)]), placed)
+
     def test_a_fragment_with_only_the_explanation_does_not_make_its_slot_a_slot_with_a_table(self):
         """The explanation of 营业收入 carried into (1, L) draws no table; the source caption is refunded only to a later table in a slot that
         has one drawn, so a block 8pt too tall for what is left does not fit by the 14pt refund of a table that is not there."""
@@ -383,6 +396,132 @@ class StatementPages(unittest.TestCase):
         generator._statement_slides = {"BS": slides[:1]}
         generator.label_statement_slides("甲项目")
         self.assertEqual(self.shapes(slides[2])[0].text_frame.text, before)
+
+
+class SecondReviewOfTheFix20261210(unittest.TestCase):
+    """What a review of the commit that fixed the first review's findings reproduced, and what the decks it produced showed."""
+
+    def test_a_dynamic_manual_override_is_a_persons_choice_too(self):
+        keys = resolved_mapping_keys({"resolved": {"AR": {"mapping_key": "AR", "sheet_name": "Other receivables",
+                                                         "resolution_method": "manual_dynamic_override"}}})
+        self.assertEqual(set(keys.manual), {"Other receivables"})
+        self.assertEqual(mapping_key_for_account("Other receivables", load_mappings(), keys), "AR")
+
+    def test_a_tab_two_accounts_resolve_to_keeps_the_first_the_workbook_is_read_for(self):
+        keys = resolved_mapping_keys({"resolved": {"DTA": {"mapping_key": "DTA", "sheet_name": "Tax"},
+                                                   "DTL": {"mapping_key": "DTL", "sheet_name": "Tax"}}})
+        self.assertEqual(dict(keys), {"Tax": "DTA"})
+        keys = resolved_mapping_keys({"resolved": {"DTA": {"mapping_key": "DTA", "sheet_name": "Tax"},
+                                                   "DTL": {"mapping_key": "DTL", "sheet_name": "Tax", "resolution_method": "manual_override"}}})
+        self.assertEqual(dict(keys), {"Tax": "DTL"})
+
+    def test_a_february_year_end_meets_29_february(self):
+        self.assertEqual(H._format_header_period("2024-02-29", False, "IS", (2, 28)), "FY24")
+        self.assertEqual(H._format_header_period("2025-02-28", False, "IS", (2, 28)), "FY25")
+        self.assertEqual(H._format_header_period("2025-03-31", False, "IS", (3, 28)), "FY25")
+
+    def test_a_fiscal_year_that_is_not_the_calendar_year_never_reads_as_calendar_months(self):
+        """2025-04-30 of a March year is the first month of FY26; `2026年1月` said it was January 2026."""
+        self.assertEqual(H._format_header_period("2025-04-30", True, "IS", (3, 31)), "1M26")
+        self.assertEqual(H._format_header_period("2025-12-31", True, "IS", (3, 31)), "9M26")
+        self.assertEqual(H._format_header_period("2025-03-31", True, "IS", (3, 31)), "FY25")
+        self.assertEqual(H._format_header_period("2026-03-31", True, "IS", (12, 31)), "2026年1-3月")
+        self.assertEqual(H._format_header_period("2025-12-31", True, "IS", None), "2025年")
+
+    def test_a_full_stop_glued_to_the_next_character_is_no_sentence_end(self):
+        text = "2025年度管理费用较上年增加，主要系对Shanghai Trading Co., Ltd.的全额坏账计提所致，" * 4
+        cut = H._truncate_text_at_boundary(text, 60, True)
+        self.assertFalse(cut.endswith("Ltd."), cut)
+        self.assertEqual(H._truncate_text_at_boundary("The account grew. It then fell back sharply in the year after that.", 30, False),
+                         "The account grew.")
+
+    def test_a_label_padded_for_alignment_loses_the_space_between_chinese_characters(self):
+        from fdd_utils.workbook.statements import _collapse_cjk_spaces
+        self.assertEqual(_collapse_cjk_spaces("货币资 金"), "货币资金")
+        self.assertEqual(_collapse_cjk_spaces("Cash 货币资金"), "Cash 货币资金")
+        self.assertEqual(_collapse_cjk_spaces("Total current assets"), "Total current assets")
+
+    def test_a_hyphenated_word_is_not_a_prefix_the_label_column_restates(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("inspect_pptx_for_test", ROOT / "inspect_pptx.py")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["inspect_pptx_for_test"] = module
+        spec.loader.exec_module(module)
+        self.assertIsNone(module._label_head("Non-operating income"))
+        self.assertIsNone(module._label_head("Non-current assets"))
+        self.assertEqual(module._label_head("Interest income - Bank deposits"), "Interest income")
+        self.assertEqual(module._label_head("应收账款-关联方"), "应收账款")
+
+
+@unittest.skipUnless(TEMPLATE.exists(), "no template on this machine")
+class TitlesAndSummaryOfTheSecondReview(unittest.TestCase):
+    def generator(self):
+        from fdd_utils.pptx import PowerPointGenerator
+        logging.disable(logging.CRITICAL)
+        try:
+            return PowerPointGenerator(template_path=str(TEMPLATE), language="chinese")
+        finally:
+            logging.disable(logging.NOTSET)
+
+    def title_box(self, width_in=6.0, pt=24):
+        from pptx import Presentation
+        from pptx.util import Inches, Pt
+        presentation = Presentation()
+        slide = presentation.slides.add_slide(presentation.slide_layouts[6])
+        box = slide.shapes.add_textbox(Inches(0), Inches(0), Inches(width_in), Inches(0.6))
+        run = box.text_frame.paragraphs[0].add_run()
+        run.text = "x"
+        if pt:
+            run.font.size = Pt(pt)
+        return slide, box
+
+    def test_a_text_box_does_not_inherit_the_masters_title_size(self):
+        generator = self.generator()
+        _, box = self.title_box(width_in=8.0, pt=None)
+        self.assertIsNone(generator._title_font_pt(box))
+        self.assertTrue(generator._titles_fit_with_entity([box], "甲维华仓储", True))
+
+    def test_a_deck_of_income_statement_pages_is_not_judged_by_the_longer_balance_sheet_title(self):
+        generator = self.generator()
+        entity = "甲项目维华仓储公司"
+        is_width, bs_width = self.width(generator, "利润表", entity), self.width(generator, "资产负债表", entity)
+        self.assertLess(is_width, bs_width)
+        # a title box between the two: the income statement's title fits with the entity and the balance sheet's does not
+        slide, box = self.title_box(width_in=((is_width + bs_width) / 2 + 14.4) / 72.0, pt=24)
+        generator._statement_slides = {"IS": [slide]}
+        self.assertTrue(generator._titles_fit_with_entity([box], entity, True))
+        generator._statement_slides = {"BS": [slide], "IS": [slide]}
+        self.assertFalse(generator._titles_fit_with_entity([box], entity, True))
+
+    @staticmethod
+    def width(generator, statement, entity):
+        from fdd_utils.text_metrics import get_measurer
+        packing = (generator.pptx_settings or {}).get("commentary_packing") or {}
+        measurer = get_measurer(H._measurer_family(True, packing), 24, is_cjk=True, metrics_path=H._resolve_font_metrics_path(True, packing))
+        return measurer.text_width_pt(generator._statement_title(statement, entity, True))
+
+    def test_a_cut_never_lands_inside_an_english_company_name_of_a_chinese_paragraph(self):
+        generator = self.generator()
+        text = ("2025年度管理费用为233.4万元，较上年增加264.3万元，主要系对其他应收款计提坏账准备，其中包括对Shanghai Shaoao Trading Co., Ltd.的全额坏账计提221.0万元。"
+                "2024年度管理费用为负30.9万元，主要系坏账准备转回所致，其中冲回Suzhou Alpha Logistics Co., Ltd.的往来款坏账准备40.0万元。")
+        logging.disable(logging.CRITICAL)
+        try:
+            for units in [x / 4 for x in range(2, 90)]:
+                result = generator._split_commentary_at_boundary(text, units, slot_name="L", is_chinese=True)
+                if result:
+                    head, tail = result
+                    self.assertFalse(tail.lstrip().startswith(("Ltd", "的")), (units, head[-12:], tail[:12]))
+                    self.assertFalse(head.rstrip().endswith(("Co.,", "Co.", "Ltd.")), (units, head[-12:], tail[:12]))
+        finally:
+            logging.disable(logging.NOTSET)
+
+    def test_the_fallback_summary_reads_account_by_account(self):
+        generator = self.generator()
+        text = ("目标公司营业收入主要来自租金。比例约为7:3。按直线法确认。\n\n"
+                "目标公司营业成本为1032.9万元。其中折旧摊销为主要构成。年化后约为4131.7万元。")
+        summary = generator._generate_page_summary(text, True)
+        self.assertLess(summary.index("按直线法确认"), summary.index("营业成本为"))
+        self.assertLess(summary.index("营业成本为"), summary.index("其中折旧摊销"))
 
 
 if __name__ == "__main__":

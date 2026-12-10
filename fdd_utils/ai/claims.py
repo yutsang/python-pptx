@@ -2110,6 +2110,12 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
             continue
         if any(mention_matches(mention, p) for p in src_periods):
             continue
+        if re.search(r"(?:上年|去年)(?:同期|末|度)?(?:余额|金额)?(?:为|是|约为|达到?)?\s*[负-]?\s*$", text[max(0, span["start"] - 14):span["start"]]):
+            # "较上年增加264.3万元（上年为负30.9万元）": 上年 is the period before the one the sentence is about, so the amount written after it is that
+            # period's. It was read as the sentence's own period and refused WRONG_PERIOD (a right sentence blocked a client deck, 2026-12-10).
+            before = [contract.periods[i - 1] for i, p in enumerate(contract.periods) if i and mention_matches(mention, p)]
+            if any(q in src_periods for q in before):
+                continue
         between = text[mention["end"]:span["start"]]
         if (source.get("annualised") or source.get("kind") == KIND_ANNUALIZED) and _has(between, _ANNUAL_WORD) and (
                 re.search(r"[，,；;]", between) or any(mention["end"] <= sp2["start"] < span["start"] for sp2 in text_amounts(text))):
@@ -2762,14 +2768,24 @@ def to_legacy_result(account: str, claims: List[Dict[str, Any]], outcome: Dict[s
     (`hallucination`, which gates delivery) for a figure the databook contradicts, orange (`reasoning`) for an inference, a
     cause nothing proves, and a verified sentence a flag says a person should read; the rest `data-backed`. Until 2026-11-09
     an unproven cause and an unchecked sentence were red too, and a flagged sentence was not marked at all."""
-    text = render_claims(claims)
+    # A sentence the writer wrote twice, word for word, is in the deck once (an account's paragraph ended with the same sentence twice, a client
+    # deck, 2026-12-10). The first one stands with its verdict; flags and verdicts keep the numbers the draft gave them. A repeat the verifier
+    # judged differently from the first stays: a refusal is never dropped as a repeat.
+    seen_text, keep = set(), []
+    for n in range(min(len(claims), len(outcome["verdicts"]))):
+        said = (re.sub(r"\s+", "", str(claims[n].get("text") or "")), outcome["verdicts"][n].get("verdict"))
+        if said[0] and said in seen_text:
+            continue
+        seen_text.add(said)
+        keep.append(n)
+    text = render_claims([claims[n] for n in keep])
     marked = {}
     for f in flags or []:
         if f.get("kind") in HIGHLIGHT_FLAGS and isinstance(f.get("claim"), int):
             marked.setdefault(f["claim"], f)
     reviews = []
     inference_ids = set()
-    for n, (claim, verdict) in enumerate(zip(claims, outcome["verdicts"])):
+    for n, claim, verdict in ((n, claims[n], outcome["verdicts"][n]) for n in keep):
         if verdict["verdict"] in ("failed", "unverified"):
             failed = [f for f in verdict["findings"] if f["severity"] == "failed"]
             judged = (claim.get("judged") or {}).get("verdict")
@@ -2909,7 +2925,9 @@ def _derived_view(d: Dict[str, Any]) -> Dict[str, Any]:
     """One derived figure as the writer sees it. `pct` is a ratio in the contract (8.552 is 855.2%); shown raw, a writer read 8.552 as 8.6% and a
     deck said 管理费用 grew 8.6% (a client deck review, 2026-12-10). The writer gets the percentage already written, with its sign, and no ratio."""
     out = {k: d.get(k) for k in ("ref", "kind", "periods", "value", "valid", "invalid_reason", "formula")}
-    if d.get("pct") is not None:
+    # No percentage over 1,000%: the base is a few hundred yuan and "增幅3326.2%" tells the reader nothing the two amounts do not (a client deck,
+    # 2026-12-10). The writer is not offered one; the movement itself stays in the evidence.
+    if d.get("pct") is not None and abs(d["pct"]) < 10:
         out["pct_text"] = f"{d['pct'] * 100:+.1f}%"
     return out
 

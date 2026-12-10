@@ -586,6 +586,12 @@ def _find_chinese_display_name(mapping_key: str, fallback: str, mappings: Dict[s
     appears in the alias list (aliases are typically authored in loosely
     paired EN/CN blocks, e.g. "...实收资本", "Paid-in capital" sit adjacent),
     and return the Simplified spelling of the winning concept."""
+    # The databook's own Chinese wording is the account's name in its deck, as the left-hand table already writes it. Only a clean label: one
+    # with a colon, a bracket, a comma or a space is a line of a statement ("减：营业税金及附加"), not the account's name. 营业税金及附加 in the
+    # table and 税金及附加 in the heading above its commentary was the same account called two things (a reviewer of a client deck, 2026-12-10).
+    own = str(fallback or "").strip()
+    if own and contains_chinese_text(own) and len(own) <= 14 and not re.search(r"[\s:：（）()、，,;；]", own):
+        return own.translate(_TRADITIONAL_TO_SIMPLIFIED)
     config = mappings.get(mapping_key) if isinstance(mappings, dict) else None
     aliases = config.get("aliases") if isinstance(config, dict) else None
     if not isinstance(aliases, list) or not aliases:

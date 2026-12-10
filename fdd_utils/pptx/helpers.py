@@ -194,7 +194,9 @@ def _income_statement_period(year: int, month: int, day: int, fiscal_year_end: O
     month_end = day == calendar.monthrange(year, month)[1]
     if not month_end and (month, day) != (end_month, end_day):
         return None
-    fiscal_year = year if (month, day) <= (end_month, end_day) else year + 1
+    # The last day of the fiscal year's end month is that year's end however the day was written down: a February year end set from a 28th meets
+    # 29 February in a leap year, and 29 > 28 made 2024-02-29 the first month of the NEXT year (a reviewer, 2026-12-10).
+    fiscal_year = year if ((month, day) <= (end_month, end_day) or (month == end_month and month_end)) else year + 1
     if (month, day) == (end_month, end_day) or month == end_month:
         return fiscal_year, None
     return fiscal_year, (month - end_month) % 12
@@ -221,7 +223,11 @@ def _format_header_period(label: str, is_chinese: bool, statement_type: Optional
         period = _income_statement_period(int(y), int(mth), int(d), fiscal_year_end)
         if period is not None:
             fiscal_year, months = period
-            if is_chinese:
+            # 1-3月 and 2026年1月 read as calendar months. Where the fiscal year does not start in January the months are counted from its start,
+            # and 2025-04-30 of a March year would print as 2026年1月 -- so a fiscal year that is not the calendar one is written FY26 / 1M26 in
+            # either language, which says what it counts.
+            calendar_year = not fiscal_year_end or not 1 <= fiscal_year_end[0] <= 12 or fiscal_year_end[0] == 12
+            if is_chinese and calendar_year:
                 return f"{fiscal_year}年" if months is None else (f"{fiscal_year}年1月" if months == 1 else f"{fiscal_year}年1-{months}月")
             return f"FY{str(fiscal_year)[2:]}" if months is None else f"{months}M{str(fiscal_year)[2:]}"
     if not is_chinese:
@@ -947,6 +953,11 @@ def _truncate_text_at_boundary(text: str, limit: int, is_chinese: bool) -> str:
             and pos + 1 < len(text)
             and text[pos + 1].isdigit()
         ):
+            continue
+        if ch == "." and pos + 1 < len(text) and not text[pos + 1].isspace():
+            # A full stop that ends a sentence has a space (or the end of the text) after it. One followed straight by a character is part of
+            # a name or a number: "...Trading Co., Ltd.的全额坏账" was cut after "Ltd." and the rest went under the table as a bullet of its
+            # own, "- 的全额坏账。" (a client deck, 2026-12-10).
             continue
         best = pos
         break

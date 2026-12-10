@@ -94,6 +94,21 @@ MIN_FILL_RATIO_WARN = 0.40  # below this on a non-last slot -> utilisation flag
 _OVERFLOW_TOLERANCE_LINES = 2.0
 
 
+
+def _label_head(label: str):
+    """The part of a table row label before its first dash, or None when the label has none. A dash with no space around it between a word and
+    one that starts in lower case ("Non-operating income") is one hyphenated word, not a prefix: two such rows ("Non-operating income",
+    "Non-operating expenses") were reported as a label column restating the heading (a client deck, 2026-12-10)."""
+    m = re.search(r"\s*[-－—]\s*", label)
+    if not m:
+        return None
+    head, rest = label[:m.start()], label[m.end():]
+    if not head or not rest:
+        return None
+    if m.group(0) == m.group(0).strip() and rest[:1].islower():
+        return None
+    return head
+
 def _is_chinese_text(text: str, threshold: float = 0.3) -> bool:
     # Predominantly-Chinese (mirrors fdd_utils.financial_common's
     # contains_predominantly_chinese_text / pptx.py's account-level
@@ -701,9 +716,8 @@ def inspect_pptx(pptx_path: str, config: dict, *, quiet: bool = False, dump_text
             # which is the column that wraps. helpers._group_plan_rows_by_category
             # strips that prefix; this reports whatever still gets through.
             _title_text = tbl.cell(0, 0).text.strip()
-            _heads = [re.split(r"\s*[-－—]\s*", tbl.cell(r, 0).text.strip(), maxsplit=1)
-                      for r in range(2, n_rows)]
-            _heads = [p[0] for p in _heads if len(p) == 2 and p[0] and p[1]]
+            _heads = [_label_head(tbl.cell(r, 0).text.strip()) for r in range(2, n_rows)]
+            _heads = [h for h in _heads if h]
             if len(_heads) >= 2 and len(set(_heads)) == 1:
                 _shared = _heads[0]
                 _print(f"  ⚠️  REPEATED LABEL PREFIX: {len(_heads)} row(s) all start "

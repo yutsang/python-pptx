@@ -63,6 +63,18 @@ class KeptAndReplayed(unittest.TestCase):
             self.assertEqual(result["status"], "fixed")
             self.assertEqual(issues.summary([result])["by_status"], {"fixed": 1})
 
+    def test_a_later_run_of_the_same_account_keeps_the_earlier_case(self):
+        fx = Fixture()
+        with tempfile.TemporaryDirectory() as tmp:
+            first = issues.capture(fx.source, Path(tmp), entity="Entity A")[0]
+            again = issues.capture(fx.source, Path(tmp), entity="Entity A")[0]
+            self.assertEqual(first, again)
+            self.assertEqual(len(list(first.parent.glob("*.json"))), 1, "the same draft and refusal is the same case")
+            fx.claims[1]["text"] = "2025年末余额为71.00万元。"
+            fx.source.candidates["在建工程"].outcome = cl.verify_candidate(fx.claims, fx.source.contracts, default_account="在建工程")
+            issues.capture(fx.source, Path(tmp), entity="Entity A")
+            self.assertEqual(len(list(first.parent.glob("*.json"))), 2, "a different refusal is a different case, and both are kept")
+
     def test_an_account_with_nothing_refused_leaves_no_case(self):
         fx = Fixture()
         fx.source.candidates["在建工程"].outcome = cl.verify_candidate(fx.claims[:1], fx.source.contracts, default_account="在建工程")

@@ -379,10 +379,10 @@ class _SummaryMixin:
                 return ""
 
         sep = "" if is_chinese_text else " "
-        picked: List[str] = []
+        picked: List[Tuple[int, int, str]] = []
         used = 0
         for rank in range(max(len(s) for s in by_block)):
-            for sentences in by_block:
+            for block_idx, sentences in enumerate(by_block):
                 if rank >= len(sentences):
                     continue
                 candidate = sentences[rank].strip()
@@ -391,13 +391,16 @@ class _SummaryMixin:
                 cost = len(candidate) + (len(sep) if picked else 0)
                 if picked and used + cost > max_chars:
                     continue
-                picked.append(candidate)
+                picked.append((block_idx, rank, candidate))
                 used += cost
 
         if not picked:
-            picked = [by_block[0][0]]
+            picked = [(0, 0, by_block[0][0])]
 
-        summary = sep.join(picked).strip()
+        # Which sentences go in is decided by rank, so every account is heard before any is heard twice. They are READ account by account: in
+        # rank order the second sentence of 营业成本 ("其中折旧摊销为主要构成...") stood after the first of 营业收入 and had no subject
+        # (a client deck, 2026-12-10).
+        summary = sep.join(text for _, _, text in sorted(picked, key=lambda item: (item[0], item[1]))).strip()
         if len(summary) > max_chars:
             summary = summary[:max_chars].rstrip(" ,;:/-") + "…"
         return summary.strip()

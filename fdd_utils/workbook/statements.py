@@ -825,7 +825,9 @@ def extract_financial_table(
             continue
         
         # Build row dict with description and all date values
-        row_dict = {'Description': str(description).strip()}
+        # A label padded for alignment in the sheet ("货币资 金") reads with its space wherever the label is shown or quoted: the executive
+        # summary of a client deck said "货币资 金余额为1.23亿元". No space belongs between two Chinese characters.
+        row_dict = {'Description': _collapse_cjk_spaces(str(description).strip())}
         
         has_any_nonzero_value = False
         conversion_errors = 0
@@ -1021,6 +1023,15 @@ def _find_section_end_row(df: pd.DataFrame, start_row: int) -> int:
             consecutive = 0
             run_start = None
     return n
+
+
+
+_CJK_SPACE = re.compile(r"(?<=[\u4e00-\u9fff])[ \u3000]+(?=[\u4e00-\u9fff])")
+
+
+def _collapse_cjk_spaces(text: str) -> str:
+    """A label with the spaces taken out from between two Chinese characters ("货币资 金" -> "货币资金"); anything else is left as it is."""
+    return _CJK_SPACE.sub("", text)
 
 
 def extract_balance_sheet_and_income_statement(

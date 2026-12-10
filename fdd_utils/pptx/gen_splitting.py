@@ -220,6 +220,10 @@ class _SplittingMixin:
 
         if best_split is None:
             word_end = para.rfind(' ', 0, min(hard_cap, len(para) - 1))
+            # A space between two Latin characters inside a Chinese paragraph is a space of a name ("Shanghai Shaoao Trading Co., Ltd."), not a
+            # place the sentence can be cut: the cut went there and "Ltd.的全额坏账" started the next column (a client deck, 2026-12-10).
+            while is_chinese and word_end > 0 and para[word_end - 1].isascii() and para[word_end + 1:word_end + 2].isascii():
+                word_end = para.rfind(' ', 0, word_end)
             if word_end > 0 and word_end >= min_fill:
                 best_split = word_end + 1
 
@@ -242,8 +246,12 @@ class _SplittingMixin:
             # number sees nothing wrong. CJK absolutely does have words; it
             # just doesn't mark them with spaces.
             _cut = min(hard_cap, len(para) - 1)
+            # The comma of "Co., Ltd." is part of a name, not a clause end: a cut after it left "Ltd.的全额坏账" to start the next column.
+            _ascii_comma = para.rfind(',', 0, _cut)
+            while _ascii_comma > 0 and re.match(r"\s*(?:Ltd|Limited|Inc|LLC|Pte|Co|Corp)\b", para[_ascii_comma + 1:]):
+                _ascii_comma = para.rfind(',', 0, _ascii_comma)
             comma_end = max(
-                para.rfind('，', 0, _cut), para.rfind(',', 0, _cut),
+                para.rfind('，', 0, _cut), _ascii_comma,
                 para.rfind('；', 0, _cut), para.rfind(';', 0, _cut),
                 para.rfind('、', 0, _cut),
             )

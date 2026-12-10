@@ -68,6 +68,16 @@ def capture(source: Any, folder: Path, *, entity: str, code: str = "") -> List[P
                 "captured": datetime.datetime.now().isoformat(timespec="seconds"),
                 "accepted": bool(candidate.accepted and candidate.validated),
                 "contract": contract.to_dict(), "claims": list(candidate.claims), "refused": bad}
+        if path.exists():
+            # A later run of the same account used to overwrite the case of the earlier one: a different draft with a different refusal is a
+            # different case, and the earlier one is kept beside it under the time it was captured.
+            try:
+                old = json.loads(path.read_text(encoding="utf-8"))
+            except ValueError:
+                old = {}
+            if old and (old.get("claims") != case["claims"] or old.get("refused") != case["refused"]):
+                stamp = re.sub(r"[^0-9A-Za-z]+", "", str(old.get("captured") or "earlier")) or "earlier"
+                path.replace(target / f"{_safe(account)}.{stamp}.json")
         path.write_text(json.dumps(case, ensure_ascii=False, indent=1), encoding="utf-8")
         written.append(path)
     return written

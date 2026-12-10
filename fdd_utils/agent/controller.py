@@ -648,7 +648,7 @@ def writer_system_prompt(language: str, buyside: bool = False) -> str:
         "   '2024年12月31日营业成本'); name the subject (目标公司, or the company's name), never 该公司; a note's term as the\n"
         "   note writes it (a spread written '20BP' stays 20BP: no benchmark or 加/减 the note does not give);\n"
         "   no refs (F12, N3) and no internal names (authority_adjusted, raw_schedule) in the text. No percentage change over a\n"
-        "   negative base or across a change of sign. A percentage is written as the evidence's pct_text gives it (+855.2% is 855.2%, never 8.6%).\n"
+        "   negative base or across a change of sign. A percentage is written as the evidence's pct_text gives it (+855.2% is 855.2%, never 8.6%); a movement with no pct_text is written in amounts.\n"
         "   The tab's lines are not the make-up of an adjusted balance unless they add\n"
         "   up to it.\n"
         "7. Write as the team does: the balance by nature with each group's amount, then the main counterparties; name small\n"

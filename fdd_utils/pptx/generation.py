@@ -638,9 +638,13 @@ class PowerPointGenerator(
                       sz(body.find(".//{http://schemas.openxmlformats.org/drawingml/2006/main}pPr"))):
             if found:
                 return found
+        if not shape.is_placeholder:
+            # A text box inherits no title style: PowerPoint draws its unsized runs from the presentation's default text, not from the master's
+            # titleStyle (44pt on a stock master). Taking that size removed the entity from a title that fitted (a reviewer, 2026-12-10).
+            return None
         try:
             slide = shape.part.slide
-            layout_ph = slide.slide_layout.placeholders if shape.is_placeholder else []
+            layout_ph = slide.slide_layout.placeholders
             for ph in layout_ph:
                 if ph.placeholder_format.idx == shape.placeholder_format.idx:
                     found = sz(ph.text_frame._txBody.find("{http://schemas.openxmlformats.org/drawingml/2006/main}lstStyle"))
@@ -661,7 +665,10 @@ class PowerPointGenerator(
             path = _helpers._resolve_font_metrics_path(chinese, packing)
             if not path or not entity:
                 return True
-            every = [labels["zh" if chinese else "en"][0] for labels in self._STATEMENT_PAGE_LABELS.values()]
+            # The statements this deck HAS: a deck of income statement pages does not give up the entity because the balance sheet's title is longer.
+            present = {str(k).upper() for k, v in (getattr(self, "_statement_slides", None) or {}).items() if v}
+            every = [labels["zh" if chinese else "en"][0] for stmt, labels in self._STATEMENT_PAGE_LABELS.items()
+                     if stmt in present or not present]
             for shape in shapes:
                 size = self._title_font_pt(shape)
                 if not size:
