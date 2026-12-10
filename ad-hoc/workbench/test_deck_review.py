@@ -524,5 +524,43 @@ class TitlesAndSummaryOfTheSecondReview(unittest.TestCase):
         self.assertLess(summary.index("营业成本为"), summary.index("其中折旧摊销"))
 
 
+class OverviewStaysWhileTheParagraphsDo(unittest.TestCase):
+    """The executive summary written from the finished paragraphs was used only by the first export; a later one spliced the first sentence of each
+    account instead, which read as sentences of different accounts taking turns. It is used again while every paragraph it was written from still reads
+    the same."""
+
+    def session(self, text="2025年末余额为70.0万元。"):
+        from types import SimpleNamespace
+        claims = [{"account": "AR", "kind": "amount", "text": text}]
+        return SimpleNamespace(candidates={"AR": SimpleNamespace(claims=claims)}, overview={"BS": "摘要"}, overview_basis={})
+
+    def test_an_overview_is_current_until_a_paragraph_it_came_from_is_edited(self):
+        from fdd_utils.agent.export import claims_digest, overview_is_current
+        session = self.session()
+        self.assertFalse(overview_is_current(session), "nothing recorded what it was written from")
+        session.overview_basis = {"AR": claims_digest(session.candidates["AR"].claims)}
+        self.assertTrue(overview_is_current(session))
+        session.candidates["AR"].claims[0]["text"] = "2025年末余额为71.0万元。"
+        self.assertFalse(overview_is_current(session))
+
+    def test_an_account_that_is_gone_is_not_current(self):
+        from fdd_utils.agent.export import claims_digest, overview_is_current
+        session = self.session()
+        session.overview_basis = {"AR": claims_digest(session.candidates["AR"].claims), "AP": "x"}
+        self.assertFalse(overview_is_current(session))
+
+
+class TableSizeIsOnePeriod(unittest.TestCase):
+    def test_lines_that_peak_in_different_periods_are_not_added_into_one_account(self):
+        periods = ["2022-12-31", "2023-12-31", "2024-12-31", "2025-12-31", "2026-03-31"]
+        rows = [{"label": f"line{i}", "values": {p: (60000.0 if j == i else 0.0) for j, p in enumerate(periods)}} for i in range(5)]
+        kept, dropped = H._select_presentation_tables([({"mapping_key": "AR", "_statement_type": "BS"}, {"rows": rows})], None, {"assets": 4000000.0})
+        self.assertEqual(kept, [], "60,000 of 4,000,000 is 1.5% of the assets in any period, under the 5% a receivable needs")
+        self.assertIn("not material enough", dropped[0][1])
+        rows = [{"label": f"line{i}", "values": {"2025-12-31": 60000.0}} for i in range(5)]
+        kept, _dropped = H._select_presentation_tables([({"mapping_key": "AR", "_statement_type": "BS"}, {"rows": rows})], None, {"assets": 4000000.0})
+        self.assertEqual(len(kept), 1, "the same five lines in one period are 300,000, 7.5%")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

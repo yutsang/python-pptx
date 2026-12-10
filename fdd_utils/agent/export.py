@@ -40,13 +40,35 @@ def _load_inspect_pptx():
         return module
 
 
+def claims_digest(claims: List[Dict[str, Any]]) -> str:
+    """What an account's paragraph says, as a short digest: the executive summary is current while the paragraphs it was written from still read the same."""
+    import hashlib
+    return hashlib.sha1(cl.render_claims(claims or []).encode("utf-8")).hexdigest()[:16]
+
+
+def overview_is_current(session: SourceSession) -> bool:
+    """The written overview still describes the paragraphs: every account it was written from still has the paragraph it had. A session saved
+    before this was kept (no basis) is not current, so the export splices as it did."""
+    basis = getattr(session, "overview_basis", None) or {}
+    if not getattr(session, "overview", None) or not basis:
+        return False
+    for account, digest in basis.items():
+        candidate = session.candidates.get(account)
+        if candidate is None or claims_digest(candidate.claims) != digest:
+            return False
+    return True
+
+
 def merged_results(session: SourceSession, accounts: List[str], first_generation: bool = False) -> Dict[str, Any]:
     """The base commentary with each chosen account replaced by its validated candidate; with first_generation, the candidates
     alone (no base text stands in for an account the agent did not finish)."""
     results = {} if first_generation else copy.deepcopy(session.base_results or {})
     for account in accounts:
         candidate = session.candidates[account]
-        results[account] = cl.to_legacy_result(account, candidate.claims, candidate.outcome, flags=candidate.flags, grade=H.on(session, "grade"))
+        review = getattr(candidate, "review", None) or {}
+        kept = [o["claim"] for o in (review.get("overruled") or []) if review.get("status") == "kept_by_person" and isinstance(o.get("claim"), int)]
+        results[account] = cl.to_legacy_result(account, candidate.claims, candidate.outcome, flags=candidate.flags, grade=H.on(session, "grade"),
+                                               kept=kept)
     if "__run_health__" not in results:
         results["__run_health__"] = {"zero_successful_calls": False, "accounts_on_fallback_bullet": [], "accounts_on_passthrough": [],
                                      "accounts_on_error_text": [], "accounts_without_prompt": [], "agent_path": True}
@@ -170,7 +192,7 @@ def session_delivery(session: SourceSession, results: Dict[str, Any], edited: It
         extra.append(Finding("BASE_RUN_UNVERIFIED", "review",
                              f"nothing proves the base run was written from this workbook (no identity file; {acc['matched']} of {acc['in_run']} accounts have "
                              "a matching data fingerprint): the commentary of accounts you did not edit is carried over as it is"))
-    if session.base_results:
+    if session.base_results and not overview_is_current(session):
         summaries = "the saved executive summaries" if session.base_summaries else "the exporter's splice of each account's first sentence (the base run saved no summary)"
         extra.append(Finding("SUMMARY_NOT_REGENERATED", "info" if session.base_summaries else "review",
                              f"the executive summary band is {summaries}, written before this edit: read it against the edited paragraph"))
@@ -214,7 +236,9 @@ def export_session_deck(session: SourceSession, accounts: List[str], out_path: s
         language="chinese" if is_chinese else "english",
         temp_path=session.financials_from or session.workbook_path, selected_sheet=session.financials_sheet,
         is_chinese_databook=is_chinese, bs_is_results=session.bs_is_results, model_type=None,
-        skip_summary_ai=True, pre_generated_summaries=((session.overview or None) if first_generation else session.base_summaries or None),
+        skip_summary_ai=True,
+        pre_generated_summaries=((session.overview or None) if first_generation else ((session.overview if overview_is_current(session) else None)
+                                                                            or session.base_summaries or None)),
         mappings=session.mappings,
         financials_from=session.financials_from, delivery=delivery)
 

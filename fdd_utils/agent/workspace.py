@@ -366,6 +366,8 @@ class WorkSession:
                                             "annualization": self.source.contracts[k].annualization}) for k in keys}
         result = _write(self.source, router, role=role, language=self.source.language, accounts=keys, period_labels=labels, chars=chars)
         self.source.overview = {s: e["text"] for s, e in result.items() if e.get("text")}
+        from .export import claims_digest
+        self.source.overview_basis = {k: claims_digest(self.source.candidates[k].claims) for k in keys if k in self.source.candidates}
         self.events.append({"at": _now(), "type": "overview", "role": role,
                             "sections": {s: {"dropped": e["dropped"], "calls": e["calls"], "error": e["error"]} for s, e in result.items()}})
         return result
@@ -1011,7 +1013,7 @@ class WorkSession:
                         for e in self.source.exports],
             "events": self.events[-200:], "usage": self.usage_total, "model_calls": self.model_calls, "max_model_calls": self.max_model_calls,
             "budget": self.shared.to_dict(), "routing": self.policy.mode, "deck": self.deck,
-            "plan": self.plan, "overview": self.source.overview,
+            "plan": self.plan, "overview": self.source.overview, "overview_basis": self.source.overview_basis,
             **({"editorial": self.source.editorial} if getattr(self.source, "editorial", None) else {}),
             **({"book_state": self.source.book_state.to_dict()} if F.explore(self.config) and getattr(self.source, "book_state", None) is not None else {}),
             **({"harness": {"summary": self.memory.summary, "summary_upto": self.memory.summary_upto}} if self.memory.summary and F.harness_parts(self.config) else {}),
@@ -1077,6 +1079,7 @@ class WorkSession:
             self.policy.escalate_tasks = list(self.policy.escalate_tasks or []) + ["dispatched"]
         if same:
             self.source.overview = dict(data.get("overview") or {})
+            self.source.overview_basis = dict(data.get("overview_basis") or {})
             self.source.editorial = dict(data.get("editorial") or {})
         mem = data.get("memory") or {}
         self.memory.history = list(mem.get("history") or [])

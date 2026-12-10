@@ -759,7 +759,17 @@ def _select_presentation_tables(
         size = _peak((table.get("total_row") or {}).get("values"))
         if size:
             return size
-        return sum(_peak(r.get("values")) for r in (table.get("rows") or []) if not r.get("is_header"))
+        # No total of its own: the account is the lines of ONE period added up, the period in which that is largest. Adding each line's own peak
+        # put lines that peak in different periods together, so five lines of 60,000 in five different years read as a 300,000 account (a review
+        # of 2026-12-10).
+        per_period: Dict[str, float] = {}
+        for row in (table.get("rows") or []):
+            if row.get("is_header"):
+                continue
+            for period, value in (row.get("values") or {}).items():
+                if isinstance(value, (int, float)) and value == value:
+                    per_period[period] = per_period.get(period, 0.0) + abs(float(value))
+        return max(per_period.values(), default=0.0)
 
     def _key_of(item: Dict[str, Any]) -> str:
         return str(item.get("mapping_key") or item.get("account_name") or "").strip().lower()

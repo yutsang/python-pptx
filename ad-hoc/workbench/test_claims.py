@@ -2822,5 +2822,28 @@ class SameSentenceTwice20261210(unittest.TestCase):
         self.assertEqual([r["clause"] for r in result["agent_4_validation"]["clause_reviews"]], [sentence["text"], other["text"]])
 
 
+class KeptByThePerson20261210(unittest.TestCase):
+    """"Keep anyway": a person keeps a sentence the verifier refused. It stays marked (orange) and the delivery says who kept it, but it is no longer
+    a figure the databook contradicts holding the deck as DRAFT-BLOCKED."""
+
+    def setUp(self):
+        c = build(notes=None)
+        good = {"account": c.account, "kind": "amount", "text": "2025年12月31日余额130.0万元", "periods": [P2], "cites": [ref(c, P2)]}
+        wrong = dict(good, text="2025年12月31日余额150.0万元")
+        self.c, self.claims = c, [good, wrong]
+        self.outcome = cl.verify_candidate(self.claims, {c.account: c}, default_account=c.account)
+
+    def test_a_refused_sentence_is_red_until_a_person_keeps_it(self):
+        from fdd_utils.delivery import count_defective_clauses
+        self.assertEqual(self.outcome["verdicts"][1]["verdict"], "failed")
+        red = cl.to_legacy_result(self.c.account, self.claims, self.outcome)["agent_4_validation"]["clause_reviews"]
+        self.assertEqual([r["category"] for r in red], ["data-backed", "hallucination"])
+        self.assertEqual(len(count_defective_clauses(red)), 1)
+        kept = cl.to_legacy_result(self.c.account, self.claims, self.outcome, kept=[1])["agent_4_validation"]["clause_reviews"]
+        self.assertEqual([r["category"] for r in kept], ["data-backed", "reasoning"])
+        self.assertEqual(count_defective_clauses(kept), [])
+        self.assertIn("kept by the person", kept[1]["reason"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -2762,12 +2762,16 @@ HIGHLIGHT_FLAGS = ("cause_not_proven", "lead_left_to_person", "review_objection"
 
 
 def to_legacy_result(account: str, claims: List[Dict[str, Any]], outcome: Dict[str, Any],
-                     flags: Optional[List[Dict[str, Any]]] = None, grade: bool = False) -> Dict[str, Any]:
+                     flags: Optional[List[Dict[str, Any]]] = None, grade: bool = False, kept: Optional[Iterable[int]] = None) -> Dict[str, Any]:
     """A pipeline-shaped result for one account, so the payload builder, the deck's highlighting and delivery.decide_delivery
     read an agent-written paragraph the way they read a pipeline one, with the pipeline's meaning of the colours: red
     (`hallucination`, which gates delivery) for a figure the databook contradicts, orange (`reasoning`) for an inference, a
     cause nothing proves, and a verified sentence a flag says a person should read; the rest `data-backed`. Until 2026-11-09
-    an unproven cause and an unchecked sentence were red too, and a flagged sentence was not marked at all."""
+    an unproven cause and an unchecked sentence were red too, and a flagged sentence was not marked at all.
+
+    `kept` is the numbers of the sentences a person chose to keep against the verifier ("Keep anyway"): they stay marked, orange, and the
+    delivery says who kept them, but they no longer block the deck as a figure the databook contradicts (2026-12-10: a kept sentence went on
+    holding the deck as DRAFT-BLOCKED)."""
     # A sentence the writer wrote twice, word for word, is in the deck once (an account's paragraph ended with the same sentence twice, a client
     # deck, 2026-12-10). The first one stands with its verdict; flags and verdicts keep the numbers the draft gave them. A repeat the verifier
     # judged differently from the first stays: a refusal is never dropped as a repeat.
@@ -2785,8 +2789,12 @@ def to_legacy_result(account: str, claims: List[Dict[str, Any]], outcome: Dict[s
             marked.setdefault(f["claim"], f)
     reviews = []
     inference_ids = set()
+    kept_by_person = {int(n) for n in (kept or [])}
     for n, claim, verdict in ((n, claims[n], outcome["verdicts"][n]) for n in keep):
-        if verdict["verdict"] in ("failed", "unverified"):
+        if verdict["verdict"] in ("failed", "unverified") and n in kept_by_person:
+            first = next((f for f in verdict["findings"] if f["severity"] in ("failed", "review")), {})
+            category, supported, reason, code = "reasoning", False, "kept by the person against: " + str(first.get("message", "")), first.get("code")
+        elif verdict["verdict"] in ("failed", "unverified"):
             failed = [f for f in verdict["findings"] if f["severity"] == "failed"]
             judged = (claim.get("judged") or {}).get("verdict")
             confirmed = judged in ("wrong", JUDGED_CONTRADICTS)
