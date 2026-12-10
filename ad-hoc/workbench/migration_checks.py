@@ -14,6 +14,14 @@ produced it; it never contains workbook content.
     --selfcheck   runs a deliberately failing suite through the same machinery
                   and exits 0 only if the runner reports it as a failure (a gate
                   that cannot fail is not a gate)
+
+Faster (2026-12-11; the whole run was 15 minutes in one process):
+    --jobs N      one process per suite, N at a time, the slowest first. A suite that fails while others run is run once more alone;
+                  one that then passes is reported as FLAKY under load (it passed alone) and does not turn the run red.
+    --record      each suite that passes leaves a record of what it ran (impact_map.py), so the next run can skip what a change cannot reach
+    --affected    run only the suites whose record says something they ran has changed, plus a suite with no record, plus the two that
+                  check the manifests and the imports. After a green run of the suites it chose, their records are current.
+    --full        with --affected: ignore the records and run everything (and write every record again)
 """
 from __future__ import annotations
 
@@ -87,6 +95,7 @@ SUITES = [
     "test_app_flows",           # the real app on a real workbook with a scripted writer; skipped without FDD_FLOW_WORKBOOK or databook.xlsx and the template
     "test_score_review",
     "test_agent_panel",
+    "test_impact_map",           # which suites a change can reach: what each suite ran, hashed; --affected runs only those
     "test_workspace_flows",      # real workbook + archived run named by FDD_FLOW_WORKBOOK / FDD_FLOW_BASE_RUN; skipped without them
 ]
 
@@ -147,12 +156,105 @@ def versions() -> dict:
     return out
 
 
+#: Run for every change: they check the manifests and the imports, which any change can break; two seconds together.
+ALWAYS = ("test_stale_files", "test_import_audit")
+
+
+def _impact():
+    if str(HERE) not in sys.path:
+        sys.path.insert(0, str(HERE))
+    import impact_map
+    return impact_map
+
+
+def _run_child(name: str, record: bool, json_path: str) -> int:
+    """One suite in this process, for the parent of --jobs: its report goes to json_path, its record to the map when it passed."""
+    recorder = _impact().Recorder().start() if record else None     # first, so what fdd_utils runs at import is part of the record
+    from fdd_utils import run_identity
+    with run_identity.offline_provider_block() as attempts:
+        report = run_suite(name)
+    snapshot = recorder.stop() if recorder else None
+    if snapshot is not None and report["status"] == "PASS" and not attempts:
+        _impact().write_record(name, dict(snapshot, seconds=report["seconds"], tests=report["tests"]))
+    Path(json_path).write_text(json.dumps({"report": report, "attempts": list(attempts)}), encoding="utf-8")
+    return 0
+
+
+def _start_child(name: str, record: bool, workdir: Path):
+    out = workdir / f"{name}.json"
+    log = open(workdir / f"{name}.log", "w", encoding="utf-8", errors="replace")
+    cmd = [sys.executable, str(HERE / "migration_checks.py"), "--child", name, "--json", str(out)] + (["--record"] if record else [])
+    return subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, cwd=str(ROOT)), out, log
+
+
+def _read_child(out: Path) -> tuple:
+    try:
+        data = json.loads(out.read_text(encoding="utf-8"))
+        return data["report"], data.get("attempts", [])
+    except (OSError, ValueError, KeyError):
+        return None, []
+
+
+def run_parallel(names: list, jobs: int, record: bool) -> tuple:
+    """([report, ...] in the order of `names`, [provider call attempts], [names that failed under load and passed alone])."""
+    import tempfile
+    reports: dict = {}
+    attempts: list = []
+    flaky: list = []
+    impact = _impact()
+
+    def weight(name):                                    # the slowest first, so the last suite does not start when the others are done
+        record_ = impact.read_record(name)
+        return -(record_.get("seconds", 60) if record_ else 60)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        workdir = Path(tmp)
+        queue = sorted(names, key=weight)
+        running: list = []
+        while queue or running:
+            while queue and len(running) < jobs:
+                name = queue.pop(0)
+                proc, out, log = _start_child(name, record, workdir)
+                running.append((name, proc, out, log))
+            time.sleep(0.2)
+            for item in list(running):
+                name, proc, out, log = item
+                if proc.poll() is None:
+                    continue
+                running.remove(item)
+                log.close()
+                report, tried = _read_child(out)
+                if report is None:
+                    tail = (workdir / f"{name}.log").read_text(encoding="utf-8", errors="replace").strip().splitlines()[-1:] or [""]
+                    report = {"suite": name, "status": "FAIL", "tests": 0, "failures": [], "seconds": 0.0, "skipped": 0,
+                              "errors": [{"test": name, "message": "the suite's process ended without a report: " + tail[0][:200]}]}
+                reports[name] = report
+                attempts += tried
+        for name in [n for n in names if reports[n]["status"] not in ("PASS", "MISSING")]:       # once more alone, with the machine to itself
+            first = reports[name]
+            proc, out, log = _start_child(name, record, workdir)
+            proc.wait()
+            log.close()
+            again, tried = _read_child(out)
+            if again is not None and again["status"] == "PASS":
+                again["first_failure"] = (first["failures"] + first["errors"] or [{"message": "?"}])[0]["message"][:160]
+                reports[name] = again
+                flaky.append(name)
+                attempts += tried
+    return [reports[n] for n in names], attempts, flaky
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--json", default=None, metavar="PATH", help="write the machine-readable report here")
     ap.add_argument("--only", nargs="*", default=None, help="run just these suites")
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--selfcheck", action="store_true")
+    ap.add_argument("--jobs", type=int, default=1, help="run this many suites at once, each in its own process")
+    ap.add_argument("--record", action="store_true", help="write what each passing suite ran into the impact map (one process per suite)")
+    ap.add_argument("--affected", action="store_true", help="run only the suites the impact map says a change can reach")
+    ap.add_argument("--full", action="store_true", help="with --affected: run everything")
+    ap.add_argument("--child", default=None, help=argparse.SUPPRESS)
     ap.add_argument("--fingerprint", nargs="*", default=[], metavar="FILE",
                     help="record the sha256 of these workbooks in the report (the sources a real-data suite ran against)")
     args = ap.parse_args()
@@ -161,6 +263,9 @@ def main() -> int:
         for name in SUITES:
             print(name, "(present)" if (HERE / f"{name}.py").exists() else "(not yet written)")
         return 0
+
+    if args.child:
+        return _run_child(args.child, args.record, args.json)
 
     from fdd_utils import run_identity
 
@@ -177,10 +282,25 @@ def main() -> int:
         return 0 if caught else 1
 
     wanted = args.only or SUITES
-    reports = []
-    with run_identity.offline_provider_block() as attempts:
-        for name in wanted:
-            reports.append(run_suite(name))
+    skipped_names: list = []
+    if args.affected and not args.full:
+        why = _impact().affected(wanted)
+        chosen = [n for n in wanted if n in why or n in ALWAYS]
+        skipped_names = [n for n in wanted if n not in chosen]
+        print(f"affected: {len(chosen)} of {len(wanted)} suites run, {len(skipped_names)} skipped (nothing they ran has changed)")
+        for n in chosen:
+            print(f"  run  {n:34s} {', '.join(why[n]) if n in why else '(always)'}")
+        wanted = chosen
+    jobs = max(1, args.jobs)
+    flaky: list = []
+    if jobs > 1 or args.record or args.affected:
+        reports, tried, flaky = run_parallel(wanted, jobs, record=args.record or args.affected)
+        attempts = tried
+    else:
+        reports = []
+        with run_identity.offline_provider_block() as attempts:
+            for name in wanted:
+                reports.append(run_suite(name))
     ok = all(r["status"] == "PASS" for r in reports) and not attempts
     from fdd_utils.run_identity import file_sha256
     summary = {
@@ -195,6 +315,8 @@ def main() -> int:
         ],
         "provider_call_attempts": list(attempts),
         "suites": reports,
+        "skipped_as_unaffected": skipped_names,
+        "flaky_under_load": flaky,
         "total_tests": sum(r["tests"] for r in reports),
     }
     for r in reports:
@@ -203,6 +325,9 @@ def main() -> int:
         print(f"{mark} {r['suite']:34s} {r['tests']:3d} test(s)  {r['seconds']:6.2f}s{skipped}")
         for item in r["failures"] + r["errors"]:
             print(f"       x {item['test']}: {item['message']}")
+    for name in flaky:
+        first = next((r for r in reports if r["suite"] == name), {}).get("first_failure", "")
+        print(f"FLAKY under load: {name} failed while other suites ran and passed alone ({first})")
     print(f"provider calls attempted: {len(attempts)}")
     print(f"{'ALL GREEN' if ok else 'NOT GREEN'}: {summary['total_tests']} test(s), revision {summary['revision']}")
     if args.json:

@@ -40,6 +40,7 @@ ce98338a7a501449  ad-hoc/pptx-probes/inspect_template.py
 84324ad270708679  ad-hoc/pptx-probes/tie_details_to_pl.py
 06099d80b0e637ec  ad-hoc/pptx-probes/trace_report_tables.py
 cc53303e9d64349c  ad-hoc/workbench/acceptance_findings.py
+19e57f09cfc59f58  ad-hoc/workbench/affected_suites.py
 4b0fa77f1e4a4618  ad-hoc/workbench/agent_acceptance.py
 a99b59104db79adc  ad-hoc/workbench/baseline_pack.py
 9e132f5fcc2bcbf5  ad-hoc/workbench/baseline_snapshot.py
@@ -59,11 +60,12 @@ b1889951521900a2  ad-hoc/workbench/extract_private_settings.py
 4e5c332f2f12c73f  ad-hoc/workbench/flow_helpers.py
 4e5d7bca3f46a96a  ad-hoc/workbench/gap_probe.py
 777857f4ed6bc653  ad-hoc/workbench/harness_report.py
+84d2f78590dbc8e2  ad-hoc/workbench/impact_map.py
 d20edb2c1780b325  ad-hoc/workbench/import_audit.py
 b7fde54d09cefd40  ad-hoc/workbench/inventory_sources.py
 8f7cf3ef9c7ed1f4  ad-hoc/workbench/issue_cases.py
 0203ba2118b73dae  ad-hoc/workbench/list_archived_runs.py
-474a0eb46c00ec20  ad-hoc/workbench/migration_checks.py
+3896c89cf880cc2b  ad-hoc/workbench/migration_checks.py
 766dc1581f9b8411  ad-hoc/workbench/period_audit.py
 4f64e963f0f16d4d  ad-hoc/workbench/ping_model.py
 d549e3d09860d9cc  ad-hoc/workbench/portfolio_trial.py
@@ -110,6 +112,7 @@ c8a274b7adbc9995  ad-hoc/workbench/test_findings_metrics.py
 c00b78eef047e6a1  ad-hoc/workbench/test_graph.py
 ca35aba7370ff607  ad-hoc/workbench/test_harness.py
 0b2528040b377ece  ad-hoc/workbench/test_image_support.py
+b43a2fc63066b22b  ad-hoc/workbench/test_impact_map.py
 d34e1d085fb1f4f0  ad-hoc/workbench/test_import_audit.py
 1d7fff9d9c216fb7  ad-hoc/workbench/test_issue_cases.py
 af78c5a2d4947a16  ad-hoc/workbench/test_label_normalization.py

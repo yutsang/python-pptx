@@ -42,6 +42,7 @@ ad-hoc/pptx-probes/tally_packing_passes.py
 ad-hoc/pptx-probes/tie_details_to_pl.py
 ad-hoc/pptx-probes/trace_report_tables.py
 ad-hoc/workbench/acceptance_findings.py
+ad-hoc/workbench/affected_suites.py
 ad-hoc/workbench/agent_acceptance.py
 ad-hoc/workbench/baseline_pack.py
 ad-hoc/workbench/baseline_snapshot.py
@@ -61,6 +62,7 @@ ad-hoc/workbench/extract_private_settings.py
 ad-hoc/workbench/flow_helpers.py
 ad-hoc/workbench/gap_probe.py
 ad-hoc/workbench/harness_report.py
+ad-hoc/workbench/impact_map.py
 ad-hoc/workbench/import_audit.py
 ad-hoc/workbench/inventory_sources.py
 ad-hoc/workbench/issue_cases.py
@@ -114,6 +116,7 @@ ad-hoc/workbench/test_findings_metrics.py
 ad-hoc/workbench/test_graph.py
 ad-hoc/workbench/test_harness.py
 ad-hoc/workbench/test_image_support.py
+ad-hoc/workbench/test_impact_map.py
 ad-hoc/workbench/test_import_audit.py
 ad-hoc/workbench/test_issue_cases.py
 ad-hoc/workbench/test_label_normalization.py
