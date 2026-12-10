@@ -260,9 +260,10 @@ def build_account_display_dataframe(df: pd.DataFrame | None, split_rhs: bool = F
                 extra = (~keep) & moved & labels.map(lambda value: types.get(value, "") in ("breakdown", "detail"))
                 display_df[_NON_ADDITIVE_COLUMN] = extra
                 keep = keep | extra
-                # a line that is nil in every period says nothing the account's total does not (the deck's own table drops it too); the total stays,
-                # and so does the table when nothing else would be left of it
-                dead = keep & ~moved & labels.map(lambda value: types.get(value, "") != "total")
+                # a line that is nil in every period says nothing the rest of the table does not (the deck's own table drops it too), a total that is nil
+                # included (a review of 2026-12-10: the 一期合计 and 二期合计 left over from a sub-table stayed in 固定资产); a table that is nil all through
+                # keeps what it has, which says the account is nil
+                dead = keep & ~moved
                 if (keep & ~dead).any():
                     keep = keep & ~dead
             filtered_df = display_df[keep].copy()

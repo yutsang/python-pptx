@@ -1131,7 +1131,15 @@ class AccountTable(unittest.TestCase):
         nil = zero.copy()
         nil.attrs.update({"prompt_analysis_df": zero, "row_types_by_description": types})
         only = V.build_account_display_dataframe(nil, split_rhs=True, with_breakdown=True)
-        self.assertEqual(list(only["Description"]), ["合计"], "an account that is nil says so by its total")
+        self.assertEqual(list(only["Description"]), ["一期", "审计费", "合计"], "a table that is nil all through keeps what the deck shows of it, which says it is nil")
+        # a total that is nil beside lines that are not (the 一期合计 / 二期合计 a sub-table leaves in 固定资产, 2026-12-10) is dropped too
+        rows2 = ["一期", "合计", "二期合计"]
+        sub = pd.DataFrame({"Description": rows2, "__source_row_idx": [4, 5, 6], "2025-12-31": [10.0, 10.0, 0.0]})
+        types2 = {"一期": "detail", "合计": "total", "二期合计": "total"}
+        sub.attrs["row_types_by_description"] = types2
+        deck2 = sub.copy()
+        deck2.attrs.update({"prompt_analysis_df": sub.copy(), "row_types_by_description": types2})
+        self.assertEqual(list(V.build_account_display_dataframe(deck2, split_rhs=True, with_breakdown=True)["Description"]), ["一期", "合计"])
 
     def test_a_range_the_agent_bound_shows_its_tie_and_columns_that_share_a_name_stay_two_columns(self):
         """A review of the company's run, 2026-12-09: the facts of a bound range carry `tie` and `column_index`, not adjusted_check, so every such table

@@ -2560,6 +2560,17 @@ class FlowsHaveNoBalanceDate20261209(unittest.TestCase):
         for text in ("2026年3月31日营业收入为918.6万元", "营业收入于2026年3月31日为918.6万元", "营业收入在2026-03-31为918.6万元"):
             self.assertIn("FLOW_AS_BALANCE_DATE", codes(self.check(text)), text)
 
+    def test_a_range_with_spaces_a_slash_or_a_start_word_is_a_period_and_a_date_that_only_looks_like_one_is_not(self):
+        # a review of 2026-12-10, on the real file: spaces around the joiner, a slash, 开始至 were still refused; and the dash and 到 / 至 tests let through
+        # points ("到账", "至918.6万元", a dash that follows no date) that the first fix had caught
+        for text in ("2026年1月1日 - 2026年3月31日营业收入为918.6万元", "2026年1月1日 至 2026年3月31日营业收入为918.6万元",
+                     "2026年1月1日 到 2026年3月31日营业收入为918.6万元", "2026-01-01/2026-03-31营业收入为918.6万元",
+                     "营业收入于2026年1月1日开始至2026年3月31日期间为918.6万元", "营业收入于2026年1月1日起至2026年3月31日止为918.6万元"):
+            self.assertNotIn("FLOW_AS_BALANCE_DATE", codes(self.check(text)), text)
+        for text in ("目标公司营业收入于2026年3月31日到账918.6万元", "目标公司营业收入在2026年3月31日到位918.6万元", "目标公司营业收入于2026年3月31日至918.6万元",
+                     "目标公司营业收入于2026年3月31日—即报告期末—为918.6万元", "营业收入—2026年3月31日营业收入为918.6万元", "注-2026年3月31日营业收入为918.6万元"):
+            self.assertIn("FLOW_AS_BALANCE_DATE", codes(self.check(text)), text)
+
     def test_it_is_a_reading_of_the_prose_so_it_stays_orange_until_a_person_or_the_agent_says_it_is_wrong(self):
         self.assertIn("FLOW_AS_BALANCE_DATE", cl.JUDGEABLE)
 
@@ -2661,9 +2672,25 @@ class DeficitWording20261209(unittest.TestCase):
         self.assertEqual(verdict(down.format(w="收窄"), c, cites, [P1, P2], kind="movement")["verdict"], "verified")
         self.assertIn("SIGN_ERROR", codes(verdict(down.format(w="扩大"), c, cites, [P1, P2], kind="movement")))
 
-    def test_a_balance_that_crosses_zero_is_read_by_its_figure(self):
+    def test_a_balance_that_turns_negative_has_a_deficit_that_grew_and_one_that_turns_positive_has_one_that_narrowed(self):
+        """A review of 2026-12-10, on the real file: 0 → -704.2万 and +100万 → -500万 were read by the figure, so the right "亏损扩大" was refused and the wrong
+        "亏损收窄" passed (the first version of the size reading looked only at both ends below zero)."""
+        def says(word, c, cites, amount):
+            return verdict(f"未分配利润转为累计亏损，亏损{word}{amount}万元。", c, cites, [P1, P2], kind="movement")
+        for before in (0, 1_000_000):
+            c, cites = self.build_deficit(before, -5_000_000)
+            amount = f"{(5_000_000 - max(before, 0)) / 1e4:,.1f}"
+            self.assertNotIn("SIGN_ERROR", codes(says("扩大", c, cites, amount)), before)
+            self.assertIn("SIGN_ERROR", codes(says("收窄", c, cites, amount)), before)
         c, cites = self.build_deficit(-10_000_000, 70_000_000)
-        self.assertEqual(verdict("未分配利润较上年末扩大8,000.0万元。", c, cites, [P1, P2], kind="movement")["verdict"], "verified")
+        self.assertNotIn("SIGN_ERROR", codes(says("收窄", c, cites, "1,000.0")))
+
+    def test_a_word_about_something_else_that_follows_a_why_marker_is_not_about_the_account(self):
+        # 随着二期业务规模扩大，…: both ends below zero, and 扩大 is about the business. Before the size reading it passed by accident (the figure rose); with it
+        # the word was refused. 随着 / 伴随 open a cause as 由于 does.
+        c, cites = self.build_deficit(-7_131_000, -5_574_000)
+        said = verdict("随着二期业务规模扩大，未分配利润为-557.4万元（上年末为-713.1万元）。", c, cites, [P1, P2], kind="movement")
+        self.assertNotIn("SIGN_ERROR", codes(said))
 
 
 if __name__ == "__main__":

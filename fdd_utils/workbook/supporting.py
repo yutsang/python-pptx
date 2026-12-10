@@ -30,13 +30,20 @@ _COUNT_HEADER = ("月数", "年限", "期限", "天数", "面积", "数量", "�
                  "quantity", "unit price")
 _ROW_MEASURE = re.compile("|".join([re.escape(w) for w in ("%", "率", "占比", "比例", "单价", "面积", "数量", "平方米", "㎡", "月数", "年限", "天数")]
                                    + [r"\b" + w + r"\b" for w in ("rate", "ratio", "unit price", "area", "quantity")]), re.I)
+#: a unit written at the end of the label that is no money: （元/平方米/日）, （%）
+_ROW_UNIT = re.compile(r"[（(][^）)]*(?:/|%|％|㎡|平方米)[^）)]*[）)]\s*$")
 
 
-def _names_a_measure(label: str) -> bool:
+def _names_a_measure(label: str, figures: Sequence[float] = ()) -> bool:
     """A ROW that is a rate, a price or a count, not money: the column test above (`_COUNT_HEADER`, `_RATE_HEADER`) never saw it, so a table of
     revenue by kind with 出租率 (92.4%) and a unit price (0.68 元/平方米/日) under it had both scaled by its 千元 and shown as 0.09 and 0.07万元
-    (a review of 2026-12-09, A.5). English words are whole words: "Corporate" is not a rate."""
-    return bool(_ROW_MEASURE.search(str(label or "")))
+    (a review of 2026-12-09, A.5). English words are whole words: "Corporate" is not a rate. A unit written at the end of the label that is no money
+    says it. A word alone does not: a first version dropped 2.5%质保尾款, 汇率变动影响额, 防空地下室易地建设费-补面积 and 净营业收入（NOI）*X%, which are
+    amounts (2026-12-10, on the real file); such a word makes a measure only when every figure of the row is a fraction (at most 1)."""
+    label = str(label or "")
+    if _ROW_UNIT.search(label):
+        return True
+    return bool(_ROW_MEASURE.search(label)) and all(abs(v) <= 1.0 for v in figures)
 
 
 _THOUSAND = ("千元", "'000", "’000", "k cny")
@@ -120,27 +127,54 @@ def _components(grid: List[List[bool]], exclude: Sequence[Region], row_gap: int 
     return boxes
 
 
-def _split_at_gaps(grid: List[List[bool]], region: Region, exclude: Sequence[Region], gap: int = 2) -> List[Region]:
-    """A region cut where `gap` or more columns are blank in every row of it. `_components` joins two cells that share a row with up to
-    two blank columns between them (a table has blank cells inside it), which also joins two tables laid side by side with two blank
-    columns between: the left table's labels then carried the right table's figures (a review of 2026-12-09, A.5: a pivot of
-    deposits by kind beside a list of customers, each customer given the figure of a kind). A single blank column stays inside its
-    table: a spacer between the label and its amounts is common."""
+def _split_at_gaps(grid: List[List[bool]], region: Region, exclude: Sequence[Region], raw: Optional[pd.DataFrame] = None, gap: int = 2) -> List[Region]:
+    """A region cut where `gap` or more columns are blank in every row of it, when what is on each side is a table of its own. `_components` joins two
+    cells that share a row with up to two blank columns between them (a table has blank cells inside it), which also joins two tables laid side by side
+    with two blank columns between: the left table's labels then carried the right table's figures (a review of 2026-12-09, A.5: a pivot of deposits by
+    kind beside a list of customers, each customer given the figure of a kind). A single blank column stays inside its table: a spacer between the label
+    and its amounts is common.
+
+    What stands on the right of a gap is not always a table. The same review, on the real file (2026-12-10), found an 应收账款 tab whose adjustments sit
+    two columns to the right of the receivables, one figure a customer of the left: cut there, its rows were labelled '2024' and '870.6'. A side is a table
+    of its own when the first column it fills holds labels (words, not figures) and it fills other rows than the side before it (a pivot is shorter than a
+    list); otherwise the region is not cut. Each part is cut to the rows it fills."""
     r0, r1, c0, c1 = region
-    used = [any(c < len(grid[r]) and grid[r][c] and not _inside(r, c, exclude) for r in range(r0, r1 + 1)) for c in range(c0, c1 + 1)]
-    parts: List[Region] = []
+    rows = [r for r in range(r0, min(r1, len(grid) - 1) + 1)]
+    used = [any(c < len(grid[r]) and grid[r][c] and not _inside(r, c, exclude) for r in rows) for c in range(c0, c1 + 1)]
+    cuts: List[Tuple[int, int]] = []
     start, blank = c0, 0
     for i, has in enumerate(used):
         c = c0 + i
         if has:
             if blank >= gap and c - blank > start:
-                parts.append((r0, r1, start, c - blank - 1))
+                cuts.append((start, c - blank - 1))
                 start = c
             blank = 0
         else:
             blank += 1
-    parts.append((r0, r1, start, c1))
-    return parts
+    cuts.append((start, c1))
+    if len(cuts) == 1:
+        return [region]
+
+    def filled_rows(a: int, b: int) -> List[int]:
+        return [r for r in rows if any(c < len(grid[r]) and grid[r][c] and not _inside(r, c, exclude) for c in range(a, b + 1))]
+
+    def labelled(a: int, b: int) -> bool:
+        if raw is None:
+            return True
+        col = next((c for c in range(a, b + 1) if any(c < len(grid[r]) and grid[r][c] and not _inside(r, c, exclude) for r in rows)), a)
+        cells = [cell_text(raw.iat[r, col]) for r in rows if col < raw.shape[1] and r < len(raw) and cell_text(raw.iat[r, col])]
+        return bool(cells) and sum(1 for t in cells if coerce_numeric(t) is None) >= 0.6 * len(cells)
+
+    for (a1, b1), (a2, b2) in zip(cuts, cuts[1:]):
+        left, right = set(filled_rows(a1, b1)), set(filled_rows(a2, b2))
+        if not labelled(a2, b2) or len(left ^ right) < max(2, 0.2 * max(len(left), len(right))):
+            return [region]                              # an extension of the table on its left, not a table beside it
+    out: List[Region] = []
+    for a, b in cuts:
+        seen = filled_rows(a, b)
+        out.append((min(seen), max(seen), a, b) if seen else (r0, r1, a, b))
+    return out
 
 
 def _unit(texts: Iterable[str], default: float) -> float:
@@ -290,13 +324,15 @@ def read_block(raw: pd.DataFrame, region: Region, *, periods: Sequence[str], mul
     rows: List[Dict[str, Any]] = []
     for r in range(first_data, r1 + 1):
         label = text[(r, label_col)]
-        if not label or any(w in label.lower() for w in _WORKING) or _names_a_measure(label):
+        if not label or any(w in label.lower() for w in _WORKING):
             continue
         values = {}
         for col in columns:
             v = num[(r, col["col"])]
             if v is not None and (r, col["col"]) in is_num:
                 values[col["col"]] = round(v * unit, 2)
+        if values and _names_a_measure(label, [num[(r, col["col"])] for col in columns if (r, col["col"]) in is_num]):
+            continue
         if values:
             rows.append({"label": label, "row": r, "values": values, "total": any(t in label.lower() for t in _TOTAL)})
     if sum(len(x["values"]) for x in rows) < 3 or len(rows) < 2:
@@ -365,7 +401,7 @@ def find_supporting_blocks(raw: pd.DataFrame, exclude: Sequence[Region], *, peri
     out = []
     read: List[Tuple[Region, Optional[Dict[str, Any]]]] = []
     for whole in _components(grid, exclude):
-        parts = _split_at_gaps(grid, whole, exclude)
+        parts = _split_at_gaps(grid, whole, exclude, raw)
         halves = [(part, read_block(raw, part, periods=periods, multiplier=multiplier)) if part[1] - part[0] >= 2 and part[3] - part[2] >= 1 else (part, None)
                   for part in parts] if len(parts) > 1 else []
         if sum(1 for _part, block in halves if block is not None) >= 2:

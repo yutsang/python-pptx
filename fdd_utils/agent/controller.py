@@ -1235,6 +1235,16 @@ class AgentController:
     _ADJ_PERIOD_TAG = re.compile(r"「\s*(?:FY\s*)?\d{4}[^」]{0,12}」|「\s*\d{0,2}[MQHY]{1,2}\s*\d{1,4}\s*」|「[^」]{0,12}调整后」")
 
     @classmethod
+    def _adjustment_period(cls, note: Dict[str, Any]) -> str:
+        """The period a note is of: its own, or the tag its text starts with when it has none. The notes read off the bridge sheets are filed without a period
+        (evidence_contract, add_note at the bridge) and say it in the text (「2023」Audit ADJ#2…): taken as one period for all, two periods of one adjustment
+        looked like two notes of one period and were not merged (2026-12-10, a review on the real file: N19 and N20 of 其他应付款)."""
+        if note.get("period"):
+            return str(note["period"])
+        tag = cls._ADJ_PERIOD_TAG.search(str(note.get("text") or ""))
+        return tag.group(0) if tag else ""
+
+    @classmethod
     def _adjustment_group(cls, text: str) -> str:
         body = cls._ADJ_AMOUNT.sub("", re.sub(r"[「」\[\]【】]", "", cls._ADJ_PERIOD_TAG.sub("", str(text or ""))))
         return re.sub(r"\s+", "", body)[:60]
@@ -1251,9 +1261,9 @@ class AgentController:
         drop: set = set()
         for members in groups.values():
             # two notes of ONE period with the same words are two adjustments, not one adjustment seen twice
-            if len(members) < 2 or len({str(picked[i].get("period") or "") for i in members}) < len(members):
+            if len(members) < 2 or len({cls._adjustment_period(picked[i]) for i in members}) < len(members):
                 continue
-            head = max(members, key=lambda i: (str(picked[i].get("period") or ""), -i))
+            head = max(members, key=lambda i: (cls._adjustment_period(picked[i]), -i))
             others = [i for i in members if i != head]
             picked[head]["also"] = [picked[i]["ref"] for i in others]
             picked[head]["why"] += (f"; the same adjustment in {len(others)} other period(s) ({', '.join(picked[head]['also'])}): one sentence on its "

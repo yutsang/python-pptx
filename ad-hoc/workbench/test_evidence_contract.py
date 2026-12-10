@@ -378,18 +378,20 @@ class SupportingTables(unittest.TestCase):
 
     def test_two_tables_side_by_side_are_two_blocks_each_with_its_own_labels(self):
         # a review of 2026-12-09 (A.5): a list of customers with a pivot of deposits by kind two blank columns to its right was ONE block, and each
-        # customer was given the figure of a kind
+        # customer was given the figure of a kind. The pivot is shorter than the list.
         from fdd_utils.workbook import supporting as sp
-        grid = [[None] * 9 for _ in range(7)]
+        grid = [[None] * 9 for _ in range(9)]
         grid[1][0:3] = ["客户", None, "金额"]
         grid[1][5:7] = ["类别", "短期"]
-        for i, (name, amount, kind, short) in enumerate([("客户甲", 1000.0, "押金及保证金", 400.0), ("客户乙", 2000.0, "预提费用", 900.0),
-                                                         ("客户丙", 3000.0, "Grand Total", 1300.0)], start=2):
-            grid[i][0], grid[i][2], grid[i][5], grid[i][6] = name, amount, kind, short
-        grid[5][0], grid[5][2] = "合计", 6000.0
+        for i, (name, amount) in enumerate([("客户甲", 1000.0), ("客户乙", 2000.0), ("客户丙", 3000.0), ("客户丁", 4000.0), ("客户戊", 5000.0)], start=2):
+            grid[i][0], grid[i][2] = name, amount
+        grid[7][0], grid[7][2] = "合计", 15000.0
+        for i, (kind, short) in enumerate([("押金及保证金", 400.0), ("预提费用", 900.0), ("Grand Total", 1300.0)], start=2):
+            grid[i][5], grid[i][6] = kind, short
         found = sp.find_supporting_blocks(pd.DataFrame(grid), [], periods=[P1, P2], multiplier=1.0)
         by_labels = sorted(tuple(r["label"] for r in b["rows"]) for b in found)
-        self.assertEqual(by_labels, [("客户甲", "客户乙", "客户丙", "合计"), ("押金及保证金", "预提费用", "Grand Total")])
+        self.assertEqual(by_labels, [("客户甲", "客户乙", "客户丙", "客户丁", "客户戊", "合计"), ("押金及保证金", "预提费用", "Grand Total")])
+        self.assertEqual(sorted(b["where"] for b in found), ["A2:C8", "F2:G5"], "each part is cut to the rows it fills")
         # one blank column between a label and its amounts is a spacer, not two tables
         one = [[None] * 6 for _ in range(6)]
         one[1][0:4] = ["项目", None, "原值", "净值"]
@@ -399,20 +401,41 @@ class SupportingTables(unittest.TestCase):
         self.assertEqual(len(found), 1)
         self.assertEqual([r["label"] for r in found[0]["rows"]], ["房屋", "设备"])
 
-    def test_a_rate_or_a_price_row_is_no_amount_and_a_line_with_corporate_in_its_name_is(self):
-        # the same review: 出租率 (92.4%) and a unit price under revenue by kind were scaled by the table's 千元 and shown as 0.09 and 0.07万元
+    def test_what_stands_beside_a_table_and_is_one_figure_a_line_of_it_is_not_cut_off(self):
+        # the same review, on the real file: an 应收账款 tab with the adjustments two columns to the right, a figure a customer. Cut, its rows were labelled
+        # '2024' and '870.6'. And a table with its stages two blank columns apart, the right one led by a column of note marks, is one table.
         from fdd_utils.workbook import supporting as sp
-        grid = [[None] * 6 for _ in range(10)]
+        grid = [[None] * 9 for _ in range(8)]
+        grid[1][0:3] = ["客户", None, "金额"]
+        grid[1][5:7] = [2024, 2025]
+        for i, name in enumerate(["客户甲", "客户乙", "客户丙", "客户丁"], start=2):
+            grid[i][0], grid[i][2] = name, 1000.0 * (i - 1)
+        grid[2][5], grid[2][6] = 870.6, 12.0
+        grid[4][5], grid[4][6] = 5.0, 6.0
+        found = sp.find_supporting_blocks(pd.DataFrame(grid), [], periods=[P1, P2], multiplier=1.0)
+        self.assertNotIn("870.6", [r["label"] for b in found for r in b["rows"]])
+        wide = [[None] * 9 for _ in range(6)]
+        wide[1][0:9] = ["项目", "审定数 2024年", "审定数 2025年", "审定数 2026年1-3月", None, None, "调整索引", "示意性调整后 2024年", "示意性调整后 2025年"]
+        for i, (name, a, n, b) in enumerate([("租金收入", 15694, "注A", 16471), ("物业管理费", 7052, "注B", 7252), ("水电费净额", -77, "注C", -77), ("合计", 22669, "合计", 23646)], start=2):
+            wide[i][0:4] = [name, a, a, a]
+            wide[i][6:9] = [n, b, b]
+        found = sp.find_supporting_blocks(pd.DataFrame(wide), [], periods=[P1, P2], multiplier=1000.0)
+        self.assertEqual(len(found), 1, [b["where"] for b in found])
+
+    def test_a_rate_or_a_price_row_is_no_amount_and_a_line_that_only_has_such_a_word_in_its_name_is(self):
+        # the same review: 出租率 (92.4%) and a unit price under revenue by kind were scaled by the table's 千元 and shown as 0.09 and 0.07万元; a word alone
+        # (2.5%质保尾款, 汇率变动影响额, 防空地下室易地建设费-补面积, 净营业收入（NOI）*X%) does not make a row a measure when its figures are amounts (2026-12-10)
+        from fdd_utils.workbook import supporting as sp
+        grid = [[None] * 6 for _ in range(14)]
         grid[1][1:4] = ["项目", "2025-12-31", "2024-12-31"]
-        grid[2][1:4] = ["租金收入", 1000.0, 900.0]
-        grid[3][1:4] = ["物业管理费收入", 500.0, 450.0]
-        grid[4][1:4] = ["出租率", 0.924, 0.9]
-        grid[5][1:4] = ["平均单价（元/平方米/日）", 0.68, 0.66]
-        grid[6][1:4] = ["Corporate income tax", 120.0, 110.0]
-        grid[7][1:4] = ["合计", 1500.0, 1350.0]
+        rows = [("租金收入", 1000.0, 900.0), ("物业管理费收入", 500.0, 450.0), ("出租率", 0.924, 0.9), ("平均单价（元/平方米/日）", 0.68, 0.66),
+                ("一期物业单位租金（元/平方米/日）", 45.0, 44.0), ("Corporate income tax", 120.0, 110.0), ("二期项目总承包2.5%质保尾款", 300.0, 280.0),
+                ("汇率变动影响额", 120.0, 100.0), ("防空地下室易地建设费-补面积", 67.1, 60.0), ("净营业收入（NOI）*X%", 1392.8, 482.7), ("合计", 1500.0, 1350.0)]
+        for i, row in enumerate(rows, start=2):
+            grid[i][1:4] = list(row)
         found = sp.find_supporting_blocks(pd.DataFrame(grid), [], periods=["2025-12-31", "2024-12-31"], multiplier=1000.0)
-        labels = [r["label"] for r in found[0]["rows"]]
-        self.assertEqual(labels, ["租金收入", "物业管理费收入", "Corporate income tax", "合计"])
+        self.assertEqual([r["label"] for r in found[0]["rows"]],
+                         ["租金收入", "物业管理费收入", "Corporate income tax", "二期项目总承包2.5%质保尾款", "汇率变动影响额", "防空地下室易地建设费-补面积", "净营业收入（NOI）*X%", "合计"])
 
     def test_a_table_whose_lines_do_not_repeat_keeps_its_labels(self):
         from fdd_utils.workbook import supporting as sp

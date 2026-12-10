@@ -1165,6 +1165,22 @@ class PreparedWrite(unittest.TestCase):
         self.assertIn("N5", refs, "the same words twice in one period are two adjustments")
         self.assertNotIn("also", refs["N4"])
 
+    def test_bridge_notes_have_no_period_and_say_it_in_the_text_and_are_still_one_adjustment(self):
+        """2026-12-10, a review on the real file: the notes read off the bridge sheets are filed with period None and the year only in the tag of the text
+        (「2023」Audit ADJ#2…). Taken as one period for all, two years of one adjustment looked like two notes of one period and were not merged."""
+        def note(ref, tag, text):
+            return {"ref": ref, "kind": "adjustment", "period": None, "text": f"「{tag}」{text}"}
+        view = {"account": "其他应付款", "periods": ["2023-12-31", "2024-12-31"],
+                "totals": [{"period": "2024-12-31", "basis": "authority_adjusted", "yuan": 5000000.0}],
+                "notes": [note("N19", "2023", "Audit ADJ#2 押金重分类 +1,200.00千元"), note("N20", "2024", "Audit ADJ#2 押金重分类 +1,500.00千元")]}
+        must = C.AgentController.__new__(C.AgentController)._must_address(view)
+        refs = {m["ref"]: m for m in must}
+        self.assertEqual(list(refs), ["N20"], "the latest year stands for both")
+        self.assertEqual(refs["N20"]["also"], ["N19"])
+        twice = {**view, "notes": [note("N1", "2024", "Audit ADJ#2 押金重分类 +1,200.00千元"), note("N2", "2024", "Audit ADJ#2 押金重分类 +1,500.00千元")]}
+        refs = {m["ref"]: m for m in C.AgentController.__new__(C.AgentController)._must_address(twice)}
+        self.assertEqual(sorted(refs), ["N1", "N2"], "the same year twice is two adjustments")
+
     def test_a_paragraph_that_cites_one_note_of_a_group_is_not_flagged_for_the_others(self):
         must = [{"ref": "N3", "why": "w", "text": "t", "also": ["N1", "N2"], "amounts": [], "account": "a"}]
         c = C.AgentController.__new__(C.AgentController)

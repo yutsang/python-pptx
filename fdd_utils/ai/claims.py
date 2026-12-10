@@ -638,8 +638,15 @@ def _used_as_verb(text: str, label: str) -> bool:
 #: ("截至2026年3月31日目标公司营业收入"): any list of such words is a list of guesses, and a flow figure read as a balance is still caught by the checks of
 #: its period and its figure.
 _FLOW_WORD = r"(?:营业收入|营业成本|收入|成本|费用|利润|税金及附加)"
-_FLOW_DATE = (r"(?<!(?<!截)至)(?<!到)(?<![-—–－~～])(?:\d{4}年\d{1,2}月\d{1,2}日|\d{4}-\d{2}-\d{2})"
-              r"(?!止)(?!\s*[至到起\-—–－~～])")
+_RANGE_JOINER = r"[-—–－~～/]"
+_FLOW_DATE = (
+    # not the end of a range: after 至 (but 截至 is not one) or 到, or after a date and a dash, each with or without a space (a review of 2026-12-10: "2026年1月1日 - 2026年3月31日",
+    # "2026-01-01/2026-03-31"). A dash after something that is no date ("营业收入—2026年3月31日营业收入") is no range.
+    r"(?<!(?<!截)至)(?<!(?<!截)至\s)(?<!到)(?<!到\s)"
+    r"(?<![\d日]" + _RANGE_JOINER + r")(?<![\d日]\s" + _RANGE_JOINER + r")(?<![\d日]" + _RANGE_JOINER + r"\s)(?<![\d日]\s" + _RANGE_JOINER + r"\s)"
+    r"(?:\d{4}年\d{1,2}月\d{1,2}日|\d{4}-\d{2}-\d{2})"
+    # not the start of one: a joiner and then another date, not any 至 / 到 ("到账", "至918.6万元" and "—即报告期末—" are no range)
+    r"(?!止)(?!\s*(?:(?:起|开始)\s*(?:至|到)?|至|到|" + _RANGE_JOINER + r")\s*(?:\d{4}年|\d{4}-\d{2}|\d{1,2}月))")
 _FLOW_AT_DATE = re.compile(_FLOW_DATE + r"\s*(?:的)?\s*" + _FLOW_WORD + "|" + _FLOW_WORD + r"\s*(?:于|在)\s*" + _FLOW_DATE)
 _ADJUST_WORDS = ("调增", "调减")
 _ORG = re.compile(r"[一-鿿A-Za-z（）()·]{2,40}?(?:股份有限公司|有限责任公司|有限公司|分公司|公司|银行|事务所|集团)")
@@ -947,7 +954,7 @@ _SHARE_SUBJECT = ("占比", "比重", "份额", "占总", "占该", "比例", "�
 _AMOUNT_SUBJECT = ("金额", "余额", "账面", "本金", "总额", "规模", "合计", "balance", "amount")
 _BACKWARD_RE = re.compile(
     r"driven by|attributed to|due to|owing to|because|thanks to|resulted from|caused by|on account of|result of|since |"
-    r"由于|因为|主要系|归因于|得益于|受[^，。；]{1,12}影响|系因|源于|源自|鉴于|(?<![原起])因(?![素此子])", re.IGNORECASE)
+    r"由于|因为|主要系|归因于|得益于|受[^，。；]{1,12}影响|系因|源于|源自|鉴于|随着|伴随|(?<![原起])因(?![素此子])", re.IGNORECASE)
 _FORWARD_RE_CAUSE = re.compile(r"所致|导致|致使|使得|以致|resulted in|led to|leading to", re.IGNORECASE)
 _CONSEQUENCE = re.compile(r"而|从而")
 _FIGURE_TAIL = r"\s*(?:了|约|近|超过?|达到?|至|为)?\s*[-+−－]?\d[\d,]*(?:\.\d+)?\s*"
@@ -974,9 +981,12 @@ _SIZE_WORDS = {"扩大", "收窄"}
 
 
 def _size_change(before: Optional[float], after: Optional[float], value: float) -> float:
-    """The movement of a quantity's size: |after| - |before| when both ends are below zero, otherwise the movement itself."""
-    if before is not None and after is not None and before < 0 and after < 0:
-        return abs(after) - abs(before)
+    """The movement of a quantity's size. When either end is below zero the size is the deficit (what lies below zero): both ends below it, |after| - |before|;
+    a balance that went from 100 to -500, or from nothing to -704, has a deficit that grew (a review of 2026-12-10: the first version read only the case
+    of both ends below zero, so "亏损扩大" of a balance that turned negative was refused as SIGN_ERROR and "亏损收窄" of it passed). Both ends at or above
+    zero: the movement itself."""
+    if before is not None and after is not None and (before < 0 or after < 0):
+        return max(-after, 0.0) - max(-before, 0.0)
     return value
 
 

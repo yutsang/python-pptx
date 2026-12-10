@@ -83,7 +83,7 @@ e7e2153b175a9627  ad-hoc/workbench/test_agent_controller.py
 a82fb3d4daac66c8  ad-hoc/workbench/test_agent_panel.py
 c9f2972e3ebb9499  ad-hoc/workbench/test_agent_research.py
 e7a70a286ee8c29d  ad-hoc/workbench/test_agent_tools.py
-48e0b08e31fc6633  ad-hoc/workbench/test_agent_workflow.py
+6208c44bf3efd5af  ad-hoc/workbench/test_agent_workflow.py
 f75bbcb16a629c8e  ad-hoc/workbench/test_app_book.py
 d82cb0e0531d3d47  ad-hoc/workbench/test_app_flows.py
 93c8a12adde24845  ad-hoc/workbench/test_baseline_pack.py
@@ -91,7 +91,7 @@ cda039ee17153432  ad-hoc/workbench/test_baseline_snapshot.py
 3408c80a1eff9f43  ad-hoc/workbench/test_book.py
 334b4912513b2b78  ad-hoc/workbench/test_buyside.py
 4fb3c7a8f756b2d8  ad-hoc/workbench/test_chat_lookup.py
-bb41179fc87cf7f5  ad-hoc/workbench/test_claims.py
+83fbbc8ac02ad77e  ad-hoc/workbench/test_claims.py
 abf0a649725fb5b9  ad-hoc/workbench/test_codemap.py
 1eedbd76cd5a2bd5  ad-hoc/workbench/test_config_report.py
 98f3d1826bb53492  ad-hoc/workbench/test_dashscope_connectivity.py
@@ -100,7 +100,7 @@ abf0a649725fb5b9  ad-hoc/workbench/test_codemap.py
 0c1b503211658fe2  ad-hoc/workbench/test_deck_lineage.py
 5cd6129431f72c6d  ad-hoc/workbench/test_deck_peek.py
 f85bfb788a5ef6b9  ad-hoc/workbench/test_delivery_decision.py
-d73d0b70c6f3ca92  ad-hoc/workbench/test_evidence_contract.py
+54bc4577b6e46b85  ad-hoc/workbench/test_evidence_contract.py
 78d180183bc055ef  ad-hoc/workbench/test_explore.py
 b70d3cc8c2f3db92  ad-hoc/workbench/test_extract_private_settings.py
 c4670b552c571ac5  ad-hoc/workbench/test_extraction_reuse.py
@@ -116,7 +116,7 @@ af78c5a2d4947a16  ad-hoc/workbench/test_label_normalization.py
 4e2494cfea341188  ad-hoc/workbench/test_overview_unit.py
 0e86b830e607f0f6  ad-hoc/workbench/test_public_config.py
 712447a40bae3483  ad-hoc/workbench/test_reconciliation_selection.py
-67e5d101801adf39  ad-hoc/workbench/test_review_flow.py
+6284bdc74fb0d174  ad-hoc/workbench/test_review_flow.py
 4489b115889d06fe  ad-hoc/workbench/test_routing.py
 4d17c758feb62328  ad-hoc/workbench/test_same_tab_support.py
 10b7e3e3bd651f8c  ad-hoc/workbench/test_score_review.py
@@ -151,7 +151,7 @@ d5462d50663df4cd  fdd_utils/agent/activity.py
 6c071c4c7c231294  fdd_utils/agent/book.py
 abab959d72f133c3  fdd_utils/agent/chat_lookup.py
 f3ca1dfbc0703956  fdd_utils/agent/codemap.py
-81c7ee854be63dff  fdd_utils/agent/controller.py
+b8a2e37d218af6f5  fdd_utils/agent/controller.py
 9285f0f6fc2f779f  fdd_utils/agent/dispatch.py
 07e89b790b16242e  fdd_utils/agent/explore.py
 ddb43adab55d3ff5  fdd_utils/agent/export.py
@@ -177,7 +177,7 @@ ac2e2ad1af7b3a8f  fdd_utils/agent/probe.py
 7df31f64b2e31af9  fdd_utils/agent/updates.py
 6de49fbd693fe9a0  fdd_utils/agent/workspace.py
 08382465795c3f7e  fdd_utils/ai/__init__.py
-4a321c8ff036ab61  fdd_utils/ai/claims.py
+aa5ac04ba63492f3  fdd_utils/ai/claims.py
 38d7f7c636d93cea  fdd_utils/ai/client.py
 4a3d10c245f82315  fdd_utils/ai/config.py
 0e3a673b077436f2  fdd_utils/ai/evidence_contract.py
@@ -217,7 +217,7 @@ db03b72f649c4f25  fdd_utils/ui/processed.py
 e4d6b837e0c03b18  fdd_utils/ui/review_flow.py
 fe31e7b4c0360e94  fdd_utils/ui/sidebar.py
 a9187a0e68f8285f  fdd_utils/ui/state.py
-bdf04a10874ac625  fdd_utils/ui/views.py
+34ba070ccd213c27  fdd_utils/ui/views.py
 a380cad8f6129707  fdd_utils/usage_ledger.py
 805273c5cdb4a01b  fdd_utils/workbook/__init__.py
 3bdea9e88314c151  fdd_utils/workbook/analysis.py
@@ -236,7 +236,7 @@ d1dbe1862def8636  fdd_utils/workbook/remarks.py
 c983408f2a67e05a  fdd_utils/workbook/schedules.py
 cef061bf76d0d2d4  fdd_utils/workbook/selection.py
 bb75e295ea0212ad  fdd_utils/workbook/statements.py
-b0b3dcaa9eb31366  fdd_utils/workbook/supporting.py
+ae240697fbfbbe92  fdd_utils/workbook/supporting.py
 5f905d0deafbfcf1  fdd_utils/workbook/text_export.py
 ccb21a6f980d0970  fdd_utils/workbook/visibility.py
 cf94c69cec7e4ad5  inspect_databook.py
