@@ -455,6 +455,8 @@ def _written_sign(text: str, start: int) -> str:
         return ""
     if text[i] == "负":
         return "-"
+    if text[max(0, i - 7):i + 1].lower() == "negative" and (i < 8 or not text[i - 8].isalpha()):
+        return "-"              # "a negative CNY7.07 million": how an English report says a balance below zero (2026-12-11)
     if text[i] not in "-−－+＋":
         return ""
     j = i - 1

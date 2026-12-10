@@ -523,6 +523,21 @@ class TitlesAndSummaryOfTheSecondReview(unittest.TestCase):
         self.assertLess(summary.index("按直线法确认"), summary.index("营业成本为"))
         self.assertLess(summary.index("营业成本为"), summary.index("其中折旧摊销"))
 
+    def test_the_fallback_summary_does_not_end_an_account_on_a_semicolon(self):
+        """A paragraph is cut into sentences at its semicolons too, so the last one the budget let in can be a clause that ends on one: the band
+        then closed on "；" with nothing after it (a review of 2026-12-11). The end of an account's part is a full stop, in either language."""
+        generator = self.generator()
+        zh = ("目标公司营业收入为1032.9万元。\n\n"
+              "目标公司营业成本为516.4万元；主要为折旧摊销；")
+        out = generator._generate_page_summary(zh, True)
+        self.assertTrue(out.endswith("。"), out[-12:])
+        self.assertNotIn("；。", out)
+        self.assertIn("营业成本为516.4万元；主要为折旧摊销。", out)
+        en = "Revenue was CNY10.3 million.\n\nCost of sales was CNY5.2 million; mainly depreciation;"
+        out = generator._generate_page_summary(en, False)
+        self.assertTrue(out.endswith("."), out[-12:])
+        self.assertNotIn(";.", out)
+
 
 class OverviewStaysWhileTheParagraphsDo(unittest.TestCase):
     """The executive summary written from the finished paragraphs was used only by the first export; a later one spliced the first sentence of each
@@ -557,6 +572,13 @@ class OverviewStaysWhileTheParagraphsDo(unittest.TestCase):
         session.overview_basis = {"AR": claims_digest(session.candidates["AR"].claims)}
         self.assertEqual(overview_state(session), "current")
         session.candidates["AR"].claims[0]["text"] = "2025年末余额为71.0万元。"
+        self.assertEqual(overview_state(session), "stale")
+
+    def test_a_basis_saved_by_the_previous_commit_is_stale_once_its_account_is_out_of_the_deck(self):
+        from fdd_utils.agent.export import claims_digest, overview_state
+        session = self.session()
+        session.overview_basis = {"AR": claims_digest(session.candidates["AR"].claims)}
+        session.candidates["AR"].accepted = False
         self.assertEqual(overview_state(session), "stale")
 
     def test_an_account_that_is_gone_is_not_current(self):
@@ -649,6 +671,25 @@ class OverviewBandSaysEachThingOnce(unittest.TestCase):
         self.assertEqual([" ".join(c["text"].split()[:2]) for c, _v in kept], ["Operating costs", "Taxes and", "The same"],
                          "the repeat of F1's amount is out; a sentence that cites more than the first one did is another statement")
 
+    def test_the_same_ref_of_two_accounts_is_not_the_same_figure(self):
+        """A ref is only meant inside its own account: F1 of the long-term loans and F1 of the loans due in a year are two figures (review of
+        2026-12-11 reproduced the second account's whole sentence dropped)."""
+        from fdd_utils.agent.overview import kept_sentences
+        claims = [{"account": "Long-term loans", "text": "截至2026年1月31日，长期借款余额为1.90亿元，含一年内到期重分类调减876.1万元。", "cites": ["F1", "F2"]},
+                  {"account": "NCL due within one year", "text": "截至2026年1月31日，一年内到期的非流动负债余额为876.1万元。", "cites": ["F1"]}]
+        self.assertEqual(len(kept_sentences(claims, [{"verdict": "verified"}] * 2, budget=2000)), 2)
+
+    def test_a_second_sentence_that_says_something_new_about_the_same_figure_stays(self):
+        from fdd_utils.agent.overview import kept_sentences
+        claims = [{"account": "A", "text": "截至2026年1月31日，长期借款余额为1.90亿元。", "cites": ["F1"]},
+                  {"account": "A", "text": "上述1.90亿元长期借款以目标物业及土地使用权全额抵押，未见逾期。", "cites": ["F1"]}]
+        self.assertEqual(len(kept_sentences(claims, [{"verdict": "verified"}] * 2, budget=2000)), 2)
+
+    def test_a_whole_number_before_a_unit_is_an_amount_too(self):
+        from fdd_utils.agent.overview import kept_sentences
+        claims = [{"account": "A", "text": "2024年度营业外收入为10万元。", "cites": ["F1"]}, {"account": "A", "text": "2024年营业外收入10万元。", "cites": ["F1"]}]
+        self.assertEqual(len(kept_sentences(claims, [{"verdict": "verified"}] * 2, budget=2000)), 1)
+
     def test_a_refused_sentence_and_an_exact_repeat_are_still_left_out(self):
         from fdd_utils.agent.overview import kept_sentences
         claims = [{"text": "甲为10.5万元。", "cites": ["F1"]}, {"text": "甲为10.5万元。", "cites": ["F1"]}, {"text": "乙为20.5万元。", "cites": ["F2"]}]
@@ -661,6 +702,16 @@ class OverviewBandSaysEachThingOnce(unittest.TestCase):
         for months, words in ((1, "the 1 month ended 31 January 2026"), (3, "the 3 months ended 31 March 2026")):
             end = {1: "2026-01-31", 3: "2026-03-31"}[months]
             me = SimpleNamespace(language="Eng", session=SimpleNamespace(contracts={"OC": SimpleNamespace(statement_type="IS")}))
+            labels = AgentController._period_labels(me, "OC", {"periods": [end], "annualization": {"months": months}})
+            self.assertEqual(labels[end], words)
+
+    def test_one_month_in_chinese_is_not_1_1(self):
+        """2026-12-11 (neon, on a Chinese deck): 税金及附加 and 财务费用 were written 2026年1-1月."""
+        from types import SimpleNamespace
+        from fdd_utils.agent.controller import AgentController
+        for months, words in ((1, "2026年1月"), (3, "2026年1-3月")):
+            end = {1: "2026-01-31", 3: "2026-03-31"}[months]
+            me = SimpleNamespace(language="Chn", session=SimpleNamespace(contracts={"OC": SimpleNamespace(statement_type="IS")}))
             labels = AgentController._period_labels(me, "OC", {"periods": [end], "annualization": {"months": months}})
             self.assertEqual(labels[end], words)
 
@@ -688,6 +739,25 @@ class TableSizeIsTheNet(unittest.TestCase):
         self.assertEqual(kept, [], "200,000 is 2%, not the 6% that adding the three sections made")
         self.assertIn("not material enough", dropped[0][1])
 
+    def test_a_line_with_net_in_its_name_is_not_the_account(self):
+        """2026-12-11 review: one 水电费净额 of 50,000 among four lines of 625,000 stood for the whole 2.55M account, which read 0.5%."""
+        rows = [{"label": f"line{i}", "values": {"2025-12-31": 625000.0}} for i in range(4)] + [{"label": "水电费净额", "values": {"2025-12-31": 50000.0}}]
+        kept, _dropped = self.kept(rows)
+        self.assertEqual(len(kept), 1, "2,550,000 is 25.5% of 10,000,000")
+
+    def test_several_net_book_values_are_added(self):
+        rows = [{"label": f"项目{i}净值", "values": {"2025-12-31": 200000.0}} for i in range(5)]
+        kept, _dropped = self.kept(rows)
+        self.assertEqual(len(kept), 1, "five nets of 200,000 are 10% of 10,000,000, not the 2% of the largest")
+
+    def test_the_lines_under_a_section_headed_net_are_the_net(self):
+        rows = [{"label": "原值", "is_header": True}, {"label": "房屋", "values": {"2025-12-31": 150000.0}},
+                {"label": "累计折旧", "is_header": True}, {"label": "房屋", "values": {"2025-12-31": -50000.0}},
+                {"label": "净值", "is_header": True}, {"label": "房屋", "values": {"2025-12-31": 100000.0}}] + \
+               [{"label": f"其他{i}", "values": {"2025-12-31": 0.0}} for i in range(3)]
+        kept, dropped = self.kept(rows, assets=3000000.0)
+        self.assertEqual(kept, [], "the net is 100,000, 3.3% of 3,000,000; cost, depreciation and net added made 200,000")
+
     def test_a_balance_that_is_material_stays_material(self):
         rows = [{"label": f"line{i}", "values": {"2025-12-31": 120000.0}} for i in range(5)]
         kept, _dropped = self.kept(rows)
@@ -702,6 +772,177 @@ class TableSizeIsTheNet(unittest.TestCase):
         kept, _dropped = self.kept([{"label": f"l{i}", "values": {"2025-12-31": 99999.0}} for i in range(5)] + [{"label": "t", "values": {"2025-12-31": True}}],
                                    assets=9999910.0)
         self.assertEqual(kept, [], "499,995 against a 5% line of 499,995.5: a True is not one more")
+
+
+class IncomeStatementHeadingsOnce(unittest.TestCase):
+    """2026-12-11, the owner: the commentary follows the order of the Financials, and revenue / expense headings alternating down a column
+    (费用, 营业收入, 费用, 营业收入, 费用) is not acceptable. The sheet's order interleaves the categories, so a heading is opened once."""
+
+    ORDER = [("营业收入", "Revenue"), ("营业成本", "Expenses"), ("税金及附加", "Expenses"), ("其他利润", "Revenue"), ("销售费用", "Expenses"),
+             ("管理费用", "Expenses"), ("财务费用", "Expenses"), ("营业外收入", "Revenue"), ("营业外支出", "Expenses"), ("所得税费用", "Expenses")]
+
+    def headings(self, items):
+        """What the commentary prints: a heading whenever the category changes (generation.py and gen_tables.py, both)."""
+        printed, current = [], None
+        for item in items:
+            if item["category"] and item["category"] != current:
+                printed.append(item["category"])
+                current = item["category"]
+        return printed
+
+    def test_the_order_of_the_sheet_prints_each_heading_once(self):
+        from fdd_utils.pptx.payloads import one_heading_per_category
+        items = [{"mapping_key": k, "category": c} for k, c in self.ORDER]
+        self.assertEqual(self.headings(items), ["Revenue", "Expenses", "Revenue", "Expenses", "Revenue", "Expenses"], "what it did")
+        one_heading_per_category(items)
+        self.assertEqual(self.headings(items), ["Revenue", "Expenses"])
+        self.assertEqual([i["mapping_key"] for i in items], [k for k, _c in self.ORDER], "no account moves")
+
+    def test_an_account_with_no_category_neither_prints_nor_breaks_the_run(self):
+        from fdd_utils.pptx.payloads import one_heading_per_category
+        items = [{"category": "Revenue"}, {"category": ""}, {"category": "Expenses"}, {"category": "Revenue"}]
+        one_heading_per_category(items)
+        self.assertEqual([i["category"] for i in items], ["Revenue", "", "Expenses", "Expenses"])
+
+    def test_the_payload_of_a_statement_comes_out_that_way_and_a_balance_sheet_is_left_alone(self):
+        mappings = {"OI": {"type": "IS", "category": "Revenue", "aliases": ["营业收入"]},
+                    "COGS": {"type": "IS", "category": "Expenses", "aliases": ["营业成本"]},
+                    "Other profit": {"type": "IS", "category": "Revenue", "aliases": ["其他利润"]},
+                    "SE": {"type": "IS", "category": "Expenses", "aliases": ["销售费用"]},
+                    "Cash": {"type": "BS", "category": "Current", "aliases": ["货币资金"]},
+                    "AP": {"type": "BS", "category": "Current", "aliases": ["应付账款"]}}
+        income = pd.DataFrame({"item": ["营业收入", "营业成本", "其他利润", "销售费用"], "2025": [4, 3, 2, 1]})
+        balance = pd.DataFrame({"item": ["货币资金", "应付账款"], "2025": [2, 1]})
+        results = {k: {"content": f"{k}的评述。"} for k in mappings}
+        payloads = build_pptx_structured_payloads(results, mappings, {"income_statement": income, "balance_sheet": balance},
+                                                  {k: _frame() for k in mappings})
+        self.assertEqual([i["mapping_key"] for i in payloads["IS"]], ["OI", "COGS", "Other profit", "SE"], "the order of the sheet")
+        self.assertEqual([i["category"] for i in payloads["IS"]], ["Revenue", "Expenses", "Expenses", "Expenses"])
+        self.assertEqual([i["category"] for i in payloads["BS"]], ["Current", "Current"])
+
+
+class EnglishDeckFromAChineseBook(unittest.TestCase):
+    """2026-12-11, the owner: an English deck is English all through, the commentary, the executive summary and every table included, and a
+    databook in the other language is handled with what the project remembers (mappings.yml) or by translation. Measured on a Chinese databook
+    exported as an English deck: the headings and the frame were English, the rows of the tables (货币资金), the names in the bullets and the
+    unit (人民币千元) were not, and the writer was told to write 万元 and 亿元 (an English summary read 1.90亿元)."""
+
+    def test_an_account_has_one_english_name_and_the_chinese_label_finds_it(self):
+        from fdd_utils.pptx.payloads import _translate_statement_row_label_to_english as to_en
+        mappings = load_mappings()
+        for label, name in (("货币资金", "Cash at bank and on hand"), ("应付账款", "Accounts payable"), ("营业收入", "Operating income"),
+                            ("税金及附加", "Taxes and surcharges"), ("递延所得税资产", "Deferred tax assets"), ("其他应付款", "Other payables"),
+                            ("流动资产合计", "Total current assets"), ("利润/（亏损）总额", "Profit before taxation"), ("Cash at bank", "Cash at bank")):
+            self.assertEqual(to_en(label, mappings), name, label)
+
+    def test_every_chinese_alias_the_project_remembers_comes_out_in_english(self):
+        from fdd_utils.pptx.payloads import _translate_statement_row_label_to_english as to_en
+        from fdd_utils.financial_common import contains_chinese_text
+        mappings = load_mappings()
+        left = [alias for key, conf in mappings.items() for alias in (conf.get("aliases") or [])
+                if contains_chinese_text(alias) and key != "NCL" and contains_chinese_text(to_en(alias, mappings))]
+        self.assertEqual(left, [], "an alias that no English name was found for")
+
+    def test_the_statements_come_out_in_english_and_what_is_not_known_is_left_and_counted(self):
+        from fdd_utils.pptx.payloads import english_statement_frames
+        mappings = load_mappings()
+        balance = pd.DataFrame({"项目": ["流动资产", "货币资金", "流动资产合计", "某某特殊科目"], "2025-12-31": [None, 100.0, 100.0, 5.0]})
+        balance.attrs["note"] = "kept"
+        out, left = english_statement_frames({"balance_sheet": balance, "income_statement": None, "other": 1}, mappings)
+        self.assertEqual(out["balance_sheet"].iloc[:, 0].tolist()[1:3], ["Cash at bank and on hand", "Total current assets"])
+        self.assertEqual(left[-1], "某某特殊科目")
+        self.assertEqual(balance.iloc[1, 0], "货币资金", "the input is not changed")
+        self.assertEqual(out["balance_sheet"].attrs.get("note"), "kept")
+        self.assertEqual(out["other"], 1)
+
+    def test_the_bullet_of_a_chinese_book_is_named_in_english_and_a_chinese_deck_keeps_the_chinese(self):
+        mappings = {"AP": {"type": "BS", "category": "Current liabilities", "aliases": ["应付账款", "Accounts payable", "AP"]}}
+        statement = pd.DataFrame({"item": ["应付账款"], "2025": [1.0]})
+        payloads = build_pptx_structured_payloads({"应付账款": {"content": "text"}}, mappings, {"balance_sheet": statement}, {"应付账款": _frame()})
+        item = payloads["BS"][0]
+        self.assertEqual((item["display_name"], item["display_name_zh"]), ("Accounts payable", "应付账款"))
+
+    def test_the_writer_of_an_english_report_is_told_english_amounts_and_a_chinese_one_is_not_changed(self):
+        from fdd_utils.agent.controller import writer_system_prompt
+        english, chinese = writer_system_prompt("Eng"), writer_system_prompt("Chn")
+        self.assertIn("Amounts in CNY, never 万元 or 亿元", english)
+        self.assertIn("no Chinese character in the text", english)
+        self.assertNotIn("Amounts: 1亿元 or more as 亿元", english)
+        self.assertIn("Amounts: 1亿元 or more as 亿元 with two decimals (6.65亿元)", chinese)
+        self.assertNotIn("no Chinese character", chinese)
+
+    def test_every_english_amount_the_writer_is_taught_reads_back_within_what_it_prints(self):
+        """The evidence is 万元 with one decimal, a figure to 1,000 yuan; whatever form the writer is told to write it in, the verifier reads it back
+        within the half-unit of what was printed (a billion was read as 1.9 yuan until 2026-12-11)."""
+        from fdd_utils.agent.controller import english_amount
+        from fdd_utils.ai.validator import display_half_ulp, extract_amount_spans
+        values = [1000 * n for n in (10, 12, 59, 598, 999, 1000, 5981, 12345, 99949, 100000, 190109, 999000, 1000000, 1520000, 15200000)]
+        values += [73, 3091, 9999]
+        for v in values:
+            text = f"The balance was {english_amount(v)} at 31 January 2026."
+            found = [amount for amount, _s, _e in extract_amount_spans(text)]
+            self.assertEqual(len(found), 1, text)
+            written = english_amount(v)
+            self.assertLessEqual(abs(found[0] - v), display_half_ulp(written) + 1e-6, f"{v} -> {written} read as {found[0]}")
+
+    def test_a_billion_a_thousand_and_a_negative_are_read(self):
+        from fdd_utils.ai.claims import _written_sign
+        from fdd_utils.ai.validator import extract_amount_spans
+        self.assertEqual([a for a, _s, _e in extract_amount_spans("Loans were CNY1.90 billion and CNY2bn.")], [1.9e9, 2e9])
+        text = "The balance was negative CNY7.07 million."
+        self.assertEqual(_written_sign(text, text.index("CNY")), "-")
+
+    def test_the_refusal_for_a_missing_figure_names_it_in_the_language_of_the_report(self):
+        from fdd_utils.agent.controller import required_figures
+        view = {"totals": [{"ref": "F1", "yuan": 1300000.0}]}
+        self.assertIn("CNY1.30 million", required_figures(["F1"], view, chinese=False))
+        self.assertIn("130.0000万元", required_figures(["F1"], view))
+
+
+class BreakdownTablesInTheLanguageOfTheReport(unittest.TestCase):
+    """2026-12-11: a Chinese deck from an English databook printed 'Investment properties / Building / Cost' in its subtables, an English deck from a
+    Chinese one the Chinese of the tab. The words the project knows are put in the report's language; a name stays; what is neither is counted."""
+
+    def item(self, table):
+        df = pd.DataFrame({"a": [1]})
+        df.attrs["presentation_detail_table"] = table
+        return {"mapping_key": "IP", "financial_data": df}
+
+    TABLE = {"title": "Investment properties", "periods": ["2025-12-31"],
+             "rows": [{"label": "Building", "values": {"2025-12-31": 5.0}, "children": [{"label": "Land use rights", "values": {}}]},
+                      {"label": "Cost", "values": {"2025-12-31": 7.0}, "is_header": True},
+                      {"label": "Shanghai Wanyuan Property Co., Ltd.", "values": {"2025-12-31": 1.0}},
+                      {"label": "Parking licence fee rebates", "values": {"2025-12-31": 1.0}}],
+             "total_row": {"label": "Net book value", "values": {"2025-12-31": 5.0}}}
+
+    def test_an_english_tab_in_a_chinese_deck(self):
+        from fdd_utils.pptx.localize import localize_payload_tables
+        out, left = localize_payload_tables([self.item(self.TABLE)], load_mappings(), to_chinese=True)
+        table = out[0]["financial_data"].attrs["presentation_detail_table"]
+        self.assertEqual(table["title"], "投资性房地产")
+        self.assertEqual([r["label"] for r in table["rows"]], ["房屋建筑物", "原值", "Shanghai Wanyuan Property Co., Ltd.", "Parking licence fee rebates"])
+        self.assertEqual(table["rows"][0]["children"][0]["label"], "土地使用权")
+        self.assertEqual(table["total_row"]["label"], "净值")
+        self.assertEqual(left, ["Parking licence fee rebates"], "a name stays and is not counted; a phrase nobody told us is counted")
+        self.assertEqual(self.TABLE["rows"][0]["label"], "Building", "the session's table is not changed")
+
+    def test_a_chinese_tab_in_an_english_deck(self):
+        from fdd_utils.pptx.localize import localize_payload_tables
+        table = {"title": "投资性房地产", "rows": [{"label": "房屋建筑物", "values": {}}, {"label": "累计折旧", "values": {}}, {"label": "上海某某有限公司", "values": {}},
+                                              {"label": "车位使用费返还", "values": {}}], "total_row": {"label": "净值", "values": {}}}
+        out, left = localize_payload_tables([self.item(table)], load_mappings(), to_chinese=False)
+        got = out[0]["financial_data"].attrs["presentation_detail_table"]
+        self.assertEqual(got["title"], "Investment properties")
+        self.assertEqual([r["label"] for r in got["rows"]], ["Building", "Accumulated depreciation", "上海某某有限公司", "车位使用费返还"])
+        self.assertEqual(got["total_row"]["label"], "Net book value")
+        self.assertEqual(left, ["车位使用费返还"])
+
+    def test_a_table_already_in_the_right_language_is_the_same_object(self):
+        from fdd_utils.pptx.localize import localize_payload_tables
+        items = [self.item({"title": "Cost", "rows": [{"label": "Building", "values": {}}]}), {"mapping_key": "x", "financial_data": None}]
+        out, left = localize_payload_tables(items, load_mappings(), to_chinese=False)
+        self.assertTrue(all(a is b for a, b in zip(out, items)))
+        self.assertEqual(left, [])
 
 
 class TableSizeIsOnePeriod(unittest.TestCase):

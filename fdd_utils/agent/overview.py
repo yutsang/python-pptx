@@ -28,13 +28,16 @@ def overview_prompt(section: str, language: str, chars: int) -> str:
         f"{'简体中文' if chinese else 'English'}.\n"
         "ACCOUNTS lists each finished account: its latest balance and movement (with refs) and the opening of its verified\n"
         "paragraph. Lead with what matters most to a buyer: the largest balances, the largest movements, and items the\n"
-        "paragraphs flag. Amounts as 万元 or 亿元 with one decimal; periods as the account's period label gives them.\n"
+        + ("paragraphs flag. Amounts as 万元 or 亿元 with one decimal; periods as the account's period label gives them.\n" if chinese else
+           "paragraphs flag. Amounts in CNY as the paragraphs write them (CNY5.98 million, CNY190.1 million, CNY598k; never 万元 or 亿元; ACCOUNTS gives\n"
+           "万元, 100万元 = CNY1 million); periods as the account's period label gives them. No Chinese character in the text.\n") +
         "Every sentence is one claim about ONE account and cites only that account's refs. No refs or internal names in the text.\n"
         "Every sentence NAMES its account in the text, in the account's own name (as ACCOUNTS gives it, or its usual name in the\n"
         "report's language), so that a reader of the summary alone knows what each figure is; a figure of one account is never\n"
         "written under the name of another.\n"
-        + ("For the income statement, lead with 营业收入 and 营业成本 (the direction and the size), then the expense and profit lines\n"
-           "that moved most, each with its direction.\n" if section == "IS" else "") +
+        + (("For the income statement, lead with " + ("营业收入 and 营业成本" if chinese else "operating income and operating costs") +
+            " (the direction and the size), then the expense and profit lines\n"
+            "that moved most, each with its direction.\n") if section == "IS" else "") +
         'Reply with exactly one JSON object: {"claims": [{"account": "<account>", "kind": "amount|movement|descriptive", '
         '"text": "...", "periods": [ISO dates], "cites": ["F/D refs of that account"]}]}'
     )
@@ -117,7 +120,14 @@ def _check(session: Any, claims: List[Dict[str, Any]], allowed: Dict[str, set]) 
     return out
 
 
-_AMOUNT_TOKEN = re.compile(r"\d[\d,]*\.\d+|\d{1,3}(?:,\d{3})+")
+#: a figure with a decimal or a thousands comma, or a whole number that stands before a unit ("10万元", "CNY598k"), which the first form missed
+_AMOUNT_TOKEN = re.compile(r"\d[\d,]*\.\d+|\d{1,3}(?:,\d{3})+|\d+(?=\s*(?:万|亿|元|million|billion|k\b))")
+
+
+def _letters(text: str) -> set:
+    """The pairs of neighbouring characters of a sentence with its figures, spaces and punctuation taken out: what it says besides the numbers."""
+    bare = re.sub(r"[\d,.%\s:：，。；;、()（）]", "", text.lower())
+    return {bare[i:i + 2] for i in range(len(bare) - 1)}
 
 
 def kept_sentences(claims: List[Dict[str, Any]], verdicts: List[Dict[str, Any]], budget: float) -> List[tuple]:
@@ -126,20 +136,25 @@ def kept_sentences(claims: List[Dict[str, Any]], verdicts: List[Dict[str, Any]],
     1 month ended" and "the 1 months ended" on a client deck, 2026-12-11)."""
     kept: List[tuple] = []
     seen: set = set()
-    said: List[tuple] = []                       # (amounts, cites) of each kept sentence
+    said: List[tuple] = []                       # (account, amounts, cites, letters) of each kept sentence
     used = 0
     for c, v in zip(claims, verdicts):
         text_ = str(c.get("text") or "").strip()
         if v.get("verdict") not in ("verified", "verified_inference") or text_ in seen:
             continue                # a sentence written twice was kept twice on the client file
-        amounts, cites = frozenset(_AMOUNT_TOKEN.findall(text_)), frozenset(c.get("cites") or [])
-        if amounts and any(amounts <= a and cites <= k for a, k in said):
+        account = str(c.get("account") or "")
+        amounts, cites, letters = frozenset(_AMOUNT_TOKEN.findall(text_)), frozenset(c.get("cites") or []), _letters(text_)
+        # Again, and not another sentence: the same ACCOUNT (a ref is only meant within its account: F1 of the long-term loans is not F1 of the
+        # loans due in a year, review of 2026-12-11), the same amounts out of the same cited figures, and nothing said in it that the earlier one did
+        # not say (a second sentence about the same 1.90亿元 that gives the security and says nothing is overdue is new).
+        if amounts and any(account == acct and amounts <= a and cites <= k and len(letters - seen_letters) <= 0.4 * max(1, len(letters))
+                           for acct, a, k, seen_letters in said):
             continue
         if kept and used + len(text_) > budget * 1.15:
             break                   # the band's size, not the prompt's request: one model wrote 271 characters for 140
         kept.append((c, v))
         seen.add(text_)
-        said.append((amounts, cites))
+        said.append((account, amounts, cites, letters))
         used += len(text_)
     return kept
 

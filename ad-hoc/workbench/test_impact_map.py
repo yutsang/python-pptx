@@ -16,6 +16,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parents[1]))
 
 import impact_map as im  # noqa: E402
 
@@ -183,6 +184,182 @@ class RecordAndSelect(unittest.TestCase):
         snapshot = im.Recorder().snapshot()
         for name in im.RUNNER_FILES:
             self.assertIn(name, snapshot["files"])
+
+
+class Sharding(unittest.TestCase):
+    """A heavy suite is cut into several processes (migration_checks.py, 2026-12-11): each test runs in exactly one of them (a class with a fixture of
+    its own, whole), the heavy ones apart, and what the pieces report is the report of the suite."""
+
+    def setUp(self):
+        import migration_checks as mc
+        self.mc = mc
+
+    def module(self):
+        class Slow(unittest.TestCase):
+            def test_a(self):
+                pass
+
+            def test_b(self):
+                pass
+
+        class Quick(unittest.TestCase):
+            def test_c(self):
+                pass
+
+        class Broken(unittest.TestCase):
+            def test_d(self):
+                self.fail("on purpose")
+
+        class Fixture(unittest.TestCase):
+            made = 0
+
+            @classmethod
+            def setUpClass(cls):
+                cls.made = 1
+
+            def test_e(self):
+                self.assertEqual(self.made, 1)
+
+            def test_f(self):
+                self.assertEqual(self.made, 1)
+
+        module = type(sys)("shard_probe")
+        for cls in (Slow, Quick, Broken, Fixture):
+            cls.__module__ = "shard_probe"
+            setattr(module, cls.__name__, cls)
+        return module
+
+    def test_every_class_goes_to_exactly_one_shard_and_the_two_heaviest_apart(self):
+        units = [("m.A", None, 3), ("m.B", None, 1), ("m.C", None, 1), ("m.D", None, 2)]
+        weights = {"m.A": 100.0, "m.B": 90.0, "m.C": 5.0, "m.D": 1.0}
+        got = self.mc.assign_shards(units, 2, weights, 1.0)
+        self.assertEqual(sorted(i for v in got.values() for i in v), [0, 1, 2, 3])
+        self.assertNotEqual([k for k, v in got.items() if 0 in v], [k for k, v in got.items() if 1 in v])
+        self.assertEqual(got, self.mc.assign_shards(units, 2, weights, 1.0), "every shard reads the same weights and must get the same answer")
+
+    def test_a_class_the_record_does_not_know_weighs_its_tests_times_the_average(self):
+        units = [("m.Known", None, 1), ("m.New", None, 40)]
+        got = self.mc.assign_shards(units, 2, {"m.Known": 5.0}, 2.0)                     # New: 40 tests x 2 s, far above Known
+        self.assertEqual([k for k, v in got.items() if 1 in v], [0], "the heavier goes first onto the first shard")
+
+    def test_the_shards_of_a_module_run_every_test_once(self):
+        module = self.module()
+        reports = [self.mc.run_suite("shard_probe", module, shard=(k, 3), plan={"weights": {}, "per_test": 1.0}) for k in range(3)]
+        self.assertEqual(sum(r["tests"] for r in reports), 6)
+        merged = self.mc.merge_reports("shard_probe", reports)
+        self.assertEqual((merged["tests"], merged["status"], merged["shards"]), (6, "FAIL", 3))
+        self.assertEqual(len(merged["failures"]), 1)
+        keys = sorted(k.split("<locals>.")[-1] for k in merged["unit_seconds"])
+        self.assertEqual(keys, ["Broken.test_d", "Fixture", "Quick.test_c", "Slow.test_a", "Slow.test_b"],
+                         "a test with no fixture is a unit, a class with a setUpClass is one unit whole")
+
+    def test_a_class_with_a_fixture_is_never_cut(self):
+        units = self.mc.shard_units(unittest.defaultTestLoader.loadTestsFromModule(self.module()))
+        by_key = {k.split("<locals>.")[-1]: n for k, _, n in units}
+        self.assertEqual(by_key["Fixture"], 2)
+        self.assertEqual(by_key["Slow.test_a"], 1)
+
+    def test_a_shard_with_no_class_is_not_a_failure_and_a_suite_with_no_test_at_all_is(self):
+        module = self.module()
+        empty = self.mc.run_suite("shard_probe", module, shard=(5, 6), plan={"weights": {}, "per_test": 1.0})
+        self.assertEqual((empty["tests"], empty["status"]), (0, "PASS"))
+        self.assertEqual(self.mc.merge_reports("none", [empty, dict(empty)])["status"], "NO_TESTS")
+
+    def test_what_the_pieces_ran_is_one_record(self):
+        one = {"functions": {"a.py": {"f": "1", "<module>": "m"}}, "files": {"x.yml": "h"}}
+        two = {"functions": {"a.py": {"g": "2"}, "b.py": {"h": "3"}}, "files": {"y.yml": "k"}}
+        merged = self.mc.merge_snapshots([one, two, None])
+        self.assertEqual(merged["functions"]["a.py"], {"f": "1", "<module>": "m", "g": "2"})
+        self.assertEqual(sorted(merged["files"]), ["x.yml", "y.yml"])
+
+    def test_a_suite_is_cut_by_what_it_took_last_time_and_not_beyond_its_classes(self):
+        from unittest import mock
+        real = im.read_record
+        with tempfile.TemporaryDirectory() as tmp:
+            maps = Path(tmp)
+            im.write_record("heavy", {"functions": {}, "files": {}, "seconds": 130.0, "tests": 20, "unit_seconds": {"a": 100.0, "b": 30.0}}, maps)
+            im.write_record("one_class", {"functions": {}, "files": {}, "seconds": 125.0, "tests": 3, "unit_seconds": {"only": 125.0}}, maps)
+            im.write_record("quick", {"functions": {}, "files": {}, "seconds": 9.0, "tests": 3, "unit_seconds": {"a": 9.0}}, maps)
+            with mock.patch.object(im, "read_record", side_effect=lambda name, map_dir=None: real(name, maps)):
+                self.assertEqual(self.mc._shards_for("heavy")[0], 2, "five by seconds, two units to deal out")
+                self.assertEqual(self.mc._shards_for("one_class")[0], 1)
+                self.assertEqual(self.mc._shards_for("quick")[0], 1)
+                self.assertEqual(self.mc._shards_for("never_ran")[0], 1)
+
+
+class LoadCache(unittest.TestCase):
+    """A databook is read once per gate run and every test gets its own copy (gate_cache.py): the key is what the read depends on, a copy is not the
+    object that was cached, and a copy still counts as the read in the record of the suite that got it."""
+
+    def setUp(self):
+        import gate_cache
+        self.gc = gate_cache
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.book = Path(self.tmp.name) / "book.xlsx"
+        self.book.write_bytes(b"one")
+
+    def test_the_key_is_the_bytes_of_the_book_and_the_rest_of_the_arguments(self):
+        first = self.gc.cache_key((str(self.book),), {"entity": "A"})
+        self.assertEqual(first, self.gc.cache_key((str(self.book),), {"entity": "A"}))
+        self.assertNotEqual(first, self.gc.cache_key((str(self.book),), {"entity": "B"}))
+        self.assertNotEqual(first, self.gc.cache_key((str(self.book),), {"entity": "A", "sheet": "Financials"}))
+        self.book.write_bytes(b"two")
+        self.assertNotEqual(first, self.gc.cache_key((str(self.book),), {"entity": "A"}), "the same name with other bytes is another book")
+
+    def test_a_handed_over_reading_and_a_run_folder_are_never_cached(self):
+        self.assertIsNone(self.gc.cache_key((str(self.book),), {"extraction": {"key": "k", "state": object()}}))
+        self.assertIsNone(self.gc.cache_key((str(self.book),), {"base_run": "somewhere"}))
+        self.assertIsNone(self.gc.cache_key((str(self.book),), {"entity": object()}), "an argument that is not plain data cannot be keyed")
+        self.assertIsNotNone(self.gc.cache_key((str(self.book),), {"extraction": None, "base_run": None}))
+
+    def test_the_book_is_read_once_and_each_caller_has_a_copy_of_its_own(self):
+        from unittest import mock
+        from fdd_utils.agent.session import SourceSession
+        reads = []
+
+        def real(cls, workbook, **kw):
+            reads.append(workbook)
+            return {"accounts": ["AR"], "read": len(reads)}
+        folder = Path(self.tmp.name) / "cache"
+        folder.mkdir()
+        with mock.patch.object(SourceSession, "load", classmethod(real)):
+            self.gc.install(str(folder))
+            a = SourceSession.load(str(self.book))
+            b = SourceSession.load(str(self.book))
+            b["accounts"].append("changed by a test")
+            c = SourceSession.load(str(self.book))
+            other = SourceSession.load(str(self.book), entity="B")
+        self.assertEqual(len(reads), 2, "once for the book, once for the same book with another entity")
+        self.assertEqual((a["read"], b["read"], c["read"], other["read"]), (1, 1, 1, 2))
+        self.assertEqual(c["accounts"], ["AR"], "what one test did to its copy is not in the next")
+        self.assertEqual(len(list(folder.glob("*.pkl"))), 2, "left for the other processes of the run")
+
+    @unittest.skipUnless(hasattr(sys, "monitoring"), "sys.monitoring needs Python 3.12 or later")
+    def test_a_copy_counts_as_the_read_in_the_record_of_the_suite_that_got_it(self):
+        from unittest import mock
+        from fdd_utils.agent.session import SourceSession
+
+        def real(cls, workbook, **kw):
+            return helper_that_the_read_runs()
+
+        def helper_that_the_read_runs():
+            return {"ok": True}
+        folder = Path(self.tmp.name) / "cache"
+        folder.mkdir()
+        with mock.patch.object(SourceSession, "load", classmethod(real)):
+            self.gc.install(str(folder))
+            SourceSession.load(str(self.book))                                       # the real read, in this process
+            entry = next(folder.glob("*.pkl"))
+            import pickle
+            stored = pickle.loads(entry.read_bytes())
+            self.assertTrue(any(q.endswith("helper_that_the_read_runs") for _, q in stored["codes"]), "kept with the entry")
+            recorder = im.Recorder(Path(__file__).resolve().parents[2]).start()
+            try:
+                self.gc._tell_the_recorders(stored)
+            finally:
+                recorder.stop()
+            self.assertTrue(any(q.endswith("helper_that_the_read_runs") for _, q in recorder.codes), "and given to the recorder of whoever got a copy")
 
 
 if __name__ == "__main__":

@@ -216,7 +216,10 @@ def context_changes(contract: ec.EvidenceContract, context: Dict[str, Any], *, l
                 added = [_fact_label(contract, i) for i in after if i not in before]
                 removed = [i.split("|")[-1] for i in before if i not in after]
                 bits = moved[:3] + ([f"new: {', '.join(added[:3])}"] if added else []) + ([f"gone: {', '.join(removed[:3])}"] if removed else [])
-                out.append(f"{period}: the account's other figures moved ({len(moved)} changed, {len(added)} new, {len(removed)} gone): " + "; ".join(bits))
+                # _rebind reads a figure that moved by 0.5 or less as the same figure; the hash above is of two decimals, so a shift of 0.49 got here
+                # with nothing to name and withdrew the acceptance with "(0 changed, 0 new, 0 gone)" (a review, 2026-12-11).
+                if bits:
+                    out.append(f"{period}: the account's other figures moved ({len(moved)} changed, {len(added)} new, {len(removed)} gone): " + "; ".join(bits))
             else:
                 out.append(f"{period}: the account's figures differ ({old.get('n_facts')} -> {new['n_facts']} facts; too many to name)")
         for kind in sorted(set(old.get("checks") or {}) | set(new["checks"])):

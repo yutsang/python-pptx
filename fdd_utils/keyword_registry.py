@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Optional
 
 SUMMARY_ACCOUNT_SKIP_KEYWORDS = (
@@ -197,6 +198,67 @@ def translate_statement_line_to_chinese(label: str) -> Optional[str]:
     return _STATEMENT_TOTAL_LINE_TRANSLATIONS_ZH_CASEFOLD.get(normalized)
 
 
+# The other way (2026-12-11): a Chinese databook read into an English deck. The labels are how a Chinese statement writes them, normalised by
+# `translate_statement_line_to_english` (spaces out, full-width brackets and slashes to ASCII, 股东 to 所有者), so one entry stands for the variants.
+STATEMENT_LINE_TRANSLATIONS_EN = {
+    "流动资产合计": "Total current assets",
+    "非流动资产合计": "Total non-current assets",
+    "资产总计": "Total assets",
+    "资产合计": "Total assets",
+    "总资产": "Total assets",
+    "流动负债合计": "Total current liabilities",
+    "非流动负债合计": "Total non-current liabilities",
+    "负债合计": "Total liabilities",
+    "总负债": "Total liabilities",
+    "所有者权益合计": "Total owners' equity",
+    "归属于母公司所有者权益合计": "Total equity attributable to owners of the Company",
+    "负债及所有者权益总计": "Total liabilities and owners' equity",
+    "负债和所有者权益总计": "Total liabilities and owners' equity",
+    "负债及所有者权益合计": "Total liabilities and owners' equity",
+    "毛利": "Gross profit/(loss)",
+    "毛利/(亏损)": "Gross profit/(loss)",
+    "营业利润": "Operating profit/(loss)",
+    "营业利润/(亏损)": "Operating profit/(loss)",
+    "利润总额": "Profit before taxation",
+    "利润/(亏损)总额": "Profit before taxation",
+    "净利润": "Net profit/(loss)",
+    "净利润/(亏损)": "Net profit/(loss)",
+    "净亏损": "Net loss",
+}
+
+
+# The English name an account has in an English deck when the databook it comes from is Chinese (2026-12-11). mappings.yml keeps aliases to match
+# a sheet by, not a name to print: the alias nearest a Chinese label was 'Accounts payables', 'Taxes and surcharge' and, for 递延所得税资产, 'Deferred tax
+# liabilities'. These are the names the English databooks themselves use. A key not listed here falls back to the nearest English alias.
+ENGLISH_ACCOUNT_NAMES = {
+    "Cash": "Cash at bank and on hand", "AR": "Accounts receivable", "Prepayments": "Prepayments", "OR": "Other receivables",
+    "Inventory": "Inventories", "IP": "Investment properties", "IA": "Intangible assets", "NCA": "Fixed assets",
+    "Long-term loans": "Long-term loans", "NCL due within one year": "Non-current liabilities due within one year",
+    "Other NCA": "Other non-current assets", "Long-term deferred expenses": "Long-term deferred expenses", "Other CA": "Other current assets",
+    "AP": "Accounts payable", "Advances": "Advance payments received", "Contract liabilities": "Contract liabilities",
+    "Short-term loans": "Short-term loans", "Employee benefits payable": "Employee benefits payable", "Tax payable": "Taxes payable",
+    "OP": "Other payables", "Capital": "Paid-in capital", "Reserve": "Surplus reserve", "Capital reserve": "Capital reserve",
+    "R/E": "Retained earnings", "OI": "Operating income", "OC": "Operating costs", "Tax and Surcharges": "Taxes and surcharges",
+    "GA": "General and administrative expenses", "Fin Exp": "Financial expenses", "Selling cost": "Selling and distribution expenses",
+    "Other profit": "Other profit", "Cr Loss": "Credit impairment loss", "Other Income": "Other income",
+    "Non-operating Income": "Non-operating income", "Non-operating Exp": "Non-operating expenses", "Income tax": "Income tax expenses",
+    "Investment Income": "Investment income", "LT DTA": "Deferred tax assets", "Notes Receivable": "Notes receivable",
+    "Notes Payable": "Notes payable", "ROU Assets": "Right-of-use assets", "Lease Liabilities": "Lease liabilities",
+    "Deferred Revenue": "Deferred income", "Goodwill": "Goodwill", "R&D Expenses": "Research and development expenses",
+    "CIP": "Construction in progress", "DTA": "Deferred tax assets", "DTL": "Deferred tax liabilities", "Deferred income": "Deferred income",
+    "Interest payable": "Interest payable", "Long-term payables": "Long-term payables", "OCI": "Other comprehensive income",
+    "Other CL": "Other current liabilities", "Other NCL": "Other non-current liabilities",
+}
+
+
+def translate_statement_line_to_english(label: str) -> Optional[str]:
+    """The English of a Chinese statement total or subtotal line ('流动资产合计' -> 'Total current assets'), or None when it is not one of them
+    (an account line goes through mappings.yml first, as `translate_statement_line_to_chinese` documents for the other direction)."""
+    key = re.sub(r"\s+", "", str(label or ""))
+    key = key.replace("（", "(").replace("）", ")").replace("／", "/").replace("股东", "所有者")
+    return STATEMENT_LINE_TRANSLATIONS_EN.get(key)
+
+
 def translate_category_to_chinese(category: str) -> str:
     if category in CATEGORY_TRANSLATIONS_ZH:
         return CATEGORY_TRANSLATIONS_ZH[category]
@@ -212,6 +274,8 @@ __all__ = [
     "IS_HEADER_KEYWORDS",
     "REMARK_KEYWORDS",
     "STATEMENT_ORDER_SKIP_KEYWORDS",
+    "ENGLISH_ACCOUNT_NAMES",
+    "STATEMENT_LINE_TRANSLATIONS_EN",
     "STATEMENT_TOTAL_LINE_TRANSLATIONS_ZH",
     "SUBTOTAL_KEYWORDS",
     "SUMMARY_ACCOUNT_SKIP_KEYWORDS",
@@ -220,4 +284,5 @@ __all__ = [
     "contains_thousand_unit_marker",
     "translate_category_to_chinese",
     "translate_statement_line_to_chinese",
+    "translate_statement_line_to_english",
 ]

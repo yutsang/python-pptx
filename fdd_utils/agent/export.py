@@ -72,7 +72,14 @@ def overview_state(session: SourceSession) -> str:
         candidate = session.candidates.get(account)
         if candidate is None or not getattr(candidate, "validated", True):
             return "stale"
-        now = candidate_digest(candidate) if ":" in str(digest) else claims_digest(candidate.claims)         # 11723d8 kept the paragraph's digest alone
+        if ":" in str(digest):
+            now = candidate_digest(candidate)
+        else:
+            # 11723d8 kept the paragraph's digest alone, so whether the account was in the deck is not known; an overview is written from accepted
+            # paragraphs, so one that is not accepted now was taken out since (a review of ab55869, 2026-12-11: it still read current)
+            if not getattr(candidate, "accepted", True):
+                return "stale"
+            now = claims_digest(candidate.claims)
         if now != digest:
             return "stale"
     for account, candidate in session.candidates.items():

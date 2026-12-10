@@ -112,6 +112,37 @@ class Flows(unittest.TestCase):
         at.run()
         self.assertEqual(state["agent_work"].model_calls, calls, "a click on the page writes nothing again")
 
+    def test_the_language_stands_under_the_financials_sheet_beside_the_entity_name_and_not_in_an_expander(self):
+        """2026-12-11: the language was inside the Advanced expander, collapsed. It is drawn on the line of the entity name box, in the other half."""
+        at = self.app([Upload("databook.xlsx", self.data)])
+        at.run()
+        self.assertFalse(at.exception, [e.value[:300] for e in at.exception])
+
+        def path_to(node, wanted, trail=()):
+            """The chain of blocks from the page down to the element `wanted` (None when it is not under `node`)."""
+            for child in getattr(node, "children", {}).values():
+                here = trail + ((child,) if hasattr(child, "children") else ())
+                if child is wanted:
+                    return trail
+                found = path_to(child, wanted, here)
+                if found is not None:
+                    return found
+            return None
+        name_box = at.text_input(key="entity_text_input")
+        language = next(r for r in at.radio if "Language" in str(r.label))
+        sheet_box = at.selectbox(key="sheet_select")
+        name_trail, language_trail, sheet_trail = (path_to(at.main, w) for w in (name_box, language, sheet_box))
+        self.assertIsNotNone(language_trail, "the language radio is on the page")
+        self.assertFalse([b for b in language_trail if b.type == "expander"], "not inside a collapsed expander")
+
+        def first(trail, kind):
+            return next(b for b in trail if b.type == kind)
+        self.assertIs(first(name_trail, "flex_container"), first(language_trail, "flex_container"), "in the row of the entity name box")
+        self.assertIsNot(first(name_trail, "column"), first(language_trail, "column"), "in the other half of that row")
+        rows = [b for b in at.main.children.values() if getattr(b, "type", "") == "flex_container"]
+        self.assertEqual([rows.index(first(t, "flex_container")) for t in (sheet_trail, language_trail)], [1, 2],
+                         "the row of the Financials sheet, then the row with the name and the language")
+
     def test_a_run_that_fails_is_shown_over_the_tabs_with_try_again_and_a_click_does_not_pay_for_it_twice(self):
         calls = []
 

@@ -142,6 +142,19 @@ def export_pptx_from_structured_data_combined(
                 f"{rejected_item.get('mapping_key') or rejected_item.get('account_name')}: {reason}"
             )
 
+        # The lines of each account's breakdown table in the language of the report, whatever language the tab wrote them in (2026-12-11).
+        from .localize import localize_payload_tables
+        _to_chinese = str(language or "").strip().lower().startswith(("chi", "zh", "cn"))
+        bs_data, _left_bs = localize_payload_tables(bs_data, mappings, _to_chinese)
+        is_data, _left_is = localize_payload_tables(is_data, mappings, _to_chinese)
+        _left_tables = _left_bs + [x for x in _left_is if x not in _left_bs]
+        if _left_tables:
+            _stage_log(f"{len(_left_tables)} breakdown-table label(s) left in the databook's language: {_left_tables[:8]}")
+            if delivery is not None:
+                delivery.add("TABLE_LABELS_NOT_TRANSLATED", "review",
+                             f"{len(_left_tables)} label(s) in the breakdown tables are still in the databook's language, not the report's "
+                             f"(not in the glossary or mappings.yml): {', '.join(_left_tables[:6])}")
+
         pre_summaries = pre_generated_summaries or {}
         if bs_data:
             stage_started_at = time.perf_counter()
@@ -165,6 +178,17 @@ def export_pptx_from_structured_data_combined(
         # financials with a blank own-file sheet, or a synthesized BS/IS
         # built purely from schedule tabs with no Financials sheet at all)
         # even though there was real BS/IS data ready to embed.
+        if bs_is_results and not str(language or "").strip().lower().startswith(("chi", "zh", "cn")):
+            # An English deck names the rows of its statements in English whatever language the databook is in (2026-12-11); a label neither
+            # the statement-line table nor mappings.yml knows is left as written and said, not dropped.
+            from .payloads import english_statement_frames
+            bs_is_results, untranslated = english_statement_frames(bs_is_results, mappings)
+            if untranslated:
+                _stage_log(f"{len(untranslated)} statement row label(s) left in the databook's language: {untranslated[:8]}")
+                if delivery is not None:
+                    delivery.add("LABELS_NOT_TRANSLATED", "review",
+                                 f"{len(untranslated)} row label(s) of the statements are still in the databook's language (no alias in "
+                                 f"mappings.yml): {', '.join(untranslated[:6])}")
         if temp_path and (selected_sheet or bs_is_results):
             stage_started_at = time.perf_counter()
             generator.embed_financial_tables(

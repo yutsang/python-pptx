@@ -61,6 +61,7 @@ ad-hoc/workbench/export_calibration_sample.py
 ad-hoc/workbench/extract_private_settings.py
 ad-hoc/workbench/flow_helpers.py
 ad-hoc/workbench/gap_probe.py
+ad-hoc/workbench/gate_cache.py
 ad-hoc/workbench/harness_report.py
 ad-hoc/workbench/impact_map.py
 ad-hoc/workbench/import_audit.py
@@ -224,6 +225,7 @@ fdd_utils/pptx/gen_tables.py
 fdd_utils/pptx/generation.py
 fdd_utils/pptx/helpers.py
 fdd_utils/pptx/lineage.py
+fdd_utils/pptx/localize.py
 fdd_utils/pptx/payloads.py
 fdd_utils/pptx/text.py
 fdd_utils/report_lengths.yml

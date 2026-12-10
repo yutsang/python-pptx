@@ -455,6 +455,16 @@ class Dependencies(unittest.TestCase):
         self.assertEqual(effect["status"], "carried")
         self.assertTrue(candidate.accepted and not candidate.context_changes)
 
+    def test_a_shift_under_half_a_yuan_is_neither_a_change_nor_an_empty_reason(self):
+        """_rebind reads a figure that moved by 0.5 or less as the same figure, but the context of the period hashes values to two decimals, so
+        +0.49 withdrew the acceptance with a reason that named nothing, "(0 changed, 0 new, 0 gone): " (a review, 2026-12-11)."""
+        candidate = self.accepted_total_draft()
+        rows = [(n, t, dict(v, **{P2: v[P2] + 0.49}) if n in ("甲公司", "Total") else v) for n, t, v in ROWS]
+        effect = self.refresh_effect(rows=rows)
+        self.assertEqual(effect["status"], "carried", effect)
+        self.assertTrue(candidate.accepted and not candidate.context_changes, candidate.context_changes)
+        self.assertNotIn("0 changed, 0 new, 0 gone", " ".join(effect["reasons"]))
+
     def test_a_computed_figure_with_the_same_value_but_different_inputs_is_not_the_same_figure(self):
         contract = self.source.contracts[ACCOUNT]
         derived = T.call_tool(self.source, "compute_analysis", {"account": ACCOUNT, "op": "movement", "period_from": P1, "period": P2})

@@ -133,6 +133,8 @@ def _find_clause_span(text: str, clause: str, cursor: int) -> tuple[int, int]:
 
 # Money expressions only — bare integers/years/percentages are intentionally NOT
 # treated as groundable amounts (keeps false-positive hallucination flags low).
+#: "RMB 1.90 billion" (2026-12-11, an English deck is written in English units): read as 1.90 yuan before, since only million was a scale word.
+_AMT_BILLION = re.compile(r"(?:CNY|RMB|USD|HKD|US\$|\$|人民币|人民幣)?\s*(\d[\d,]*(?:\.\d+)?)\s*(?:billion|bn)\b", re.IGNORECASE)
 _AMT_MILLION = re.compile(r"(?:CNY|RMB|USD|HKD|US\$|\$|人民币|人民幣)?\s*(\d[\d,]*(?:\.\d+)?)\s*(?:million|mn)\b", re.IGNORECASE)
 #: A figure carries only the precision it was WRITTEN with. 「0.01亿元」 is a
 #: two-decimal 亿元 rendering, so it means anything within 0.005亿 = 500,000 of
@@ -212,7 +214,7 @@ def _to_float(token: str) -> Optional[float]:
 # The trailing guard refuses a suffix immediately followed by a digit, so the
 # "CNY" of "…1,234 CNY5,678" is read as the NEXT amount's prefix rather than
 # swallowed as this one's suffix.
-_AMT_SUFFIX_RE = re.compile(r"[ \t]{0,3}(?:元|圆|yuan|million|mn|RMB|CNY)", re.IGNORECASE)
+_AMT_SUFFIX_RE = re.compile(r"[ \t]{0,3}(?:元|圆|yuan|billion|bn|million|mn|RMB|CNY)", re.IGNORECASE)
 _AMT_PREFIX_RE = re.compile(r"(?:人民币|人民幣|CNY|RMB|USD|HKD|US\$|\$)[ \t]{0,3}$", re.IGNORECASE)
 
 
@@ -252,7 +254,7 @@ def extract_amount_spans(clause: str) -> List[Tuple[float, int, int]]:
     # -> 54950 once, not also via the grouped-thousands pass). The spelled-out
     # 'million'/'mn' pass MUST stay ahead of the bare-'m' one, or the latter
     # eats "5.8 m" out of "5.8 million" and leaves "illion" behind.
-    for rx, scale in ((_AMT_MILLION, 1e6), (_AMT_YI, 1e8), (_AMT_WAN, 1e4),
+    for rx, scale in ((_AMT_BILLION, 1e9), (_AMT_MILLION, 1e6), (_AMT_YI, 1e8), (_AMT_WAN, 1e4),
                       (_AMT_BARE_MILLION, 1e6), (_AMT_THOUSAND, 1e3),
                       (_AMT_CUR_PREFIX, 1.0), (_AMT_GROUPED, 1.0)):
         def _sub(m: "re.Match") -> str:

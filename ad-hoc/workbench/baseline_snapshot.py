@@ -51,8 +51,10 @@ BOOKS_DIR = ROOT
 
 
 def local_books() -> Dict[str, str]:
+    # a symlink (real-book-a.databook.xlsx, the name some suites open a book by) is the same bytes as the file it points to: it was taken for the book
+    # and renamed it in the snapshot, so the gate had to remove it for the run and put it back (2026-12-11: skipped, and the gate need not)
     return {hashlib.sha256(Path(b).read_bytes()).hexdigest(): b for b in sorted(glob.glob(str(BOOKS_DIR / "*.xlsx")))
-            if "reconciliation_report" not in b and not Path(b).name.startswith("~$")}
+            if "reconciliation_report" not in b and not Path(b).name.startswith("~$") and not Path(b).is_symlink()}
 
 
 def open_work(book: str):

@@ -5,7 +5,7 @@ import re
 
 
 from .text import clean_content_quotes
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
 
@@ -16,7 +16,7 @@ from ..financial_common import (
     load_yaml_file,
     package_file_path,
 )
-from ..keyword_registry import STATEMENT_ORDER_SKIP_KEYWORDS, translate_statement_line_to_chinese
+from ..keyword_registry import ENGLISH_ACCOUNT_NAMES, STATEMENT_ORDER_SKIP_KEYWORDS, translate_statement_line_to_chinese, translate_statement_line_to_english
 from ..workbook import find_mapping_key, mapping_key_for_account
 
 
@@ -654,6 +654,77 @@ def _translate_statement_row_label(label: str, mappings: Optional[Dict[str, Any]
     return translate_statement_line_to_chinese(label) or label
 
 
+def _find_english_display_name(mapping_key: str, fallback: str, mappings: Dict[str, Any]) -> str:
+    """The English name of an account whose row in the databook is Chinese (2026-12-11, the owner: an English deck is English all through; a
+    Chinese databook's own wording stood in the bullets and the tables of one). The counterpart of `_find_chinese_display_name`: mappings.yml
+    is the memory of how each account is called in both languages, and the English alias written nearest to the databook's own Chinese wording
+    is taken, sentence case before title case ('Accounts payable', not 'Accounts Payable'), an abbreviation ('AP') never. keyword_registry's
+    ENGLISH_ACCOUNT_NAMES is looked at first: the nearest alias gave 'Accounts payables' and 'Deferred tax liabilities' for 递延所得税资产. A label
+    that is already English is returned as it is. With no English alias the mapping's own key is used when it reads as a name; else the Chinese label
+    stays and the caller reports it."""
+    own = str(fallback or "").strip()
+    if not own or not contains_chinese_text(own):
+        return fallback
+    if mapping_key in ENGLISH_ACCOUNT_NAMES:
+        return ENGLISH_ACCOUNT_NAMES[mapping_key]
+    config = mappings.get(mapping_key) if isinstance(mappings, dict) and mapping_key else None
+    aliases = [str(a).strip() for a in (config.get("aliases") if isinstance(config, dict) else None) or []]
+    named = [(i, a) for i, a in enumerate(aliases) if a and not contains_chinese_text(a) and len(a) > 3 and not a.isupper()]
+    if not named:
+        key = str(mapping_key or "")
+        return key if key and not contains_chinese_text(key) and len(key) > 3 and not key.isupper() else fallback
+    simplified = own.translate(_TRADITIONAL_TO_SIMPLIFIED)
+    at = next((i for i, a in enumerate(aliases) if a.translate(_TRADITIONAL_TO_SIMPLIFIED) == simplified), None)
+    if at is None:
+        chinese = [i for i, a in enumerate(aliases) if contains_chinese_text(a)]
+        at = sum(chinese) / len(chinese) if chinese else len(aliases) / 2
+
+    def rank(item):
+        i, a = item
+        title_case = a != a[0] + a[1:].lower()               # 'Accounts Payable', 'Long-term Deferred Tax Assets'
+        return (abs(i - at), title_case, i)
+    return min(named, key=rank)[1]
+
+
+def _translate_statement_row_label_to_english(label: str, mappings: Optional[Dict[str, Any]]) -> str:
+    """One row label of the embedded BS/IS table, for an English deck. A line of the statement's own structure ('流动资产合计') through the
+    fixed table, an account through mappings.yml; what neither knows is returned as it is (the caller counts those)."""
+    label = str(label or "")
+    if not label.strip() or not contains_chinese_text(label):
+        return label
+    simplified = label.translate(_TRADITIONAL_TO_SIMPLIFIED)
+    line = translate_statement_line_to_english(simplified)
+    if line:
+        return line
+    if mappings:
+        mapping_key = find_mapping_key(label, mappings)
+        if mapping_key:
+            name = _find_english_display_name(mapping_key, label, mappings)
+            if not contains_chinese_text(name):
+                return name
+    return label
+
+
+def english_statement_frames(bs_is_results: Optional[Dict[str, Any]], mappings: Optional[Dict[str, Any]]) -> Tuple[Optional[Dict[str, Any]], List[str]]:
+    """(a copy of bs_is_results whose balance sheet and income statement name their rows in English, the labels no table or alias could
+    translate). The first column is the label; nothing else of a frame is touched. The input is not changed."""
+    if not bs_is_results:
+        return bs_is_results, []
+    out = dict(bs_is_results)
+    left: List[str] = []
+    for key in ("balance_sheet", "income_statement"):
+        df = out.get(key)
+        if df is None or getattr(df, "empty", True) or len(df.columns) == 0:
+            continue
+        labels = [_translate_statement_row_label_to_english(v, mappings) if isinstance(v, str) else v for v in df.iloc[:, 0].tolist()]
+        left += [v for v in labels if isinstance(v, str) and contains_chinese_text(v) and v not in left]
+        copy = df.copy()
+        copy.attrs = dict(df.attrs)
+        copy.iloc[:, 0] = labels
+        out[key] = copy
+    return out, left
+
+
 def _has_significant_balance(financial_data: Optional[pd.DataFrame]) -> bool:
     """Does this account carry a balance worth commenting on?
 
@@ -780,6 +851,13 @@ def build_pptx_structured_payloads(
         order = statement_order.get(mapping_key, statement_order.get(account_key, 9999))
         display_name = statement_display_names.get(mapping_key, account_key)
 
+        display_name_zh = _find_chinese_display_name(mapping_key, display_name, mappings)
+        # An English deck names an account in English even when its databook does not (2026-12-11): the Chinese wording stays in display_name_zh
+        # for a Chinese deck, and display_name, which the English deck prints, becomes the account's English name.
+        english_name = _find_english_display_name(mapping_key, display_name, mappings)
+        if contains_chinese_text(str(display_name)) and not contains_chinese_text(str(english_name)):
+            display_name = english_name
+
         sortable_items[account_type].append(
             (
                 order,
@@ -789,7 +867,7 @@ def build_pptx_structured_payloads(
                     "account_name": account_key,
                     "mapping_key": mapping_key,
                     "display_name": display_name,
-                    "display_name_zh": _find_chinese_display_name(mapping_key, display_name, mappings),
+                    "display_name_zh": display_name_zh,
                     "category": mappings[mapping_key].get("category", ""),
                     "financial_data": financial_data,
                     "commentary": commentary_text,
@@ -820,6 +898,28 @@ def build_pptx_structured_payloads(
                 key=lambda row: (row[0], row[1], row[2]),
             )
         ]
+    one_heading_per_category(payloads["IS"])
 
     return payloads
+
+
+def one_heading_per_category(items: List[Dict[str, Any]]) -> None:
+    """An income statement's accounts stay in the order of the Financials sheet, and a category heading is printed once, as the left table does.
+
+    The order of the sheet interleaves the two categories (营业收入, 营业成本, 税金, 其他利润, 销售费用, ..., 营业外收入, 营业外支出), and the commentary
+    reprints a heading on every change of category, so a column read 费用 / 营业收入 / 费用 / 营业收入 / 费用 (2026-12-11, the owner: revenue and
+    expense alternating is not acceptable; following the order of the Financials is). An account whose category was opened earlier joins the run
+    it comes after. Changed here and not at the three places that print or count a heading, so the page plan and the render read one answer.
+    A balance sheet is left alone: its Current and Non-current come twice, once for the assets and once for the liabilities, on purpose."""
+    opened: set = set()
+    running = ""
+    for item in items:
+        category = str(item.get("category") or "")
+        if not category:
+            continue
+        if category in opened and category != running:
+            item["category"] = running                    # the heading above it stays the one it is under
+            continue
+        opened.add(category)
+        running = category
 # --- end pptx/payloads.py ---

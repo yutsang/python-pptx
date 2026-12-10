@@ -22,12 +22,20 @@ Faster (2026-12-11; the whole run was 15 minutes in one process):
     --affected    run only the suites whose record says something they ran has changed, plus a suite with no record, plus the two that
                   check the manifests and the imports. After a green run of the suites it chose, their records are current.
     --full        with --affected: ignore the records and run everything (and write every record again)
+
+Under four minutes (2026-12-11; a full run was ten):
+    a suite that took more than --shard-target seconds last time is cut into up to eight processes (its tests dealt out longest first by the seconds each
+    took last time, kept in the suite's record; a class with a setUpClass is not cut), and the baseline check (--baseline LABEL, when something it ran has changed or
+    with --full) runs beside the suites as one more process instead of after them. --jobs 0 is as many processes as the machine has cores, eight at most (the efficiency
+    cores of a laptop only make the last one late). The suites of a run also share one real read of each databook (gate_cache.py: the first
+    process to ask reads it, the rest get a copy, and a copy counts in a suite's record as the read it stands for); --no-load-cache turns that off.
 """
 from __future__ import annotations
 
 import argparse
 import importlib.util
 import json
+import math
 import subprocess
 import os
 import sys
@@ -122,26 +130,104 @@ def _load(name: str):
     return module
 
 
-def run_suite(name: str, module=None) -> dict:
+def _indivisible(cls) -> bool:
+    """A class with a fixture of its own (setUpClass or tearDownClass) is run whole by one process: its tests may share what the fixture made."""
+    return (getattr(cls.setUpClass, "__func__", None) is not unittest.TestCase.setUpClass.__func__
+            or getattr(cls.tearDownClass, "__func__", None) is not unittest.TestCase.tearDownClass.__func__)
+
+
+def _unit_key(test) -> str:
+    cls = type(test)
+    return f"{cls.__module__}.{cls.__qualname__}" if _indivisible(cls) else test.id()
+
+
+class _TimedResult(unittest.TextTestResult):
+    """The seconds each unit of work took, which is what the next run deals the work out by: a test of a class with no fixture of its own is a unit
+    (its own seconds, setUp included), a class with one is a unit as a whole (what ran since the last test ended, so its setUpClass counts)."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.unit_seconds: dict = {}
+        self._mark = time.perf_counter()
+        self._began = self._mark
+
+    def startTest(self, test):                                       # noqa: N802
+        super().startTest(test)
+        self._began = time.perf_counter()
+
+    def stopTest(self, test):                                        # noqa: N802
+        super().stopTest(test)
+        now = time.perf_counter()
+        key = _unit_key(test)
+        self.unit_seconds[key] = self.unit_seconds.get(key, 0.0) + (now - (self._mark if key != test.id() else self._began))
+        self._mark = now
+
+
+def _iter_tests(suite):
+    for item in suite:
+        if isinstance(item, unittest.TestSuite):
+            yield from _iter_tests(item)
+        else:
+            yield item
+
+
+def shard_units(suite) -> list:
+    """[(key, what to run, how many tests)] in the order the module has them: one per test, or one per class when the class has a fixture."""
+    units = []
+    for sub in suite:
+        tests = list(_iter_tests(sub)) if isinstance(sub, unittest.TestSuite) else [sub]
+        if not tests:
+            continue
+        if _indivisible(type(tests[0])):
+            units.append((_unit_key(tests[0]), sub, len(tests)))
+        else:
+            units += [(t.id(), t, 1) for t in tests]
+    return units
+
+
+def assign_shards(units: list, count: int, weights: dict, per_test: float) -> dict:
+    """{shard: [indexes of units]}: the heaviest class first onto the shard with the least so far. Every shard reads the same weights, so every
+    shard gets the same answer and each class is run by exactly one of them. A class the record does not know weighs its tests times the suite's
+    average seconds per test."""
+    def weight(i):
+        key, _, tests = units[i]
+        return float(weights[key]) if key in weights else tests * per_test
+    load = [0.0] * count
+    out = {k: [] for k in range(count)}
+    for i in sorted(range(len(units)), key=lambda i: (-weight(i), units[i][0], i)):
+        k = min(range(count), key=lambda j: (load[j], j))
+        out[k].append(i)
+        load[k] += weight(i)
+    return out
+
+
+def run_suite(name: str, module=None, shard=None, plan=None) -> dict:
+    """`shard` is (index, count): of the module's test classes, only the ones assign_shards deals to that index (`plan` carries the weights)."""
     module = module or _load(name)
     if module is None:
         return {"suite": name, "status": "MISSING", "tests": 0, "failures": [], "errors": [], "seconds": 0.0}
     suite = unittest.defaultTestLoader.loadTestsFromModule(module)
+    if shard is not None and shard[1] > 1:
+        units = shard_units(suite)
+        mine = assign_shards(units, shard[1], (plan or {}).get("weights") or {}, float((plan or {}).get("per_test") or 1.0))[shard[0]]
+        suite = unittest.TestSuite([units[i][1] for i in sorted(mine)])
     # utf-8 on purpose: the default is the Windows code page (cp1252), which cannot hold the Chinese in a failure message and would crash the runner
     stream = open(os.devnull, "w", encoding="utf-8", errors="replace")
     started = time.perf_counter()
-    result = unittest.TextTestRunner(stream=stream, verbosity=0).run(suite)
+    result = unittest.TextTestRunner(stream=stream, verbosity=0, resultclass=_TimedResult).run(suite)
     stream.close()
     failed = [t.id() for t, _ in result.failures] + [t.id() for t, _ in result.errors]
+    sharded = shard is not None and shard[1] > 1
     return {
         "suite": name,
-        "status": "PASS" if result.wasSuccessful() and result.testsRun else ("NO_TESTS" if not result.testsRun else "FAIL"),
+        "status": "PASS" if result.wasSuccessful() and (result.testsRun or sharded) else ("NO_TESTS" if not result.testsRun else "FAIL"),
         "tests": result.testsRun,
         "skipped": len(result.skipped),
         "failures": [{"test": t.id(), "message": m.strip().splitlines()[-1][:300]} for t, m in result.failures],
         "errors": [{"test": t.id(), "message": m.strip().splitlines()[-1][:300]} for t, m in result.errors],
         "failed_ids": failed,
         "seconds": round(time.perf_counter() - started, 2),
+        "unit_seconds": {k: round(v, 2) for k, v in result.unit_seconds.items()},
     }
 
 
@@ -167,81 +253,193 @@ def _impact():
     return impact_map
 
 
-def _run_child(name: str, record: bool, json_path: str) -> int:
-    """One suite in this process, for the parent of --jobs: its report goes to json_path, its record to the map when it passed."""
+#: A suite that took longer than this last time is cut into at most MAX_SHARDS processes (by test, or by class where the class has a fixture).
+SHARD_TARGET_SECONDS = 30.0
+MAX_SHARDS = 8
+
+
+def _run_child(name: str, record: bool, json_path: str, shard=None, plan_path: str = "") -> int:
+    """One suite (or one shard of it) in this process, for the parent of --jobs: its report and what it ran go to json_path. The parent writes the
+    record, once every shard of the suite has passed."""
+    plan = json.loads(Path(plan_path).read_text(encoding="utf-8")) if plan_path else {}
     recorder = _impact().Recorder().start() if record else None     # first, so what fdd_utils runs at import is part of the record
+    import gate_cache
+    gate_cache.from_environment()                                    # only when the parent of --jobs asked for it (see gate_cache.py)
     from fdd_utils import run_identity
     with run_identity.offline_provider_block() as attempts:
-        report = run_suite(name)
+        report = run_suite(name, shard=shard, plan=plan)
     snapshot = recorder.stop() if recorder else None
-    if snapshot is not None and report["status"] == "PASS" and not attempts:
-        _impact().write_record(name, dict(snapshot, seconds=report["seconds"], tests=report["tests"]))
-    Path(json_path).write_text(json.dumps({"report": report, "attempts": list(attempts)}), encoding="utf-8")
+    Path(json_path).write_text(json.dumps({"report": report, "attempts": list(attempts), "snapshot": snapshot}), encoding="utf-8")
     return 0
 
 
-def _start_child(name: str, record: bool, workdir: Path):
-    out = workdir / f"{name}.json"
-    log = open(workdir / f"{name}.log", "w", encoding="utf-8", errors="replace")
+def _child_env(workdir: Path) -> dict:
+    cache = workdir / "load_cache"
+    return dict(os.environ, FDD_GATE_LOAD_CACHE=str(cache)) if cache.is_dir() else dict(os.environ)
+
+
+def _start_child(name: str, record: bool, workdir: Path, index: int = 0, count: int = 1, plan_path: str = ""):
+    out = workdir / f"{name}.{index}.json"
+    log = open(workdir / f"{name}.{index}.log", "w", encoding="utf-8", errors="replace")
     cmd = [sys.executable, str(HERE / "migration_checks.py"), "--child", name, "--json", str(out)] + (["--record"] if record else [])
-    return subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, cwd=str(ROOT)), out, log
+    if count > 1:
+        cmd += ["--shard", f"{index}/{count}", "--plan", plan_path]
+    return subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, cwd=str(ROOT), env=_child_env(workdir)), out, log
 
 
 def _read_child(out: Path) -> tuple:
     try:
         data = json.loads(out.read_text(encoding="utf-8"))
-        return data["report"], data.get("attempts", [])
+        return data["report"], data.get("attempts", []), data.get("snapshot")
     except (OSError, ValueError, KeyError):
-        return None, []
+        return None, [], None
 
 
-def run_parallel(names: list, jobs: int, record: bool) -> tuple:
-    """([report, ...] in the order of `names`, [provider call attempts], [names that failed under load and passed alone])."""
+def _shards_for(name: str, target: float = SHARD_TARGET_SECONDS) -> tuple:
+    """(how many processes the suite is cut into, the plan they read). One when it has no record or was quick."""
+    record = _impact().read_record(name)
+    if not record:
+        return 1, {}
+    seconds, tests, classes = float(record.get("seconds") or 0), int(record.get("tests") or 0), record.get("unit_seconds") or {}
+    count = max(1, min(MAX_SHARDS, math.ceil(seconds / max(target, 1.0))))
+    if classes:
+        count = min(count, len(classes))                         # no more processes than there are units of work
+    return count, {"weights": classes, "per_test": (seconds / tests) if tests else 1.0}
+
+
+def merge_reports(name: str, parts: list) -> dict:
+    """The report of a suite from the reports of its shards."""
+    if len(parts) == 1:
+        return parts[0]
+    tests = sum(p["tests"] for p in parts)
+    bad = [p for p in parts if p["status"] not in ("PASS",)]
+    status = "MISSING" if any(p["status"] == "MISSING" for p in parts) else ("FAIL" if bad else ("PASS" if tests else "NO_TESTS"))
+    units: dict = {}
+    for p in parts:
+        units.update(p.get("unit_seconds") or {})
+    return {"suite": name, "status": status, "tests": tests, "skipped": sum(p.get("skipped", 0) for p in parts),
+            "failures": [f for p in parts for f in p["failures"]], "errors": [e for p in parts for e in p["errors"]],
+            "failed_ids": [i for p in parts for i in p.get("failed_ids", [])], "seconds": round(sum(p["seconds"] for p in parts), 2),
+            "unit_seconds": units, "shards": len(parts)}
+
+
+def merge_snapshots(snapshots: list) -> dict:
+    """What the shards of a suite ran, as one record: the same code gives the same hashes, so the union is what the suite ran."""
+    out = {"functions": {}, "files": {}}
+    for snap in snapshots:
+        for rel, blocks in ((snap or {}).get("functions") or {}).items():
+            out["functions"].setdefault(rel, {}).update(blocks)
+        out["files"].update((snap or {}).get("files") or {})
+    return out
+
+
+def _start_baseline(label: str, workdir: Path):
+    """The baseline check as one more process beside the suites, recorded under baseline-LABEL when it is identical."""
+    log = open(workdir / "baseline.log", "w", encoding="utf-8", errors="replace")
+    cmd = [sys.executable, str(HERE / "impact_map.py"), "run", f"baseline-{label}", str(HERE / "baseline_snapshot.py"), "check", label]
+    return subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, cwd=str(ROOT), env=dict(os.environ, PYTHONHASHSEED="0")), log
+
+
+def run_parallel(names: list, jobs: int, record: bool, baseline: str = "", shard_target: float = SHARD_TARGET_SECONDS,
+                 load_cache: bool = True) -> tuple:
+    """([report, ...] in the order of `names`, [provider call attempts], [names that failed under load and passed alone], the baseline's report or None)."""
     import tempfile
-    reports: dict = {}
     attempts: list = []
     flaky: list = []
     impact = _impact()
-
-    def weight(name):                                    # the slowest first, so the last suite does not start when the others are done
-        record_ = impact.read_record(name)
-        return -(record_.get("seconds", 60) if record_ else 60)
+    baseline_report = None
 
     with tempfile.TemporaryDirectory() as tmp:
         workdir = Path(tmp)
-        queue = sorted(names, key=weight)
+        if load_cache:
+            (workdir / "load_cache").mkdir()                          # one real read of each book for the run, then copies (gate_cache.py)
+        todo = []                                                      # (estimate in seconds, kind, suite, index, count, plan path)
+        counts: dict = {}
+        for name in names:
+            count, plan = _shards_for(name, shard_target)
+            counts[name] = count
+            plan_path = str(workdir / f"{name}.plan.json")
+            Path(plan_path).write_text(json.dumps(plan), encoding="utf-8")
+            record_ = impact.read_record(name)
+            each = (float(record_.get("seconds") or 60) if record_ else 60.0) / count
+            todo += [(each, "suite", name, k, count, plan_path) for k in range(count)]
+        if baseline:
+            old = impact.read_record(f"baseline-{baseline}")
+            todo.append((float((old or {}).get("seconds") or 150), "baseline", f"baseline-{baseline}", 0, 1, ""))
+        queue = sorted(todo, key=lambda item: -item[0])                # the slowest first, so the last one does not start when the others are done
+        done: dict = {name: {} for name in names}
+        snapshots: dict = {name: {} for name in names}
+        tried: dict = {name: [] for name in names}
         running: list = []
+        started = time.perf_counter()
+
+        def launch(item):
+            _, kind, name, index, count, plan_path = item
+            if kind == "baseline":
+                proc, log = _start_baseline(baseline, workdir)
+                return (item, proc, None, log)
+            proc, out, log = _start_child(name, record, workdir, index, count, plan_path)
+            return (item, proc, out, log)
+
+        def failed_report(name, index, why):
+            return {"suite": name, "status": "FAIL", "tests": 0, "failures": [], "seconds": 0.0, "skipped": 0,
+                    "errors": [{"test": name, "message": "the suite's process ended without a report: " + why[:200]}]}
+
+        def collect(item, proc, out, log):
+            nonlocal baseline_report
+            _, kind, name, index, count, _p = item
+            log.close()
+            if kind == "baseline":
+                lines = (workdir / "baseline.log").read_text(encoding="utf-8", errors="replace").splitlines()
+                tail = [ln.strip() for ln in lines if any(w in ln for w in ("IDENTICAL", "DIFFERENCE", "no snapshot", "Traceback", "Error"))][-6:]
+                baseline_report = {"label": baseline, "status": "PASS" if proc.returncode == 0 else "FAIL", "tail": tail,
+                                   "seconds": round(time.perf_counter() - started, 1), "log": lines[-60:]}
+                return
+            report, got, snap = _read_child(out)
+            if report is None:
+                last = (workdir / f"{name}.{index}.log").read_text(encoding="utf-8", errors="replace").strip().splitlines()[-1:] or [""]
+                report = failed_report(name, index, last[0])
+            done[name][index], snapshots[name][index] = report, snap
+            tried[name] += got
+            attempts.extend(got)
+
         while queue or running:
             while queue and len(running) < jobs:
-                name = queue.pop(0)
-                proc, out, log = _start_child(name, record, workdir)
-                running.append((name, proc, out, log))
+                running.append(launch(queue.pop(0)))
             time.sleep(0.2)
-            for item in list(running):
-                name, proc, out, log = item
-                if proc.poll() is None:
+            for entry in list(running):
+                if entry[1].poll() is None:
                     continue
-                running.remove(item)
+                running.remove(entry)
+                collect(*entry)
+        for name in names:                                              # a shard that failed: once more alone, with the machine to itself
+            for index in sorted(i for i, r in done[name].items() if r["status"] not in ("PASS", "MISSING")):
+                first = done[name][index]
+                count, plan_path = counts[name], str(workdir / f"{name}.plan.json")
+                proc, out, log = _start_child(name, record, workdir, index, count, plan_path)
+                proc.wait()
                 log.close()
-                report, tried = _read_child(out)
-                if report is None:
-                    tail = (workdir / f"{name}.log").read_text(encoding="utf-8", errors="replace").strip().splitlines()[-1:] or [""]
-                    report = {"suite": name, "status": "FAIL", "tests": 0, "failures": [], "seconds": 0.0, "skipped": 0,
-                              "errors": [{"test": name, "message": "the suite's process ended without a report: " + tail[0][:200]}]}
-                reports[name] = report
-                attempts += tried
-        for name in [n for n in names if reports[n]["status"] not in ("PASS", "MISSING")]:       # once more alone, with the machine to itself
-            first = reports[name]
-            proc, out, log = _start_child(name, record, workdir)
-            proc.wait()
-            log.close()
-            again, tried = _read_child(out)
-            if again is not None and again["status"] == "PASS":
-                again["first_failure"] = (first["failures"] + first["errors"] or [{"message": "?"}])[0]["message"][:160]
-                reports[name] = again
-                flaky.append(name)
-                attempts += tried
-    return [reports[n] for n in names], attempts, flaky
+                again, got, snap = _read_child(out)
+                if again is not None and again["status"] == "PASS":
+                    again["first_failure"] = (first["failures"] + first["errors"] or [{"message": "?"}])[0]["message"][:160]
+                    done[name][index], snapshots[name][index] = again, snap
+                    attempts.extend(got)
+                    tried[name] += got
+                    if name not in flaky:
+                        flaky.append(name)
+        reports = []
+        for name in names:
+            parts = [done[name][k] for k in sorted(done[name])]
+            report = merge_reports(name, parts)
+            if len(parts) == 1 and "first_failure" in parts[0]:
+                report["first_failure"] = parts[0]["first_failure"]
+            elif any("first_failure" in p for p in parts):
+                report["first_failure"] = next(p["first_failure"] for p in parts if "first_failure" in p)
+            reports.append(report)
+            if record and report["status"] == "PASS" and not tried[name] and len(parts) == counts[name]:
+                impact.write_record(name, dict(merge_snapshots([snapshots[name][k] for k in sorted(snapshots[name])]),
+                                               seconds=report["seconds"], tests=report["tests"], unit_seconds=report["unit_seconds"]))
+    return reports, attempts, flaky, baseline_report
 
 
 def main() -> int:
@@ -250,11 +448,20 @@ def main() -> int:
     ap.add_argument("--only", nargs="*", default=None, help="run just these suites")
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--selfcheck", action="store_true")
-    ap.add_argument("--jobs", type=int, default=1, help="run this many suites at once, each in its own process")
+    ap.add_argument("--jobs", type=int, default=1, help="run this many processes at once (0: as many as the machine has cores, eight at most)")
     ap.add_argument("--record", action="store_true", help="write what each passing suite ran into the impact map (one process per suite)")
     ap.add_argument("--affected", action="store_true", help="run only the suites the impact map says a change can reach")
     ap.add_argument("--full", action="store_true", help="with --affected: run everything")
+    ap.add_argument("--baseline", default="", metavar="LABEL",
+                    help="also check baseline_snapshot.py against this label, as one more process beside the suites, when something it ran has "
+                         "changed (always with --full); the run is not green unless it is identical")
+    ap.add_argument("--shard-target", type=float, default=SHARD_TARGET_SECONDS, metavar="SECONDS",
+                    help="a suite that took longer than this last time is cut into several processes (at most eight)")
+    ap.add_argument("--no-load-cache", action="store_true",
+                    help="every test reads its workbook itself (the old way; minutes slower): the suites of a gate run share one real read of each book otherwise")
     ap.add_argument("--child", default=None, help=argparse.SUPPRESS)
+    ap.add_argument("--shard", default="", help=argparse.SUPPRESS)
+    ap.add_argument("--plan", default="", help=argparse.SUPPRESS)
     ap.add_argument("--fingerprint", nargs="*", default=[], metavar="FILE",
                     help="record the sha256 of these workbooks in the report (the sources a real-data suite ran against)")
     args = ap.parse_args()
@@ -265,7 +472,8 @@ def main() -> int:
         return 0
 
     if args.child:
-        return _run_child(args.child, args.record, args.json)
+        shard = tuple(int(x) for x in args.shard.split("/")) if args.shard else None
+        return _run_child(args.child, args.record, args.json, shard, args.plan)
 
     from fdd_utils import run_identity
 
@@ -291,17 +499,26 @@ def main() -> int:
         for n in chosen:
             print(f"  run  {n:34s} {', '.join(why[n]) if n in why else '(always)'}")
         wanted = chosen
-    jobs = max(1, args.jobs)
+    jobs = min(8, os.cpu_count() or 4) if args.jobs == 0 else max(1, args.jobs)
+    run_baseline = bool(args.baseline)
+    if run_baseline and args.affected and not args.full and not _impact().stale_reasons(f"baseline-{args.baseline}"):
+        print(f"baseline {args.baseline}: not run, nothing it ran has changed since it was identical")
+        run_baseline = False
     flaky: list = []
-    if jobs > 1 or args.record or args.affected:
-        reports, tried, flaky = run_parallel(wanted, jobs, record=args.record or args.affected)
+    baseline_report = None
+    wall = time.perf_counter()
+    if jobs > 1 or args.record or args.affected or run_baseline:
+        reports, tried, flaky, baseline_report = run_parallel(wanted, jobs, record=args.record or args.affected,
+                                                              baseline=args.baseline if run_baseline else "", shard_target=args.shard_target,
+                                                              load_cache=not args.no_load_cache)
         attempts = tried
     else:
         reports = []
         with run_identity.offline_provider_block() as attempts:
             for name in wanted:
                 reports.append(run_suite(name))
-    ok = all(r["status"] == "PASS" for r in reports) and not attempts
+    wall = time.perf_counter() - wall
+    ok = all(r["status"] == "PASS" for r in reports) and not attempts and (baseline_report is None or baseline_report["status"] == "PASS")
     from fdd_utils.run_identity import file_sha256
     summary = {
         "ok": ok,
@@ -317,18 +534,29 @@ def main() -> int:
         "suites": reports,
         "skipped_as_unaffected": skipped_names,
         "flaky_under_load": flaky,
+        "baseline": baseline_report,
+        "wall_seconds": round(wall, 1),
         "total_tests": sum(r["tests"] for r in reports),
     }
     for r in reports:
         mark = {"PASS": "ok  ", "MISSING": "miss", "NO_TESTS": "none", "FAIL": "FAIL"}[r["status"]]
         skipped = f"  ({r['skipped']} SKIPPED: needs material this machine run did not name)" if r.get("skipped") else ""
-        print(f"{mark} {r['suite']:34s} {r['tests']:3d} test(s)  {r['seconds']:6.2f}s{skipped}")
+        cut = f"  in {r['shards']} processes" if r.get("shards") else ""
+        print(f"{mark} {r['suite']:34s} {r['tests']:3d} test(s)  {r['seconds']:6.2f}s{cut}{skipped}")
         for item in r["failures"] + r["errors"]:
             print(f"       x {item['test']}: {item['message']}")
     for name in flaky:
         first = next((r for r in reports if r["suite"] == name), {}).get("first_failure", "")
         print(f"FLAKY under load: {name} failed while other suites ran and passed alone ({first})")
+    if baseline_report is not None:
+        print(f"{'ok  ' if baseline_report['status'] == 'PASS' else 'FAIL'} baseline {baseline_report['label']}  {baseline_report['seconds']:6.1f}s")
+        for line in baseline_report["tail"]:
+            print(f"       {line}")
+        if baseline_report["status"] != "PASS":
+            for line in baseline_report["log"][-25:]:
+                print(f"       | {line}")
     print(f"provider calls attempted: {len(attempts)}")
+    print(f"wall {wall:.0f} s")
     print(f"{'ALL GREEN' if ok else 'NOT GREEN'}: {summary['total_tests']} test(s), revision {summary['revision']}")
     if args.json:
         Path(args.json).write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")

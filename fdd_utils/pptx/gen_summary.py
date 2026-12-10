@@ -400,7 +400,17 @@ class _SummaryMixin:
         # Which sentences go in is decided by rank, so every account is heard before any is heard twice. They are READ account by account: in
         # rank order the second sentence of 营业成本 ("其中折旧摊销为主要构成...") stood after the first of 营业收入 and had no subject
         # (a client deck, 2026-12-10).
-        summary = sep.join(text for _, _, text in sorted(picked, key=lambda item: (item[0], item[1]))).strip()
+        ordered = sorted(picked, key=lambda item: (item[0], item[1]))
+        # A paragraph is cut into sentences at its semicolons too, so the last sentence an account got in can be a clause that ends on one; the band
+        # then ran "...；" into the next account or closed on it (a review, 2026-12-11). The end of an account's part is a full stop.
+        full_stop = "。" if is_chinese_text else "."
+        last_of_block = {block: i for i, (block, _, _) in enumerate(ordered)}
+        pieces = []
+        for i, (block, _, text) in enumerate(ordered):
+            if last_of_block[block] == i and text.endswith(("；", ";", "，", ",")):
+                text = text[:-1].rstrip() + full_stop
+            pieces.append(text)
+        summary = sep.join(pieces).strip()
         if len(summary) > max_chars:
             summary = summary[:max_chars].rstrip(" ,;:/-") + "…"
         return summary.strip()

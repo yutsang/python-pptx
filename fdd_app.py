@@ -254,13 +254,21 @@ def _extract_entity_from_filename(filename: str) -> str:
 
 
 def render_entity_and_sheet_controls(processed: bool = False):
-    """Render entity and summary-sheet controls before and after processing."""
-    col_entity, col_sheet = st.columns(2)
-    temp_path = st.session_state.get('temp_path', None)
+    """Render entity and summary-sheet controls before and after processing.
 
-    with col_entity:
-        st.markdown("**🏢 Entity Name**")
-        if temp_path and os.path.exists(temp_path):
+    Three rows of two columns, so that what belongs side by side is on one line: the labels; the detected-entity dropdown beside the Financials
+    sheet dropdown; the editable entity name beside the language (2026-12-11: the language was in the Advanced expander, and the owner wants it
+    under the Financials sheet, on the line of the entity name box)."""
+    temp_path = st.session_state.get('temp_path', None)
+    have_file = bool(temp_path and os.path.exists(temp_path))
+
+    label_entity, label_sheet = st.columns(2)
+    label_entity.markdown("**🏢 Entity Name**")
+    label_sheet.markdown("**📊 Financial Statement Sheet**")
+
+    pick_entity, pick_sheet = st.columns(2)
+    with pick_entity:
+        if have_file:
             entity_options = get_entity_names(temp_path)
             uploaded_filename = st.session_state.get("uploaded_filename", "")
             if uploaded_filename:
@@ -300,25 +308,13 @@ def render_entity_and_sheet_controls(processed: bool = False):
             else:
                 st.caption("No entity names were detected from the workbook. Enter one manually below.")
                 st.session_state.entity_dropdown = ""
-
-            entity_name = st.text_input(
-                label="Entity name input",
-                placeholder="Type or modify entity name...",
-                help="Type a custom entity name or modify the selected one",
-                label_visibility="collapsed",
-                key="entity_text_input",
-            )
-            st.session_state.entity_name = str(entity_name).strip()
-            if processed and st.session_state.get('entity_name'):
-                st.caption(f"Current entity: {st.session_state.get('entity_name')}")
         else:
             st.info("👈 Please upload a databook file first")
             if 'entity_name' not in st.session_state:
                 st.session_state.entity_name = ""
 
-    with col_sheet:
-        st.markdown("**📊 Financial Statement Sheet**")
-        if temp_path and os.path.exists(temp_path):
+    with pick_sheet:
+        if have_file:
             sheet_options = get_financial_sheets(temp_path)
             if sheet_options:
                 if st.session_state.get('selected_sheet') not in sheet_options:
@@ -336,12 +332,9 @@ def render_entity_and_sheet_controls(processed: bool = False):
             else:
                 st.warning("No sheets found")
                 st.session_state.selected_sheet = None
-            # Cheap pre-Process detection (sheet profiles only) so the
-            # "Detected: ..." reminder in render_language_selector is
-            # visible BEFORE the user commits to Process Data, not just
-            # after -- otherwise an override happens blind to what the
-            # databook actually is. Cached per temp_path so it only runs
-            # once per upload, not on every Streamlit rerun.
+            # Cheap pre-Process detection (sheet profiles only) so the "Detected: ..." beside the language radio is visible BEFORE the user
+            # commits to Process Data, not just after -- otherwise an override happens blind to what the databook actually is. Cached per
+            # temp_path so it only runs once per upload, not on every Streamlit rerun.
             if st.session_state.get("_lang_preview_path") != temp_path:
                 _raw_detected = detect_databook_language(temp_path)
                 st.session_state.detected_language_preview = (
@@ -349,11 +342,27 @@ def render_entity_and_sheet_controls(processed: bool = False):
                     else "Eng" if _raw_detected else None
                 )
                 st.session_state._lang_preview_path = temp_path
-            # (the language selector was here, filling the blank space under the sheet dropdown. It is in the Advanced expander below now: the
-            # language is the detected one and the comments are written as soon as the file is processed, so nobody has to look at it.)
         else:
             st.info("👈 Please upload a databook file first")
             st.session_state.selected_sheet = None
+
+    type_entity, pick_language = st.columns(2)
+    with type_entity:
+        if have_file:
+            entity_name = st.text_input(
+                label="Entity name input",
+                placeholder="Type or modify entity name...",
+                help="Type a custom entity name or modify the selected one",
+                label_visibility="collapsed",
+                key="entity_text_input",
+            )
+            st.session_state.entity_name = str(entity_name).strip()
+            if processed and st.session_state.get('entity_name'):
+                st.caption(f"Current entity: {st.session_state.get('entity_name')}")
+    with pick_language:
+        if have_file:
+            # Always drawn, so the detected language is the one in force (render_language_selector sets it)
+            render_language_selector(st.session_state, compact=True)
 
     if temp_path and os.path.exists(temp_path):
         # Some portfolios keep each sub-entity's own databook free of any
@@ -363,9 +372,7 @@ def render_entity_and_sheet_controls(processed: bool = False):
         # have their own Financials sheet and never need this. Placed BEFORE
         # the Process button, same principle as the language reminder: must
         # be known/set before processing, not discovered after.
-        with st.expander("📎 Advanced: language, roll-up file (if this databook has no Financials tab)"):
-            # Always drawn, so the detected language is the one in force whether or not this is opened (render_language_selector sets it)
-            render_language_selector(st.session_state)
+        with st.expander("📎 Advanced: roll-up file (if this databook has no Financials tab)"):
             st.caption(
                 "Some portfolios keep each sub-entity's own databook free of any Financials tab -- "
                 "the real summary instead lives in a shared roll-up file, one sheet per entity. "

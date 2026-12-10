@@ -2171,6 +2171,12 @@ class _TablesMixin:
                     currency_unit = "人民币千元"
                 elif currency_unit == "CNY'M":
                     currency_unit = "人民币百万"
+            else:
+                # and the other way (2026-12-11): a Chinese databook read into an English deck must not print 人民币千元 in the corner of its tables
+                if currency_unit == "人民币千元":
+                    currency_unit = "CNY'000"
+                elif currency_unit == "人民币百万":
+                    currency_unit = "CNY'M"
 
             logger.info("Extracted BS: %s, IS: %s", bs_df.shape if bs_df is not None else 'None', is_df.shape if is_df is not None else 'None')
             logger.info("Table names - BS: %s, IS: %s, Currency: %s", bs_table_name, is_table_name, currency_unit)

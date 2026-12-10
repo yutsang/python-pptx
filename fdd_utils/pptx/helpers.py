@@ -751,7 +751,7 @@ def _select_presentation_tables(
         for row in table.get("rows") or []:
             if row.get("is_header"):
                 continue
-            values = {p: abs(float(v)) for p, v in (row.get("values") or {}).items() if isinstance(v, (int, float)) and v == v}
+            values = {p: abs(float(v)) for p, v in (row.get("values") or {}).items() if _finite(v)}
             if not values or max(values.values()) < row_floor:
                 continue
             if total and not any(v >= row_share * total[p] for p, v in values.items() if total.get(p)):
@@ -767,20 +767,26 @@ def _select_presentation_tables(
         # added with their signs, the period in which that is largest: a balance is a net, so a credit note or an accumulated depreciation takes
         # away from it. Adding each line's own peak put lines that peak in different periods together (five lines of 60,000 in five years read
         # as 300,000), and adding absolute values read +100,000 x3 against -90,000 x3 (a net of 30,000) as 570,000 (reviews of 2026-12-10).
-        net_label = re.compile(r"(^\W*net\b|net book|carrying (?:amount|value)|净值|净额|账面价值|账面净值|賬面價值|淨值)", re.IGNORECASE)
+        # The net is what the table calls net BOOK value or carrying amount, not any line with "net" in its name ("Net FX loss" and "水电费净额" are
+        # lines of an expense table: one of them stood for the whole account and a 2.55M account read 50,000, review of 2026-12-11). Several net
+        # rows (a net book value for each class of asset) are added, as the lines of one period are; and a section the sheet heads with the net
+        # (净值, with the lines of it below) is the net rows too.
+        net_label = re.compile(r"(net book|carrying (?:amount|value)|净值|账面价值|账面净值|賬面價值|淨值)", re.IGNORECASE)
         per_period: Dict[str, float] = {}
-        net_rows: List[Dict[str, Any]] = []
+        net_period: Dict[str, float] = {}
+        in_net_section = False
         for row in (table.get("rows") or []):
             if row.get("is_header"):
+                in_net_section = bool(net_label.search(str(row.get("label") or "")))
                 continue
-            if net_label.search(str(row.get("label") or "")):
-                net_rows.append(row)
+            is_net = in_net_section or bool(net_label.search(str(row.get("label") or "")))
             for period, value in (row.get("values") or {}).items():
                 if _finite(value):
                     per_period[period] = per_period.get(period, 0.0) + float(value)
-        if net_rows:
-            return max((_peak(r.get("values")) for r in net_rows), default=0.0)
-        return max((abs(v) for v in per_period.values()), default=0.0)
+                    if is_net:
+                        net_period[period] = net_period.get(period, 0.0) + float(value)
+        chosen = net_period or per_period
+        return max((abs(v) for v in chosen.values()), default=0.0)
 
     def _key_of(item: Dict[str, Any]) -> str:
         return str(item.get("mapping_key") or item.get("account_name") or "").strip().lower()
