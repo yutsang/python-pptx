@@ -53,6 +53,7 @@ SUITES = [
     "test_agent_tools",
     "test_agent_controller",
     "test_deck_lineage",
+    "test_deck_review",         # a client deck review: an account kept by its tab, the statement's order, coloured explanations, IS headers, page titles; template parts skip without it
     "test_agent_flows",
     "test_workspace",
     "test_routing",

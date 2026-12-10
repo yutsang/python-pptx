@@ -2743,5 +2743,33 @@ class Grade20261210(unittest.TestCase):
         self.assertEqual({f["code"]: f["grade"] for f in findings}, {"AMOUNT_UNMATCHED": "unsupported"})
 
 
+class PercentageShownAsWritten20261210(unittest.TestCase):
+    """A client deck said 管理费用 grew 8.6% where the figure is 855.2%: the writer was shown `pct` as the ratio 8.552. The view now carries the
+    percentage already written, with its sign, and no ratio."""
+
+    def test_the_view_has_pct_text_and_no_ratio(self):
+        rows = [("甲公司", "detail", {P1: 100000, P2: 955200}), ("Total", "total", {P1: 100000, P2: 955200})]
+        c = build(rows)
+        cl.standard_derived(c)
+        movement = next(d for d in cl.evidence_view(c)["derived"] if d["kind"] == "movement")
+        self.assertEqual(movement["pct_text"], "+855.2%")
+        self.assertNotIn("pct", movement)
+
+    def test_a_decrease_keeps_its_sign(self):
+        rows = [("甲公司", "detail", {P1: 200000, P2: 150000}), ("Total", "total", {P1: 200000, P2: 150000})]
+        c = build(rows)
+        cl.standard_derived(c)
+        movement = next(d for d in cl.evidence_view(c)["derived"] if d["kind"] == "movement")
+        self.assertEqual(movement["pct_text"], "-25.0%")
+
+    def test_a_zero_base_has_no_percentage(self):
+        rows = [("甲公司", "detail", {P1: 0, P2: 150000}), ("Total", "total", {P1: 0, P2: 150000})]
+        c = build(rows)
+        cl.standard_derived(c)
+        movement = next((d for d in cl.evidence_view(c)["derived"] if d["kind"] == "movement"), None)
+        if movement is not None:
+            self.assertNotIn("pct_text", movement)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

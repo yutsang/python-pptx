@@ -183,19 +183,28 @@ def _set_table_style_id(tbl_element, style_id: str) -> None:
 _ISO_DATE = re.compile(r"^\s*(\d{4})-(\d{2})-(\d{2})\s*$")
 
 
-def _format_header_period(label: str, is_chinese: bool) -> str:
+def _format_header_period(label: str, is_chinese: bool, statement_type: Optional[str] = None) -> str:
     """Column headers read 2023年12月31日 in the analyst deliverable, not
     2023-12-31. Pure text at render time -- it touches no fill, border or font,
     so it is not the class of change that produced blank pages here before.
     Anything that is not a bare ISO date comes back untouched, which leaves the
     annualised and period labels alone.
+
+    An income statement column is a stretch of time, not a day (a client deck review, 2026-12-10): 2023年, 2024年 and 2026年1月 in Chinese,
+    FY23, FY24 and 1M26 in English; a column that ends before December is the months since January (1-3月, 3M26). A balance sheet column is a
+    date and reads as before. The fiscal year is taken to end in December.
     """
-    if not is_chinese:
-        return label
     m = _ISO_DATE.match(str(label or ""))
     if not m:
         return label
     y, mth, d = m.groups()
+    if str(statement_type or "").upper() == "IS":
+        month = int(mth)
+        if is_chinese:
+            return f"{y}年" if month == 12 else (f"{y}年1月" if month == 1 else f"{y}年1-{month}月")
+        return f"FY{y[2:]}" if month == 12 else f"{month}M{y[2:]}"
+    if not is_chinese:
+        return label
     return f"{y}年{int(mth)}月{int(d)}日"
 
 
@@ -238,7 +247,7 @@ def _measure_grid_column_widths_pt(
         # 2023年12月31日, not the ISO column name. Measuring "2023-12-31" makes
         # a date column look 10 narrow ASCII characters wide when it draws six
         # full-width glyphs, and the column then wraps.
-        widest = m_head.text_width_pt(_format_header_period(str(col_name), is_chinese))
+        widest = m_head.text_width_pt(_format_header_period(str(col_name), is_chinese, (getattr(df, "attrs", None) or {}).get("statement_type")))
         for value in df.iloc[:, col_idx].tolist():
             text = "" if value is None else str(value)
             if not text or text == "nan":
@@ -486,7 +495,7 @@ def _sublist_text_for_table(table: Dict[str, Any], is_chinese_databook: bool, so
             lines.append(f"{marker}{label}：{_format_table_value(value, is_numeric_column=True)}")
 
     if total_row:
-        total_label = total_row.get("label") or ("合计" if is_chinese_databook else "Total")
+        total_label = _localized_total_label(total_row.get("label"), is_chinese_databook)
         total_values = total_row.get("values") or {}
         parts = []
         for period in periods:
@@ -1471,9 +1480,24 @@ def _build_presentation_table_plan(table: Dict[str, Any], is_chinese_databook: b
     total_row = table.get("total_row")
     plan = _name_net_block(plan, (total_row or {}).get("label"), is_chinese_databook)
     if total_row:
-        plan.append({"label": total_row.get("label", "合计" if is_chinese_databook else "Total"),
+        plan.append({"label": _localized_total_label(total_row.get("label", ""), is_chinese_databook) if "label" in total_row
+                     else ("合计" if is_chinese_databook else "Total"),
                      "values": _scaled(total_row.get("values")), "kind": "total"})
     return plan
+
+
+_ENGLISH_TOTAL_LABELS_ZH = {"total": "合计", "grand total": "总计", "subtotal": "小计", "sub-total": "小计", "sub total": "小计"}
+
+
+def _localized_total_label(label: Any, is_chinese_databook: bool) -> str:
+    """The total row's label: a sheet's own wording stays, except that the English word for a total is 合计 (小计, 总计) in a Chinese report -- a
+    subtable of a client deck ended in "Total" under Chinese rows (2026-12-10)."""
+    text = str(label or "").strip()
+    if not text:
+        return "合计" if is_chinese_databook else "Total"
+    if is_chinese_databook:
+        return _ENGLISH_TOTAL_LABELS_ZH.get(text.lower().rstrip(":：").strip(), text)
+    return text
 
 
 def _explanation_render_text(post_table_text: str, is_chinese_databook: bool) -> str:
@@ -2300,6 +2324,20 @@ def _build_clause_segments(
     if cursor < len(commentary):
         segments.append((commentary[cursor:], "data-backed"))
     return segments
+
+
+def _segments_by_line(segments: List[Tuple[str, str]]) -> List[List[Tuple[str, str]]]:
+    """The (text, category) segments of _build_clause_segments cut at every newline: one list of segments per line, a segment that runs over a
+    line break kept in both lines with its category. An empty line is an empty list."""
+    lines: List[List[Tuple[str, str]]] = [[]]
+    for text, category in segments:
+        parts = text.split("\n")
+        for i, part in enumerate(parts):
+            if i:
+                lines.append([])
+            if part:
+                lines[-1].append((part, category))
+    return lines
 
 
 def _category_to_rgb(category: str) -> Optional[Tuple[int, int, int]]:

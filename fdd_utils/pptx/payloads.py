@@ -17,7 +17,7 @@ from ..financial_common import (
     package_file_path,
 )
 from ..keyword_registry import STATEMENT_ORDER_SKIP_KEYWORDS, translate_statement_line_to_chinese
-from ..workbook import find_mapping_key
+from ..workbook import find_mapping_key, mapping_key_for_account
 
 
 PPTX_DEFAULT_SETTINGS: Dict[str, Any] = {
@@ -686,7 +686,10 @@ def build_pptx_structured_payloads(
     mappings,
     bs_is_results=None,
     dfs=None,
+    resolved_keys=None,
 ):
+    """`resolved_keys` is {tab name: mapping key} from the resolver (workbook.resolved_mapping_keys): the account's mapping is what the resolver
+    decided, and only without it the tab's name or the title of its block is looked up."""
     from .exporters import logger  # local: payloads imports the later exporters; module-level would be a cycle
     if not ai_results:
         return {"BS": [], "IS": []}
@@ -700,15 +703,22 @@ def build_pptx_structured_payloads(
     sortable_items = {"BS": [], "IS": []}
 
     for account_key, result in ai_results.items():
-        mapping_key = find_mapping_key(account_key, mappings)
+        financial_data = dfs.get(account_key) if dfs and account_key in dfs else None
+        _attrs0 = getattr(financial_data, "attrs", {}) or {}
+        mapping_key = mapping_key_for_account(account_key, mappings, resolved_keys,
+                                              _attrs0.get("block_title") or (_attrs0.get("integrity") or {}).get("block_title"))
         if not mapping_key:
+            if str(account_key).startswith("__"):
+                continue                      # an internal entry of the results (__run_health__), never an account
+            # Commentary the agent wrote and a person may have paid for, dropped with no trace: say it, and say what was tried.
+            logger.warning("Dropping %s from the deck: no mapping key (tried the resolver's answer, the tab name and the block title %r)",
+                           account_key, _attrs0.get("block_title"))
             continue
 
         account_type = mappings[mapping_key].get("type")
         if account_type not in {"BS", "IS"}:
             continue
 
-        financial_data = dfs.get(account_key) if dfs and account_key in dfs else None
         if not _has_significant_balance(financial_data):
             # Dropping an account here throws away commentary the AI pipeline
             # has already produced and been paid for, and it happens silently

@@ -2905,6 +2905,15 @@ def _line_movers(contract: EvidenceContract, live: Dict[Any, Dict[str, Any]], sh
                        "change_wan": _wan(b["value"] - a["value"])} for _size, line, a, b in chosen]}
 
 
+def _derived_view(d: Dict[str, Any]) -> Dict[str, Any]:
+    """One derived figure as the writer sees it. `pct` is a ratio in the contract (8.552 is 855.2%); shown raw, a writer read 8.552 as 8.6% and a
+    deck said 管理费用 grew 8.6% (a client deck review, 2026-12-10). The writer gets the percentage already written, with its sign, and no ratio."""
+    out = {k: d.get(k) for k in ("ref", "kind", "periods", "value", "valid", "invalid_reason", "formula")}
+    if d.get("pct") is not None:
+        out["pct_text"] = f"{d['pct'] * 100:+.1f}%"
+    return out
+
+
 def evidence_view(contract: EvidenceContract, *, max_lines: int = 30, min_lines: int = 8, material_share: float = 0.01,
                   component_periods: int = 3) -> Dict[str, Any]:
     """The compact evidence an author is given. What decides whether a claim may be made
@@ -3017,8 +3026,7 @@ def evidence_view(contract: EvidenceContract, *, max_lines: int = 30, min_lines:
         "checks": contract.status_matrix(),
         "issues": contract.issues,
         "annualization": contract.annualization,
-        "derived": [{k: d.get(k) for k in ("ref", "kind", "periods", "value", "pct", "valid", "invalid_reason", "formula")}
-                    for d in contract.derived if d.get("ref") not in rest_refs],
+        "derived": [_derived_view(d) for d in contract.derived if d.get("ref") not in rest_refs],
         "notes": [{"ref": n["ref"], "kind": n["kind"], "period": n.get("period"), "text": n["text"],
                    **({"source": f"{n['sheet']}!{n['address']}"} if n.get("sheet") and n.get("address") else {})} for n in contract.notes],
         "totals": [fact_view(f) for f in contract.facts if f["role"] == ROLE_TOTAL],

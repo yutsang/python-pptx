@@ -192,6 +192,7 @@ def layout_problems(deck_path: str, slides: List[int]) -> Dict[str, Any]:
 
 def export_session_deck(session: SourceSession, accounts: List[str], out_path: str = "", first_generation: bool = False) -> Dict[str, Any]:
     from ..pptx import build_pptx_structured_payloads, export_pptx_from_structured_data_combined
+    from ..workbook import resolved_mapping_keys
     from ..pptx.helpers import _rendered_bullet_label
     from .tools import ToolError
 
@@ -200,7 +201,8 @@ def export_session_deck(session: SourceSession, accounts: List[str], out_path: s
         raise ToolError("NO_TEMPLATE", f"template not found: {template}")
     results = merged_results(session, accounts, first_generation=first_generation)
     delivery = session_delivery(session, results, edited=accounts, first_generation=first_generation)
-    payloads = build_pptx_structured_payloads(results, session.mappings, bs_is_results=session.bs_is_results, dfs=session.dfs)
+    payloads = build_pptx_structured_payloads(results, session.mappings, bs_is_results=session.bs_is_results, dfs=session.dfs,
+                                              resolved_keys=resolved_mapping_keys(getattr(session, "resolution", None)))
     stem = re.sub(r"[^\w\-]", "_", session.entity_name or Path(session.workbook_path).stem or "deck")
     target = out_path or str(REPO_ROOT / "fdd_utils" / "output" / f"{stem}_agent_{time.strftime('%Y%m%d_%H%M%S')}.pptx")
     Path(target).parent.mkdir(parents=True, exist_ok=True)

@@ -16,6 +16,7 @@ import pandas as pd
 import streamlit as st
 
 from ..pptx import build_pptx_structured_payloads
+from ..workbook import resolved_mapping_keys
 from ..workbook.entity import batch_extract_entity_data  # noqa: F401  (the app and the CLI take it from here)
 from .ai_panel import build_selected_pipeline_dfs, effective_mappings_from_session
 
@@ -77,6 +78,7 @@ def generate_pptx_presentation(
             mappings=mappings,
             bs_is_results=session_state.bs_is_results,
             dfs=selected_pipeline_dfs,
+            resolved_keys=resolved_mapping_keys(session_state.get("resolution")),
         )
         bs_data = structured_payloads.get("BS", [])
         is_data = structured_payloads.get("IS", [])

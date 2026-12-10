@@ -153,6 +153,7 @@ class _PackingMixin:
         slot_distribution: List[Tuple[int, str, List[Dict[str, Any]]]],
         *, max_slides: int, start_slide: int, is_chinese_databook: bool = False,
         trailing_items: Optional[List[Dict[str, Any]]] = None,
+        reading_order: Optional[Dict[int, int]] = None,
     ) -> List[Tuple[int, str, List[Dict[str, Any]]]]:
         """Assigns each table-bearing account to a (slide_idx, slot_name),
         preferring to join an EARLIER table account's own slot when there's
@@ -405,13 +406,18 @@ class _PackingMixin:
 
             cursor = _open_new_slot(item, block_pt)
 
-        for item in table_items:
-            table = item.get("_presentation_table") or {}
-            parts_pt = self._estimate_table_account_parts_pt(item, table, is_chinese_databook)
-            flow(item, sum(parts_pt), parts_pt=parts_pt)
-
-        for item in (trailing_items or []):
-            flow(item, self._estimate_lead_in_pt(item, is_chinese_databook))
+        # Table accounts and the plain accounts after the first of them flow in the statement's own order. reading_order (id(item) -> position)
+        # says which comes first; without it the old order stands (every table account, then the plain ones after them).
+        flow_order = [(0, item) for item in table_items] + [(1, item) for item in (trailing_items or [])]
+        if reading_order:
+            flow_order.sort(key=lambda entry: reading_order.get(id(entry[1]), 10 ** 6))      # stable: a tie keeps tables first
+        for kind, item in flow_order:
+            if kind == 0:
+                table = item.get("_presentation_table") or {}
+                parts_pt = self._estimate_table_account_parts_pt(item, table, is_chinese_databook)
+                flow(item, sum(parts_pt), parts_pt=parts_pt)
+            else:
+                flow(item, self._estimate_lead_in_pt(item, is_chinese_databook))
 
         # Represent every OTHER slot on a slide this pass wrote to, as an
         # explicit empty entry. The render loop fills and clears purely by
@@ -2549,6 +2555,8 @@ class _PackingMixin:
         table_items: List[Dict[str, Any]] = []
         normal_items: List[Dict[str, Any]] = []
         last_table_pos: Optional[int] = None
+        first_table_pos: Optional[int] = None
+        reading_order: Dict[int, int] = {}      # id(item) -> position in the statement, for the table accounts and the ones that follow them
         tagged_normal: List[Tuple[int, Dict[str, Any]]] = []
         max_table_rows = self._presentation_table_max_rows()
         for pos, item in enumerate(structured_data):
@@ -2616,7 +2624,10 @@ class _PackingMixin:
                 item["_presentation_table"] = table
                 item["_post_table_text"] = post_table_text
                 table_items.append(item)
+                reading_order[id(item)] = pos
                 last_table_pos = pos
+                if first_table_pos is None:
+                    first_table_pos = pos
             else:
                 tagged_normal.append((pos, item))
 
@@ -2632,11 +2643,19 @@ class _PackingMixin:
         # BETWEEN table accounts are untouched -- only the true reading-
         # order tail is eligible, so this can't reorder anything the
         # packer would otherwise have placed earlier.
+        #
+        # 2026-12-10 (a review of a client deck, 营业收入 and 营业成本 first, drawn as tables): "BEFORE or BETWEEN table accounts are
+        # untouched" was the defect. The normal pool is packed first and the table accounts are appended after it, so an account that sits
+        # BETWEEN two table accounts in the statement, or after the first one, came out ahead of the table account that precedes it
+        # (税金及附加, 其他利润, 销售及分销费用 on the page before 营业收入). Everything from the first table account on is now withheld from
+        # the pool and flowed with the tables in the statement's own order (reading_order); only what comes BEFORE the first table account
+        # is packed as it was. The pool still never holds a table account (see _append_table_accounts_to_distribution).
         trailing_items: List[Dict[str, Any]] = []
-        if last_table_pos is not None:
+        if first_table_pos is not None:
             for pos, item in tagged_normal:
-                if pos > last_table_pos:
+                if pos > first_table_pos:
                     trailing_items.append(item)
+                    reading_order[id(item)] = pos
                 else:
                     normal_items.append(item)
         else:
@@ -2657,7 +2676,7 @@ class _PackingMixin:
         if table_items or trailing_items:
             slot_distribution = self._append_table_accounts_to_distribution(
                 table_items, slot_distribution, max_slides=max_slides, start_slide=start_slide,
-                is_chinese_databook=is_chinese_databook, trailing_items=trailing_items,
+                is_chinese_databook=is_chinese_databook, trailing_items=trailing_items, reading_order=reading_order,
             )
 
         return slot_distribution

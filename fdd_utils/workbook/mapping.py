@@ -66,6 +66,37 @@ def find_mapping_key(account_name: str, mappings: Dict[str, Any]) -> str | None:
     return None
 
 
+def resolved_mapping_keys(resolution: Optional[Dict[str, Any]]) -> Dict[str, str]:
+    """{tab name: mapping key} as the resolver decided it. The deck is keyed by the tab (a tab called "S&D expenses", a 31-character tab cut
+    short by Excel), and a tab name is not always an alias of the mapping it resolved to: find_mapping_key on the tab name alone drops the
+    account from the deck (A portfolio book's "S&D expenses" -> "Selling cost", 2026-12-10)."""
+    out: Dict[str, str] = {}
+    for key, info in ((resolution or {}).get("resolved") or {}).items():
+        if not isinstance(info, dict) or not info.get("mapping_key"):
+            continue
+        out[str(info.get("sheet_name") or key)] = str(info["mapping_key"])
+    return out
+
+
+def mapping_key_for_account(
+    account_name: str,
+    mappings: Dict[str, Any],
+    resolved_keys: Optional[Dict[str, str]] = None,
+    block_title: Optional[str] = None,
+) -> str | None:
+    """The mapping key of an account, in the order of what is known: the resolver's own answer for the tab, the tab name as a key or alias,
+    then the title of the block the tab was read from (an alias such as "Selling and distribution expenses")."""
+    resolved = (resolved_keys or {}).get(account_name)
+    if resolved and resolved in (mappings or {}):
+        return resolved
+    found = find_mapping_key(account_name, mappings)
+    if found:
+        return found
+    if block_title and str(block_title).strip():
+        return find_mapping_key(str(block_title).strip(), mappings)
+    return None
+
+
 def split_accounts_by_type(
     account_names: List[str],
     mappings: Dict[str, Any],

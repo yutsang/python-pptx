@@ -599,6 +599,72 @@ class PowerPointGenerator(
                         proj_title_shape, {proj_title_shape.text: stripped},
                     )
 
+    # (name, label band) of a statement page, Chinese and English. The reference deck says which statement a page is in its title and in the
+    # band above the commentary (a client deck review, 2026-12-10): 财务概览 - 资产负债表（甲项目） and 资产负债表概览, not the entity name alone and
+    # "评述" on every page.
+    _STATEMENT_PAGE_LABELS = {
+        "BS": {"zh": ("资产负债表", "资产负债表概览"), "en": ("Balance Sheet", "Balance sheet overview")},
+        "IS": {"zh": ("利润表", "利润表概览"), "en": ("Income Statement", "Income statement overview")},
+    }
+
+    def _statement_title_text(self, shape, name: str, entity: str, chinese: bool) -> str:
+        """`财务概览 - 资产负债表（甲项目）`; without the entity when a title of either statement would not fit one line of its box (measured with
+        the template's own font), so the balance sheet and income statement pages are titled the same way."""
+        def make(stmt: str, with_entity: bool) -> str:
+            head = f"财务概览 - {stmt}" if chinese else f"Financial Overview - {stmt}"
+            if not (with_entity and entity):
+                return head
+            return f"{head}（{entity}）" if chinese else f"{head} ({entity})"
+        try:
+            from fdd_utils.text_metrics import get_measurer
+            size = next((r.font.size.pt for p in shape.text_frame.paragraphs for r in p.runs if r.font.size), 32.0)
+            packing = (self.pptx_settings or {}).get("commentary_packing") or {}
+            path = _helpers._resolve_font_metrics_path(chinese, packing)
+            if path:
+                measurer = get_measurer(_helpers._measurer_family(chinese, packing), size, is_cjk=chinese, metrics_path=path)
+                usable = shape.width / 12700.0 - 14.4          # the box's own insets, 7.2pt a side
+                every_name = [labels["zh" if chinese else "en"][0] for labels in self._STATEMENT_PAGE_LABELS.values()]
+                if any(measurer.text_width_pt(make(stmt, True)) > usable for stmt in every_name):
+                    return make(name, False)
+        except Exception as exc:                            # noqa: BLE001 -- the title is cosmetic; the full text stands when it cannot be measured
+            logger.debug("Could not measure the statement title: %s", exc)
+        return make(name, True)
+
+    def label_statement_slides(self, project_name: str):
+        """Says on each statement page which statement it is: the title (projTitle) and the band above the commentary. Text only, run by run,
+        so the shapes, placeholders and fonts stay as the template has them (see _localize_label_bands for why nothing is deleted here)."""
+        entity = str(project_name or "").strip()
+        chinese = bool(getattr(self, "_is_chinese_mode", False)) or self.language == "chinese"
+        for statement_type, slides in (getattr(self, "_statement_slides", None) or {}).items():
+            labels = self._STATEMENT_PAGE_LABELS.get(str(statement_type).upper())
+            if not labels:
+                continue
+            name, band = labels["zh" if chinese else "en"]
+            for slide in slides:
+                title = find_shape_by_name(slide.shapes, "projTitle")
+                if title is not None and title.has_text_frame and title.text_frame.paragraphs:
+                    try:
+                        text = self._statement_title_text(title, name, entity, chinese)
+                        runs = title.text_frame.paragraphs[0].runs
+                        if runs:
+                            runs[0].text = text
+                            for extra in runs[1:]:
+                                extra._r.getparent().remove(extra._r)
+                        else:
+                            title.text_frame.paragraphs[0].add_run().text = text
+                    except Exception as exc:                # noqa: BLE001
+                        logger.debug("Could not label the statement title: %s", exc)
+                for shape in slide.shapes:
+                    if _shape_name(shape) not in {"Text-commentary", "Text-commentary_L", "Text-commentary_R"} or not getattr(shape, "has_text_frame", False):
+                        continue
+                    try:
+                        for para in shape.text_frame.paragraphs:
+                            for run in para.runs:
+                                if (run.text or "").strip().lower() in ("commentary", self._COMMENTARY_LABEL_ZH):
+                                    run.text = band
+                    except Exception as exc:                # noqa: BLE001
+                        logger.debug("Could not label the commentary band: %s", exc)
+
     def update_project_titles(self, project_name: str, statement_type: str = 'BS'):
         """Update project titles in presentation"""
         if not self.presentation:
@@ -1272,6 +1338,14 @@ class PowerPointGenerator(
                 if not hasattr(self, "_statement_table_slides"):
                     self._statement_table_slides = {}
                 self._statement_table_slides[statement_type] = self.presentation.slides[first_used_idx]
+
+        # The slide OBJECTS of this statement, for label_statement_slides: the title and the label band say which statement the page is.
+        if used_slide_indices:
+            if not hasattr(self, "_statement_slides"):
+                self._statement_slides = {}
+            self._statement_slides[statement_type] = [
+                self.presentation.slides[i] for i in sorted(used_slide_indices) if 0 <= i < len(self.presentation.slides)
+            ]
 
         # Note: Unused slides will be removed at the end, after all content and tables are embedded
         # Store unused slides for later removal

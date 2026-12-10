@@ -18,6 +18,7 @@ from .helpers import (  # lifted out of PowerPointGenerator
     _force_no_autofit,
     _format_table_value,
     _insert_category_header_rows,
+    _segments_by_line,
     _is_commentary_text_shape,
     _jieba_word_boundary_snap,
     _measurer_family,
@@ -614,6 +615,7 @@ class _TablesMixin:
                 self._append_explanation_to_frame(
                     tf, post_table_text, is_chinese_databook, std_lh_pt,
                     shape=bullets_shape, slot_name=slot_name, statement_type=statement_type,
+                    clause_reviews=clause_reviews,
                 )
                 cursor_pt = _measured_content_pt()
 
@@ -1027,6 +1029,8 @@ class _TablesMixin:
         # the time the table shape itself gets created, not squeezed in
         # after the fact.
         df = _insert_category_header_rows(df, mappings, is_chinese_mode)
+        df = df.copy(deep=False)
+        df.attrs["statement_type"] = str(statement_type or "").upper()      # the column headers read a stretch of time on an income statement
 
         target_shape = _resolve_table_target_shape(slide, statement_type)
         bounds = self._calculate_table_bounds(slide, target_shape=target_shape, statement_type=statement_type)
@@ -1114,6 +1118,7 @@ class _TablesMixin:
     def _append_explanation_to_frame(
         self, text_frame, post_table_text: str, is_chinese_databook: bool, std_lh_pt: float,
         *, shape=None, slot_name: str = "single", statement_type: Optional[str] = None,
+        clause_reviews: Optional[List[Dict[str, Any]]] = None,
     ) -> float:
         """Writes the "➢"/"-" explanatory bullets that follow a presentation
         table as real paragraphs in the shared column frame, and returns the
@@ -1122,8 +1127,15 @@ class _TablesMixin:
         account's lead-in continues underneath instead of needing a whole
         new column."""
         lines = _explanation_render_text(post_table_text, is_chinese_databook).split("\n")
+        # The sentences of a table account's explanation are judged like any other (red, orange, blue); they were all written black here, so a
+        # refused sentence of a client deck (管理费用 "增幅8.6%", really 855.2%) read as a verified one. Cut at the line breaks so each
+        # line keeps its own marker and the colour of the sentences in it.
+        by_line = (_segments_by_line(_build_clause_segments("\n".join(lines), clause_reviews) or [])
+                   if clause_reviews else [])
+        if len(by_line) != len(lines):
+            by_line = [[(line_text, "data-backed")] for line_text in lines]
 
-        for line_text in lines:
+        for line_text, line_segments in zip(lines, by_line):
             para = text_frame.add_paragraph()
             try:
                 para.space_before = Pt(0)
@@ -1141,16 +1153,18 @@ class _TablesMixin:
                 _apply_east_asian_line_breaking(para)
             except Exception:
                 pass
-            run = para.add_run()
-            run.text = line_text
-            run.font.size = Pt(9)
-            run.font.name = 'Arial'
-            self._set_east_asian_typeface(run)
-            self._declare_run_language(run)
-            try:
-                run.font.color.rgb = RGBColor(0, 0, 0)
-            except Exception:
-                pass
+            for segment_text, category in (line_segments or [(line_text, "data-backed")]):
+                run = para.add_run()
+                run.text = segment_text
+                run.font.size = Pt(9)
+                run.font.name = 'Arial'
+                self._set_east_asian_typeface(run)
+                self._declare_run_language(run)
+                rgb = _category_to_rgb(category)
+                try:
+                    run.font.color.rgb = RGBColor(*rgb) if rgb else RGBColor(0, 0, 0)
+                except Exception:
+                    pass
 
         return self._calculate_content_lines(
             "", "", "\n".join(lines), slot_name=slot_name, shape=shape,
@@ -1503,7 +1517,7 @@ class _TablesMixin:
                         if currency_unit and (col_name.lower() == 'description' or '描述' in str(col_name) or '项目' in str(col_name)):
                             cell.text = currency_unit
                         else:
-                            cell.text = _format_header_period(str(col_name), bool(is_chinese_mode))
+                            cell.text = _format_header_period(str(col_name), bool(is_chinese_mode), (getattr(df, "attrs", None) or {}).get("statement_type"))
                         # Company-format reference: the date/header row sits
                         # directly under the navy title band with NO fill of
                         # its own (white bg, dark bold text) -- only the title
