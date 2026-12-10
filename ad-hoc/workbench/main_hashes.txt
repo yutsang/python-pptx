@@ -99,7 +99,7 @@ abf0a649725fb5b9  ad-hoc/workbench/test_codemap.py
 6cc98a71567cf381  ad-hoc/workbench/test_date_labels.py
 0c1b503211658fe2  ad-hoc/workbench/test_deck_lineage.py
 5cd6129431f72c6d  ad-hoc/workbench/test_deck_peek.py
-257bbde8fbcc901a  ad-hoc/workbench/test_deck_review.py
+c52bae77df25829f  ad-hoc/workbench/test_deck_review.py
 f85bfb788a5ef6b9  ad-hoc/workbench/test_delivery_decision.py
 54bc4577b6e46b85  ad-hoc/workbench/test_evidence_contract.py
 78d180183bc055ef  ad-hoc/workbench/test_explore.py
@@ -196,14 +196,14 @@ e1efc6fff6a4f606  fdd_utils/ai/validator.py
 317649501c10ada5  fdd_utils/pptx/__init__.py
 2dce08fa46bf9f17  fdd_utils/pptx/exporters.py
 cc2fcd0decbee43b  fdd_utils/pptx/gen_measurement.py
-24f5de991b17ae18  fdd_utils/pptx/gen_packing.py
+82cbccf8b07bf848  fdd_utils/pptx/gen_packing.py
 9a26f4c705544b17  fdd_utils/pptx/gen_splitting.py
 99c1bc9b8dec4bc3  fdd_utils/pptx/gen_summary.py
-1a0a495bef7e36d2  fdd_utils/pptx/gen_tables.py
-c88ba9ba56bb42e1  fdd_utils/pptx/generation.py
-947073570badb2bd  fdd_utils/pptx/helpers.py
+19ddac86eb37fc0e  fdd_utils/pptx/gen_tables.py
+76375045e16b7791  fdd_utils/pptx/generation.py
+54ffcc2962f8552a  fdd_utils/pptx/helpers.py
 178ffacebc603aef  fdd_utils/pptx/lineage.py
-00c223d86d77edc1  fdd_utils/pptx/payloads.py
+cca4c2e4fff093c2  fdd_utils/pptx/payloads.py
 49d35ecbae00e993  fdd_utils/pptx/text.py
 892b54127e07d4f6  fdd_utils/report_lengths.yml
 3382f189ca5121b5  fdd_utils/run_identity.py
@@ -222,7 +222,7 @@ fe31e7b4c0360e94  fdd_utils/ui/sidebar.py
 a9187a0e68f8285f  fdd_utils/ui/state.py
 34ba070ccd213c27  fdd_utils/ui/views.py
 a380cad8f6129707  fdd_utils/usage_ledger.py
-17edfd60082893ff  fdd_utils/workbook/__init__.py
+85bde60bd3ef73df  fdd_utils/workbook/__init__.py
 3bdea9e88314c151  fdd_utils/workbook/analysis.py
 295763451eee1259  fdd_utils/workbook/authority.py
 3e31102939cf0ce8  fdd_utils/workbook/databook.py
@@ -231,7 +231,7 @@ e9bb5da0eb5a5ab6  fdd_utils/workbook/entity.py
 09b13e42ab0048e6  fdd_utils/workbook/flow.py
 a622d4e3ea13ccf0  fdd_utils/workbook/image_support.py
 eef1a1f86d8abc8b  fdd_utils/workbook/inspector.py
-b776afcc83e58d4b  fdd_utils/workbook/mapping.py
+20dd124661fb7265  fdd_utils/workbook/mapping.py
 31333c0a70e3f5d1  fdd_utils/workbook/preflight.py
 2c90da01c8fc7d00  fdd_utils/workbook/reconcile.py
 d1dbe1862def8636  fdd_utils/workbook/remarks.py

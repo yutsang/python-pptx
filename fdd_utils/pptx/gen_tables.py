@@ -1031,6 +1031,7 @@ class _TablesMixin:
         df = _insert_category_header_rows(df, mappings, is_chinese_mode)
         df = df.copy(deep=False)
         df.attrs["statement_type"] = str(statement_type or "").upper()      # the column headers read a stretch of time on an income statement
+        df.attrs["fiscal_year_end"] = getattr(self, "_fiscal_year_end", None) if df.attrs["statement_type"] == "IS" else None
 
         target_shape = _resolve_table_target_shape(slide, statement_type)
         bounds = self._calculate_table_bounds(slide, target_shape=target_shape, statement_type=statement_type)
@@ -1389,8 +1390,21 @@ class _TablesMixin:
                 # decide. Sizing by character count was the last estimate left
                 # in the deck and the cause of its one remaining wrap warning:
                 # a 13-character Chinese label counted the same as 13 digits.
+                # The label column is measured as it is DRAWN: in a Chinese report the labels are translated below, and the English ones the sheet
+                # carries are twice as wide in the measurer. Measured raw, a balance sheet gave its label column 1.89in and left the four date
+                # headers 47pt for the 56pt they draw (all four wrapped; a client deck inspection, 2026-12-10); translated, they get 62pt.
+                _fit_df = df
+                if is_chinese_mode:
+                    try:
+                        _labels = [_translate_statement_row_label(v, mappings) if isinstance(v, str) and v.strip() else v
+                                   for v in df.iloc[:, 0].tolist()]
+                        _fit_df = pd.concat([pd.Series(_labels, index=df.index, name=df.columns[0]), df.iloc[:, 1:]], axis=1)
+                        _fit_df.attrs = dict(df.attrs)
+                    except Exception as exc:
+                        logger.debug("Could not translate the labels the columns are fitted to: %s", exc)
+                        _fit_df = df
                 _fit_table_columns(
-                    table, df,
+                    table, _fit_df,
                     data_font_pt=data_font_size.pt,
                     header_font_pt=header_font_size.pt,
                     is_chinese=is_chinese_mode,
@@ -1517,7 +1531,8 @@ class _TablesMixin:
                         if currency_unit and (col_name.lower() == 'description' or '描述' in str(col_name) or '项目' in str(col_name)):
                             cell.text = currency_unit
                         else:
-                            cell.text = _format_header_period(str(col_name), bool(is_chinese_mode), (getattr(df, "attrs", None) or {}).get("statement_type"))
+                            cell.text = _format_header_period(str(col_name), bool(is_chinese_mode), (getattr(df, "attrs", None) or {}).get("statement_type"),
+                                                          (getattr(df, "attrs", None) or {}).get("fiscal_year_end"))
                         # Company-format reference: the date/header row sits
                         # directly under the navy title band with NO fill of
                         # its own (white bg, dark bold text) -- only the title

@@ -59,6 +59,7 @@ from .mapping import (  # noqa: F401
     find_mapping_key,
     get_effective_mappings,
     iter_account_mappings,
+    ResolvedKeys,
     load_mappings,
     mapping_key_for_account,
     normalize_mapping_label,

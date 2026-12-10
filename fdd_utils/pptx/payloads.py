@@ -702,17 +702,34 @@ def build_pptx_structured_payloads(
     payloads = {"BS": [], "IS": []}
     sortable_items = {"BS": [], "IS": []}
 
+    def _title_of(account_key):
+        frame = dfs.get(account_key) if dfs and account_key in dfs else None
+        attrs = getattr(frame, "attrs", {}) or {}
+        return attrs.get("block_title") or (attrs.get("integrity") or {}).get("block_title")
+
+    # Two passes: what the tab's name and the resolver say, then the title of the block for the tabs left over -- and a title only fills a
+    # mapping no other account already holds (a tab copied from Long-term loans with its title left on it is not a second Long-term loans).
+    keys_by_account = {account_key: mapping_key_for_account(account_key, mappings, resolved_keys) for account_key in ai_results}
+    claimed = {key for key in keys_by_account.values() if key}
+    for account_key, key in keys_by_account.items():
+        if key or str(account_key).startswith("__") or str(account_key).strip() in (resolved_keys or {}):
+            continue
+        guess = mapping_key_for_account(account_key, mappings, None, _title_of(account_key))
+        if guess and guess not in claimed:
+            keys_by_account[account_key] = guess
+            claimed.add(guess)
+        elif guess:
+            logger.warning("Not filing %s under %s by its block title: another account already is", account_key, guess)
+
     for account_key, result in ai_results.items():
         financial_data = dfs.get(account_key) if dfs and account_key in dfs else None
-        _attrs0 = getattr(financial_data, "attrs", {}) or {}
-        mapping_key = mapping_key_for_account(account_key, mappings, resolved_keys,
-                                              _attrs0.get("block_title") or (_attrs0.get("integrity") or {}).get("block_title"))
+        mapping_key = keys_by_account.get(account_key)
         if not mapping_key:
             if str(account_key).startswith("__"):
                 continue                      # an internal entry of the results (__run_health__), never an account
             # Commentary the agent wrote and a person may have paid for, dropped with no trace: say it, and say what was tried.
-            logger.warning("Dropping %s from the deck: no mapping key (tried the resolver's answer, the tab name and the block title %r)",
-                           account_key, _attrs0.get("block_title"))
+            logger.warning("Dropping %s from the deck: no mapping key (tried the tab name, the resolver's answer and the block title %r)",
+                           account_key, _title_of(account_key))
             continue
 
         account_type = mappings[mapping_key].get("type")

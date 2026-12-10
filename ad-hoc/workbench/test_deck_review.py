@@ -37,18 +37,45 @@ class AccountNotDroppedByItsTabName(unittest.TestCase):
 
     MAPPINGS = {"Selling cost": {"type": "IS", "category": "Expenses", "aliases": ["Selling cost", "Selling and distribution expenses"]}}
 
-    def test_the_resolvers_answer_comes_first(self):
+    def test_the_resolvers_answer_fills_what_the_name_does_not(self):
         resolution = {"resolved": {"Selling cost": {"sheet_name": "Tab 7", "mapping_key": "Selling cost"}}}
-        self.assertEqual(resolved_mapping_keys(resolution), {"Tab 7": "Selling cost"})
+        self.assertEqual(dict(resolved_mapping_keys(resolution)), {"Tab 7": "Selling cost"})
         self.assertIsNone(find_mapping_key("Tab 7", self.MAPPINGS))
         self.assertEqual(mapping_key_for_account("Tab 7", self.MAPPINGS, resolved_mapping_keys(resolution)), "Selling cost")
+
+    def test_a_tabs_own_name_beats_the_resolvers_guess(self):
+        """A review found the resolver filing "Deferred income" (a key of its own) under another account; the deck matched it by name before
+        the resolver was used for it, and still does."""
+        mappings = load_mappings()
+        keys = resolved_mapping_keys({"resolved": {"AR": {"mapping_key": "AR", "sheet_name": "Other receivables"}}})
+        self.assertEqual(find_mapping_key("Other receivables", mappings), "OR")
+        self.assertEqual(mapping_key_for_account("Other receivables", mappings, keys, "Other receivables"), "OR")
+
+    def test_a_tab_a_person_assigned_by_hand_beats_its_name(self):
+        mappings = load_mappings()
+        keys = resolved_mapping_keys({"resolved": {"AR": {"mapping_key": "AR", "sheet_name": "Other receivables", "resolution_method": "manual_override"}}})
+        self.assertEqual(mapping_key_for_account("Other receivables", mappings, keys), "AR")
+
+    def test_a_tab_name_with_a_trailing_space_is_found_by_the_name_the_deck_uses(self):
+        keys = resolved_mapping_keys({"resolved": {"Selling cost": {"sheet_name": "Tab 7 ", "mapping_key": "Selling cost"}}})
+        self.assertEqual(mapping_key_for_account("Tab 7", self.MAPPINGS, keys), "Selling cost")
 
     def test_the_title_of_the_block_is_the_next_answer(self):
         self.assertEqual(mapping_key_for_account("Tab 7", self.MAPPINGS, None, "Selling and distribution expenses"), "Selling cost")
         self.assertIsNone(mapping_key_for_account("Tab 7", self.MAPPINGS, None, "Something else"))
 
-    def test_a_resolved_key_that_is_no_mapping_is_not_trusted(self):
-        self.assertIsNone(mapping_key_for_account("Tab 7", self.MAPPINGS, {"Tab 7": "No such mapping"}))
+    def test_a_tab_the_resolver_answered_for_is_not_guessed_from_its_title(self):
+        """The resolver named a key that is no mapping; the title of the block would file the account under another one."""
+        keys = resolved_mapping_keys({"resolved": {"Custom": {"sheet_name": "Tab 7", "mapping_key": "Custom"}}})
+        self.assertIsNone(mapping_key_for_account("Tab 7", self.MAPPINGS, keys, "Selling and distribution expenses"))
+
+    def test_a_title_does_not_take_a_mapping_another_account_holds(self):
+        frame = _frame("Selling and distribution expenses")
+        results = {"Selling cost": {"content": "text"}, "Copied tab": {"content": "text"}}
+        with self.assertLogs("fdd_utils.pptx.exporters", level="WARNING") as seen:
+            payloads = build_pptx_structured_payloads(results, self.MAPPINGS, dfs={"Selling cost": _frame(), "Copied tab": frame})
+        self.assertEqual([i["account_name"] for i in payloads["IS"]], ["Selling cost"])
+        self.assertTrue(any("Copied tab" in line for line in seen.output))
 
     def test_the_payload_keeps_the_account_by_either_route(self):
         results = {"Tab 7": {"content": "text"}}
@@ -78,6 +105,18 @@ class HeaderPeriods(unittest.TestCase):
         self.assertEqual(f("2023-12-31", True, "BS"), "2023年12月31日")
         self.assertEqual(f("2023-12-31", True), "2023年12月31日")
         self.assertEqual(f("2023-12-31", False, "BS"), "2023-12-31")
+
+    def test_a_fiscal_year_that_does_not_end_in_december(self):
+        """The same columns for a year ending 31 March: 2025-12-31 is nine months into FY26, not a whole year."""
+        f = lambda label, chinese: H._format_header_period(label, chinese, "IS", (3, 31))
+        self.assertEqual([f(d, True) for d in ("2024-03-31", "2025-06-30", "2025-12-31", "2026-01-31")], ["2024年", "2026年1-3月", "2026年1-9月", "2026年1-10月"])
+        self.assertEqual([f(d, False) for d in ("2024-03-31", "2025-06-30", "2025-12-31", "2026-01-31")], ["FY24", "3M26", "9M26", "10M26"])
+        self.assertEqual(H._format_header_period("2025-12-31", False, "IS", (6, 30)), "6M26")
+        self.assertEqual(H._format_header_period("2025-09-30", True, "IS", (9, 30)), "2025年")
+
+    def test_a_date_that_is_no_period_end_is_shown_as_the_date(self):
+        self.assertEqual(H._format_header_period("2025-12-15", True, "IS"), "2025年12月15日")
+        self.assertEqual(H._format_header_period("2025-12-15", False, "IS"), "2025-12-15")
 
     def test_a_label_that_is_not_a_date_is_left_alone(self):
         for statement in ("IS", "BS", None):
@@ -176,6 +215,97 @@ class DeckOrder(unittest.TestCase):
 
 
 @unittest.skipUnless(TEMPLATE.exists(), "no template on this machine")
+class PackerSlots(unittest.TestCase):
+    """_append_table_accounts_to_distribution on blocks of a known height (its estimates are replaced), the three defects a review of the order
+    change found in how a slot is chosen."""
+
+    def generator(self):
+        from fdd_utils.pptx import PowerPointGenerator
+        generator = PowerPointGenerator(template_path=str(TEMPLATE), language="chinese")
+        generator.load_template()
+        return generator
+
+    def cap(self, generator, slide, slot):
+        return generator._slot_capacity_pt(slide, slot, 5) * generator._TABLE_SLOT_PACK_THRESHOLD
+
+    def item(self, key):
+        return {"mapping_key": key, "account_name": key, "_presentation_table": {"rows": []}, "commentary": f"{key}的评述。"}
+
+    def placed(self, plan):
+        return [(s, n, [(a["mapping_key"], a.get("_render_parts")) for a in accounts]) for s, n, accounts in plan if accounts]
+
+    def test_a_statement_that_opens_with_a_table_account_can_split_it(self):
+        generator = self.generator()
+        cap = self.cap(generator, 0, "single")
+        generator._estimate_table_account_parts_pt = lambda item, table, chinese: (0.4 * cap, 0.3 * cap, 0.5 * cap)      # 1.2 slots tall
+        plan = generator._append_table_accounts_to_distribution([self.item("营业收入")], [], max_slides=4, start_slide=5, is_chinese_databook=True)
+        self.assertEqual(self.placed(plan), [(0, "single", [("营业收入", ("lead", "table"))]), (1, "L", [("营业收入", ("expl",))])])
+
+    def test_a_slot_the_packer_left_empty_is_used_before_a_new_page(self):
+        generator = self.generator()
+        cap_l = self.cap(generator, 1, "L")
+        generator._estimate_lead_in_pt = lambda item, chinese: 0.9 * cap_l                  # the pool's last slot is nearly full
+        generator._estimate_table_account_parts_pt = lambda item, table, chinese: (0.3 * cap_l, 0.1 * cap_l, 0.1 * cap_l)
+        pool = [(0, "single", [self.item("前一")]), (1, "L", [self.item("前二")]), (1, "R", [])]
+        plan = generator._append_table_accounts_to_distribution([self.item("营业收入")], pool, max_slides=4, start_slide=5, is_chinese_databook=True)
+        placed = self.placed(plan)
+        self.assertIn((1, "R", [("营业收入", None)]), placed)
+        self.assertEqual([n for s, n, _a in plan if s == 1].count("R"), 1, "the empty entry is filled, not doubled")
+        self.assertFalse(any(s == 2 and accounts for s, _n, accounts in plan))
+
+    def test_a_fragment_with_only_the_explanation_does_not_make_its_slot_a_slot_with_a_table(self):
+        """The explanation of 营业收入 carried into (1, L) draws no table; the source caption is refunded only to a later table in a slot that
+        has one drawn, so a block 8pt too tall for what is left does not fit by the 14pt refund of a table that is not there."""
+        generator = self.generator()
+        cap = self.cap(generator, 0, "single")
+        cap_l = self.cap(generator, 1, "L")
+        tolerance = generator._tail_overflow_tolerance_units() * __import__("fdd_utils.pptx.helpers", fromlist=["x"])._planning_std_lh_pt(True)
+        first = (0.4 * cap, 0.3 * cap, 0.5 * cap)
+        left = cap_l + tolerance - (first[2] + generator._TABLE_CONTINUATION_HEADING_PT)
+        too_tall = left + 8.0
+        parts = {"营业收入": first, "营业成本": (too_tall, 0.0, 0.0)}
+        generator._estimate_table_account_parts_pt = lambda item, table, chinese: parts[item["mapping_key"]]
+        plan = generator._append_table_accounts_to_distribution([self.item("营业收入"), self.item("营业成本")], [], max_slides=4, start_slide=5,
+                                                                is_chinese_databook=True)
+        placed = self.placed(plan)
+        self.assertEqual(placed[0], (0, "single", [("营业收入", ("lead", "table"))]))
+        self.assertEqual(placed[1], (1, "L", [("营业收入", ("expl",))]))
+        self.assertEqual(placed[2], (1, "R", [("营业成本", None)]))
+
+
+@unittest.skipUnless(TEMPLATE.exists(), "no template on this machine")
+class TableColumnsMeasuredAsDrawn(unittest.TestCase):
+    """A Chinese deck of a sheet with English labels: the labels are translated as the table is drawn, and the columns were fitted to the English
+    ones, so the label column took the width the four date headers needed and every one of them wrapped (a client deck, 2026-12-10)."""
+
+    LABELS = ["Cash at bank and on hand", "Accounts receivable", "Total current assets", "Non-current liabilities due within one year"]
+
+    def widths(self):
+        from fdd_utils.pptx import PowerPointGenerator
+        logging.disable(logging.CRITICAL)
+        try:
+            generator = PowerPointGenerator(template_path=str(TEMPLATE), language="chinese")
+            generator.load_template()
+            generator._is_chinese_mode = True
+            df = pd.DataFrame({"Description": self.LABELS, "2023-12-31": [1.0] * 4, "2024-12-31": [1.0] * 4, "2025-12-31": [1.0] * 4, "2026-01-31": [1.0] * 4})
+            slide = generator.presentation.slides[0]
+            generator._embed_statement_table(slide, df, "BS", table_name="示意性调整后资产负债表", currency_unit="人民币千元",
+                                             mappings=load_mappings(), is_chinese_mode=True)
+            table = [sh for sh in slide.shapes if getattr(sh, "has_table", False) and sh.has_table][-1].table
+            return [c.width / 12700.0 for c in table.columns]
+        finally:
+            logging.disable(logging.NOTSET)
+
+    def test_the_date_headers_get_the_width_they_draw(self):
+        from fdd_utils.text_metrics import get_measurer
+        packing = {}
+        measurer = get_measurer(H._measurer_family(True, packing), 7.0, is_cjk=True, metrics_path=H._resolve_font_metrics_path(True, packing))
+        needed = measurer.text_width_pt("2023年12月31日") + H._GRID_CELL_PADDING_PT
+        widths = self.widths()
+        self.assertGreaterEqual(min(widths[1:4]), needed, widths)
+
+
+@unittest.skipUnless(TEMPLATE.exists(), "no template on this machine")
 class StatementPages(unittest.TestCase):
     def generator(self, chinese):
         from fdd_utils.pptx import PowerPointGenerator
@@ -215,6 +345,36 @@ class StatementPages(unittest.TestCase):
         generator.label_statement_slides("Alpha Logistics Park Holding Company Limited")
         texts = [self.shapes(slide)[0].text_frame.text for group in generator._statement_slides.values() for slide in group]
         self.assertEqual(texts, ["Financial Overview - Balance Sheet", "Financial Overview - Income Statement"])
+
+    def test_the_size_a_title_inherits_is_the_size_it_is_measured_at(self):
+        """A template whose title runs carry no size inherits it from the master; measuring those at a guessed 32pt removed the entity from a
+        title that fitted and kept it in one that wrapped."""
+        from pptx import Presentation
+        from pptx.util import Pt
+        from fdd_utils.pptx import PowerPointGenerator
+        prs = Presentation()
+        slide = prs.slides.add_slide(prs.slide_layouts[5])
+        title = slide.shapes.title
+        title.text_frame.text = "x"
+        self.assertIsNone(title.text_frame.paragraphs[0].runs[0].font.size)
+        self.assertEqual(PowerPointGenerator._title_font_pt(title), 44.0)               # the default master's title style
+        title.text_frame.paragraphs[0].runs[0].font.size = Pt(18)
+        self.assertEqual(PowerPointGenerator._title_font_pt(title), 18.0)
+
+    def test_one_narrow_title_box_decides_for_every_page(self):
+        from pptx.util import Inches, Pt
+        generator = self.generator(True)
+        slide = generator.presentation.slides[0]
+        boxes = []
+        for width in (Inches(12), Inches(1.5)):
+            box = slide.shapes.add_textbox(0, 0, width, Inches(1))
+            box.text_frame.text = "x"
+            box.text_frame.paragraphs[0].runs[0].font.size = Pt(24)
+            boxes.append(box)
+        entity = "甲项目控股有限公司"
+        self.assertTrue(generator._titles_fit_with_entity(boxes[:1], entity, True))
+        self.assertFalse(generator._titles_fit_with_entity(boxes, entity, True))
+        self.assertTrue(generator._titles_fit_with_entity(boxes, "", True))                # no entity, nothing to drop
 
     def test_a_slide_of_no_statement_is_left_as_it_was(self):
         generator = self.generator(True)

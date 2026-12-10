@@ -191,7 +191,9 @@ class _PackingMixin:
         `start_slide - 1 + slide_idx` when it actually renders) -- using an
         absolute index here instead double-applies that offset downstream.
         """
-        used = {(slide_idx, slot_name) for slide_idx, slot_name, _ in slot_distribution}
+        # Only a slot that HOLDS something is used. The packer lists the other slots of a slide it wrote to as empty entries, and counting those
+        # as used left a half-empty page: a pool that ended in (1, "L") with (1, "R") empty sent the next table account to (2, "L").
+        used = {(slide_idx, slot_name) for slide_idx, slot_name, accounts in slot_distribution if accounts}
         result = list(slot_distribution)
         slot_fill_pt: Dict[Tuple[int, str], float] = {}
         def _cap_for(key: Tuple[int, str]) -> float:
@@ -201,14 +203,21 @@ class _PackingMixin:
                     * self._TABLE_SLOT_PACK_THRESHOLD)
 
 
+        def _draws_table(item: Dict[str, Any]) -> bool:
+            """A fragment that only carries the explanation of a table account (_render_parts without "table") draws no table, so it does not
+            make its slot a slot with a table (that refunded the source caption to a later real table in it by mistake)."""
+            parts = item.get("_render_parts")
+            return bool(item.get("_presentation_table")) and (parts is None or "table" in parts)
+
         def _append_to_slot(key: Tuple[int, str], item: Dict[str, Any], block_pt: float) -> None:
             slide_idx, slot_name = key
             for i, (s, n, accounts) in enumerate(result):
                 if s == slide_idx and n == slot_name:
                     result[i] = (s, n, accounts + [item])
                     break
+            used.add(key)
             slot_fill_pt[key] = slot_fill_pt.get(key, 0.0) + block_pt
-            if item.get("_presentation_table"):
+            if _draws_table(item):
                 slots_with_table.add(key)
 
         def _open_new_slot(item: Dict[str, Any], block_pt: float) -> Optional[Tuple[int, str]]:
@@ -218,9 +227,14 @@ class _PackingMixin:
                     if (slide_idx, slot_name) in used:
                         continue
                     used.add((slide_idx, slot_name))
-                    result.append((slide_idx, slot_name, [item]))
+                    for i, (s, n, accounts) in enumerate(result):
+                        if s == slide_idx and n == slot_name:
+                            result[i] = (s, n, [item])           # the packer's empty entry for this slot is filled, not doubled
+                            break
+                    else:
+                        result.append((slide_idx, slot_name, [item]))
                     slot_fill_pt[(slide_idx, slot_name)] = block_pt
-                    if item.get("_presentation_table"):
+                    if _draws_table(item):
                         slots_with_table.add((slide_idx, slot_name))
                     return (slide_idx, slot_name)
             logger.warning(
@@ -276,6 +290,19 @@ class _PackingMixin:
                     key, slot_fill_pt[key], _cap_for(key),
                 )
                 break
+
+        # Nothing was packed ahead of the table accounts (the statement opens with one, as an income statement opening with 营业收入 does): start in
+        # the first slot with nothing in it, so the first account can split like any other. With no cursor _fits was False for everything and the
+        # whole block went into the first slot, however tall (a block of 365pt into 323pt, 2026-12-10 review).
+        if cursor is None:
+            for slide_idx in range(max_slides):
+                free = [name for name in self._slot_names_for_actual_slide(start_slide - 1 + slide_idx, start_slide)
+                        if (slide_idx, name) not in used]
+                if free:
+                    cursor = (slide_idx, free[0])
+                    result.append((slide_idx, free[0], []))
+                    slot_fill_pt[cursor] = 0.0
+                    break
 
         # The same tail tolerance the ordinary packer honours. This path did
         # not, so a trailing account that fitted the current column was still

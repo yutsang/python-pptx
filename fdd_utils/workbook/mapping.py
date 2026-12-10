@@ -66,15 +66,25 @@ def find_mapping_key(account_name: str, mappings: Dict[str, Any]) -> str | None:
     return None
 
 
-def resolved_mapping_keys(resolution: Optional[Dict[str, Any]]) -> Dict[str, str]:
-    """{tab name: mapping key} as the resolver decided it. The deck is keyed by the tab (a tab called "S&D expenses", a 31-character tab cut
-    short by Excel), and a tab name is not always an alias of the mapping it resolved to: find_mapping_key on the tab name alone drops the
-    account from the deck (A portfolio book's "S&D expenses" -> "Selling cost", 2026-12-10)."""
-    out: Dict[str, str] = {}
+class ResolvedKeys(dict):
+    """{tab name: mapping key} as the resolver decided it; `manual` is the set of tabs a person assigned by hand (those win over everything)."""
+    manual: frozenset = frozenset()
+
+
+def resolved_mapping_keys(resolution: Optional[Dict[str, Any]]) -> ResolvedKeys:
+    """The deck is keyed by the tab (a tab called "S&D expenses", a 31-character tab cut short by Excel), and a tab name is not always an alias
+    of the mapping it resolved to: find_mapping_key on the tab name alone dropped the account from the deck ("S&D expenses" -> "Selling cost",
+    2026-12-10). Tab names are stripped, as the deck's own keys are (a tab "Non-operating income " is "Non-operating income" in the frames)."""
+    out = ResolvedKeys()
+    manual = set()
     for key, info in ((resolution or {}).get("resolved") or {}).items():
         if not isinstance(info, dict) or not info.get("mapping_key"):
             continue
-        out[str(info.get("sheet_name") or key)] = str(info["mapping_key"])
+        name = str(info.get("sheet_name") or key).strip()
+        out[name] = str(info["mapping_key"])
+        if info.get("resolution_method") == "manual_override":
+            manual.add(name)
+    out.manual = frozenset(manual)
     return out
 
 
@@ -84,14 +94,19 @@ def mapping_key_for_account(
     resolved_keys: Optional[Dict[str, str]] = None,
     block_title: Optional[str] = None,
 ) -> str | None:
-    """The mapping key of an account, in the order of what is known: the resolver's own answer for the tab, the tab name as a key or alias,
-    then the title of the block the tab was read from (an alias such as "Selling and distribution expenses")."""
-    resolved = (resolved_keys or {}).get(account_name)
-    if resolved and resolved in (mappings or {}):
+    """The mapping key of an account. In this order: a tab a person assigned by hand; the tab's own name as a key or alias (what the deck did
+    before, so nothing that matched changes); the resolver's answer for the tab (what it was dropped for); the title of the block the tab was
+    read from. A tab the resolver answered for with a key that is not a mapping gets None, not a guess from its title: the title of a copied tab
+    files it under another account (2026-12-10 review)."""
+    name = str(account_name or "").strip()
+    resolved = (resolved_keys or {}).get(name) or (resolved_keys or {}).get(account_name)
+    if resolved and name in getattr(resolved_keys, "manual", ()) and resolved in (mappings or {}):
         return resolved
     found = find_mapping_key(account_name, mappings)
     if found:
         return found
+    if resolved:
+        return resolved if resolved in (mappings or {}) else None
     if block_title and str(block_title).strip():
         return find_mapping_key(str(block_title).strip(), mappings)
     return None

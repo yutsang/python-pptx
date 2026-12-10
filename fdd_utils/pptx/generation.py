@@ -95,6 +95,18 @@ logger = logging.getLogger(__name__)
 logger.setLevel(logging.WARNING)
 
 
+def _dominant_fiscal_year_end(items) -> Optional[Tuple[int, Optional[int]]]:
+    """(month, day) the income statement's fiscal year ends on, the one most accounts' frames carry (integrity.fiscal_year_end_month/day), or None."""
+    counts: Dict[Tuple[int, Optional[int]], int] = {}
+    for item in items or []:
+        integrity = (getattr(item.get("financial_data"), "attrs", None) or {}).get("integrity") or {}
+        month, day = integrity.get("fiscal_year_end_month"), integrity.get("fiscal_year_end_day")
+        if isinstance(month, (int, float)) and 1 <= int(month) <= 12:
+            key = (int(month), int(day) if isinstance(day, (int, float)) else None)
+            counts[key] = counts.get(key, 0) + 1
+    return max(counts, key=counts.get) if counts else None
+
+
 class PowerPointGenerator(
     _MeasurementMixin,
     _PackingMixin,
@@ -607,34 +619,79 @@ class PowerPointGenerator(
         "IS": {"zh": ("利润表", "利润表概览"), "en": ("Income Statement", "Income statement overview")},
     }
 
-    def _statement_title_text(self, shape, name: str, entity: str, chinese: bool) -> str:
-        """`财务概览 - 资产负债表（甲项目）`; without the entity when a title of either statement would not fit one line of its box (measured with
-        the template's own font), so the balance sheet and income statement pages are titled the same way."""
-        def make(stmt: str, with_entity: bool) -> str:
-            head = f"财务概览 - {stmt}" if chinese else f"Financial Overview - {stmt}"
-            if not (with_entity and entity):
-                return head
-            return f"{head}（{entity}）" if chinese else f"{head} ({entity})"
+    @staticmethod
+    def _title_font_pt(shape) -> Optional[float]:
+        """The size the title is drawn at: the run's own, else the paragraph's or the shape's list style, else the layout's and the master's title
+        style (a template whose runs carry no size inherits it, and measuring those at a guessed size removed the entity from a title that fitted,
+        or kept it in one that wrapped). None when nothing says."""
+        def sz(element) -> Optional[float]:
+            if element is None:
+                return None
+            hit = element.xpath(".//a:defRPr/@sz | .//a:endParaRPr/@sz", namespaces={"a": "http://schemas.openxmlformats.org/drawingml/2006/main"})
+            return int(hit[0]) / 100.0 if hit else None
+        for paragraph in shape.text_frame.paragraphs:
+            for run in paragraph.runs:
+                if run.font.size:
+                    return run.font.size.pt
+        body = shape.text_frame._txBody
+        for found in (sz(body.find("{http://schemas.openxmlformats.org/drawingml/2006/main}lstStyle")),
+                      sz(body.find(".//{http://schemas.openxmlformats.org/drawingml/2006/main}pPr"))):
+            if found:
+                return found
+        try:
+            slide = shape.part.slide
+            layout_ph = slide.slide_layout.placeholders if shape.is_placeholder else []
+            for ph in layout_ph:
+                if ph.placeholder_format.idx == shape.placeholder_format.idx:
+                    found = sz(ph.text_frame._txBody.find("{http://schemas.openxmlformats.org/drawingml/2006/main}lstStyle"))
+                    if found:
+                        return found
+            master = slide.slide_layout.slide_master
+            return sz(master._element.find(".//{http://schemas.openxmlformats.org/presentationml/2006/main}titleStyle"))
+        except Exception:                                   # noqa: BLE001
+            return None
+
+    def _titles_fit_with_entity(self, shapes, entity: str, chinese: bool) -> bool:
+        """One answer for the whole deck: does the title of EVERY statement fit on one line of EVERY page's title box with the entity in it?
+        Measured with the template's own size and the box's own margins; when the size or the metrics are not known the entity stays (nothing
+        is removed on a guess). The font's weight is not known to the measurer, so a bold or wider face than the metrics' can still wrap."""
         try:
             from fdd_utils.text_metrics import get_measurer
-            size = next((r.font.size.pt for p in shape.text_frame.paragraphs for r in p.runs if r.font.size), 32.0)
             packing = (self.pptx_settings or {}).get("commentary_packing") or {}
             path = _helpers._resolve_font_metrics_path(chinese, packing)
-            if path:
+            if not path or not entity:
+                return True
+            every = [labels["zh" if chinese else "en"][0] for labels in self._STATEMENT_PAGE_LABELS.values()]
+            for shape in shapes:
+                size = self._title_font_pt(shape)
+                if not size:
+                    continue
                 measurer = get_measurer(_helpers._measurer_family(chinese, packing), size, is_cjk=chinese, metrics_path=path)
-                usable = shape.width / 12700.0 - 14.4          # the box's own insets, 7.2pt a side
-                every_name = [labels["zh" if chinese else "en"][0] for labels in self._STATEMENT_PAGE_LABELS.values()]
-                if any(measurer.text_width_pt(make(stmt, True)) > usable for stmt in every_name):
-                    return make(name, False)
+                frame = shape.text_frame
+                inset = sum(int(m if m is not None else 91440) for m in (frame.margin_left, frame.margin_right)) / 12700.0
+                usable = shape.width / 12700.0 - inset
+                if any(measurer.text_width_pt(self._statement_title(stmt, entity, chinese)) > usable for stmt in every):
+                    return False
         except Exception as exc:                            # noqa: BLE001 -- the title is cosmetic; the full text stands when it cannot be measured
             logger.debug("Could not measure the statement title: %s", exc)
-        return make(name, True)
+        return True
+
+    @staticmethod
+    def _statement_title(statement: str, entity: str, chinese: bool) -> str:
+        """`财务概览 - 资产负债表（甲项目）`, or without the entity."""
+        head = f"财务概览 - {statement}" if chinese else f"Financial Overview - {statement}"
+        if not entity:
+            return head
+        return f"{head}（{entity}）" if chinese else f"{head} ({entity})"
 
     def label_statement_slides(self, project_name: str):
         """Says on each statement page which statement it is: the title (projTitle) and the band above the commentary. Text only, run by run,
         so the shapes, placeholders and fonts stay as the template has them (see _localize_label_bands for why nothing is deleted here)."""
         entity = str(project_name or "").strip()
         chinese = bool(getattr(self, "_is_chinese_mode", False)) or self.language == "chinese"
+        every_title = [find_shape_by_name(slide.shapes, "projTitle") for slides in (getattr(self, "_statement_slides", None) or {}).values()
+                       for slide in slides]
+        with_entity = self._titles_fit_with_entity([t for t in every_title if t is not None and t.has_text_frame], entity, chinese)
         for statement_type, slides in (getattr(self, "_statement_slides", None) or {}).items():
             labels = self._STATEMENT_PAGE_LABELS.get(str(statement_type).upper())
             if not labels:
@@ -644,7 +701,7 @@ class PowerPointGenerator(
                 title = find_shape_by_name(slide.shapes, "projTitle")
                 if title is not None and title.has_text_frame and title.text_frame.paragraphs:
                     try:
-                        text = self._statement_title_text(title, name, entity, chinese)
+                        text = self._statement_title(name, entity if with_entity else "", chinese)
                         runs = title.text_frame.paragraphs[0].runs
                         if runs:
                             runs[0].text = text
@@ -884,6 +941,8 @@ class PowerPointGenerator(
         # (BS then IS) report the same databook language, so whichever
         # runs last simply re-confirms the same value.
         self._is_chinese_mode = is_chinese_databook
+        if str(statement_type).upper() == "IS":
+            self._fiscal_year_end = _dominant_fiscal_year_end(structured_data)       # the income statement's column headers read from it
 
         stage_started_at = time.perf_counter()
         logger.info("Applying %s accounts to slides starting at %s", len(structured_data), start_slide)

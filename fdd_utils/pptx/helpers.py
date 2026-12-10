@@ -183,7 +183,25 @@ def _set_table_style_id(tbl_element, style_id: str) -> None:
 _ISO_DATE = re.compile(r"^\s*(\d{4})-(\d{2})-(\d{2})\s*$")
 
 
-def _format_header_period(label: str, is_chinese: bool, statement_type: Optional[str] = None) -> str:
+def _income_statement_period(year: int, month: int, day: int, fiscal_year_end: Optional[Tuple[int, Optional[int]]]) -> Optional[Tuple[int, Optional[int]]]:
+    """(fiscal year, months into it) of an income statement column that ends on this date, months None for the whole year; None when the date is
+    no period end (neither a month end nor the fiscal year end). The fiscal year ends on `fiscal_year_end` (month, day), December if unknown."""
+    import calendar
+    end_month, end_day = fiscal_year_end if fiscal_year_end else (12, None)
+    if not 1 <= end_month <= 12:
+        end_month, end_day = 12, None
+    end_day = end_day or calendar.monthrange(year, end_month)[1]
+    month_end = day == calendar.monthrange(year, month)[1]
+    if not month_end and (month, day) != (end_month, end_day):
+        return None
+    fiscal_year = year if (month, day) <= (end_month, end_day) else year + 1
+    if (month, day) == (end_month, end_day) or month == end_month:
+        return fiscal_year, None
+    return fiscal_year, (month - end_month) % 12
+
+
+def _format_header_period(label: str, is_chinese: bool, statement_type: Optional[str] = None,
+                          fiscal_year_end: Optional[Tuple[int, Optional[int]]] = None) -> str:
     """Column headers read 2023年12月31日 in the analyst deliverable, not
     2023-12-31. Pure text at render time -- it touches no fill, border or font,
     so it is not the class of change that produced blank pages here before.
@@ -191,18 +209,21 @@ def _format_header_period(label: str, is_chinese: bool, statement_type: Optional
     annualised and period labels alone.
 
     An income statement column is a stretch of time, not a day (a client deck review, 2026-12-10): 2023年, 2024年 and 2026年1月 in Chinese,
-    FY23, FY24 and 1M26 in English; a column that ends before December is the months since January (1-3月, 3M26). A balance sheet column is a
-    date and reads as before. The fiscal year is taken to end in December.
+    FY23, FY24 and 1M26 in English; a column that ends before the fiscal year does is the months since it began (1-3月, 3M26). The fiscal year
+    ends where `fiscal_year_end` (month, day) says, December if it is not known; a date that is neither a month end nor that day is no period
+    end and reads as the date. A balance sheet column is a date and reads as before.
     """
     m = _ISO_DATE.match(str(label or ""))
     if not m:
         return label
     y, mth, d = m.groups()
     if str(statement_type or "").upper() == "IS":
-        month = int(mth)
-        if is_chinese:
-            return f"{y}年" if month == 12 else (f"{y}年1月" if month == 1 else f"{y}年1-{month}月")
-        return f"FY{y[2:]}" if month == 12 else f"{month}M{y[2:]}"
+        period = _income_statement_period(int(y), int(mth), int(d), fiscal_year_end)
+        if period is not None:
+            fiscal_year, months = period
+            if is_chinese:
+                return f"{fiscal_year}年" if months is None else (f"{fiscal_year}年1月" if months == 1 else f"{fiscal_year}年1-{months}月")
+            return f"FY{str(fiscal_year)[2:]}" if months is None else f"{months}M{str(fiscal_year)[2:]}"
     if not is_chinese:
         return label
     return f"{y}年{int(mth)}月{int(d)}日"
@@ -247,7 +268,8 @@ def _measure_grid_column_widths_pt(
         # 2023年12月31日, not the ISO column name. Measuring "2023-12-31" makes
         # a date column look 10 narrow ASCII characters wide when it draws six
         # full-width glyphs, and the column then wraps.
-        widest = m_head.text_width_pt(_format_header_period(str(col_name), is_chinese, (getattr(df, "attrs", None) or {}).get("statement_type")))
+        _attrs = getattr(df, "attrs", None) or {}
+        widest = m_head.text_width_pt(_format_header_period(str(col_name), is_chinese, _attrs.get("statement_type"), _attrs.get("fiscal_year_end")))
         for value in df.iloc[:, col_idx].tolist():
             text = "" if value is None else str(value)
             if not text or text == "nan":
