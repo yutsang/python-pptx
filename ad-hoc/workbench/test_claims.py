@@ -1358,6 +1358,51 @@ class NotesAndGuards(unittest.TestCase):
         uncited = verdict("2024年5月20日，注册资本由12,000万美元变更为5,000万美元。", c, [ref(c, P1)], [P1], "descriptive")
         self.assertNotEqual(uncited["verdict"], "verified", "a note's figures need that note cited")
 
+    def test_a_figure_written_in_baiwan_is_an_amount_held_to_the_book_and_to_its_currency(self):
+        """2026-12-11, a client deck: '未还本金约198.87百万美元' beside a table of 198,870 CNY'000. 百万 was read by no pass, so the figure was no amount, the sentence
+        was never held to the book, and a currency label that could not be right (the loan is priced on the LPR) went through."""
+        got = cl.text_amounts("累计借款205.88百万美元，未还本金约198.87百万元")
+        self.assertEqual([(s["value"], s["tolerance"]) for s in got], [(205_880_000.0, 5000.0), (198_870_000.0, 5000.0)])
+        self.assertEqual([cl._currency_at("累计借款205.88百万美元，未还本金约198.87百万元", s["start"], s["end"]) for s in got], ["USD", "CNY"])
+        self.assertEqual([s["value"] for s in cl.text_amounts("3百万元，其中2,000万元")], [3_000_000.0, 20_000_000.0], "万 inside 百万 is not read twice")
+        rows = [("中行某支行", "detail", {P1: 199_862_079.55, P2: 198_870_238.82}), ("Total", "total", {P1: 199_862_079.55, P2: 198_870_238.82})]
+        c = build(rows, notes=[])
+        cite = ref(c, P2, "中行某支行")
+        ok = verdict("2025年12月31日，对中行某支行的借款余额为198.87百万元。", c, [cite], [P2])
+        self.assertEqual(ok["verdict"], "verified", ok["findings"])
+        wrong_figure = verdict("2025年12月31日，对中行某支行的借款余额为189.87百万元。", c, [cite], [P2])
+        self.assertIn("AMOUNT_UNMATCHED", codes(wrong_figure), "a figure written in 百万 is checked like one written in 万元")
+        wrong_currency = verdict("2025年12月31日，对中行某支行的借款余额为198.87百万美元。", c, [cite], [P2])
+        self.assertNotEqual(wrong_currency["verdict"], "verified", "a dollar amount is not a yuan amount")
+        self.assertTrue({"AMOUNT_UNMATCHED", "AMOUNT_ELSEWHERE"} & codes(wrong_currency), codes(wrong_currency))
+
+    def test_the_adjustment_line_is_not_the_balance_after_the_adjustment(self):
+        """The same client deck: '借款1.99亿元，管理层调整后余额为负876.1万元', the 876.1万元 being the line 管理层调整 and the balance after it 1.90亿元."""
+        rows = [("银行贷款\\中行某支行", "detail", {P1: 199_862_079.55, P2: 198_870_238.82}), ("管理层调整", "detail", {P1: -6_803_815.47, P2: -8_760_803.64}),
+                ("Total", "total", {P1: 193_058_264.08, P2: 190_109_435.18})]
+        c = build(rows, notes=[])
+        cites = [ref(c, P2, "银行贷款\\中行某支行"), ref(c, P2, "管理层调整"), ref(c, P2)]
+        wrong = verdict("2025年12月31日，对中行某支行的借款1.99亿元，管理层调整后余额为负876.1万元。", c, cites, [P2])
+        self.assertEqual((wrong["verdict"], [f["code"] for f in wrong["findings"] if f["severity"] == "review"]), ("unverified", ["ADJUSTMENT_AS_BALANCE"]))
+        for right in ("2025年12月31日，对中行某支行的借款1.99亿元，管理层调整为负876.1万元。", "2025年12月31日，管理层调整后余额为1.90亿元。"):
+            self.assertEqual(verdict(right, c, cites, [P2])["verdict"], "verified", right)
+
+    def test_a_note_that_writes_the_tables_own_number_in_another_currency_is_a_finding_for_a_person(self):
+        """The loan note of the same client deck: 198.87百万美元 beside 198,870 CNY'000. Which of the two labels is wrong is for a person; the deck says so."""
+        from types import SimpleNamespace
+        from fdd_utils.agent.export import review_findings
+        rows = [("中行某支行", "detail", {P1: 199_862_079.55, P2: 198_870_238.82}), ("Total", "total", {P1: 199_862_079.55, P2: 198_870_238.82})]
+        c = build(rows, notes=["据管理层说明，累计借款205.88百万美元，未还本金约198.87百万美元，但借款合同尚未提供。", "注册资本为5000万美元，已全额实缴"])
+        found = cl.currency_conflicts(c)
+        self.assertEqual([(f["written"], f["currency"], f["period"]) for f in found], [("198.87百万", "USD", P2)], "205.88 is no figure of the table; 5000万美元 neither")
+        said = review_findings(SimpleNamespace(candidates={}, contracts={"AC": c}), ["AC"])
+        self.assertEqual([(f.code, f.severity, f.account) for f in said], [("NOTE_CURRENCY_CONFLICT", "review", "AC")])
+        self.assertIn("198.87百万 (USD)", said[0].message)
+        clean = build(rows, notes=["累计借款205.88百万元，未还本金约198.87百万元"])
+        self.assertEqual(cl.currency_conflicts(clean), [], "the same number in yuan is the table's own")
+        small = build([("甲", "detail", {P1: 50_000, P2: 38_900}), ("Total", "total", {P1: 50_000, P2: 38_900})], notes=["美元户余额3.89万美元"])
+        self.assertEqual(cl.currency_conflicts(small), [], "a small number meets another by chance")
+
     def test_a_percentage_written_in_a_cited_note_can_be_stated(self):
         c = build(notes=self.NOTES)
         n3 = self.note_ref(c, "应付二期")

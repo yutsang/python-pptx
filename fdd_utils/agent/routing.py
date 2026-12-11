@@ -59,7 +59,7 @@ CLASS: Dict[str, str] = {
     # an income-statement figure dated like a balance (2026年3月31日营业收入): the evidence names the period it covers, so say that
     "FLOW_AS_BALANCE_DATE": REWRITE,
     "GROSS_AS_MAKE_UP": REWRITE, "ADJUSTMENT_DENIED": REWRITE, "NOTE_SCOPE": REWRITE,
-    "WORKBOOK_META": FORMAT, "SUM_STATED": REWRITE, "ADJUSTMENT_AS_MOVEMENT": REWRITE,
+    "WORKBOOK_META": FORMAT, "SUM_STATED": REWRITE, "ADJUSTMENT_AS_MOVEMENT": REWRITE, "ADJUSTMENT_AS_BALANCE": REWRITE,
     "REST_NOT_REMAINDER": REWRITE, "COMPOSITION_EXCEEDS_BALANCE": REWRITE,
     "DIRECTION_UNBOUND": REWRITE, "DIRECTION_UNSUPPORTED": REWRITE,
     # a figure from a range the agent bound that does not tie to the adjusted balance: say its basis, never as the balance's make-up

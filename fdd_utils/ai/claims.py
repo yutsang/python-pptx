@@ -534,6 +534,7 @@ _YEARS = {"一": 1, "二": 2, "两": 2, "三": 3, "1": 1, "2": 2, "3": 3}
 #: a sentence about the databook itself rather than the company: a hidden tab, a workpaper not updated
 _WORKBOOK_META_RE = re.compile(r"隐藏(?:的)?(?:工作表|表|页)|(?:工作)?底稿未(?:及时)?更新|明细表未更新")
 #: an adjustment given as the reason: "主要系管理层调整调增600.0万元所致"
+_ADJUSTED_BALANCE_RE = re.compile(r"调整后(?:的)?(?:余额|金额|账面(?:余额|价值)?|数)(?:为|是|达|约|共|合计)?[约共]?负?$")
 _ADJUSTMENT_CAUSE_RE = re.compile(r"(?P<why>主要系|主要因|主要由于|由于|系|因)[^，。；]{0,6}?(?:管理层|审计|示意性)?调整(?:调增|调减|增加|减少)?")
 _MOVE_WORD_RE = re.compile(r"(?:增加|减少|上升|下降|增长|下滑)\s*(?:了|约)?\s*$")
 
@@ -743,6 +744,27 @@ def note_period(note: Dict[str, Any], periods: List[str]) -> Optional[str]:
         month, year = int(m.group(1)), 2000 + int(m.group(2))
         hits = [p for p in periods if p.startswith(f"{year}-{month:02d}")]
     return hits[0] if len(hits) == 1 else None
+
+
+def currency_conflicts(contract: Any) -> List[Dict[str, Any]]:
+    """Notes that write an amount in another currency (US dollars, Hong Kong dollars, euros) that is, to the rounding it is written with, a figure of the
+    account's own table, which is in yuan: "未还本金约198.87百万美元" beside a table of 198,870 CNY'000. The same number cannot be both, so one of the two
+    labels is wrong, and a sentence that quotes the note carries the mistake into the deck. Only a person can say which (the verifier holds the sentence to
+    the note, and the note is the databook's own). Amounts under 100,000 yuan are not compared: a small number meets another by chance."""
+    out: List[Dict[str, Any]] = []
+    facts = [f for f in contract.facts if f.get("value") is not None]
+    for note in contract.notes:
+        seen = set()
+        for amount in note_figures(note, contract.periods)["amounts"]:
+            if amount["currency"] == "CNY" or abs(amount["value"]) < 100_000 or amount["written"] in seen:
+                continue
+            tolerance = max(display_half_ulp(amount["written"]), 0.5)
+            hit = next((f for f in facts if abs(abs(f["value"]) - abs(amount["value"])) <= tolerance), None)
+            if hit is not None:
+                seen.add(amount["written"])
+                out.append({"note": note.get("ref"), "written": amount["written"], "currency": amount["currency"], "fact": hit.get("ref"),
+                            "line": hit.get("line") or "", "period": hit.get("period") or ""})
+    return out
 
 
 def note_figures(note: Dict[str, Any], periods: List[str]) -> Dict[str, Any]:
@@ -2519,6 +2541,20 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
             review("ADJUSTMENT_AS_MOVEMENT", "causal", f"'{adj['written']}' is the adjustment at the period end, larger than the "
                    f"change it is given as the reason for ({change / 1e4:,.1f}万元); what it adds to the change is the difference "
                    "from the adjustment the period before: state that, or do not give it as the reason")
+            break
+
+    # (8) the adjustment line given as the balance after it: "对中行的借款1.99亿元，管理层调整后余额为负876.1万元", the 876.1万元 being the line 管理层调整
+    # and the balance after it 1.90亿元 (a client deck, 2026-12-11). The line cited and the sentence say two different things, and the figure matched.
+    adjustment_lines = [f for f in contract.facts if f.get("role") == ROLE_COMPONENT and f.get("value") is not None
+                        and "调整" in _bare(f.get("line")) and "调整后" not in _bare(f.get("line"))]
+    for a in sorted(amounts, key=lambda a: a["start"]):
+        if not adjustment_lines or not _ADJUSTED_BALANCE_RE.search(text[max(0, a["start"] - 16):a["start"]]):
+            continue
+        same = lambda f: abs(abs(f["value"]) - a["value"]) <= a["tolerance"]                       # noqa: E731
+        if any(same(f) for f in adjustment_lines) and not any(same(f) for f in contract.facts if f.get("role") == ROLE_TOTAL and f.get("value") is not None):
+            line = next(f for f in adjustment_lines if same(f))
+            review("ADJUSTMENT_AS_BALANCE", "amounts", f"'{a['written']}' is the line '{_bare(line.get('line'))}' ({line.get('period')}), the adjustment itself, "
+                   "and the sentence gives it as the balance after the adjustment: say it is the adjustment, or give the adjusted balance")
             break
 
     # -- cause --------------------------------------------------------------------------------------

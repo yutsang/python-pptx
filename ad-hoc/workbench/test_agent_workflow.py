@@ -1543,6 +1543,8 @@ class PreparedWrite(unittest.TestCase):
         missing = [f for f in delivery.findings if f.code == "ACCOUNT_NOT_DRAFTED"]
         self.assertEqual([(f.severity, f.account) for f in missing], [("blocked", OTHER)])
         self.assertEqual(delivery.status, "blocked")
+        self.assertIn("its last attempt stopped on", missing[0].message, "an app run keeps no session file: the finding says what stopped the account")
+        self.assertEqual(list(work.source.draft_failures), [OTHER])
 
     def test_a_person_can_set_aside_a_finding_that_does_not_hold_and_the_deck_says_so(self):
         """2026-12-11: ACCOUNT_NOT_DRAFTED on an account the report does not need kept the deck blocked for good. The person dismisses it with a reason;

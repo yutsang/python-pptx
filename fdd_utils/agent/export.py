@@ -179,6 +179,14 @@ def review_findings(session: SourceSession, accounts: Iterable[str]) -> List[Fin
             # what the workbook does not say is not an error in the paragraph; the person checking it needs to know the paragraph is
             # silent because the source is, and not because it forgot
             out.append(Finding("SOURCE_GAP", "review", "the workbook does not give: " + "; ".join(str(g.get("text") or "")[:110] for g in gaps[:4]), account))
+        contract = (getattr(session, "contracts", None) or {}).get(account)
+        conflicts = cl.currency_conflicts(contract) if contract is not None else []
+        if conflicts:
+            # the databook's own note and its own table label one number in two currencies; a person settles which (2026-12-11, a client deck: 百万美元
+            # in a note beside CNY'000, on a loan priced on the LPR)
+            out.append(Finding("NOTE_CURRENCY_CONFLICT", "review", "; ".join(
+                f"{c['note']} writes {c['written']} ({c['currency']}), the same number as {c['fact']} ({c['line'] or 'the table'}, {c['period']}) which is in CNY: "
+                "one of the two is labelled wrongly" for c in conflicts[:2]), account))
         # note_amount and detail_caveat left this list on 2026-11-09 with the deck's orange (claims.HIGHLIGHT_FLAGS): a
         # sentence-level review found them on right sentences far more often than on wrong ones
         if flags:
@@ -250,7 +258,9 @@ def session_delivery(session: SourceSession, results: Dict[str, Any], edited: It
                 elif status == "unavailable":
                     extra.append(Finding("REVIEW_PENDING", "blocked", "not in the deck: its draft's review was due and did not happen", account))
                 else:
-                    extra.append(Finding("ACCOUNT_NOT_DRAFTED", "blocked", "in scope, but the agent has no accepted paragraph for it", account))
+                    why = (getattr(session, "draft_failures", None) or {}).get(account)
+                    extra.append(Finding("ACCOUNT_NOT_DRAFTED", "blocked", "in scope, but the agent has no accepted paragraph for it"
+                                         + (f" (its last attempt {why})" if why else ""), account))
         return apply_dismissals(decide_delivery(selection=session.selection, ai_results=results, bs_is_results=session.bs_is_results, extra_findings=extra),
                                 getattr(session, "dismissed_issues", None))
     check = session.base_run_check or {}

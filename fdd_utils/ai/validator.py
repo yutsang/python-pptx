@@ -148,7 +148,8 @@ _AMT_MILLION = re.compile(r"(?:CNY|RMB|USD|HKD|US\$|\$|人民币|人民幣)?\s*(
 #: Only bites when the unit is coarse for the magnitude. 「43.1万元」 gets a
 #: half-ulp of 500 and 「1.63亿元」 of 500,000, both far under the 5% band that
 #: already applies, so nothing else moves.
-_WRITTEN_UNIT_SCALE = (("亿", 1e8), ("億", 1e8), ("万", 1e4), ("萬", 1e4))
+# 百万 before 万: "198.87百万" has a 万 in it, and the first token found decides the scale
+_WRITTEN_UNIT_SCALE = (("亿", 1e8), ("億", 1e8), ("百万", 1e6), ("百萬", 1e6), ("万", 1e4), ("萬", 1e4))
 _WRITTEN_NUMBER = re.compile(r"(\d[\d,]*)(?:\.(\d+))?")
 # The English scale words the amount parser reads (million / mn / m, K, bn). Without them "CNY1.3 million" was given a half-ulp of
 # 0.05 YUAN, so every rounded English figure failed the claim check as unmatched (found 2026-11-07, writing English balances).
@@ -174,6 +175,9 @@ def display_half_ulp(written: str) -> float:
     return 0.5 * (10.0 ** -decimals) * scale
 
 
+# 百万 ("198.87百万美元", a note's way of writing a million): no pass read it, so the figure was no amount at all and a sentence quoting it was never
+# held to the book or to its currency (a loan note written in 百万美元 passed beside a table of CNY'000, 2026-12-11)
+_AMT_BAIWAN = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*百[万萬]")
 _AMT_YI = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*亿")
 _AMT_WAN = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*万")
 _AMT_CUR_PREFIX = re.compile(r"(?:CNY|RMB|USD|HKD|US\$|\$|人民币|人民幣)\s*(\d[\d,]*(?:\.\d+)?)", re.IGNORECASE)
@@ -254,7 +258,7 @@ def extract_amount_spans(clause: str) -> List[Tuple[float, int, int]]:
     # -> 54950 once, not also via the grouped-thousands pass). The spelled-out
     # 'million'/'mn' pass MUST stay ahead of the bare-'m' one, or the latter
     # eats "5.8 m" out of "5.8 million" and leaves "illion" behind.
-    for rx, scale in ((_AMT_BILLION, 1e9), (_AMT_MILLION, 1e6), (_AMT_YI, 1e8), (_AMT_WAN, 1e4),
+    for rx, scale in ((_AMT_BILLION, 1e9), (_AMT_MILLION, 1e6), (_AMT_BAIWAN, 1e6), (_AMT_YI, 1e8), (_AMT_WAN, 1e4),
                       (_AMT_BARE_MILLION, 1e6), (_AMT_THOUSAND, 1e3),
                       (_AMT_CUR_PREFIX, 1.0), (_AMT_GROUPED, 1.0)):
         def _sub(m: "re.Match") -> str:

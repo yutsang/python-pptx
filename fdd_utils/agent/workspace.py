@@ -390,6 +390,21 @@ class WorkSession:
                      calls=sum(e["calls"] for e in result.values()), error="; ".join(e["error"] for e in result.values() if e["error"]))
         return result
 
+    def _note_draft_result(self, key: str, row: Dict[str, Any], turn: Optional[Turn] = None) -> None:
+        """Keep how an account's attempt ended (or clear it when it was accepted): the delivery finding for an account with no paragraph says it."""
+        if row.get("ok"):
+            self.source.draft_failures.pop(key, None)
+            return
+        parts = [f"stopped on {row.get('stop_reason') or 'an unknown reason'}"]
+        if row.get("stop_class"):
+            parts.append(f"class {row['stop_class']}")
+        error = row.get("error") or ((turn.report or {}).get("error") if turn is not None else "")
+        if error:
+            parts.append(str(error)[:140])
+        if row.get("unresolved"):
+            parts.append("unresolved: " + "; ".join(str(u)[:70] for u in row["unresolved"][:2]))
+        self.source.draft_failures[key] = ", ".join(parts)[:320]
+
     def draft_entity(self, accounts: Optional[List[str]] = None, instruction: str = "", on_account: Optional[Callable[..., Any]] = None,
                      on_review: Optional[Callable[..., Any]] = None, instructions: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
         """Every in-scope account written from its own evidence, one edit turn each, accepted when the verifier passes it.
@@ -406,6 +421,7 @@ class WorkSession:
                 turn = self._run(text, "edit", key, memory=Memory())
             except R.BudgetExhausted as exc:
                 rows.append({"account": key, "ok": False, "stop_reason": "budget_session", "error": str(exc)})
+                self._note_draft_result(key, rows[-1])
                 break
             except Exception as exc:  # noqa: BLE001 -- one account's fault stops that account, not the entity
                 # a KeyError in one account's evidence stopped two whole trial arms (2026-11-09); the account is recorded as
@@ -414,6 +430,7 @@ class WorkSession:
                 turn = Turn(n=len(self.turns) + 1, mode="edit", request=text, ok=False, stop_reason="error", at=_now(),
                             report={"error": error}, source_version=self.source.source_version)
                 rows.append({"account": key, "ok": False, "stop_reason": "error", "error": error})
+                self._note_draft_result(key, rows[-1], turn)
                 if on_account is not None:
                     on_account(key, turn)
                 continue
@@ -422,8 +439,11 @@ class WorkSession:
             rows.append({"account": key, "ok": turn.ok, "stop_reason": turn.stop_reason, "turn": turn.n,
                          "stop_class": ((turn.report or {}).get("routing") or {}).get("stop_class"),
                          "unresolved": list(turn.unresolved), "prepared_fallback": (turn.report or {}).get("prepared_fallback")})
+            self._note_draft_result(key, rows[-1], turn)
             if on_account is not None:
                 on_account(key, turn)
+        for k in keys[len(rows):]:
+            self.source.draft_failures[k] = "the model-call budget of this run was reached before it was written"
         out = {"accounts": keys, "rows": rows, "ok": [r["account"] for r in rows if r["ok"]],
                "not_finished": [r["account"] for r in rows if not r["ok"]] + [k for k in keys[len(rows):]]}
         from . import flag as F

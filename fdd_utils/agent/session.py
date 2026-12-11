@@ -478,6 +478,9 @@ class SourceSession:
         #: findings of the delivery decision a person dismissed, {delivery.dismissal_key: {"reason", "at", ...}} (WorkSession.dismiss_issue). Kept across
         #: a refresh: the key carries the finding's wording, so a finding that changed is another one and is not covered.
         self.dismissed_issues: Dict[str, Dict[str, Any]] = {}
+        #: why an account has no accepted paragraph, {account: how its last attempt ended} (WorkSession.draft_entity); the delivery finding says it, so a run
+        #: made in the app (which keeps no session file) still tells the person what stopped the account
+        self.draft_failures: Dict[str, str] = {}
         #: whether the base run is shown to describe THIS workbook (check_base_run); None when there is no base run
         self.base_run_check = base_run_check
         self.reconciliation = reconciliation
