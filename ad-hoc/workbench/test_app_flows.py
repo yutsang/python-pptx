@@ -143,6 +143,17 @@ class Flows(unittest.TestCase):
         self.assertEqual([rows.index(first(t, "flex_container")) for t in (sheet_trail, language_trail)], [1, 2],
                          "the row of the Financials sheet, then the row with the name and the language")
 
+    def test_the_language_row_has_no_detected_note_and_the_radio_is_on_the_detected_language(self):
+        """2026-12-11 (the owner's note): the radio is preselected from the detection and says nothing more; a person who sees the other language changes it."""
+        at = self.app([Upload("databook.xlsx", self.data)])
+        at.run()
+        self.assertFalse(at.exception, [e.value[:300] for e in at.exception])
+        self.assertFalse([c.value for c in list(at.caption) + list(at.success) + list(at.info) if "Detected" in str(c.value)], "no detected-language note")
+        detected = at.session_state["detected_language_preview"]
+        self.assertTrue(detected, "the databook was read for its language before Process")
+        self.assertEqual(at.session_state["language"], "Chn" if str(detected).strip() in ("Chi", "Chn", "chinese", "Chinese") else "Eng",
+                         "the radio is preselected from the detection")
+
     def test_a_run_that_fails_is_shown_over_the_tabs_with_try_again_and_a_click_does_not_pay_for_it_twice(self):
         calls = []
 

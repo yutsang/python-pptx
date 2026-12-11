@@ -884,6 +884,16 @@ class FourthRoundOfTheSixBooks(unittest.TestCase):
         last_year = dict(self.periods_of("2025年度费用为233.4万元，较2024年度增加；上年同期为30.9万元。"))
         self.assertNotEqual(last_year["30.9万元"], "2025年度", "上年同期 is the earlier period and was never this rule's")
 
+    def test_the_same_period_is_the_nearest_period_written_and_not_a_date_something_began_on(self):
+        """A review of fc289d7: taking the earliest mention read "2024年度…，2025年度…，同期物业管理费103.2万元" under 2024, and a period that names its
+        own 同期 ("2024年同期") was read under the first period of the sentence."""
+        got = dict(self.periods_of("2024年度营业成本为1,253.3万元，2025年度营业成本为1,529.6万元，同期物业管理费为103.2万元。"))
+        self.assertEqual(got["103.2万元"], "2025年")
+        own = dict(self.periods_of("2026年1月营业成本为130.1万元，而2024年同期物业管理费为106.2万元。"))
+        self.assertEqual(own["106.2万元"], "2024年", "the amount written after a period that says 同期 itself is of that period")
+        began = dict(self.periods_of("自2024年3月起计提；2026年1月为102.8万元，同期物业管理费9.6万元。"))
+        self.assertEqual(began["9.6万元"], "2026年1月")
+
     def test_a_year_written_straight_before_its_amount_is_a_period_and_an_unlabelled_bracket_after_three_of_them_repeats_them(self):
         text = "物管成本中，能耗费为主要项目（2024年312.2万元、2025年330.7万元、2026年1-6月115.4万元），物业费（142.7万元、139.1万元、64.3万元）"
         got = dict(self.periods_of(text))
@@ -1313,6 +1323,9 @@ class SignAndChangeBinding(unittest.TestCase):
         self.assertEqual(got("negative cash flow of CNY3.1 million"), ["-"])
         self.assertEqual(got("a negative impact of CNY1.2 million"), [""], "an impact is not a balance")
         self.assertEqual(got("应付利息-人民币37.2万元"), [""], "a label, a dash and its currency is no minus")
+        self.assertEqual(got("应付利息 - 人民币37.2万元"), [""], "nor with a space on each side of the dash")
+        self.assertEqual(got("Interest payable - CNY37.2k"), [""])
+        self.assertEqual(got("Management made a negative adjustment of CNY8.76 million."), ["-"])
         rows = [("甲公司", "detail", {P1: 100_000, P2: -1_300_000}), ("Total", "total", {P1: 100_000, P2: -1_300_000})]
         c = build(rows, notes=[])
         self.assertEqual(verdict("As at 31 December 2025, the balance was -CNY1.30 million.", c, [ref(c, P2)], [P2])["verdict"], "verified")

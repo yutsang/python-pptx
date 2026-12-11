@@ -1544,6 +1544,49 @@ class PreparedWrite(unittest.TestCase):
         self.assertEqual([(f.severity, f.account) for f in missing], [("blocked", OTHER)])
         self.assertEqual(delivery.status, "blocked")
 
+    def test_a_person_can_set_aside_a_finding_that_does_not_hold_and_the_deck_says_so(self):
+        """2026-12-11: ACCOUNT_NOT_DRAFTED on an account the report does not need kept the deck blocked for good. The person dismisses it with a reason;
+        the next decision lists it as dismissed, the reason is saved with the session, Undo puts it back, and a finding that changed is not covered."""
+        from fdd_utils.agent.export import merged_results, session_delivery
+
+        def fn(system, user, n):
+            view = writer_view(user)
+            text = GOOD if view["account"] == ACCOUNT else "其他应收款余额999.0万元"
+            claim = amount_claim(view, P2, text)
+            return {"draft": {"claims": [claim], "unresolved": []}} if "REJECTED" not in user else {"fix": [{"index": 0, "claim": claim}]}
+        work = self._work(Writer(fn), extra_account=True)
+        work.draft_entity()
+
+        def decide():
+            results = merged_results(work.source, [ACCOUNT], first_generation=True)
+            return session_delivery(work.source, results, edited=[ACCOUNT], first_generation=True)
+        before = decide()
+        finding = next(f for f in before.findings if f.code == "ACCOUNT_NOT_DRAFTED")
+        self.assertEqual((before.status, finding.account), ("blocked", OTHER))
+        for args, code in (((finding.code, OTHER, finding.message, ""), "NO_REASON"), (((finding.code, OTHER, finding.message, "ok")), "NO_REASON"),
+                           (("NO_RESULTS", "", "nothing", "go on"), "NOT_DISMISSABLE"), (("", OTHER, "", "because"), "NO_FINDING")):
+            refused = work.dismiss_issue(*args)
+            self.assertEqual((refused["ok"], refused["error"]["code"]), (False, code), args)
+        self.assertEqual(work.source.dismissed_issues, {}, "nothing was kept by a refusal")
+        done = work.dismiss_issue(finding.code, OTHER, finding.message, "the report does not cover this account")
+        self.assertTrue(done["ok"], done)
+        after = decide()
+        self.assertNotIn("ACCOUNT_NOT_DRAFTED", [f.code for f in after.findings])
+        self.assertEqual([(x["code"], x["account"], x["reason"]) for x in after.dismissed], [("ACCOUNT_NOT_DRAFTED", OTHER, "the report does not cover this account")])
+        self.assertNotEqual(after.status, "blocked")
+        self.assertEqual(work.events[-1]["type"], "issue_dismissed")
+        data = work.to_dict()
+        self.assertEqual(list(data["dismissed_issues"].values())[0]["reason"], "the report does not cover this account")
+        again = self._work(Writer(fn), extra_account=True)
+        again._restore(data)
+        self.assertEqual(again.source.dismissed_issues, work.source.dismissed_issues, "kept with the session")
+        self.assertTrue(work.undo_dismiss(done["key"]))
+        self.assertFalse(work.undo_dismiss(done["key"]), "a second undo finds nothing")
+        self.assertEqual((decide().status, decide().dismissed), ("blocked", []))
+        self.assertEqual(work.events[-1]["type"], "issue_dismissal_undone")
+        work.dismiss_issue(finding.code, OTHER, finding.message + " (an older wording)", "the report does not cover this account")
+        self.assertEqual(decide().status, "blocked", "a dismissal of other wording does not cover this finding")
+
 
 class LeadWrite(unittest.TestCase):
     """agent.lead_write: the model leads (understands, decides who writes, checks every claim and decides); Python reads, computes

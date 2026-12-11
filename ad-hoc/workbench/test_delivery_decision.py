@@ -22,8 +22,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from fdd_utils.delivery import (  # noqa: E402
-    STATUS_BLOCKED, STATUS_READY, STATUS_REVIEW, DeliveryDecision, Finding, apply_to_presentation, banner,
-    combine_decisions, decide_delivery, labelled_path, read_sidecar, unassessed_decision, write_sidecar,
+    STATUS_BLOCKED, STATUS_READY, STATUS_REVIEW, DeliveryDecision, Finding, apply_dismissals, apply_to_presentation, banner,
+    combine_decisions, decide_delivery, dismissal_key, document_properties, labelled_path, read_sidecar, unassessed_decision, write_sidecar,
 )
 from fdd_utils.workbook.selection import Decision, SelectionResult  # noqa: E402
 
@@ -235,6 +235,86 @@ class Label(unittest.TestCase):
             self.assertIn("ACCOUNT_RESIDUAL_HALLUCINATION".lower(), json.dumps(read_sidecar(deck)).lower())
             self.assertEqual(read_sidecar(deck)["status"], STATUS_BLOCKED)
             self.assertEqual(DeliveryDecision.from_dict(read_sidecar(deck)).status, STATUS_BLOCKED)
+
+
+class Dismissals(unittest.TestCase):
+    """2026-12-11 (a reviewer's note): a finding that does not hold kept a deck blocked for good. A person sets it aside with a reason; the reason
+    travels with the deck, and what cannot be waved off (nothing to send, the wrong workbook) cannot be."""
+
+    def decision(self):
+        d = DeliveryDecision()
+        d.add("ACCOUNT_NOT_DRAFTED", "blocked", "in scope, but the agent has no accepted paragraph for it", "未分配利润")
+        d.add("HUMAN_CHECK", "review", "check against the source: 2 deferred note", "应收账款")
+        d.add("EDITORIAL_NOTE", "info", "[repeat] said twice", "应收账款")
+        return d
+
+    def mine(self, d, *which, reason="not needed in this report"):
+        return {dismissal_key(f.code, f.account, f.message): {"reason": reason, "at": "t"} for f in d.findings if f.code in which}
+
+    def test_a_dismissed_finding_stops_counting_and_stays_listed_with_its_reason(self):
+        d = self.decision()
+        out = apply_dismissals(d, self.mine(d, "ACCOUNT_NOT_DRAFTED"))
+        self.assertEqual(d.status, STATUS_BLOCKED, "the decision it was made from is not changed")
+        self.assertEqual(out.status, STATUS_REVIEW, "what is left is one to review")
+        self.assertEqual([f.code for f in out.findings], ["HUMAN_CHECK", "EDITORIAL_NOTE"])
+        self.assertEqual([(x["code"], x["account"], x["reason"]) for x in out.dismissed], [("ACCOUNT_NOT_DRAFTED", "未分配利润", "not needed in this report")])
+        both = apply_dismissals(d, self.mine(d, "ACCOUNT_NOT_DRAFTED", "HUMAN_CHECK"))
+        self.assertEqual((both.status, both.deliverable), (STATUS_READY, True))
+        self.assertEqual(both.accounts, {"应收账款": STATUS_READY}, "an account that has only information is not marked")
+
+    def test_a_finding_that_changed_is_another_finding(self):
+        d = self.decision()
+        mine = self.mine(d, "HUMAN_CHECK")
+        moved = DeliveryDecision()
+        moved.add("HUMAN_CHECK", "review", "check against the source: 3 deferred note", "应收账款")
+        self.assertEqual(apply_dismissals(moved, mine).status, STATUS_REVIEW, "the counts changed after a redraft: the old dismissal does not cover it")
+        self.assertEqual(apply_dismissals(moved, mine).dismissed, [])
+        other_account = DeliveryDecision()
+        other_account.add("HUMAN_CHECK", "review", "check against the source: 2 deferred note", "预付款项")
+        self.assertEqual(apply_dismissals(other_account, mine).status, STATUS_REVIEW)
+
+    def test_nothing_that_means_there_is_nothing_to_send_can_be_dismissed(self):
+        d = DeliveryDecision()
+        for code in ("NO_RESULTS", "NO_MODEL_OUTPUT", "NO_CONTENT", "ACCOUNT_EMPTY_TEXT", "ACCOUNT_PLACEHOLDER_TEXT", "IDENTITY_MISMATCH", "UNASSESSED"):
+            d.add(code, "blocked", "x " + code, "a")
+        everything = {dismissal_key(f.code, f.account, f.message): {"reason": "go"} for f in d.findings}
+        out = apply_dismissals(d, everything)
+        self.assertEqual((out.status, len(out.findings), out.dismissed), (STATUS_BLOCKED, 7, []))
+
+    def test_what_was_dismissed_is_in_the_sidecar_the_file_properties_and_the_banner_and_reads_back(self):
+        from pptx import Presentation
+        d = self.decision()
+        out = apply_dismissals(d, self.mine(d, "ACCOUNT_NOT_DRAFTED", "HUMAN_CHECK"))
+        self.assertIn("1 finding(s) dismissed", document_properties(apply_dismissals(d, self.mine(d, "ACCOUNT_NOT_DRAFTED")))["comments"])
+        self.assertIn("dismissed by a person", banner(out))
+        with tempfile.TemporaryDirectory() as tmp:
+            deck = os.path.join(tmp, "Deck.pptx")
+            prs = Presentation()
+            apply_to_presentation(prs, out)
+            prs.save(deck)
+            write_sidecar(deck, out)
+            side = read_sidecar(deck)
+            self.assertEqual([x["reason"] for x in side["dismissed"]], ["not needed in this report"] * 2)
+            self.assertEqual(DeliveryDecision.from_dict(side).dismissed, side["dismissed"])
+        self.assertNotIn("dismissed", self.decision().to_dict(), "a deck nobody dismissed anything on reads as it always did")
+        self.assertNotIn("dismissed", document_properties(d)["comments"])
+
+    def test_a_dismissal_undone_puts_the_finding_back_into_a_decision_read_back(self):
+        d = self.decision()
+        mine = self.mine(d, "ACCOUNT_NOT_DRAFTED")
+        once = DeliveryDecision.from_dict(apply_dismissals(d, mine).to_dict())
+        self.assertEqual(apply_dismissals(once, mine).status, STATUS_REVIEW, "applied again it is the same")
+        self.assertEqual(len(apply_dismissals(once, mine).dismissed), 1, "and not listed twice")
+        back = apply_dismissals(once, {})
+        self.assertEqual((back.status, back.dismissed), (STATUS_BLOCKED, []))
+        self.assertIn("ACCOUNT_NOT_DRAFTED", [f.code for f in back.findings])
+
+    def test_a_deck_of_several_parts_keeps_what_each_dismissed(self):
+        d = self.decision()
+        part = apply_dismissals(d, self.mine(d, "ACCOUNT_NOT_DRAFTED"))
+        combined = combine_decisions([("甲", part), ("乙", DeliveryDecision())])
+        self.assertEqual([x["account"] for x in combined.dismissed], ["甲/未分配利润"])
+        self.assertEqual(combined.status, STATUS_REVIEW)
 
 
 if __name__ == "__main__":

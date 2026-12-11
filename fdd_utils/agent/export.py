@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
 from ..ai import claims as cl
-from ..delivery import Finding, banner, decide_delivery, labelled_path, relabel_deck
+from ..delivery import Finding, apply_dismissals, banner, decide_delivery, labelled_path, relabel_deck
 from . import harness as H
 from .session import SourceSession
 
@@ -193,7 +193,8 @@ def review_findings(session: SourceSession, accounts: Iterable[str]) -> List[Fin
 def session_delivery(session: SourceSession, results: Dict[str, Any], edited: Iterable[str] = (), first_generation: bool = False):
     """The delivery decision for results made against this session's sources: the run's own
     findings plus three it cannot see -- a Financials sheet that ties to almost nothing, a base run nothing ties to
-    this workbook, and executive summaries written before the edit."""
+    this workbook, and executive summaries written before the edit. A finding a person dismissed (`session.dismissed_issues`, delivery.apply_dismissals)
+    is listed under `dismissed` and no longer counts."""
     from .tools import financials_pairing
     pairing = financials_pairing(session)
     extra = [Finding("FINANCIALS_PAIRING_SUSPECT", "blocked",
@@ -250,7 +251,8 @@ def session_delivery(session: SourceSession, results: Dict[str, Any], edited: It
                     extra.append(Finding("REVIEW_PENDING", "blocked", "not in the deck: its draft's review was due and did not happen", account))
                 else:
                     extra.append(Finding("ACCOUNT_NOT_DRAFTED", "blocked", "in scope, but the agent has no accepted paragraph for it", account))
-        return decide_delivery(selection=session.selection, ai_results=results, bs_is_results=session.bs_is_results, extra_findings=extra)
+        return apply_dismissals(decide_delivery(selection=session.selection, ai_results=results, bs_is_results=session.bs_is_results, extra_findings=extra),
+                                getattr(session, "dismissed_issues", None))
     check = session.base_run_check or {}
     if check.get("status") == "mismatch":
         for reason in (check.get("reasons") or [])[:4]:
@@ -269,7 +271,8 @@ def session_delivery(session: SourceSession, results: Dict[str, Any], edited: It
         summaries = "the saved executive summaries" if session.base_summaries else "the exporter's splice of each account's first sentence (the base run saved no summary)"
         extra.append(Finding("SUMMARY_NOT_REGENERATED", "info" if session.base_summaries else "review",
                              f"the executive summary band is {summaries}, written before this edit: read it against the edited paragraph"))
-    return decide_delivery(selection=session.selection, ai_results=results, bs_is_results=session.bs_is_results, extra_findings=extra)
+    return apply_dismissals(decide_delivery(selection=session.selection, ai_results=results, bs_is_results=session.bs_is_results, extra_findings=extra),
+                            getattr(session, "dismissed_issues", None))
 
 
 def layout_problems(deck_path: str, slides: List[int]) -> Dict[str, Any]:

@@ -38,6 +38,9 @@ GLOSSARY = {
     "electricity income": "电费收入", "water income": "水费收入", "straight-line adjustment": "直线法调整",
     "straight line levelling adjustments": "直线法调整", "related parties": "关联方", "third parties": "第三方", "within 1 year": "1年以内", "1-2 years": "1-2年", "2-3 years": "2-3年",
     "over 3 years": "3年以上", "bank deposits": "银行存款", "other monetary funds": "其他货币资金", "cash on hand": "库存现金",
+    # The two labels a real Chinese deck still showed in English (company log 2026-12-11). Literal wordings, added after the first of each meaning so
+    # the reverse table (Chinese -> the first English wording) keeps "Rental income" and "Property management fee income".
+    "rental revenue": "租金收入", "management income": "管理费收入", "management fee income": "管理费收入", "property management income": "物业管理费收入",
 }
 
 _COMPANY = re.compile(r"公司|集团|银行|有限|合伙|事务所|\b(?:co\.?|ltd\.?|limited|inc\.?|corp\.?|bank|llc|plc)\b", re.IGNORECASE)

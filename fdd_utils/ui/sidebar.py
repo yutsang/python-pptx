@@ -260,8 +260,10 @@ def render_language_selector(session_state: Any, compact: bool = False) -> None:
     leaves blank space beside the taller Entity Name column) instead of
     always in the sidebar.
 
-    compact: the half-width cell under the Financials sheet dropdown, on the line of the entity name box (2026-12-11). Label and radio share the
-    line, the "Detected" note goes under them as a caption; three columns in half a page would wrap the label and the note."""
+    compact: the half-width cell under the Financials sheet dropdown, on the line of the entity name box (2026-12-11).
+
+    No "Detected: ..." note beside the radio (2026-12-11, the owner's note): the radio is already on the language the databook was found to be in,
+    and a person who sees the other one has the radio to change it. The detection still preselects it, above."""
     # Prefer the authoritative post-Process detection; fall back to the cheap
     # pre-Process preview so this is visible even before the user clicks
     # Process -- that's the whole point (so an override is an informed
@@ -284,11 +286,7 @@ def render_language_selector(session_state: Any, compact: bool = False) -> None:
         if current_lang not in ("Eng", "Chn"):
             current_lang = "Chn" if str(current_lang).strip() in ("Chi", "chinese", "Chinese") else "Eng"
 
-    if compact:
-        label_col, radio_col = st.columns([2, 3])
-        status_col = None
-    else:
-        label_col, radio_col, status_col = st.columns([1, 2, 2])
+    label_col, radio_col = st.columns([2, 3] if compact else [1, 2])
     with label_col:
         st.markdown("<div style='padding-top: 8px'>🌐 Language</div>", unsafe_allow_html=True)
     with radio_col:
@@ -306,14 +304,6 @@ def render_language_selector(session_state: Any, compact: bool = False) -> None:
     if selected_lang != current_lang:
         session_state.language = selected_lang
         session_state.language_user_set = True   # stop auto-detect from overwriting
-
-    if detected:
-        detected_label = "Chinese" if detected_norm == "Chn" else "English"
-        if status_col is None:
-            st.caption(f"✅ Detected: {detected_label}")
-        else:
-            with status_col:
-                st.success(f"Detected: {detected_label}", icon="✅")
 
 
 # --- end ui/sidebar.py ---

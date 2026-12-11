@@ -296,6 +296,12 @@ class WhatTheGateCanMiss(unittest.TestCase):
         self.assertTrue(mc._has_module_fixture("test_agent_flows"))
         self.assertTrue(mc._has_module_fixture("test_workspace_flows"))
         self.assertFalse(mc._has_module_fixture("test_claims"))
+        with tempfile.TemporaryDirectory() as tmp:
+            for body, expected in (("from base import setUpModule\n", True), ("setUpModule = lambda: None\n", True), ("import base\nbase.setUpModule()\n", False),
+                                   ("def helper_setUpModule():\n    pass\n", False)):
+                (Path(tmp) / "test_probe.py").write_text(body, encoding="utf-8")
+                with mock.patch.object(mc, "HERE", Path(tmp)):
+                    self.assertEqual(mc._has_module_fixture("test_probe"), expected, body)
         record = {"seconds": 400.0, "tests": 20, "unit_seconds": {f"t{i}": 20.0 for i in range(20)}}
         with mock.patch.object(im, "read_record", return_value=record):
             self.assertEqual(mc._shards_for("test_claims")[0], 8)
@@ -318,6 +324,11 @@ class WhatTheGateCanMiss(unittest.TestCase):
                 os.environ["FDD_FLOW_WORKBOOK"] = "book.xlsx"
                 self.assertTrue(any("skipped" in r for r in im.stale_reasons("s", root, maps)), "the tests it skipped might run now")
                 self.assertEqual(im.stale_reasons("t", root, maps), [], "a suite that skipped nothing has nothing to run again")
+                im.write_record("u", {"functions": {}, "files": {"m.py": im.file_hash(root / "m.py")}, "skipped": 2}, maps)
+                self.assertEqual(im.stale_reasons("u", root, maps), [])
+                os.environ["FDD_FLOW_WORKBOOK"] = "another.xlsx"
+                self.assertTrue(any("skipped" in r for r in im.stale_reasons("u", root, maps)), "the same variable naming another book is not the same material")
+                self.assertNotIn("another.xlsx", repr(im.named_material()), "values are kept as a digest, not as the path")
 
 
 class LoadCache(unittest.TestCase):
@@ -395,6 +406,41 @@ class LoadCache(unittest.TestCase):
             self.assertEqual(len(reads), 3, "a patched extraction is run each time, and what it answered is not kept for the next test")
             SourceSession.load(str(self.book))
             self.assertEqual(len(reads), 3, "and the copy of the unpatched read is still there")
+
+    def test_a_test_that_patched_any_function_the_read_runs_gets_the_real_read(self):
+        """A review of fc289d7 patched `extract_balance_sheet_and_income_statement` (not the entry point that was watched) and got the unpatched copy."""
+        from unittest import mock
+        import fdd_utils.workbook as wb
+        from fdd_utils.agent.session import SourceSession
+        reads = []
+
+        def real(cls, workbook, **kw):
+            reads.append(workbook)
+            return {"read": len(reads)}
+        folder = Path(self.tmp.name) / "cache2"
+        folder.mkdir()
+        with mock.patch.object(SourceSession, "load", classmethod(real)):
+            self.gc.install(str(folder))
+            SourceSession.load(str(self.book))
+            with mock.patch.object(wb, "extract_balance_sheet_and_income_statement", side_effect=lambda *a, **k: {}):
+                SourceSession.load(str(self.book))
+            self.assertEqual(len(reads), 2)
+            SourceSession.load(str(self.book))
+            self.assertEqual(len(reads), 2, "and once it is put back the copy answers again")
+
+    def test_an_entry_that_cannot_be_moved_into_place_leaves_no_temporary_file(self):
+        from unittest import mock
+        from fdd_utils.agent.session import SourceSession
+
+        def real(cls, workbook, **kw):
+            return {"read": 1}
+        folder = Path(self.tmp.name) / "cache3"
+        folder.mkdir()
+        with mock.patch.object(SourceSession, "load", classmethod(real)):
+            self.gc.install(str(folder))
+            with mock.patch.object(self.gc.os, "replace", side_effect=PermissionError("open elsewhere")):
+                SourceSession.load(str(self.book))
+        self.assertEqual(list(folder.glob("*.tmp")), [])
 
     def test_the_suites_that_patch_the_extraction_are_named(self):
         """A guard: a suite that patches the extraction and is not in gate_cache.UNCACHED_SUITES gets copies and not the call it counts."""

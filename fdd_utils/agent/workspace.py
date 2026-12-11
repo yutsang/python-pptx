@@ -596,6 +596,34 @@ class WorkSession:
         self._autosave()
         return True
 
+    def dismiss_issue(self, code: str, account: str, message: str, reason: str) -> Dict[str, Any]:
+        """A person says a finding of the delivery decision does not hold ("this account is not needed", "the check is a false positive") and gives the
+        reason. The finding stops counting in the next decision and stays listed with that reason (delivery.apply_dismissals); the workbook, the
+        comments and the verifier's verdicts are not touched. Only a person's action: nothing in the agent's own loop calls this. Not for a finding
+        that means there is nothing to send (delivery.UNDISMISSABLE). Undone by undo_dismiss."""
+        from ..delivery import UNDISMISSABLE, dismissal_key
+        code, account, message, reason = str(code or "").strip(), str(account or "").strip(), str(message or "").strip(), str(reason or "").strip()
+        if code in UNDISMISSABLE:
+            return {"ok": False, "error": {"code": "NOT_DISMISSABLE", "message": f"{code} means there is nothing to send or the workbook is not the run's; fix it, it cannot be dismissed"}}
+        if not code or not message:
+            return {"ok": False, "error": {"code": "NO_FINDING", "message": "say which finding: its code and its wording as the page shows it"}}
+        if len(reason) < 3:
+            return {"ok": False, "error": {"code": "NO_REASON", "message": "a dismissal is kept with a reason: say why this finding does not hold"}}
+        key = dismissal_key(code, account, message)
+        self.source.dismissed_issues[key] = {"code": code, "account": account, "message": message, "reason": reason, "at": _now()}
+        self.events.append({"at": _now(), "type": "issue_dismissed", "key": key, "code": code, "account": account, "reason": reason})
+        self._autosave()
+        return {"ok": True, "key": key}
+
+    def undo_dismiss(self, key: str) -> bool:
+        """Put a dismissed finding back: it counts again in the next decision."""
+        gone = self.source.dismissed_issues.pop(str(key), None)
+        if gone is None:
+            return False
+        self.events.append({"at": _now(), "type": "issue_dismissal_undone", "key": str(key), "code": gone.get("code"), "account": gone.get("account")})
+        self._autosave()
+        return True
+
     def base_text(self, account: str) -> str:
         from ..financial_common import get_pipeline_result_text
         result = (self.source.base_results or {}).get(account)
@@ -1033,6 +1061,7 @@ class WorkSession:
             "budget": self.shared.to_dict(), "routing": self.policy.mode, "deck": self.deck,
             "plan": self.plan, "overview": self.source.overview, "overview_basis": self.source.overview_basis,
             **({"editorial": self.source.editorial} if getattr(self.source, "editorial", None) else {}),
+            **({"dismissed_issues": self.source.dismissed_issues} if getattr(self.source, "dismissed_issues", None) else {}),
             **({"book_state": self.source.book_state.to_dict()} if F.explore(self.config) and getattr(self.source, "book_state", None) is not None else {}),
             **({"harness": {"summary": self.memory.summary, "summary_upto": self.memory.summary_upto}} if self.memory.summary and F.harness_parts(self.config) else {}),
         }
@@ -1099,6 +1128,7 @@ class WorkSession:
             self.source.overview = dict(data.get("overview") or {})
             self.source.overview_basis = dict(data.get("overview_basis") or {})
             self.source.editorial = dict(data.get("editorial") or {})
+            self.source.dismissed_issues = {str(k): dict(v) for k, v in (data.get("dismissed_issues") or {}).items() if isinstance(v, dict)}
         mem = data.get("memory") or {}
         self.memory.history = list(mem.get("history") or [])
         saved = data.get("harness") or {}

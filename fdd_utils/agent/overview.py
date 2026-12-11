@@ -53,8 +53,8 @@ def eligible(session: Any, key: str, cand: Any) -> bool:
     its words from the sentences that did verify, so it stands on nothing the paragraph's orange sentences say. Until 2026-12-11 only an account
     with every sentence verified was an input, and the accounts of a real balance sheet that carried one orange sentence each (the largest ones)
     were left out of it, so that its band was one small account's sentence of 36 characters (review of 1e0f2ca)."""
-    if cand is None:
-        return False
+    if cand is None or getattr(cand, "invalid_reason", ""):
+        return False                    # a paragraph the sources moved away from: its sentences are about figures that are no longer there
     if getattr(cand, "validated", False):
         return True
     if not H.on(session, "grade") or not getattr(cand, "claims", None) or not getattr(cand, "outcome", None):
@@ -67,7 +67,7 @@ def eligible(session: Any, key: str, cand: Any) -> bool:
 def too_short(text: str, language: str, chars: int = DEFAULT_CHARS) -> bool:
     """A written overview under half of what the model was asked for. One that short (36 characters for a balance sheet whose band holds 300) is a
     band that reads as unfinished; the exporter's own splice of each account's first sentence is used instead and the delivery says so."""
-    chinese = language in ("Chi", "Chn")
+    chinese = str(language or "").strip().lower() in ("chi", "chn", "chinese", "zh")        # the codes session.language and the exporter accept
     size = len(re.sub(r"\s+", "", str(text or ""))) if chinese else len(str(text or "").split())
     wanted = chars if chinese else max(40, chars * 3 // 4)
     return size < OVERVIEW_FLOOR * wanted
@@ -155,9 +155,13 @@ _AMOUNT_TOKEN = re.compile(r"\d[\d,]*\.\d+|\d{1,3}(?:,\d{3})+|\d+(?=\s*(?:万|�
 
 
 def _letters(text: str) -> set:
-    """The pairs of neighbouring characters of a sentence with its figures, spaces and punctuation taken out: what it says besides the numbers."""
-    bare = re.sub(r"[\d,.%\s:：，。；;、()（）]", "", text.lower())
-    return {bare[i:i + 2] for i in range(len(bare) - 1)}
+    """What a sentence says besides its figures, as units that can be compared: the characters of Chinese text, and the words of the rest with a
+    plural taken off ("month" and "months" are one). Pairs of neighbouring characters were used first and let a short new fact at the end of a
+    repeated sentence ("，逾期", "已全部受限", "... nil") count as a repeat because it added two pairs (review of fc289d7)."""
+    bare = re.sub(r"[\d,.%:：，。；;、()（）]", " ", text.lower())
+    units = {ch for ch in bare if "\u4e00" <= ch <= "\u9fff"}
+    units |= {w[:-1] if len(w) > 3 and w.endswith("s") else w for w in re.findall(r"[a-z]+", bare)}
+    return units
 
 
 def kept_sentences(claims: List[Dict[str, Any]], verdicts: List[Dict[str, Any]], budget: float) -> List[tuple]:
@@ -176,10 +180,10 @@ def kept_sentences(claims: List[Dict[str, Any]], verdicts: List[Dict[str, Any]],
         amounts, cites, letters = frozenset(_AMOUNT_TOKEN.findall(text_)), frozenset(c.get("cites") or []), _letters(text_)
         # Again, and not another sentence: the same ACCOUNT (a ref is only meant within its account: F1 of the long-term loans is not F1 of the
         # loans due in a year, review of 2026-12-11), the same amounts out of the same cited figures, and nothing said in it that the earlier one did
-        # not say (a second sentence about the same 1.90亿元 that gives the security and says nothing is overdue is new). "Nothing" is at most three
-        # new pairs of letters (a plural, an article, a reworded label): the share of a long sentence let "... is frozen" and "已全部受限" at the end of
-        # one go unsaid, 8 and 5 new pairs of 39 and 21 (review of 1e0f2ca, 2026-12-11).
-        if amounts and any(account == acct and amounts <= a and cites <= k and len(letters - seen_letters) <= min(3, 0.4 * max(1, len(letters)))
+        # not say (a second sentence about the same 1.90亿元 that gives the security and says nothing is overdue is new). "Nothing" is no new
+        # character of Chinese text and no new word (a plural is not one): a share of the sentence let "... is frozen" and "已全部受限" go unsaid, and a
+        # count of new pairs of letters let "，逾期" go (reviews of 1e0f2ca and fc289d7, 2026-12-11).
+        if amounts and any(account == acct and amounts <= a and cites <= k and not (letters - seen_letters)
                            for acct, a, k, seen_letters in said):
             continue
         if kept and used + len(text_) > budget * 1.15:

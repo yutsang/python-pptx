@@ -1167,7 +1167,8 @@ def _issues(work: Any, key: str, found: List[Any], notes: List[str], session_sta
     # agent.harness "editor": what the editor, reading the whole statement side by side, would have a person settle about this account
     quiet += [f"Editor ({n.get('kind')}{'' if n.get('sentence') is None else ', sentence ' + str(int(n['sentence']) + 1)}): {n.get('note')}"
               + (f" Ask: {n['ask']}" if n.get("ask") else "") for n in (getattr(work.source, "editorial", None) or {}).get(key, [])]
-    if not (refused or blocked or review or notes or quiet):
+    counting, dismissed = _dismissals_of(session_state, key)
+    if not (refused or blocked or review or notes or quiet or dismissed):
         return
     counted = ([f"{len(refused)} refused sentence{'s' if len(refused) != 1 else ''}"] if refused else []) + ([f"{len(blocked)} blocks the deck"] if blocked else []) \
         + ([f"{len(review)} to review"] if review else []) + ([f"{len(notes)} note{'s' if len(notes) != 1 else ''} to check"] if notes else [])
@@ -1183,6 +1184,38 @@ def _issues(work: Any, key: str, found: List[Any], notes: List[str], session_sta
             st.caption(f"ℹ {note}")
         for text in quiet:
             st.caption(text)
+        _dismiss_controls(work, key, counting, dismissed)
+
+
+def _dismissals_of(session_state: Any, key: str) -> Any:
+    """(the findings of this account that count and a person may dismiss, the ones a person dismissed), from the decision the page is about."""
+    from ..delivery import Finding, can_dismiss
+    decision = _decision(session_state)
+    counting = [Finding(str(f["code"]), str(f["severity"]), str(f["message"]), str(f.get("account") or "")) for f in decision.get("findings") or []
+                if f.get("account") == key]
+    return [f for f in counting if can_dismiss(f)], [d for d in decision.get("dismissed") or [] if d.get("account") == key]
+
+
+def _dismiss_controls(work: Any, key: str, counting: List[Any], dismissed: List[Dict[str, Any]]) -> None:
+    """A finding of the delivery decision that does not hold, set aside by the person with a reason (2026-12-11, a reviewer's note: a false positive
+    kept a deck 'blocked' for good, and the only way out was a person who could not say so). The reason is kept with the deck (.delivery.json and the
+    file's properties), the finding stays listed as dismissed, Undo puts it back. Only here and only a person's click; the agent has no such tool."""
+    from ..delivery import dismissal_key
+    for f in counting:
+        k = dismissal_key(f.code, f.account, f.message)
+        st.caption(f"Does not hold? **{f.code}**: {f.message[:200]}")
+        reason = st.text_input("Why it does not hold", key=f"dismiss_reason_{k}", label_visibility="collapsed",
+                               placeholder="Why this finding does not hold (kept with the deck's record)")
+        if st.button("Dismiss this finding", key=f"dismiss_{k}", disabled=len(str(reason).strip()) < 3):
+            result = work.dismiss_issue(f.code, f.account, f.message, str(reason))
+            if result.get("ok"):
+                st.rerun()
+            st.error((result.get("error") or {}).get("message") or "That finding cannot be dismissed.")
+    for d in dismissed:
+        st.caption(f"Dismissed · **{d.get('code')}** · {d.get('reason')}")
+        if d.get("key") and st.button("Undo", key=f"undo_dismiss_{d['key']}"):
+            work.undo_dismiss(str(d["key"]))
+            st.rerun()
 
 
 def _tab_grid(work: Any, key: str, accounts: List[str], current: str, session_state: Any, found: Optional[List[Any]] = None,
@@ -1270,9 +1303,15 @@ _WHERE = {"ACCOUNT_NOT_DRAFTED": "Comment", "ACCOUNT_MISSING": "Comment", "NO_CO
 
 
 def _decision(session_state: Any) -> Dict[str, Any]:
-    """The delivery decision the page is about: the one of the deck made a moment ago, else the one of the run."""
+    """The delivery decision the page is about: the one of the deck made a moment ago, else the one of the run; with what a person dismissed since
+    (WorkSession.dismiss_issue) taken out of it, or put back by an undo, without a new deck."""
     made = ((session_state.get(EXPORT_KEY) or {}).get("data") or {}).get("delivery")
-    return made or session_state.get("delivery_decision") or {}
+    decision = made or session_state.get("delivery_decision") or {}
+    mine = getattr(getattr(session_state.get(KEY), "source", None), "dismissed_issues", None)
+    if decision and (mine or decision.get("dismissed")):
+        from ..delivery import DeliveryDecision, apply_dismissals
+        return apply_dismissals(DeliveryDecision.from_dict(decision), mine).to_dict()
+    return decision
 
 
 def _split_findings(decision: Dict[str, Any], accounts: List[str]) -> Any:

@@ -291,6 +291,27 @@ class PackerSlots(unittest.TestCase):
                                                                 trailing_items=[other] + trailing)
         self.assertGreater(len(self.placed(plan)), 1, "a category that changes is charged its heading: this one does not fit in one column")
 
+    def test_an_account_after_the_explanation_of_one_of_its_category_is_charged_no_heading(self):
+        """A review of fc289d7: the fragment that carries only an explanation (营业成本（续）) leaves the column's category as it was, and the
+        render draws no heading for the next account of that category; the planner charged one."""
+        from fdd_utils.pptx.helpers import _planning_std_lh_pt
+        generator = self.generator()
+        cap = self.cap(generator, 0, "single")
+        cap_l = self.cap(generator, 1, "L")
+        heading = _planning_std_lh_pt(True)
+        tolerance = generator._tail_overflow_tolerance_units() * heading
+        first = (0.4 * cap, 0.3 * cap, 0.5 * cap)                                  # 1.2 slots tall: the explanation goes to (1, L)
+        room = cap_l + tolerance - (first[2] + generator._TABLE_CONTINUATION_HEADING_PT)
+        generator._estimate_table_account_parts_pt = lambda item, table, chinese: first
+        generator._estimate_lead_in_pt = lambda item, chinese: room + heading / 2   # fits behind the explanation only without a heading of its own
+        table_item = dict(self.item("营业成本"), category="费用")
+        plain = {"mapping_key": "管理费用", "account_name": "管理费用", "commentary": "。", "category": "费用"}
+        plan = generator._append_table_accounts_to_distribution([table_item], [], max_slides=4, start_slide=5, is_chinese_databook=True, trailing_items=[plain])
+        self.assertEqual(self.placed(plan)[1], (1, "L", [("营业成本", ("expl",)), ("管理费用", None)]))
+        other = dict(plain, category="利润")
+        plan = generator._append_table_accounts_to_distribution([table_item], [], max_slides=4, start_slide=5, is_chinese_databook=True, trailing_items=[other])
+        self.assertEqual(self.placed(plan)[2], (1, "R", [("管理费用", None)]), "another category draws its heading and does not fit")
+
     def test_a_fragment_with_only_the_explanation_does_not_make_its_slot_a_slot_with_a_table(self):
         """The explanation of 营业收入 carried into (1, L) draws no table; the source caption is refunded only to a later table in a slot that
         has one drawn, so a block 8pt too tall for what is left does not fit by the 14pt refund of a table that is not there."""
@@ -716,6 +737,20 @@ class OverviewInputsAndFloor(unittest.TestCase):
         self.assertFalse(eligible(grade, "A", self.candidate(red=1)), "a sentence a figure of the databook contradicts is not summarised")
         self.assertFalse(eligible(grade, "A", None))
 
+    def test_a_paragraph_the_sources_moved_away_from_is_not_an_input_and_every_name_of_chinese_is_read(self):
+        from types import SimpleNamespace
+        from fdd_utils.agent.overview import eligible, too_short
+        grade = SimpleNamespace(harness=["grade"])
+        stale = self.candidate(orange=1)
+        stale.invalid_reason = "Cash 2026-01-31: 7,901,000 is now 1,000,000"
+        self.assertFalse(eligible(grade, "A", stale))
+        valid = self.candidate()
+        valid.invalid_reason = "checked again against the new sources: SIGN_ERROR"
+        self.assertFalse(eligible(grade, "A", valid))
+        for name in ("Chi", "Chn", "Chinese", "chinese"):
+            self.assertFalse(too_short("甲" * 260, name), name)
+            self.assertTrue(too_short("甲" * 20, name), name)
+
     def test_a_written_overview_under_half_the_length_asked_for_is_left_to_the_splice(self):
         from types import SimpleNamespace
         from fdd_utils.agent.export import summary_source, short_overview_sections
@@ -800,6 +835,15 @@ class OverviewBandSaysEachThingOnce(unittest.TestCase):
                               ("截至2026年1月31日，目标公司货币资金余额790.1万元。", "截至2026年1月31日，目标公司货币资金余额790.1万元已全部受限。")):
             claims = [{"account": "Cash", "text": first, "cites": ["F1"]}, {"account": "Cash", "text": second, "cites": ["F1"]}]
             self.assertEqual(len(kept_sentences(claims, ok, budget=2000)), 2, second)
+        # a review of fc289d7: two characters or one word are a fact too (逾期, 受限, nil), and a plural or a reworded label is not
+        for first, second in (("截至2026年1月31日，长期借款余额为1.90亿元。", "截至2026年1月31日，长期借款余额为1.90亿元，逾期。"),
+                              ("截至2026年1月31日，货币资金余额为790.1万元。", "截至2026年1月31日，货币资金余额为790.1万元（受限）。"),
+                              ("Cash was CNY7.90 million at 31 January 2026.", "Cash was CNY7.90 million at 31 January 2026, nil restricted.")):
+            claims = [{"account": "A", "text": first, "cites": ["F1"]}, {"account": "A", "text": second, "cites": ["F1"]}]
+            self.assertEqual(len(kept_sentences(claims, ok, budget=2000)), 2, second)
+        again = [{"account": "A", "text": "Operating costs for the 1 month ended 31 January 2026 were CNY1.30 million.", "cites": ["F1"]},
+                 {"account": "A", "text": "Operating costs for the 1 months ended 31 January 2026 were CNY1.30 million.", "cites": ["F1"]}]
+        self.assertEqual(len(kept_sentences(again, ok, budget=2000)), 1, "a plural is not a new fact")
 
     def test_a_whole_number_before_a_unit_is_an_amount_too(self):
         from fdd_utils.agent.overview import kept_sentences
@@ -871,6 +915,19 @@ class TableSizeIsTheNet(unittest.TestCase):
             + [{"label": f"其他{i}", "values": {"2025-12-31": 0.0}} for i in range(3)]
         kept, dropped = self.kept(rows, assets=3000000.0)
         self.assertEqual(kept, [], "a part of the name that ends in 净值 makes it the net: 90,000 is 3%")
+
+    def test_a_net_named_line_is_the_account_only_in_a_roll_of_cost_and_depreciation(self):
+        """A review of fc289d7: 报废资产净值-转销 of 50,000 split at its dash into a part that ends in 净值 and stood for a 2.55M expense account; and a
+        roll with a heading 净值（期末） was summed as cost + depreciation + net."""
+        rows = [{"label": f"line{i}", "values": {"2025-12-31": 625000.0}} for i in range(4)] + [{"label": "报废资产净值-转销", "values": {"2025-12-31": 50000.0}}]
+        kept, _dropped = self.kept(rows)
+        self.assertEqual(len(kept), 1, "no cost or depreciation in the table: the line is a line")
+        rows = [{"label": "原值", "is_header": True}, {"label": "房屋", "values": {"2025-12-31": 150000.0}},
+                {"label": "累计折旧", "is_header": True}, {"label": "房屋", "values": {"2025-12-31": -50000.0}},
+                {"label": "净值（期末）", "is_header": True}, {"label": "房屋", "values": {"2025-12-31": 100000.0}}] + \
+               [{"label": f"其他{i}", "values": {"2025-12-31": 0.0}} for i in range(3)]
+        kept, _dropped = self.kept(rows, assets=3000000.0)
+        self.assertEqual(kept, [], "the net is 100,000, 3.3% of 3,000,000: a bracket after the heading does not make it a line of the account")
 
     def test_several_net_book_values_are_added(self):
         rows = [{"label": f"项目{i}净值", "values": {"2025-12-31": 200000.0}} for i in range(5)]
@@ -1052,6 +1109,17 @@ class BreakdownTablesInTheLanguageOfTheReport(unittest.TestCase):
         self.assertEqual(table["total_row"]["label"], "净值")
         self.assertEqual(left, ["Parking licence fee rebates"], "a name stays and is not counted; a phrase nobody told us is counted")
         self.assertEqual(self.TABLE["rows"][0]["label"], "Building", "the session's table is not changed")
+
+    def test_the_two_labels_a_client_deck_still_showed_in_english_are_put_in_chinese(self):
+        """The log of a real run: '2 breakdown-table label(s) left in the databook's language: Rental revenue, Management income' (2026-12-11)."""
+        from fdd_utils.pptx.localize import localize_payload_tables, translate_label
+        table = {"title": "Revenue", "rows": [{"label": "Rental revenue", "values": {}}, {"label": "Management income", "values": {}}], "total_row": {"label": "Total", "values": {}}}
+        out, left = localize_payload_tables([self.item(table)], load_mappings(), to_chinese=True)
+        got = out[0]["financial_data"].attrs["presentation_detail_table"]
+        self.assertEqual([r["label"] for r in got["rows"]], ["租金收入", "管理费收入"])
+        self.assertEqual(left, [])
+        self.assertEqual(translate_label("租金收入", False, None), "Rental income", "the reverse keeps the first English wording of a Chinese one")
+        self.assertEqual(translate_label("物业管理费收入", False, None), "Property management fee income")
 
     def test_a_chinese_tab_in_an_english_deck(self):
         from fdd_utils.pptx.localize import localize_payload_tables

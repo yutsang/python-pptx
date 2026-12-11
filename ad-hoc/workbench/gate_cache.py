@@ -32,8 +32,10 @@ _FILES_THE_READ_DEPENDS_ON = ("fdd_utils/config.yml", "fdd_utils/mappings.yml")
 #: Suites that patch or count the extraction itself: they run without the cache (migration_checks._child_env), and `_extraction_is_patched` is the
 #: second net for one that is not named here.
 UNCACHED_SUITES = ("test_extraction_reuse", "test_variants_build")
-_THE_EXTRACTION = (("fdd_utils.workbook", "process_workbook_data"), ("fdd_utils.workbook.entity", "batch_extract_entity_data"),
-                   ("fdd_utils.workbook.entity", "extraction_key"))
+#: What a read runs, by module: any function of these that is not the one that was there when the cache was installed means a test has patched the
+#: extraction (a review of fc289d7 patched `fdd_utils.workbook.extract_balance_sheet_and_income_statement` and got the copy of the unpatched read).
+_WATCHED_PREFIXES = ("fdd_utils.workbook", "fdd_utils.ai.facts", "fdd_utils.ai.evidence_contract")
+_WATCHED_IMPORTS = ("fdd_utils.workbook", "fdd_utils.workbook.entity", "fdd_utils.ai.facts", "fdd_utils.ai.evidence_contract")
 
 
 def cache_key(args: tuple, kwargs: Dict[str, Any]) -> Optional[str]:
@@ -100,8 +102,11 @@ def install(cache_dir: str) -> None:
             with os.fdopen(fd, "wb") as handle:
                 pickle.dump(entry, handle)
             os.replace(tmp, path)                                      # a reader never sees half a file
-        except OSError:                                                # noqa: BLE001 -- Windows: another process had the entry open; it wrote the same one
-            pass
+        except OSError:                                                # Windows: another process had the entry open; it wrote the same one
+            try:
+                os.unlink(tmp)
+            except (OSError, UnboundLocalError):
+                pass
         return session
 
     SourceSession.load = classmethod(load)
@@ -109,20 +114,26 @@ def install(cache_dir: str) -> None:
 
 def _the_extraction_as_it_is() -> Dict[tuple, Any]:
     import importlib
-    out: Dict[tuple, Any] = {}
-    for module_name, attribute in _THE_EXTRACTION:
+    for module_name in _WATCHED_IMPORTS:
         try:
-            out[(module_name, attribute)] = getattr(importlib.import_module(module_name), attribute, None)
+            importlib.import_module(module_name)
         except Exception:                                              # noqa: BLE001 -- a module that does not import has nothing to patch
             continue
+    out: Dict[tuple, Any] = {}
+    for module_name, module in list(sys.modules.items()):
+        if module is None or not module_name.startswith(_WATCHED_PREFIXES):
+            continue
+        for attribute, value in list(vars(module).items()):
+            if callable(value) and not attribute.startswith("__") and not isinstance(value, type):
+                out[(module_name, attribute)] = value
     return out
 
 
 def _extraction_is_patched(originals: Dict[tuple, Any]) -> bool:
-    """True while a test has replaced the extraction (or a function it is read through) with a mock: a copy would answer it without running it."""
+    """True while a test has replaced a function the read runs with a mock: a copy would answer it without running it."""
     for (module_name, attribute), original in originals.items():
         module = sys.modules.get(module_name)
-        if module is not None and getattr(module, attribute, None) is not original:
+        if module is not None and getattr(module, attribute, original) is not original:
             return True
     return False
 

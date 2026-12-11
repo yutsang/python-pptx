@@ -316,7 +316,8 @@ def _has_module_fixture(name: str) -> bool:
         text = (HERE / f"{name}.py").read_text(encoding="utf-8", errors="replace")
     except OSError:
         return False
-    return bool(re.search(r"^def (?:setUpModule|tearDownModule)\(", text, re.MULTILINE))
+    return bool(re.search(r"^(?:def (?:setUpModule|tearDownModule)\(|(?:setUpModule|tearDownModule)\s*=|(?:from|import)\b[^\n]*\b(?:setUpModule|tearDownModule)\b)",
+                          text, re.MULTILINE))
 
 
 def _shards_for(name: str, target: float = SHARD_TARGET_SECONDS) -> tuple:

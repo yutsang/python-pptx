@@ -30,6 +30,7 @@ is ``blocked``, whichever attempt won.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -66,6 +67,9 @@ class DeliveryDecision:
     #: named here instead of being assumed clean
     inputs: Dict[str, bool] = field(default_factory=dict)
     assessed: bool = True
+    #: findings a person dismissed with a reason (apply_dismissals): not counted in `status`, kept here and in the sidecar so the deck says what it
+    #: was let through on. Left out of to_dict while there are none, so a deck nobody dismissed anything on reads as it always did.
+    dismissed: List[Dict[str, Any]] = field(default_factory=list)
 
     def add(self, code: str, severity: str, message: str, account: str = "") -> None:
         self.findings.append(Finding(code, severity, message, account))
@@ -92,7 +96,7 @@ class DeliveryDecision:
         return lines[:limit] if limit else lines
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        out = {
             "status": self.status,
             "deliverable": self.deliverable,
             "assessed": self.assessed,
@@ -100,10 +104,14 @@ class DeliveryDecision:
             "accounts": self.accounts,
             "findings": [f.to_dict() for f in self.findings],
         }
+        if self.dismissed:
+            out["dismissed"] = [dict(d) for d in self.dismissed]
+        return out
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "DeliveryDecision":
-        decision = cls(status=STATUS_READY, inputs=dict(data.get("inputs") or {}), assessed=bool(data.get("assessed", True)))
+        decision = cls(status=STATUS_READY, inputs=dict(data.get("inputs") or {}), assessed=bool(data.get("assessed", True)),
+                       dismissed=[dict(d) for d in data.get("dismissed") or [] if isinstance(d, dict)])
         for item in data.get("findings") or []:
             decision.add(str(item.get("code")), str(item.get("severity")), str(item.get("message")),
                          str(item.get("account") or ""))
@@ -112,6 +120,50 @@ class DeliveryDecision:
 
 def _worse(a: str, b: str) -> str:
     return a if _RANK[a] >= _RANK[b] else b
+
+
+# ---------------------------------------------------------------------------
+# A person's "this finding does not hold" (2026-12-11)
+# ---------------------------------------------------------------------------
+
+#: Findings no one can dismiss: there is no commentary to send, its text is an error or a placeholder, or the workbook is not the run's. A person
+#: who sees one of these has the thing itself to fix; waving it off would send an empty or wrong deck as if it were read.
+UNDISMISSABLE = frozenset({"NO_RESULTS", "NO_MODEL_OUTPUT", "NO_CONTENT", "ACCOUNT_EMPTY_TEXT", "ACCOUNT_PLACEHOLDER_TEXT", "IDENTITY_MISMATCH", "UNASSESSED"})
+
+
+def dismissal_key(code: str, account: str, message: str) -> str:
+    """What a dismissal is of: the finding's code, its account and a digest of its wording. The wording carries the counts (3 sentences refused, 2
+    of 9 accounts tie), so a finding that changed after a redraft or an edit is another finding and the dismissal of the old one does not cover it."""
+    return f"{code}|{account}|" + hashlib.sha1(str(message).encode("utf-8")).hexdigest()[:10]
+
+
+def can_dismiss(finding: Finding) -> bool:
+    return finding.severity in ("blocked", "review") and finding.code not in UNDISMISSABLE
+
+
+def apply_dismissals(decision: DeliveryDecision, dismissals: Optional[Dict[str, Dict[str, Any]]]) -> DeliveryDecision:
+    """The decision with the findings a person dismissed taken out of what counts and listed under `dismissed` with their reason; status is worked
+    out again from what is left. `dismissals` is {dismissal_key: {"reason": ..., "at": ...}}. A decision that already lists dismissals (one made
+    a moment ago, read back) is settled against the same dictionary: one that was undone since goes back to the findings. With neither, the
+    decision itself."""
+    dismissals = dismissals or {}
+    if not dismissals and not getattr(decision, "dismissed", None):
+        return decision
+    out = DeliveryDecision(inputs=dict(decision.inputs), assessed=decision.assessed)
+    pool = list(decision.findings)
+    for d in decision.dismissed:
+        if d.get("key") in dismissals:
+            out.dismissed.append(dict(d))
+        else:
+            pool.append(Finding(str(d.get("code")), str(d.get("severity")), str(d.get("message")), str(d.get("account") or "")))
+    for f in pool:
+        key = dismissal_key(f.code, f.account, f.message)
+        mine = dismissals.get(key)
+        if mine and can_dismiss(f):
+            out.dismissed.append({**f.to_dict(), "key": key, "reason": str(mine.get("reason") or ""), "at": str(mine.get("at") or "")})
+        else:
+            out.add(f.code, f.severity, f.message, f.account)
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -178,6 +230,7 @@ def combine_decisions(items: Iterable[Any]) -> DeliveryDecision:
             part = unassessed_decision(f"{label}: no delivery decision was recorded for this part")
         for f in part.findings:
             combined.add(f.code, f.severity, f.message, f"{label}/{f.account}" if f.account else str(label))
+        combined.dismissed += [{**d, "account": f"{label}/{d.get('account')}" if d.get("account") else str(label)} for d in part.dismissed]
         combined.assessed = combined.assessed and part.assessed
     combined.inputs = {"parts": parts}
     return combined
@@ -402,6 +455,8 @@ def document_properties(decision: DeliveryDecision) -> Dict[str, str]:
     if gating:
         text += f" ({len(gating)} finding(s); see .delivery.json): " + " | ".join(
             f"{f.account + ': ' if f.account else ''}{f.code}" for f in gating[:6])
+    if decision.dismissed:
+        text += f" [{len(decision.dismissed)} finding(s) dismissed by a person, with reasons in .delivery.json]"
     if len(text) > _PROPERTY_LIMIT:
         text = text[:_PROPERTY_LIMIT - 3] + "..."
     return {"category": head, "comments": text}
@@ -441,6 +496,8 @@ def banner(decision: DeliveryDecision, limit: int = 8) -> str:
             STATUS_BLOCKED: "DELIVERY: BLOCKED -- this is a draft, not a deliverable"}[decision.status]
     lines = [head]
     lines += ["  " + r for r in decision.reasons(limit=limit)]
+    if decision.dismissed:
+        lines.append(f"  {len(decision.dismissed)} finding(s) dismissed by a person (reason and wording in the .delivery.json beside the deck)")
     extra = len(decision.findings) - limit
     if extra > 0:
         lines.append(f"  ... and {extra} more in the .delivery.json beside the deck")

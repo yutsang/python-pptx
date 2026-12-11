@@ -483,6 +483,32 @@ class Comments(unittest.TestCase):
                          "what is wrong with the account is ONE expander under its comment, and nothing about the deck as a whole")
         self.assertFalse(at.expander[0].proto.expanded, "closed until the person opens it")
 
+    def test_a_finding_that_does_not_hold_is_dismissed_on_the_page_with_a_reason_and_can_be_put_back(self):
+        """2026-12-11: a false positive kept the deck blocked and the person had no way to say so. A reason is needed, what cannot be waved off has no
+        button, the mark goes when it is dismissed, and Undo brings it back."""
+        from fdd_utils.delivery import dismissal_key
+        self.addCleanup(self.work.source.dismissed_issues.clear)
+        message = "has no accepted paragraph (test)"
+        decision = {"status": "blocked", "findings": [
+            {"code": "ACCOUNT_NOT_DRAFTED", "severity": "blocked", "account": self.key, "message": message},
+            {"code": "NO_CONTENT", "severity": "blocked", "account": self.key, "message": "nothing to send (test)"}]}
+        at = self.run_app(decision=decision)
+        self.assertFalse(at.exception, at.exception)
+        k = dismissal_key("ACCOUNT_NOT_DRAFTED", self.key, message)
+        self.assertEqual([b.key for b in at.button if str(b.key).startswith("dismiss_")], [f"dismiss_{k}"], "NO_CONTENT has no button")
+        self.assertTrue(at.button(key=f"dismiss_{k}").disabled, "no reason, no dismissal")
+        at.text_input(key=f"dismiss_reason_{k}").set_value("the report does not cover this account").run()
+        self.assertFalse(at.button(key=f"dismiss_{k}").disabled)
+        at.button(key=f"dismiss_{k}").click().run()
+        self.assertFalse(at.exception, at.exception)
+        self.assertEqual(list(self.work.source.dismissed_issues), [k])
+        self.assertTrue(any("Dismissed" in c.value and "the report does not cover this account" in c.value for c in at.caption))
+        self.assertFalse(any(message in e.value for e in at.error), "it is no longer a reason inside the account")
+        self.assertTrue(any("nothing to send (test)" in e.value for e in at.error), "and the one that cannot be dismissed still is")
+        at.button(key=f"undo_dismiss_{k}").click().run()
+        self.assertEqual(self.work.source.dismissed_issues, {})
+        self.assertTrue(any(message in e.value for e in at.error), "Undo puts it back")
+
     def test_the_tab_has_the_comment_and_the_data_and_one_chat_and_the_button_is_make_the_deck(self):
         at = self.run_app()
         self.assertFalse(at.exception, at.exception)

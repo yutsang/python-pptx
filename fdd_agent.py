@@ -420,7 +420,8 @@ def cmd_session(args) -> int:
     print(f"session {data['id']}  saved {data['saved']}  workbook {data['source']['workbook']}  source version {data['source']['source_version']}")
     print(f"model {data['model']}   turns {len(data['turns'])}   model calls {data['model_calls']}   usage {data['usage']}")
     for t in data["turns"]:
-        print(f"  [{t['n']}] {t['mode']:7s} ok={t['ok']!s:5s} stale={t['stale']!s:5s} {t['request'][:70]}")
+        print(f"  [{t['n']}] {t['mode']:7s} ok={t['ok']!s:5s} stale={t['stale']!s:5s} stop={str(t.get('stop_reason') or '-'):14s} {t['request'][:70]}"
+              + (f"  -- {str((t.get('report') or {}).get('error'))[:120]}" if (t.get("report") or {}).get("error") else ""))
     for account, c in data["candidates"].items():
         state = "invalid" if c["invalid_reason"] else ("accepted" if c["accepted"] else "draft")
         print(f"  draft {account}: {state}  from {c['origin']}" + (f"  -- {c['invalid_reason'][:140]}" if c["invalid_reason"] else ""))

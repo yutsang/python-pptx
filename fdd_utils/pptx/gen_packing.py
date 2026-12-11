@@ -221,8 +221,10 @@ class _PackingMixin:
             for slide_idx, slot_name, accounts in result:
                 if (slide_idx, slot_name) == key and accounts:
                     last = accounts[-1]
-                    if str(last.get("category") or "").strip() == category and not last.get("is_continuation") \
-                            and (last.get("_render_parts") or ("lead",))[0] != "expl":
+                    # _render_table_accounts_stack moves current_category for a fragment that carries only the explanation too (营业成本（续）),
+                    # so the account after it, of the same category, draws no heading either (a review of fc289d7, seen on a client deck's
+                    # last page)
+                    if str(last.get("category") or "").strip() == category and not last.get("is_continuation"):
                         return _planning_std_lh_pt(is_chinese_databook)
             return 0.0
 

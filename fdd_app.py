@@ -332,7 +332,7 @@ def render_entity_and_sheet_controls(processed: bool = False):
             else:
                 st.warning("No sheets found")
                 st.session_state.selected_sheet = None
-            # Cheap pre-Process detection (sheet profiles only) so the "Detected: ..." beside the language radio is visible BEFORE the user
+            # Cheap pre-Process detection (sheet profiles only) so the language radio is already on the detected language BEFORE the user
             # commits to Process Data, not just after -- otherwise an override happens blind to what the databook actually is. Cached per
             # temp_path so it only runs once per upload, not on every Streamlit rerun.
             if st.session_state.get("_lang_preview_path") != temp_path:

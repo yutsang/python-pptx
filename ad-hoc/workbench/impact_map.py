@@ -245,10 +245,14 @@ def environment() -> str:
     return " ".join(parts)
 
 
-def named_material() -> List[str]:
-    """The FDD_* variables set when a record was made: the workbooks and runs a real-data suite is pointed at. A suite that skipped tests for want of
-    them has a record that says nothing about what they would run."""
-    return sorted(k for k in os.environ if k.startswith("FDD_") and k != "FDD_GATE_LOAD_CACHE")
+def named_material() -> Dict[str, Any]:
+    """What a real-data suite is pointed at when a record is made: the FDD_* variables (a digest of each value, so a book named in another place
+    is another thing) and the databooks in the repo's root (name and size). A suite that skipped tests for want of them has a record that says
+    nothing about what they would run (a review of fc289d7: only the names were kept, so the same variable naming another book read as unchanged)."""
+    out: Dict[str, Any] = {k: hashlib.sha1(v.encode("utf-8", "replace")).hexdigest()[:10] for k, v in sorted(os.environ.items())
+                           if k.startswith("FDD_") and k != "FDD_GATE_LOAD_CACHE"}
+    out["__books__"] = sorted(f"{p.name}:{p.stat().st_size}" for p in ROOT.glob("*databook*.xlsx") if p.is_file())
+    return out
 
 
 def write_record(name: str, recorded: Dict[str, Any], map_dir: Path = MAP_DIR) -> Path:
@@ -280,7 +284,7 @@ def stale_reasons(name: str, root: Path = ROOT, map_dir: Path = MAP_DIR, limit: 
     if record.get("env") != environment():
         reasons.append("another interpreter or library version")
     if record.get("skipped") and record.get("named") != named_material():
-        reasons.append("it skipped tests, and the material named to the gate (FDD_* variables) is not what it was then")
+        reasons.append("it skipped tests, and the material named to the gate (FDD_* variables, databooks in the root) is not what it was then")
     for rel, blocks in (record.get("functions") or {}).items():
         now = block_hashes(Path(root) / rel)
         for block, old in blocks.items():

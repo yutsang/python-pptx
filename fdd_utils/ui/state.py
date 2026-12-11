@@ -15,11 +15,11 @@ DEFAULT_SESSION_STATE = {
     # True once the project team manually picks a language in the sidebar, so the
     # auto-detected language stops overwriting their choice (until a new upload).
     "language_user_set": False,
-    # What auto-detection actually found, kept even after a manual override so
-    # the UI can still show a "Detected: ..." reminder.
+    # What auto-detection actually found, kept even after a manual override
+    # (it preselects the language radio; the page no longer says "Detected: ...", 2026-12-11).
     "detected_language": None,
     # Cheap pre-Process detection (sheet profiles only, no mapping resolution)
-    # so the "Detected: ..." reminder is visible BEFORE the user commits to a
+    # so the radio is on the right language BEFORE the user commits to a
     # full Process click, not just after -- see render_language_selector.
     "detected_language_preview": None,
     "_lang_preview_path": None,
