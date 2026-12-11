@@ -34,6 +34,7 @@ from __future__ import annotations
 import itertools
 import math
 import re
+from functools import lru_cache
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -578,6 +579,20 @@ def _line_names(label: str) -> set:
     """How a sentence may name a line of the tab: as written, its last part after "-", and without 应付/应交/应收/预付/预收 in front ("应付土地使用税"
     is written 土地使用税)."""
     return {label, label.split("-")[-1], re.sub(r"^(?:应付|应交|应收|预付|预收)", "", label.split("-")[-1])}
+
+
+@lru_cache(maxsize=2048)
+def _in_chinese(label: str) -> tuple:
+    """What a line of an English tab is called in a Chinese sentence, from the glossary the deck's own tables use (pptx/localize.py): 'Deposits with
+    banks' is 银行存款, 'Other monetary funds' 其他货币资金. A Chinese report over an English databook is the usual case, and 均为银行存款 over a tab
+    whose lines are English was never compared with anything (the client deck of 2026-12-11 shipped it black). Words of two characters (其他, 合计,
+    土地) are left out: too common to say which line a sentence means. Imported when needed: the glossary lives with the deck, not the verifier."""
+    try:
+        from ..pptx.localize import translate_label
+        said = translate_label(label.split("-")[-1].strip(), True, None)
+    except Exception:                                                  # noqa: BLE001 -- no glossary: the names as written, as before
+        return ()
+    return (said,) if said and said != label and len(said) >= 3 else ()
 
 
 def _line_driver_only(text: str, contract: EvidenceContract, account: str, claim_periods: Iterable[str]) -> Optional[str]:
@@ -2648,12 +2663,13 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
                 by_line.setdefault(_bare(f["line"]), {}).setdefault(f["period"], []).append(f["value"])
         # Red only when the object IS the lines it names, and nothing but them and the words that join them ("均为银行存款", "均为银行存款、其他货币资金及库存现金"):
         # "均为银行存款对应的协定存款且存款利率低于2%" says something else about them, and a rule that read it as the line was wrong (a review of 1f496ac)
+        said_as = lambda lab: _line_names(lab) | set(_in_chinese(lab))                                  # noqa: E731
         rest = object_text
-        for name in sorted({n for lab in by_line for n in _line_names(lab) if len(n) >= 2}, key=len, reverse=True):
+        for name in sorted({n for lab in by_line for n in said_as(lab) if len(n) >= 2}, key=len, reverse=True):
             rest = rest.replace(name, "")
         if re.sub(r"[、及和与或等\s]|以及", "", rest):
             continue
-        named = [lab for lab in by_line if lab != account and any(len(n) >= 2 and n in object_text for n in _line_names(lab))]
+        named = [lab for lab in by_line if lab != account and any(len(n) >= 2 and n in object_text for n in said_as(lab))]
         named = [lab for lab in named if not any(o != lab and lab in o for o in named)]
         if not named:
             continue
@@ -2661,8 +2677,13 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
         # (a part of one, or another year's) leaves nothing to compare, and the sentence is left to the other rules.
         before_amounts = [a for a in amounts if a["end"] <= m.start() and "。" not in text[a["end"]:m.start()]]
         if before_amounts:
-            subject = max(before_amounts, key=lambda a: a["end"])
-            periods = [p for p in contract.periods if contract.total(p) is not None and abs(abs(contract.total(p)) - subject["value"]) <= max(subject["tolerance"], 1.0)]
+            # The nearest amount that is some period's total, and not the nearest amount: "余额为790.1万元，较上年末增加90.1万元，均为银行存款" has a change
+            # between the balance and 均为, and a rule that stopped at the change never compared anything (a review of e41892f).
+            periods = []
+            for subject in sorted(before_amounts, key=lambda a: a["end"], reverse=True):
+                periods = [p for p in contract.periods if contract.total(p) is not None and abs(abs(contract.total(p)) - subject["value"]) <= max(subject["tolerance"], 1.0)]
+                if periods:
+                    break
         else:
             mention = attached_period(text, m.start(), m.end(), period_mentions(text))
             periods = [p for p in contract.periods if mention is not None and mention_matches(mention, p)] or ([max(claim_periods)] if claim_periods else [])

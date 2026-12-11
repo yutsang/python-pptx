@@ -59,7 +59,7 @@ caf352fbbf48736d  ad-hoc/workbench/export_calibration_sample.py
 b1889951521900a2  ad-hoc/workbench/extract_private_settings.py
 4e5c332f2f12c73f  ad-hoc/workbench/flow_helpers.py
 4e5d7bca3f46a96a  ad-hoc/workbench/gap_probe.py
-f125b7132bbae6aa  ad-hoc/workbench/gate_cache.py
+40d6f491b3d00769  ad-hoc/workbench/gate_cache.py
 777857f4ed6bc653  ad-hoc/workbench/harness_report.py
 3199cf5d127a68ef  ad-hoc/workbench/impact_map.py
 d20edb2c1780b325  ad-hoc/workbench/import_audit.py
@@ -94,7 +94,7 @@ cda039ee17153432  ad-hoc/workbench/test_baseline_snapshot.py
 3408c80a1eff9f43  ad-hoc/workbench/test_book.py
 334b4912513b2b78  ad-hoc/workbench/test_buyside.py
 4fb3c7a8f756b2d8  ad-hoc/workbench/test_chat_lookup.py
-4716b9cb3a1dc2f3  ad-hoc/workbench/test_claims.py
+f3eddf98d7298f01  ad-hoc/workbench/test_claims.py
 abf0a649725fb5b9  ad-hoc/workbench/test_codemap.py
 1eedbd76cd5a2bd5  ad-hoc/workbench/test_config_report.py
 98f3d1826bb53492  ad-hoc/workbench/test_dashscope_connectivity.py
@@ -102,7 +102,7 @@ abf0a649725fb5b9  ad-hoc/workbench/test_codemap.py
 6cc98a71567cf381  ad-hoc/workbench/test_date_labels.py
 0c1b503211658fe2  ad-hoc/workbench/test_deck_lineage.py
 5cd6129431f72c6d  ad-hoc/workbench/test_deck_peek.py
-bb896ff5de6b3764  ad-hoc/workbench/test_deck_review.py
+69ef5b82015007ef  ad-hoc/workbench/test_deck_review.py
 7a026d3f818a5461  ad-hoc/workbench/test_delivery_decision.py
 54bc4577b6e46b85  ad-hoc/workbench/test_evidence_contract.py
 78d180183bc055ef  ad-hoc/workbench/test_explore.py
@@ -172,7 +172,7 @@ a84abc305c47f663  fdd_utils/agent/issues.py
 1305ee126e9f381a  fdd_utils/agent/knowledge.py
 5304d9a04a1576cb  fdd_utils/agent/layout.py
 4430d127323d844d  fdd_utils/agent/lengths.py
-f2f187ed60bc861b  fdd_utils/agent/overview.py
+e2feb97310c66ec0  fdd_utils/agent/overview.py
 e88d25966e8f568e  fdd_utils/agent/playbooks.py
 ac2e2ad1af7b3a8f  fdd_utils/agent/probe.py
 4b79838b69fc7b5b  fdd_utils/agent/routing.py
@@ -184,7 +184,7 @@ c7417241a0bf51c7  fdd_utils/agent/session.py
 7df31f64b2e31af9  fdd_utils/agent/updates.py
 9cc695a70bd4d61b  fdd_utils/agent/workspace.py
 08382465795c3f7e  fdd_utils/ai/__init__.py
-9ae3e6c67db2fe09  fdd_utils/ai/claims.py
+e635465eeb1aebaf  fdd_utils/ai/claims.py
 38d7f7c636d93cea  fdd_utils/ai/client.py
 4a3d10c245f82315  fdd_utils/ai/config.py
 0e3a673b077436f2  fdd_utils/ai/evidence_contract.py

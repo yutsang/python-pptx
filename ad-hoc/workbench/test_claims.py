@@ -3130,5 +3130,32 @@ class ReviewOf1f496ac20261211(unittest.TestCase):
         self.assertEqual(grading.pick(outcome), [1, 2])
 
 
+class ReviewOfE41892f20261211(unittest.TestCase):
+    """A review of e41892f, and the client deck made with it: the sentence 均为银行存款 over a tab whose lines are English was still black."""
+
+    def test_a_change_between_the_balance_and_all_of_it_does_not_hide_the_balance(self):
+        rows = [("银行存款", "detail", {P1: 4_000_000, P2: 4_570_000}), ("其他货币资金", "detail", {P1: 3_000_000, P2: 3_331_000}), ("Total", "total", {P1: 7_000_000, P2: 7_901_000})]
+        c = build(rows, notes=[], account="货币资金", sheet="Cash")
+        cites = [ref(c, P2), ref(c, P2, "银行存款"), ref(c, P2, "其他货币资金")]
+        self.assertIn("ALL_IS_ONE_LINE", codes(verdict("2025年12月31日货币资金余额为790.1万元，较上年末增加90.1万元，均为银行存款。", c, cites, [P2])))
+
+    def test_lines_of_an_english_tab_are_named_in_chinese_by_the_decks_own_glossary(self):
+        rows = [("Deposits with banks", "detail", {P1: 4_000_000, P2: 4_570_000}), ("Other monetary funds", "detail", {P1: 3_000_000, P2: 3_331_000}),
+                ("Total", "total", {P1: 7_000_000, P2: 7_901_000})]
+        c = build(rows, notes=[], account="货币资金", sheet="Cash")
+        cites = [ref(c, P2), ref(c, P2, "Deposits with banks"), ref(c, P2, "Other monetary funds")]
+        self.assertIn("ALL_IS_ONE_LINE", codes(verdict("2025年12月31日货币资金余额为790.1万元，均为银行存款。", c, cites, [P2])), "the client deck's sentence")
+        self.assertNotIn("ALL_IS_ONE_LINE", codes(verdict("2025年12月31日货币资金余额为790.1万元，均为银行存款及其他货币资金。", c, cites, [P2])), "both lines named")
+        only = [("Deposits with banks", "detail", {P1: 7_000_000, P2: 7_901_000}), ("Other monetary funds", "detail", {P1: 0, P2: 0}), ("Total", "total", {P1: 7_000_000, P2: 7_901_000})]
+        c2 = build(only, notes=[], account="货币资金", sheet="Cash")
+        self.assertNotIn("ALL_IS_ONE_LINE", codes(verdict("2025年12月31日货币资金余额为790.1万元，均为银行存款。", c2, [ref(c2, P2), ref(c2, P2, "Deposits with banks")], [P2])), "it is all bank deposits")
+
+    def test_a_word_of_two_characters_in_the_glossary_does_not_say_which_line_a_sentence_means(self):
+        rows = [("Deposits with banks", "detail", {P1: 4_000_000, P2: 4_570_000}), ("Other", "detail", {P1: 3_000_000, P2: 3_331_000}), ("Total", "total", {P1: 7_000_000, P2: 7_901_000})]
+        c = build(rows, notes=[], account="货币资金", sheet="Cash")
+        self.assertEqual(cl._in_chinese("Other"), ())
+        self.assertNotIn("ALL_IS_ONE_LINE", codes(verdict("2025年12月31日货币资金余额为790.1万元，均为其他货币资金。", c, [ref(c, P2)], [P2])))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

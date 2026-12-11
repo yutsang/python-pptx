@@ -156,9 +156,14 @@ _AMOUNT_TOKEN = re.compile(r"\d[\d,]*\.\d+|\d{1,3}(?:,\d{3})+|\d+(?=\s*(?:万|�
 
 
 def _wording(text: str) -> str:
-    """A sentence's own words, for comparing two: without its figures, spaces and punctuation, lower case, a plural taken off a word ("month" and
-    "months" are one)."""
-    return re.sub(r"\d[\d,]*(?:\.\d+)?|[\s,.%:：，。；;、()（）\-]", "", re.sub(r"\b([a-z]{4,})s\b", r"\1", str(text or "").lower()))
+    """A sentence's own words, for comparing two: without its amounts (compared on their own), spaces and punctuation, lower case, a plural taken off a
+    word ("month" and "months" are one). Years, percentages and other numbers stay: 50% and 100%, 2024 and 2025 are not the same words (a review of e41892f)."""
+    return re.sub(r"[\s,.%:：，。；;、()（）\-]", "", _AMOUNT_TOKEN.sub("", re.sub(r"\b([a-z]{4,})s\b", r"\1", str(text or "").lower())))
+
+
+#: Words whose deletion changes what a sentence says, and not only how much of it is said: a negation ("was not restricted" -> "was restricted"), or the
+#: words that give a scope or an addition ("应收…及应付…合计" -> "应付"). A sentence that lost one of these is another sentence, and the band keeps it.
+_CHANGES_THE_MEANING = re.compile(r"not|no|never|without|except|only|and|total|未|不|无|没|非|否|及|和|与|合计|仅|只|除")
 
 
 def _only_takes_away(earlier: str, later: str) -> bool:
@@ -169,7 +174,12 @@ def _only_takes_away(earlier: str, later: str) -> bool:
     not seen at all. So only the pure subset is a repeat."""
     if not later:
         return False
-    return all(tag in ("equal", "delete") for tag, *_ in SequenceMatcher(None, earlier, later, autojunk=False).get_opcodes())
+    opcodes = SequenceMatcher(None, earlier, later, autojunk=False).get_opcodes()
+    if not all(tag in ("equal", "delete") for tag, *_ in opcodes):
+        return False
+    # Words taken out that carry a negation or a scope make it another sentence. A word list again, but in the one direction that costs nothing: a
+    # sentence kept by mistake is a line shown twice, which a person sees. This is the last list of it; the rule above is the rule.
+    return not any(_CHANGES_THE_MEANING.search(earlier[i1:i2]) for tag, i1, i2, _j1, _j2 in opcodes if tag == "delete")
 
 
 def kept_sentences(claims: List[Dict[str, Any]], verdicts: List[Dict[str, Any]], budget: float) -> List[tuple]:

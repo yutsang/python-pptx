@@ -870,7 +870,13 @@ class OverviewBandSaysEachThingOnce(unittest.TestCase):
                               ("长期应付款科目未确认融资费用4,509.8万元。", "长期应付款余额为4,509.8万元（未确认当期利息）。"),
                               ("2025年末应收关联方款项457.0万元，应付关联方款项已结清。", "2025年末应付关联方款项457.0万元。"),
                               ("Operating costs for the 1 month ended 31 January 2026 were CNY1.30 million.", "Operating costs for the 1 month ended 31 January 2026 were not CNY1.30 million."),
-                              ("借款1.90亿元，较上年末持平。", "借款1.90亿元，较上年末持平，已全部受限。")):
+                              ("借款1.90亿元，较上年末持平。", "借款1.90亿元，较上年末持平，已全部受限。"),
+                              # a review of e41892f: the words taken out are the negation, a figure that is not an amount, or the scope
+                              ("Cash at bank and on hand of CNY7.90 million was not restricted.", "Cash at bank and on hand of CNY7.90 million was restricted."),
+                              ("截至2026年1月31日，长期借款余额1.90亿元未逾期。", "截至2026年1月31日，长期借款余额1.90亿元逾期。"),
+                              ("截至2026年1月31日，应收账款余额为23.8万元，坏账准备计提比例为50%。", "截至2026年1月31日，应收账款余额为23.8万元，坏账准备计提比例为100%。"),
+                              ("2024年度营业收入为100.0万元。", "2025年度营业收入为100.0万元。"),
+                              ("2025年末应收关联方款项及应付关联方款项合计457.0万元。", "2025年末应付关联方款项457.0万元。")):
             self.assertEqual(kept(first, second), 2, second)
         for first, second in (("Operating costs for the 1 month ended 31 January 2026 were CNY1.30 million.", "Operating costs for the 1 months ended 31 January 2026 were CNY1.30 million."),
                               ("2024年度营业外收入为10万元。", "2024年营业外收入10万元。"), ("甲为3千万元。", "甲为3千万元。")):

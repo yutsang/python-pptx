@@ -125,7 +125,8 @@ def install(cache_dir: str) -> None:
 def _is_constant_name(attribute: str) -> bool:
     # A dict named _CACHE is filled by the read itself (`visibility._CACHE`, `facts._CACHE`): watching its content as a constant made every process that had
     # read one book see the next test as "patched" and read for real (gate wall 329 s -> 564 s, 2026-12-11, measured by `CHANGED BY A REAL LOAD`).
-    # A cache is not an input of the read, so only its identity is watched (a test that replaces the dict still counts).
+    # A cache is not an input of the read, so only its identity is watched (a test that replaces the dict still counts). Known limit, left as it is
+    # (a review of e41892f): a test that writes into such a dict in place (patch.dict) is not seen; no suite does, and a read cannot tell that from its own fill.
     return attribute.upper() == attribute and any(ch.isalpha() for ch in attribute)
 
 
