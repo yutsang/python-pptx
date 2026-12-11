@@ -2960,8 +2960,10 @@ class ReviewOf59763de20261211(unittest.TestCase):
         n1 = c.notes[0]["ref"]
         text = "2025年12月31日，累计借款205.88百万美元，未还本金约198.87百万美元。"
         v = verdict(text, c, [n1, ref(c, P2)], [P2])
-        self.assertEqual(codes(v), {"CURRENCY_MISMATCH"}, "205.88 is the note's figure and 198.87 the table's, both in yuan")
-        self.assertEqual({f["grade"] for f in v["findings"] if f["severity"] == "failed"}, {"contradicts"})
+        self.assertEqual(codes(v), {"CURRENCY_MISMATCH", "AMOUNT_UNMATCHED"},
+                         "198.87 is the table's figure in yuan: a clash; 205.88 is the note's, which says no currency, so it only is not a figure of the book")
+        grades = {f["code"]: f["grade"] for f in v["findings"] if f["severity"] == "failed"}
+        self.assertEqual(grades, {"CURRENCY_MISMATCH": "contradicts", "AMOUNT_UNMATCHED": "unsupported"})
         ok = verdict("2025年12月31日，累计借款205.88百万元，未还本金约198.87百万元。", c, [n1, ref(c, P2)], [P2])
         self.assertEqual(ok["verdict"], "verified", ok["findings"])
         Grade20261210.legacy  # the same helper the grade tests use
@@ -3023,6 +3025,109 @@ class ReviewOf59763de20261211(unittest.TestCase):
         self.assertEqual([(f["written"], f["period"]) for f in cl.currency_conflicts(c)], [("3,000.5万", p0)], "the same period: a clash")
         coarse = build([("借款", "detail", {P1: 1_490_000, P2: 1_490_000}), ("Total", "total", {P1: 1_490_000, P2: 1_490_000})], notes=["借款额度为1百万美元。"])
         self.assertEqual(cl.currency_conflicts(coarse), [], "1百万 says one digit: 1,490,000 is not it")
+
+
+class ReviewOf1f496ac20261211(unittest.TestCase):
+    """What a review of 1f496ac found, each reproduced before it was changed (2026-12-11, the second round on the same rules)."""
+
+    def test_a_note_that_says_no_currency_cannot_make_a_dollar_sentence_a_clash(self):
+        """A note in "$", and one that writes 美元 once for two amounts, were read as yuan, and the sentence that repeated them correctly was locked red."""
+        rows = [("借款", "detail", {P1: 100, P2: 1_980_000}), ("Total", "total", {P1: 100, P2: 1_980_000})]
+        c = build(rows, notes=["借款本金$1.98 million"])
+        v = verdict("2025年12月31日，借款本金USD1.98 million。", c, [c.notes[0]["ref"]], [P2])
+        self.assertNotIn("CURRENCY_MISMATCH", codes(v), "a bare $ is dollars")
+        self.assertEqual([(a["written"], a["currency"]) for a in cl.note_figures({"text": "两笔美元借款本金分别为198.87百万及12.35百万美元"}, [P2])["amounts"]],
+                         [("198.87百万", "USD"), ("12.35百万", "USD")], "the currency written once after two amounts is both's")
+        self.assertEqual([cl._currency_at("100万元及50万美元", 0, 4), cl._currency_at("100万元及50万美元", 5, 9)], ["CNY", "USD"], "but not when the first is in yuan")
+        rows = [("中行", "detail", {P1: 100, P2: 198_870_238.82}), ("Total", "total", {P1: 100, P2: 198_870_238.82})]
+        c = build(rows, notes=["累计借款198.87百万元，未还本金198.87百万元"])
+        wrong = verdict("2025年12月31日，累计借款198.87百万美元。", c, [c.notes[0]["ref"], ref(c, P2)], [P2])
+        self.assertIn("CURRENCY_MISMATCH", codes(wrong), "a note that says 元 and a table in yuan: a clash")
+        other_year = build([("中行", "detail", {P1: 198_870_238.82, P2: 100}), ("Total", "total", {P1: 198_870_238.82, P2: 100})], notes=[])
+        v = verdict("2025年12月31日，借款本金198.87百万美元。", other_year, [ref(other_year, P2)], [P2])
+        self.assertNotIn("CURRENCY_MISMATCH", codes(v), "the same figure in yuan sits in another year")
+
+    def test_the_zeros_after_a_decimal_point_are_digits_that_say_something(self):
+        for written, digits in (("200.00百万", 5), ("1,200.0万", 5), ("0.125", 3), ("300万", 1), ("1,500万", 2), ("198.87百万", 5), ("１．２５百万", 3)):
+            self.assertEqual(cl._significant_digits(written), digits, written)
+        rows = [("借款", "detail", {P1: 1, P2: 200_000_000}), ("Total", "total", {P1: 1, P2: 200_000_000})]
+        c = build(rows, notes=["「2025」未还本金为200.00百万美元。"])
+        self.assertEqual([f["written"] for f in cl.currency_conflicts(c)], ["200.00百万"])
+
+    def test_all_of_it_is_one_line_only_where_the_object_is_the_lines_it_names(self):
+        rows = [("银行存款", "detail", {P1: 4_000_000, P2: 4_570_000}), ("其他货币资金", "detail", {P1: 3_000_000, P2: 3_000_000}),
+                ("库存现金", "detail", {P1: 0, P2: 331_000}), ("Total", "total", {P1: 7_000_000, P2: 7_901_000})]
+        c = build(rows, notes=[], account="货币资金", sheet="Cash")
+        cites = [ref(c, P2), ref(c, P2, "银行存款"), ref(c, P2, "其他货币资金"), ref(c, P2, "库存现金")]
+        for right in ("2025年12月31日货币资金余额为790.1万元，均为银行存款、其他货币资金及库存现金。",
+                      "2025年12月31日货币资金余额为790.1万元，其中银行存款457.0万元，其余333.1万元均为其他货币资金。",
+                      "2025年12月31日货币资金余额为790.1万元，其中活期部分均为银行存款对应的协定存款。",
+                      "2025年12月31日货币资金余额为790.1万元（含其他货币资金300.0万元），上年末货币资金700.0万元均为银行存款。"):
+            self.assertNotIn("ALL_IS_ONE_LINE", codes(verdict(right, c, cites, [P2])), right)
+        wrong = verdict("2025年12月31日货币资金余额为790.1万元，均为银行存款、库存现金。", c, cites, [P2])
+        self.assertIn("ALL_IS_ONE_LINE", codes(wrong), "two of the three lines named is still not the balance")
+
+    def test_a_period_in_a_bracket_of_its_own_is_the_amounts_and_a_date_an_event_happened_on_is_not(self):
+        def year_month(text):
+            a = cl.text_amounts(text)[-1]
+            m = cl.attached_period(text, a["start"], a["end"], cl.period_mentions(text))
+            return (m.get("year"), m.get("month")) if m else None
+        self.assertEqual(year_month("2025年度营业成本为1,315.2万元，本期营业成本（2026年1月）为130.1万元；同期物业管理费为9.6万元。"), (2026, 1))
+        self.assertEqual(year_month("2026年1月营业成本为130.1万元，目标公司成立于2024年3月，同期物业管理费为9.6万元。"), (2026, 1))
+        self.assertEqual(year_month("2026年1月营业成本为130.1万元（房屋建筑物于2024年3月完工转固），其中物业管理费为9.6万元。"), (2026, 1))
+        self.assertEqual(year_month("甲所22.36万元（含2025年审计费18.36万元）"), (2025, None), "the amount inside the bracket is under the bracket's date")
+        self.assertEqual(year_month("余额130万元（2025年12月31日）"), (2025, 12), "a period that follows the amount in a bracket labels it")
+
+    def test_a_provision_account_is_not_a_forecast(self):
+        c = build(notes=[])
+        v = verdict("2025年12月31日预计负债余额为120.0万元。", c, [ref(c, P2)], [P2])
+        self.assertNotIn("CAUSE_UNSUPPORTED", codes(v))
+
+    def test_the_adjustment_guard_does_not_read_across_amounts_or_years(self):
+        rows = [("Bank loan", "detail", {P1: 199_862_079.55, P2: 198_870_238.82}), ("Management adjustment", "detail", {P1: -6_803_815.47, P2: -8_760_803.64}),
+                ("Total", "total", {P1: 193_058_264.08, P2: 190_109_435.18})]
+        c = build(rows, notes=[], account="Long-term loans", sheet="LTL")
+        cites = [ref(c, P2, "Bank loan"), ref(c, P2, "Management adjustment"), ref(c, P2)]
+        v = verdict("At 31 December 2025, the adjusted balance of CNY190 million included an adjustment of negative CNY8.76 million.", c, cites, [P2])
+        self.assertNotIn("ADJUSTMENT_AS_BALANCE", {f["code"] for f in v["findings"]}, "the adjusted balance is the first figure, not the second")
+        rows = [("中行", "detail", {P1: 199_862_079.55, P2: 198_870_238.82}), ("工行", "detail", {P1: 8_761_000, P2: 0}), ("管理层调整", "detail", {P1: -6_803_815.47, P2: -8_760_803.64}),
+                ("Total", "total", {P1: 201_819_264, P2: 190_109_435.18})]
+        c = build(rows, notes=[], account="长期借款", sheet="LTL")
+        cites = [ref(c, P2, "中行"), ref(c, P2, "管理层调整"), ref(c, P2)]
+        v = verdict("2025年12月31日，对中行的借款1.99亿元，管理层调整后余额为负876.1万元。", c, cites, [P2])
+        self.assertIn("ADJUSTMENT_AS_BALANCE", {f["code"] for f in v["findings"] if f["severity"] == "review"}, "an unrelated line of another year does not excuse it")
+
+    def test_percent_and_unit_text_is_read_as_written(self):
+        from fdd_utils.ai import validator as V
+        self.assertEqual([p["value"] for p in cl.text_percents("占比为１２．５％")], [12.5])
+        self.assertEqual(V.display_half_ulp("１９８．８７百万"), 5000.0)
+        self.assertEqual([s["value"] for s in cl.text_amounts("1.5億及500萬元")], [150_000_000.0, 5_000_000.0], "traditional 億 and 萬")
+
+    def test_an_english_subtraction_a_currency_label_and_more_verbs_are_not_signs(self):
+        def sign(text):
+            return [s.get("sign") or "" for s in cl.text_amounts(text)][-1]
+        self.assertEqual(sign("gross revenue of CNY10.00 million minus CNY1.30 million of rebates."), "", "arithmetic")
+        self.assertEqual(sign("stood at minus CNY7.07 million."), "-")
+        self.assertEqual(sign("Bank loan - USD1.30 million"), "", "a label and its currency")
+        self.assertEqual(sign("Operating profit remained - CNY1.30 million"), "-")
+        self.assertEqual(sign("The target recorded negative net assets of CNY7.07 million"), "-")
+
+    def test_a_note_of_a_year_the_table_does_not_have_is_history(self):
+        p0 = "2024-12-31"
+        rows = [("应付利息", "detail", {p0: 1_000_000, P2: 3_055_000}), ("Total", "total", {p0: 1_000_000, P2: 3_055_000})]
+        for note in ("2024年授信额度为305.5万美元。", "「2022」历史授信额度为305.5万美元。"):
+            c = build(rows, notes=[note], periods=(p0, P2))
+            self.assertEqual(cl.currency_conflicts(c), [], note)
+        c = build(rows, notes=["2025年授信额度为305.5万美元。"], periods=(p0, P2))
+        self.assertEqual([f["period"] for f in cl.currency_conflicts(c)], [P2], "the year the table has: a clash")
+
+    def test_a_reading_is_not_asked_for_where_the_answer_is_known(self):
+        from fdd_utils.agent import grading
+        outcome = {"verdicts": [{"verdict": "failed", "findings": [{"severity": "failed", "dimension": "amounts", "code": "CURRENCY_MISMATCH"}]},
+                                {"verdict": "failed", "findings": [{"severity": "failed", "dimension": "amounts", "code": "AMOUNT_UNMATCHED"}]},
+                                {"verdict": "failed", "findings": [{"severity": "failed", "dimension": "amounts", "code": "CURRENCY_MISMATCH"},
+                                                                   {"severity": "failed", "dimension": "amounts", "code": "AMOUNT_UNMATCHED"}]}]}
+        self.assertEqual(grading.pick(outcome), [1, 2])
 
 
 if __name__ == "__main__":

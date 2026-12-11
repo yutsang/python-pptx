@@ -159,7 +159,8 @@ _EN_SCALE = {"billion": 1e9, "bn": 1e9, "million": 1e6, "mn": 1e6, "m": 1e6, "th
 
 def display_half_ulp(written: str) -> float:
     """Half the last place of `written`, in base units. 0.0 if unreadable."""
-    match = _WRITTEN_NUMBER.search(str(written or ""))
+    written = ascii_figures(str(written or ""))                # a full-width point ended the number at "１９８" and the half-ulp came out 100 times too big
+    match = _WRITTEN_NUMBER.search(written)
     if not match:
         return 0.0
     decimals = len(match.group(2) or "")
@@ -189,8 +190,8 @@ def ascii_figures(text: str) -> str:
 
 _AMT_QIANWAN = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*千[万萬]")
 _AMT_BAIWAN = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*百[万萬]")
-_AMT_YI = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*亿")
-_AMT_WAN = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*万")
+_AMT_YI = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*[亿億]")
+_AMT_WAN = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*[万萬]")
 _AMT_CUR_PREFIX = re.compile(r"(?:CNY|RMB|USD|HKD|US\$|\$|人民币|人民幣)\s*(\d[\d,]*(?:\.\d+)?)", re.IGNORECASE)
 _AMT_GROUPED = re.compile(r"(?<![\d.])(\d{1,3}(?:,\d{3})+(?:\.\d+)?)")
 # The suffixes the model actually writes, which nothing here used to read: the

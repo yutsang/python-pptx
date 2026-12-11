@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+from difflib import SequenceMatcher
 from typing import Any, Dict, List, Optional
 
 from ..ai import claims as cl
@@ -151,28 +152,24 @@ def _check(session: Any, claims: List[Dict[str, Any]], allowed: Dict[str, set]) 
 
 
 #: a figure with a decimal or a thousands comma, or a whole number that stands before a unit ("10万元", "CNY598k"), which the first form missed
-_AMOUNT_TOKEN = re.compile(r"\d[\d,]*\.\d+|\d{1,3}(?:,\d{3})+|\d+(?=\s*(?:万|亿|元|million|billion|k\b))")
+_AMOUNT_TOKEN = re.compile(r"\d[\d,]*\.\d+|\d{1,3}(?:,\d{3})+|\d+(?=\s*(?:万|亿|元|千万|百万|million|billion|k\b|m\b))")
 
 
-#: words and characters that carry no fact of their own: a sentence that differs from an earlier one by these alone says the same thing
-_STOP_WORDS = frozenset({"a", "an", "the", "in", "on", "at", "of", "for", "to", "by", "and", "or", "was", "were", "is", "are", "be", "been", "as", "with", "from",
-                        "that", "which", "its", "it", "this", "these", "month", "ended"})
-_NEGATIONS = frozenset("未无不非没否")
+def _wording(text: str) -> str:
+    """A sentence's own words, for comparing two: without its figures, spaces and punctuation, lower case, a plural taken off a word ("month" and
+    "months" are one)."""
+    return re.sub(r"\d[\d,]*(?:\.\d+)?|[\s,.%:：，。；;、()（）\-]", "", re.sub(r"\b([a-z]{4,})s\b", r"\1", str(text or "").lower()))
 
 
-def _letters(text: str) -> set:
-    """What a sentence says besides its figures, as units that can be compared: the characters of Chinese text, the pair of characters around each
-    negation (未确认 is not 已确认), and the words of the rest with a plural taken off ("month" and "months" are one) and the words that carry nothing
-    left out. A set of single characters alone read "目标公司未确认4,509.8万元利润分配" as said by "未分配利润累计亏损4,509.8万元，目标公司已确认利润分配"
-    (未 is in 未分配) and dropped the opposite sentence (a review of 59763de); pairs of all neighbouring characters, the first version, let a short new fact
-    at the end of a repeated sentence ("，逾期", "已全部受限", "... nil") count as a repeat because it added two pairs (review of fc289d7) and then split
-    a plain paraphrase into new units ("2024年度…为10万元" and "2024年…10万元")."""
-    bare = re.sub(r"[\d,.%:：，。；;、()（）]", " ", text.lower())
-    units = {ch for ch in bare if "\u4e00" <= ch <= "\u9fff"}
-    for run in re.findall(r"[\u4e00-\u9fff]+", bare):
-        units |= {run[i:i + 2] for i in range(len(run) - 1) if run[i] in _NEGATIONS or run[i + 1] in _NEGATIONS}
-    units |= {w for w in ((w[:-1] if len(w) > 3 and w.endswith("s") else w) for w in re.findall(r"[a-z]+", bare)) if w not in _STOP_WORDS}
-    return units
+def _only_takes_away(earlier: str, later: str) -> bool:
+    """True when `later` is `earlier` with words taken out and nothing put in or changed: a sentence said again, shorter. A set of characters, then of
+    pairs, then of words without stop words, each kept deleting a different fact in a review after review (fc289d7, 59763de, 1f496ac: 已 -> 未 when 未 was
+    elsewhere in the sentence, "due from" -> "due to", "未确认融资费用" -> "未确认当期利息"). A word that is put in, or one that is changed for another, is
+    a statement of its own; what the band loses to a sentence it keeps twice is a repeated line a person sees, and a fact it loses to one it dropped is
+    not seen at all. So only the pure subset is a repeat."""
+    if not later:
+        return False
+    return all(tag in ("equal", "delete") for tag, *_ in SequenceMatcher(None, earlier, later, autojunk=False).get_opcodes())
 
 
 def kept_sentences(claims: List[Dict[str, Any]], verdicts: List[Dict[str, Any]], budget: float) -> List[tuple]:
@@ -181,27 +178,25 @@ def kept_sentences(claims: List[Dict[str, Any]], verdicts: List[Dict[str, Any]],
     1 month ended" and "the 1 months ended" on a client deck, 2026-12-11)."""
     kept: List[tuple] = []
     seen: set = set()
-    said: List[tuple] = []                       # (account, amounts, cites, letters) of each kept sentence
+    said: List[tuple] = []                       # (account, amounts, cites, wording) of each kept sentence
     used = 0
     for c, v in zip(claims, verdicts):
         text_ = str(c.get("text") or "").strip()
         if v.get("verdict") not in ("verified", "verified_inference") or text_ in seen:
             continue                # a sentence written twice was kept twice on the client file
         account = str(c.get("account") or "")
-        amounts, cites, letters = frozenset(_AMOUNT_TOKEN.findall(text_)), frozenset(c.get("cites") or []), _letters(text_)
+        amounts, cites, words = frozenset(_AMOUNT_TOKEN.findall(text_)), frozenset(c.get("cites") or []), _wording(text_)
         # Again, and not another sentence: the same ACCOUNT (a ref is only meant within its account: F1 of the long-term loans is not F1 of the
-        # loans due in a year, review of 2026-12-11), the same amounts out of the same cited figures, and nothing said in it that the earlier one did
-        # not say (a second sentence about the same 1.90亿元 that gives the security and says nothing is overdue is new). "Nothing" is no new
-        # character of Chinese text and no new word (a plural is not one): a share of the sentence let "... is frozen" and "已全部受限" go unsaid, and a
-        # count of new pairs of letters let "，逾期" go (reviews of 1e0f2ca and fc289d7, 2026-12-11).
-        if amounts and any(account == acct and amounts <= a and cites <= k and not (letters - seen_letters)
-                           for acct, a, k, seen_letters in said):
+        # loans due in a year, review of 2026-12-11), the same amounts out of the same cited figures, and nothing put in or changed (a second sentence
+        # about the same 1.90亿元 that gives the security, or says nothing is overdue, is new): the sentence is the earlier one with words taken out.
+        if amounts and any(account == acct and amounts <= a and cites <= k and _only_takes_away(seen_words, words)
+                           for acct, a, k, seen_words in said):
             continue
         if kept and used + len(text_) > budget * 1.15:
             break                   # the band's size, not the prompt's request: one model wrote 271 characters for 140
         kept.append((c, v))
         seen.add(text_)
-        said.append((account, amounts, cites, letters))
+        said.append((account, amounts, cites, words))
         used += len(text_)
     return kept
 

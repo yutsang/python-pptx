@@ -449,6 +449,44 @@ class LoadCache(unittest.TestCase):
                 self.assertTrue(self.gc._extraction_is_patched(originals), what)
             self.assertFalse(self.gc._extraction_is_patched(originals), f"{what}: put back, the copy answers again")
 
+    def test_a_lazy_submodule_a_module_the_load_calls_a_constant_changed_in_place_and_an_init_are_watched_too(self):
+        """A review of 1f496ac: the cache gave the copy of the unpatched read for each of these."""
+        from unittest import mock
+        import fdd_utils.keyword_registry as registry
+        import fdd_utils.run_identity as run_identity
+        import fdd_utils.workbook.supporting as supporting
+        from fdd_utils.ai.evidence_contract import EvidenceContract
+        originals = self.gc._the_extraction_as_it_is()
+        lazy = next(n for n in dir(supporting) if not n.startswith("_") and callable(getattr(supporting, n)) and getattr(getattr(supporting, n), "__module__", "") == supporting.__name__)
+        for what, patch in (("a submodule the session imports when it needs it", mock.patch.object(supporting, lazy)),
+                            ("a module SourceSession.load calls", mock.patch.object(run_identity, "build_identity")),
+                            ("__init__ of a watched class", mock.patch.object(EvidenceContract, "__init__", lambda *a, **k: None))):
+            with patch:
+                self.assertTrue(self.gc._extraction_is_patched(originals), what)
+        listed = next(getattr(registry, n) for n in dir(registry) if n.isupper() and isinstance(getattr(registry, n), list))
+        listed.append("not a keyword")
+        try:
+            self.assertTrue(self.gc._extraction_is_patched(originals), "a list changed in place")
+        finally:
+            listed.pop()
+        self.assertFalse(self.gc._extraction_is_patched(originals))
+
+    def test_a_cache_the_read_fills_is_not_a_constant_changed_in_place(self):
+        """The first gate run that watched constants by content took the gate from 329 s to 564 s: `visibility._CACHE` and `facts._CACHE` are filled by every
+        real read, so the next test saw a "patched" read and read for real. Replacing the dict itself still counts."""
+        from unittest import mock
+        import fdd_utils.workbook.visibility as visibility
+        originals = self.gc._the_extraction_as_it_is()
+        before = dict(visibility._CACHE)
+        visibility._CACHE["a-book-that-was-just-read"] = object()
+        try:
+            self.assertFalse(self.gc._extraction_is_patched(originals), "a read filled its cache: still the same read")
+            with mock.patch.object(visibility, "_CACHE", {}):
+                self.assertTrue(self.gc._extraction_is_patched(originals), "the dict itself replaced")
+        finally:
+            visibility._CACHE.clear()
+            visibility._CACHE.update(before)
+
     def test_an_entry_that_cannot_be_moved_into_place_leaves_no_temporary_file(self):
         from unittest import mock
         from fdd_utils.agent.session import SourceSession

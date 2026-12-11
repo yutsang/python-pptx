@@ -778,10 +778,12 @@ def _select_presentation_tables(
         # of 1e0f2ca and fc289d7, 2026-12-11).
         net_term = re.compile(r"(?:net book value|net carrying (?:amount|value)|carrying (?:amount|value)|净值|账面价值|账面净值|賬面價值|淨值)\s*[:：]?$", re.IGNORECASE)
         roll_term = re.compile(r"原值|累计折旧|累计摊销|^cost$|accumulated (?:depreciation|amortisation|amortization)", re.IGNORECASE)
-        # Roll-forward wording that stands for a roll only beside another sign of one: an impairment line ("存货减值准备") sits in an expense table too and
-        # made a 2.55M expense account read as a roll whose "net" was one 50,000 line (0.5%, the table dropped); a bare 成本 or 折旧 heads the sections
-        # of a roll that names no total ("成本", "折旧", "账面净值") and is a line of cost in an income statement (a review of 59763de).
-        weak_roll_term = re.compile(r"^(?:成本|折旧|摊销)$|减值准备|^impairment|provision for impairment", re.IGNORECASE)
+        # Roll-forward wording that stands for a roll only in company: a table is a roll of cost and depreciation when a row says 原值, 累计折旧 or cost on
+        # its own, or when it has a cost-like row AND a depreciation-like row AND a net row, all three ("资产成本", "折旧及摊销", "账面净值"). One impairment line
+        # ("存货减值准备", "坏账减值准备") beside one "…-账面净值" line is a list of lines with a provision in it, and read as a roll its "net" stood for a whole
+        # 2.55M account (0.5%, the table dropped): reviews of 59763de and 1f496ac, on an expense account and on a receivable.
+        cost_like = re.compile(r"原值|成本$|^cost|historical cost", re.IGNORECASE)
+        depreciation_like = re.compile(r"折旧|摊销|减值准备|depreciation|amorti[sz]ation|impairment", re.IGNORECASE)
 
         def net_label_of(label: Any) -> bool:
             text = re.sub(r"\s*[（(][^）)]*[）)]\s*$", "", str(label or "")).strip()
@@ -791,7 +793,7 @@ def _select_presentation_tables(
         has_net = any(net_label_of(r.get("label")) for r in (table.get("rows") or []))
         # only a balance-sheet account is a roll of cost and depreciation; the lines of an income-statement account are what the account is made of
         is_roll = balance_side and (any(roll_term.search(part) for part in parts_of)
-                                    or (has_net and any(weak_roll_term.search(part) for part in parts_of)))
+                                    or (has_net and any(cost_like.search(part) for part in parts_of) and any(depreciation_like.search(part) for part in parts_of)))
         per_period: Dict[str, float] = {}
         net_period: Dict[str, float] = {}
         in_net_section = False

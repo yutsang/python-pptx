@@ -37,9 +37,14 @@ UNCACHED_SUITES = ("test_extraction_reuse", "test_variants_build")
 #: A review of 59763de patched four more things a read depends on and got the copy of the unpatched read: a third-party reader
 #: (`openpyxl.load_workbook`), a method of a class (`EvidenceContract.to_dict`), a function of the session module that is not under the prefixes above
 #: (`fdd_utils.agent.session.find_financials_sheet`) and a module constant (`fdd_utils.keyword_registry.BS_END_KEYWORDS`). All four are watched now.
-_WATCHED_PREFIXES = ("fdd_utils.workbook", "fdd_utils.ai.facts", "fdd_utils.ai.evidence_contract", "fdd_utils.agent.session", "fdd_utils.keyword_registry")
+#: A review of 1f496ac found four more: a submodule of the workbook package imported only when the session first needs it (`fdd_utils.workbook.supporting`),
+#: three modules `SourceSession.load` calls (`agent.layout`, `agent.tab_context`, `run_identity`), a constant changed in place (`patch.dict`, `list.append`),
+#: and `__init__` of a watched class. The whole `fdd_utils.workbook` package is imported when the snapshot is taken, and a constant is kept with a digest of
+#: what is in it.
+_WATCHED_PREFIXES = ("fdd_utils.workbook", "fdd_utils.ai.facts", "fdd_utils.ai.evidence_contract", "fdd_utils.agent.session", "fdd_utils.keyword_registry",
+                     "fdd_utils.agent.layout", "fdd_utils.agent.tab_context", "fdd_utils.run_identity")
 _WATCHED_IMPORTS = ("fdd_utils.workbook", "fdd_utils.workbook.entity", "fdd_utils.ai.facts", "fdd_utils.ai.evidence_contract", "fdd_utils.agent.session",
-                    "fdd_utils.keyword_registry")
+                    "fdd_utils.keyword_registry", "fdd_utils.agent.layout", "fdd_utils.agent.tab_context", "fdd_utils.run_identity")
 _WATCHED_THIRD_PARTY = (("openpyxl", "load_workbook"), ("pandas", "read_excel"))
 
 
@@ -118,18 +123,42 @@ def install(cache_dir: str) -> None:
 
 
 def _is_constant_name(attribute: str) -> bool:
+    # A dict named _CACHE is filled by the read itself (`visibility._CACHE`, `facts._CACHE`): watching its content as a constant made every process that had
+    # read one book see the next test as "patched" and read for real (gate wall 329 s -> 564 s, 2026-12-11, measured by `CHANGED BY A REAL LOAD`).
+    # A cache is not an input of the read, so only its identity is watched (a test that replaces the dict still counts).
     return attribute.upper() == attribute and any(ch.isalpha() for ch in attribute)
 
 
+def _is_filled_by_the_read(attribute: str) -> bool:
+    return "CACHE" in attribute.upper()
+
+
+def _digest(value: Any) -> Optional[str]:
+    """What a list, dict or set holds, as a short digest, so that a constant changed in place is seen; None for anything else."""
+    if isinstance(value, (list, dict, set, tuple, frozenset)):
+        try:
+            return hashlib.sha1(repr(sorted(value, key=repr) if isinstance(value, (set, frozenset)) else value).encode("utf-8", "replace")).hexdigest()[:12]
+        except Exception:                                              # noqa: BLE001
+            return None
+    return None
+
+
 def _the_extraction_as_it_is() -> Dict[tuple, Any]:
-    """What the read runs as it is now, to be compared with later: {(module, name): the function or constant, (module, class, name): a member of a class
-    defined in the module}. A key is a module's attribute or a class's member."""
+    """What the read runs as it is now, to be compared with later: {(module, name): (the function or constant, a digest of a container's content),
+    (module, class, name): (a member of a class defined in the module, None)}."""
     import importlib
+    import pkgutil
     for module_name in _WATCHED_IMPORTS:
         try:
-            importlib.import_module(module_name)
+            module = importlib.import_module(module_name)
         except Exception:                                              # noqa: BLE001 -- a module that does not import has nothing to patch
             continue
+        if module_name == "fdd_utils.workbook":
+            for info in pkgutil.walk_packages(getattr(module, "__path__", []), module_name + "."):
+                try:
+                    importlib.import_module(info.name)                 # a submodule imported lazily is still part of the read
+                except Exception:                                      # noqa: BLE001
+                    continue
     out: Dict[tuple, Any] = {}
     for module_name, module in list(sys.modules.items()):
         if module is None or not module_name.startswith(_WATCHED_PREFIXES):
@@ -138,26 +167,27 @@ def _the_extraction_as_it_is() -> Dict[tuple, Any]:
             if attribute.startswith("__"):
                 continue
             if isinstance(value, type):
-                # The members of a class are watched where the class is part of the read (the workbook, the facts, the evidence contract). The session
-                # module's own are not: `SourceSession.load` is the one this cache replaces (every later look would see it as patched and the cache
-                # would never answer: the first run of this watch took the gate from 153 s to 964 s), and a test that patches another method of the
-                # session is not patching the read.
-                if getattr(value, "__module__", None) == module_name and not module_name.startswith("fdd_utils.agent.session"):
+                if getattr(value, "__module__", None) == module_name:
                     for member, held in list(vars(value).items()):
-                        if not member.startswith("__") and (callable(held) or isinstance(held, (staticmethod, classmethod, property))):
-                            out[(module_name, attribute, member)] = held
+                        # `SourceSession.load` is the one this cache replaces: every later look would see it as patched and the cache would never answer (the first
+                        # run of this watch took the gate from 153 s to 964 s). Everything else of the class is the read.
+                        if module_name == "fdd_utils.agent.session" and attribute == "SourceSession" and member == "load":
+                            continue
+                        if (not member.startswith("__") or member in ("__init__", "__new__")) and (callable(held) or isinstance(held, (staticmethod, classmethod, property))):
+                            out[(module_name, attribute, member)] = (held, None)
             elif callable(value) or _is_constant_name(attribute):
-                out[(module_name, attribute)] = value
+                out[(module_name, attribute)] = (value, None if _is_filled_by_the_read(attribute) else _digest(value))
     for module_name, attribute in _WATCHED_THIRD_PARTY:
         module = sys.modules.get(module_name)
         if module is not None and hasattr(module, attribute):
-            out[(module_name, attribute)] = getattr(module, attribute)
+            out[(module_name, attribute)] = (getattr(module, attribute), None)
     return out
 
 
 def _extraction_is_patched(originals: Dict[tuple, Any]) -> bool:
-    """True while a test has replaced a function, a method or a constant the read runs with a mock: a copy would answer it without running it."""
-    for key, original in originals.items():
+    """True while a test has replaced a function, a method or a constant the read runs with a mock, or changed a container in place: a copy would answer
+    it without running it."""
+    for key, (original, digest) in originals.items():
         module = sys.modules.get(key[0])
         if module is None:
             continue
@@ -165,8 +195,10 @@ def _extraction_is_patched(originals: Dict[tuple, Any]) -> bool:
             holder = getattr(module, key[1], None)
             if isinstance(holder, type) and vars(holder).get(key[2], original) is not original:
                 return True
-        elif getattr(module, key[1], original) is not original:
-            return True
+        else:
+            now = getattr(module, key[1], original)
+            if now is not original or (digest is not None and _digest(now) != digest):
+                return True
     return False
 
 

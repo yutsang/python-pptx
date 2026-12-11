@@ -47,7 +47,9 @@ def pick(outcome: Dict[str, Any]) -> List[int]:
         if v.get("verdict") != "failed":
             continue
         failed = [f for f in v.get("findings") or [] if f.get("severity") == "failed" and f.get("dimension") in cl._RED_DIMENSIONS]
-        if failed and not all(f.get("code") in cl.JUDGEABLE for f in failed):
+        # not a sentence whose refusals are all the binding reader's (JUDGEABLE), or all the ones no reading can clear (UNCLEARABLE: the answer is
+        # known before it is asked, and a paid call was made for it: a review of 1f496ac)
+        if failed and not all(f.get("code") in cl.JUDGEABLE or f.get("code") in cl.UNCLEARABLE for f in failed):
             out.append(n)
     return out[:MAX_PICKED]
 

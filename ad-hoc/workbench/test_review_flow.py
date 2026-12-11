@@ -532,6 +532,39 @@ class Comments(unittest.TestCase):
         self.assertFalse(at.exception, at.exception)
         self.assertEqual(len(self.work.source.dismissed_issues), 2, "both, with one reason")
 
+    def test_findings_that_are_not_one_problem_are_not_ticked_beforehand_and_the_form_starts_clean_after_a_dismissal(self):
+        """A review of 1f496ac: every finding ticked meant a blocking one went with the one the person meant, and an old reason and ticks came back after."""
+        import hashlib
+        self.addCleanup(self.work.source.dismissed_issues.clear)
+        decision = {"status": "blocked", "findings": [
+            {"code": "SOURCE_GAP", "severity": "review", "account": self.key, "message": "the workbook does not give: ageing (test)"},
+            {"code": "SEMANTIC_OBJECTION", "severity": "blocked", "account": self.key, "message": "the reviewer's objection stands (test)"}]}
+        at = self.run_app(decision=decision)
+        scope = hashlib.sha1(str(self.key).encode("utf-8")).hexdigest()[:8]
+        self.assertEqual(len(at.multiselect(key=f"dismiss_pick_{scope}").options), 2)
+        self.assertEqual(at.multiselect(key=f"dismiss_pick_{scope}").value, [], "nothing is ticked for the person")
+        from fdd_utils.delivery import dismissal_key
+        # `options` lists what the person reads (the formatted label); `select` wants the value the widget holds, the dismissal key.
+        # Inside a form nothing is sent until the button is clicked, so no run between the tick and the click (a run in between drops the tick).
+        at.multiselect(key=f"dismiss_pick_{scope}").select(dismissal_key("SOURCE_GAP", self.key, "the workbook does not give: ageing (test)"))
+        at.text_input(key=f"dismiss_reason_{scope}").set_value("ageing is not needed here")
+        self._submit(at).click().run()
+        self.assertEqual([v["code"] for v in self.work.source.dismissed_issues.values()], ["SOURCE_GAP"], "only the one that was ticked")
+        self.assertEqual(at.text_input(key=f"dismiss_reason_{scope}").value, "", "and the reason of the last one is not left in the box")
+        # What is left is one finding, and a lone finding is the one ticked beforehand; the tick of the one just dismissed is not carried over.
+        self.assertEqual([k.split("|")[0] for k in at.multiselect(key=f"dismiss_pick_{scope}").value], ["SEMANTIC_OBJECTION"], "nor the old tick")
+
+    def test_a_reason_of_punctuation_is_no_reason(self):
+        import hashlib
+        self.addCleanup(self.work.source.dismissed_issues.clear)
+        decision = {"status": "blocked", "findings": [{"code": "ACCOUNT_NOT_DRAFTED", "severity": "blocked", "account": self.key, "message": "has no accepted paragraph (test)"}]}
+        at = self.run_app(decision=decision)
+        scope = hashlib.sha1(str(self.key).encode("utf-8")).hexdigest()[:8]
+        at.text_input(key=f"dismiss_reason_{scope}").set_value("..")
+        self._submit(at).click().run()
+        self.assertEqual(self.work.source.dismissed_issues, {})
+        self.assertTrue(any("reason" in e.value for e in at.error))
+
     def test_a_finding_about_the_deck_as_a_whole_can_be_dismissed_at_the_end_of_the_page(self):
         """A review of 59763de: SUMMARY_SPLICED, TABLE_LABELS_NOT_TRANSLATED and the like belong to no account's tab and had nowhere to be set aside."""
         import hashlib

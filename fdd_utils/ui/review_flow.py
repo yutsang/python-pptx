@@ -1209,8 +1209,12 @@ def _dismiss_controls(work: Any, key: str, counting: List[Any], dismissed: List[
     options = {dismissal_key(f.code, f.account, f.message): f for f in counting}
     if options:
         scope = hashlib.sha1(str(key).encode("utf-8")).hexdigest()[:8]
+        # Picked beforehand only what is one problem: a lone finding, or the pair a red sentence makes (ACCOUNT_RESIDUAL_HALLUCINATION and ACCOUNT_NOT_ACCEPTED).
+        # Anything else is ticked by the person: a form that had every finding of the page ticked dismissed a blocking one with the summary's (a review of 1f496ac).
+        pair = {"ACCOUNT_RESIDUAL_HALLUCINATION", "ACCOUNT_NOT_ACCEPTED"}
+        default = list(options) if len(options) == 1 or {f.code for f in options.values()} <= pair else []
         with st.form(f"dismiss_form_{scope}", clear_on_submit=False):
-            picked = st.multiselect("Findings that do not hold", list(options), default=list(options), key=f"dismiss_pick_{scope}",
+            picked = st.multiselect("Findings that do not hold", list(options), default=default, key=f"dismiss_pick_{scope}",
                                     format_func=lambda k: f"{options[k].code}: {options[k].message[:160]}")
             reason = st.text_input("Why they do not hold", key=f"dismiss_reason_{scope}", placeholder="Why (kept with the deck's record), two characters or more")
             submitted = st.form_submit_button("Dismiss the selected findings")
@@ -1227,6 +1231,8 @@ def _dismiss_controls(work: Any, key: str, counting: List[Any], dismissed: List[
                 if failed:
                     st.error(failed[0])
                 else:
+                    for leftover in (f"dismiss_pick_{scope}", f"dismiss_reason_{scope}"):
+                        st.session_state.pop(leftover, None)         # the next finding of this account starts clean: no old reason, no old ticks
                     st.rerun()
     for d in dismissed:
         st.caption(f"Dismissed · **{d.get('code')}** · {d.get('reason')}")
@@ -1249,7 +1255,7 @@ def _deck_wide(work: Any, session_state: Any, accounts: List[str]) -> None:
     label = ("🔴 " if blocked else "⚠ ") + (f"{len(wide)} about the deck as a whole" if wide else "Dismissed, about the deck as a whole")
     with st.expander(label, expanded=False):
         for f in wide[:6]:
-            (st.error if f.get("severity") == "blocked" else st.warning)(f"{f.get('code')}: {f.get('message')}")
+            (st.error if f.get("severity") == "blocked" else st.warning)(f"{(str(f['account']) + ' · ') if f.get('account') else ''}{f.get('code')}: {f.get('message')}")
         if len(wide) > 6:
             st.caption(f"… and {len(wide) - 6} more")
         _dismiss_controls(work, "", [Finding(str(f["code"]), str(f["severity"]), str(f["message"]), str(f.get("account") or "")) for f in wide

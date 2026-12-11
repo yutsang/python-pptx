@@ -856,20 +856,25 @@ class OverviewBandSaysEachThingOnce(unittest.TestCase):
         kept = kept_sentences(claims, [{"verdict": "verified"}, {"verdict": "verified"}, {"verdict": "failed"}], budget=2000)
         self.assertEqual(len(kept), 1)
 
-    def test_a_sentence_that_says_the_opposite_is_not_a_repeat_and_a_paraphrase_is(self):
-        """A review of 59763de: 未 is a character of 未分配利润, so '目标公司未确认4,509.8万元利润分配' had no character the first sentence lacked and was left out."""
+    def test_a_sentence_is_a_repeat_only_when_it_is_nearly_the_same_words_and_adds_nothing(self):
+        """Reviews of 59763de and 1f496ac: a set of characters (then pairs of them, negations, stop words) kept deleting a different fact, one pattern after
+        another. The band loses a repeated line it shows twice, which a person sees; it must not lose a fact. So: nearly the same wording AND nothing new."""
         from fdd_utils.agent.overview import kept_sentences
         verified = [{"verdict": "verified"}, {"verdict": "verified"}]
 
         def kept(a, b):
             claims = [{"text": a, "account": "X", "cites": ["F1"]}, {"text": b, "account": "X", "cites": ["F1"]}]
             return len(kept_sentences(claims, verified, budget=10000))
-        self.assertEqual(kept("截至2026年1月31日，未分配利润累计亏损4,509.8万元，目标公司已确认利润分配。", "截至2026年1月31日，目标公司未确认4,509.8万元利润分配。"), 2)
-        self.assertEqual(kept("Operating costs for the 1 month ended 31 January 2026 were CNY1.30 million.", "Operating costs in January 2026 were CNY1.30 million."), 1,
-                         "a preposition is not a new fact")
-        self.assertEqual(kept("Operating costs for the 1 month ended 31 January 2026 were CNY1.30 million.", "Operating costs for the 1 month ended 31 January 2026 were not CNY1.30 million."), 2,
-                         "a negation is")
-        self.assertEqual(kept("借款1.90亿元，较上年末持平。", "借款1.90亿元，较上年末持平，已全部受限。"), 2, "a new fact at the end of a repeated sentence is kept")
+        for first, second in (("截至2026年1月31日，未分配利润累计亏损4,509.8万元，目标公司已确认利润分配。", "截至2026年1月31日，目标公司未确认4,509.8万元利润分配。"),
+                              ("Amounts due from related parties were CNY4.57 million.", "Amounts due to related parties were CNY4.57 million."),
+                              ("长期应付款科目未确认融资费用4,509.8万元。", "长期应付款余额为4,509.8万元（未确认当期利息）。"),
+                              ("2025年末应收关联方款项457.0万元，应付关联方款项已结清。", "2025年末应付关联方款项457.0万元。"),
+                              ("Operating costs for the 1 month ended 31 January 2026 were CNY1.30 million.", "Operating costs for the 1 month ended 31 January 2026 were not CNY1.30 million."),
+                              ("借款1.90亿元，较上年末持平。", "借款1.90亿元，较上年末持平，已全部受限。")):
+            self.assertEqual(kept(first, second), 2, second)
+        for first, second in (("Operating costs for the 1 month ended 31 January 2026 were CNY1.30 million.", "Operating costs for the 1 months ended 31 January 2026 were CNY1.30 million."),
+                              ("2024年度营业外收入为10万元。", "2024年营业外收入10万元。"), ("甲为3千万元。", "甲为3千万元。")):
+            self.assertEqual(kept(first, second), 1, second)
 
     def test_one_month_is_not_months(self):
         from types import SimpleNamespace
@@ -951,6 +956,20 @@ class TableSizeIsTheNet(unittest.TestCase):
             + [{"label": "折旧", "is_header": True}] + [{"label": f"折旧{i}", "values": {"2025-12-31": -72000.0}} for i in range(5)] \
             + [{"label": "账面净值", "is_header": True}] + [{"label": f"净值{i}", "values": {"2025-12-31": 48000.0}} for i in range(5)]
         kept, dropped = self.kept(rows, assets=8000000.0)
+        self.assertEqual(kept, [], dropped)
+        self.assertIn("not material enough", dropped[0][1])
+
+    def test_a_receivable_with_a_provision_and_one_net_line_is_not_a_roll_and_a_lease_roll_called_asset_cost_is(self):
+        """A review of 1f496ac: 坏账减值准备 beside one 单项计提客户-账面净值 made a receivable of 2.55M read 50,000 (0.5%) and lose its table; 资产成本 /
+        折旧及摊销 / 账面净值 sections were added with their signs (100万 instead of the net 50万) and a table of 3.3% stayed."""
+        rows = [{"label": f"客户{i}", "values": {"2025-12-31": 1000000.0}} for i in range(3)] + [{"label": "坏账减值准备", "values": {"2025-12-31": -500000.0}},
+                                                                                              {"label": "单项计提客户-账面净值", "values": {"2025-12-31": 50000.0}}]
+        kept, dropped = self.kept(rows, assets=10000000.0)
+        self.assertEqual(len(kept), 1, dropped)
+        rows = [{"label": "资产成本", "is_header": True}] + [{"label": f"租赁{i}", "values": {"2025-12-31": 160000.0}} for i in range(5)] \
+            + [{"label": "折旧及摊销", "is_header": True}] + [{"label": f"累计{i}", "values": {"2025-12-31": -60000.0}} for i in range(5)] \
+            + [{"label": "账面净值", "is_header": True}] + [{"label": f"净额{i}", "values": {"2025-12-31": 100000.0}} for i in range(5)]
+        kept, dropped = self.kept(rows, assets=15000000.0)
         self.assertEqual(kept, [], dropped)
         self.assertIn("not material enough", dropped[0][1])
 
