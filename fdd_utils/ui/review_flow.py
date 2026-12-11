@@ -1199,23 +1199,61 @@ def _dismissals_of(session_state: Any, key: str) -> Any:
 def _dismiss_controls(work: Any, key: str, counting: List[Any], dismissed: List[Dict[str, Any]]) -> None:
     """A finding of the delivery decision that does not hold, set aside by the person with a reason (2026-12-11, a reviewer's note: a false positive
     kept a deck 'blocked' for good, and the only way out was a person who could not say so). The reason is kept with the deck (.delivery.json and the
-    file's properties), the finding stays listed as dismissed, Undo puts it back. Only here and only a person's click; the agent has no such tool."""
+    file's properties), the finding stays listed as dismissed, Undo puts it back. Only here and only a person's click; the agent has no such tool.
+
+    A form: a button that was greyed out until the text box had been left (a text box sends its text on Enter or when it loses focus, not as it is typed)
+    was clicked once and did nothing (the owner, 2026-12-11, and a review of 59763de). One form per account, one reason for the findings picked: a red
+    sentence is two findings (ACCOUNT_RESIDUAL_HALLUCINATION and ACCOUNT_NOT_ACCEPTED) and a reason is not asked twice for one problem."""
+    import hashlib
     from ..delivery import dismissal_key
-    for f in counting:
-        k = dismissal_key(f.code, f.account, f.message)
-        st.caption(f"Does not hold? **{f.code}**: {f.message[:200]}")
-        reason = st.text_input("Why it does not hold", key=f"dismiss_reason_{k}", label_visibility="collapsed",
-                               placeholder="Why this finding does not hold (kept with the deck's record)")
-        if st.button("Dismiss this finding", key=f"dismiss_{k}", disabled=len(str(reason).strip()) < 3):
-            result = work.dismiss_issue(f.code, f.account, f.message, str(reason))
-            if result.get("ok"):
-                st.rerun()
-            st.error((result.get("error") or {}).get("message") or "That finding cannot be dismissed.")
+    options = {dismissal_key(f.code, f.account, f.message): f for f in counting}
+    if options:
+        scope = hashlib.sha1(str(key).encode("utf-8")).hexdigest()[:8]
+        with st.form(f"dismiss_form_{scope}", clear_on_submit=False):
+            picked = st.multiselect("Findings that do not hold", list(options), default=list(options), key=f"dismiss_pick_{scope}",
+                                    format_func=lambda k: f"{options[k].code}: {options[k].message[:160]}")
+            reason = st.text_input("Why they do not hold", key=f"dismiss_reason_{scope}", placeholder="Why (kept with the deck's record), two characters or more")
+            submitted = st.form_submit_button("Dismiss the selected findings")
+        if submitted:
+            if not picked:
+                st.error("Pick the finding that does not hold.")
+            else:
+                failed = []
+                for k in picked:
+                    f = options[k]
+                    result = work.dismiss_issue(f.code, f.account, f.message, str(reason))
+                    if not result.get("ok"):
+                        failed.append((result.get("error") or {}).get("message") or f"{f.code} cannot be dismissed.")
+                if failed:
+                    st.error(failed[0])
+                else:
+                    st.rerun()
     for d in dismissed:
         st.caption(f"Dismissed · **{d.get('code')}** · {d.get('reason')}")
         if d.get("key") and st.button("Undo", key=f"undo_dismiss_{d['key']}"):
             work.undo_dismiss(str(d["key"]))
             st.rerun()
+
+
+def _deck_wide(work: Any, session_state: Any, accounts: List[str]) -> None:
+    """The findings about the deck as a whole (a summary spliced, labels left untranslated, the Financials pairing) belong to no account's tab and had no
+    place to be dismissed: a deck stayed 'review required' for good after every account was cleared (a review of 59763de). One closed expander under
+    the open account, with the same form."""
+    from ..delivery import Finding, can_dismiss
+    decision = _decision(session_state)
+    wide = [f for f in decision.get("findings") or [] if f.get("severity") in _MARK and f.get("account") not in accounts]
+    gone = [d for d in decision.get("dismissed") or [] if d.get("account") not in accounts]
+    if not (any(can_dismiss(Finding(str(f["code"]), str(f["severity"]), str(f["message"]), "")) for f in wide) or gone):
+        return                      # nothing here a person can set aside: the page keeps its owner's rule of no line about the deck as a whole (2026-12-09)
+    blocked = any(f.get("severity") == "blocked" for f in wide)
+    label = ("🔴 " if blocked else "⚠ ") + (f"{len(wide)} about the deck as a whole" if wide else "Dismissed, about the deck as a whole")
+    with st.expander(label, expanded=False):
+        for f in wide[:6]:
+            (st.error if f.get("severity") == "blocked" else st.warning)(f"{f.get('code')}: {f.get('message')}")
+        if len(wide) > 6:
+            st.caption(f"… and {len(wide) - 6} more")
+        _dismiss_controls(work, "", [Finding(str(f["code"]), str(f["severity"]), str(f["message"]), str(f.get("account") or "")) for f in wide
+                                     if can_dismiss(Finding(str(f["code"]), str(f["severity"]), str(f["message"]), str(f.get("account") or "")))], gone)
 
 
 def _tab_grid(work: Any, key: str, accounts: List[str], current: str, session_state: Any, found: Optional[List[Any]] = None,
@@ -1712,5 +1750,6 @@ def render_workspace(session_state: Any, factory: Optional[Callable[[Any], Any]]
         _comment(work, current)
     elif comments:
         _tab_grid(work, current, accounts, current, session_state, marked.get(current), notes.get(current))
+        _deck_wide(work, session_state, accounts)
     else:
         _data_view(work, current, session_state)                    # the run failed: what was read, no agent

@@ -41,7 +41,7 @@ from .evidence_contract import (
     BASIS_ADJUSTED, BASIS_FINANCIALS, BASIS_RAW, ROLE_COMPONENT, ROLE_RELATED, ROLE_SUPPORT, ROLE_TOTAL, TIE_ABSOLUTE, EvidenceContract,
     tie_tolerance,
 )
-from .validator import display_half_ulp, extract_amount_spans
+from .validator import _WRITTEN_NUMBER, ascii_figures, display_half_ulp, extract_amount_spans
 
 # ---------------------------------------------------------------------------
 # Derived facts: Python computes the numbers
@@ -396,8 +396,13 @@ def attached_period(text: str, start: int, end: int, mentions: List[Dict[str, An
         return (not any(m["end"] == h.start() for m in mentions)
                 and not re.search(r"(?:上年|去年|上期|前期|上季度)$", text[max(0, h.start() - 4):h.start()]) and "。" not in text[h.end():start])
     if before and any(_same_period(h) for h in re.finditer(r"同期", text[:start])):
+        # A date something began on (自…起, …以来) or happened on ("房屋建筑物于2024年3月完工转固", "（2024年3月取得）") is no period the sentence reports:
+        # a review of 59763de wrote the second and 9.6万元 was read under 2024年3月, a WRONG_PERIOD on a right sentence.
+        shut = _bracket_spans(text)
         reporting = [m for m in before if not (re.search(r"(?:自|从|自从)$", text[max(0, m["start"] - 2):m["start"]])
-                                               or re.match(r"\s*(?:起|以来|开始|至今)", text[m["end"]:m["end"] + 3]))]
+                                               or re.match(r"\s*(?:起|以来|开始|至今)", text[m["end"]:m["end"] + 3])
+                                               or re.match(r"[^，。；;（(]{0,4}(?:完工|竣工|转固|成立|设立|签署|签订|取得|开业|收购|投入使用|启用|交付|入账|到期|起息)", text[m["end"]:m["end"] + 8])
+                                               or any(b0 <= m["start"] < b1 for b0, b1 in shut))]
         return max(reporting or before, key=lambda m: m["end"]) if reporting else min(before, key=lambda m: m["start"])
     if before:
         return max(before, key=lambda m: m["end"])
@@ -431,7 +436,7 @@ _PERCENT = re.compile(r"([-+−－]?)(\d[\d,]*(?:\.\d+)?)\s*(?:%|％|个百分�
 
 def text_amounts(text: str) -> List[Dict[str, Any]]:
     """Money amounts as written: value in yuan, the written form, and its span."""
-    work = str(text or "").replace("，", ",")
+    work = ascii_figures(str(text or "").replace("，", ","))
     spans: List[Dict[str, Any]] = []
     # 千元 is not a form validator.extract_amount_spans reads (the tables use it, prose rarely does)
     def qian(m: "re.Match[str]") -> str:
@@ -467,9 +472,11 @@ def _written_sign(text: str, start: int) -> str:
         return ""
     if text[i] == "负":
         return "-"
+    if re.search(r"(?<![A-Za-z])minus\s*$", text[max(0, i - 6):i + 1], re.I):
+        return "-"              # "stood at minus CNY7.07 million" (a review of 59763de)
     if text[max(0, i - 7):i + 1].lower() == "negative" and (i < 8 or not text[i - 8].isalpha()):
         return "-"              # "a negative CNY7.07 million": how an English report says a balance below zero (2026-12-11)
-    if re.search(r"\bnegative\s+(?:[A-Za-z]+\s+){0,2}?(?:balance|amount|cash\s?flows?|position|equity|value|adjustment|deficit|difference|movement|change)(?:\s+of)?$",
+    if re.search(r"\bnegative\s+(?:[A-Za-z]+\s+){0,2}?(?:balance|amount|cash\s?flows?|position|equity|value|adjustment|deficit|difference|movement|change|figure|profit|income)(?:\s+of)?$",
                  text[max(0, i - 40):i + 1], re.I):
         return "-"              # "a negative balance of CNY7.07 million": the same, with the noun a writer puts between (2026-12-11 review)
     if text[i] not in "-−－+＋":
@@ -479,8 +486,10 @@ def _written_sign(text: str, start: int) -> str:
         j -= 1
     if j >= 0 and (text[j].isdigit() or text[j] in "%％"):
         return ""
-    if (j == i - 1 or text[i + 1:i + 2] == " ") and re.match(r"[一-鿿A-Za-z]", text[j]) and re.match(r"\s*(?:人民币|人民幣|RMB|CNY)", text[i + 1:i + 8]):
-        return ""           # "应付利息-人民币37.2万元": a label and its currency, not a negative amount
+    if (j == i - 1 or text[i + 1:i + 2] == " ") and re.match(r"[一-鿿A-Za-z]", text[j]) and re.match(r"\s*(?:人民币|人民幣|RMB|CNY)", text[i + 1:i + 8]) \
+            and not re.search(r"(?<![A-Za-z])(?:was|were|is|are|be|been|of|at|to|by|from|stood|reached|totalled|totaled|amounted|came|fell|rose)\s*$",
+                              text[max(0, j - 12):j + 1], re.I):
+        return ""           # "应付利息-人民币37.2万元": a label and its currency, not a negative amount ("was - CNY1.30 million" is a minus: the word before is a verb)
     return "+" if text[i] in "+＋" else "-"
 
 
@@ -517,7 +526,9 @@ _CAUSE_RE = re.compile(
     r"driven by|attributed to|due to|owing to|as a result|because|thanks to|resulted from|caused by|"
     r"由于|因为|主要系|主要由于|所致|导致|归因于|得益于|受[^，。；]{1,40}影响|系因|源于|源自|"
     r"以致|致使|使得|鉴于|(?<![原起])因(?![素此子])|since |on account of|result of", re.IGNORECASE)
-_FORWARD_RE = re.compile(r"预计|预期|有望|expected to|is expected|forecast", re.IGNORECASE)
+# 预计净残值率 / 预计使用年限 and 预期信用损失 are the wording of an accounting policy, not a forecast: "房屋建筑物按直线法20年折旧，预计净残值率10%" cited the policy
+# note and was still refused as an unsupported cause, because the note was in cites and not in cause_cites (a client deck, 2026-12-11)
+_FORWARD_RE = re.compile(r"预计(?!净?残值|使用|可使用|受益|摊销|折旧|剩余|寿命|年限)|预期(?!信用)|有望|expected to|is expected|forecast", re.IGNORECASE)
 #: "较上年末减少50.0万元，系正常摊销": a movement explained with a bare 系 is a cause like 主要系. Kept out of _CAUSE_RE, which
 #: also finds the why-marker inside one clause for direction binding; this one spans the comma.
 _MOVEMENT_CAUSE_RE = re.compile(r"(?:增加|减少|上升|下降|增长|下滑|回落|回升|变动)[^，。；]{0,24}[，,]\s*(?:主要)?系(?!统|列)")
@@ -534,7 +545,10 @@ _YEARS = {"一": 1, "二": 2, "两": 2, "三": 3, "1": 1, "2": 2, "3": 3}
 #: a sentence about the databook itself rather than the company: a hidden tab, a workpaper not updated
 _WORKBOOK_META_RE = re.compile(r"隐藏(?:的)?(?:工作表|表|页)|(?:工作)?底稿未(?:及时)?更新|明细表未更新")
 #: an adjustment given as the reason: "主要系管理层调整调增600.0万元所致"
-_ADJUSTED_BALANCE_RE = re.compile(r"调整后(?:的)?(?:余额|金额|账面(?:余额|价值)?|数)(?:为|是|达|约|共|合计)?[约共]?负?$")
+_ALL_ONE_RE = re.compile(r"(?:均为|均系|全部为|全部是|全部系|全为|皆为|全部由|完全为|完全是)\s*(?P<what>[^，。；;、,]{2,18})")
+_ADJUSTED_BALANCE_RE = re.compile(r"调整后(?:的)?(?:余额|金额|账面(?:余额|价值)?|数)(?:为|是|达|约|共|合计)?[约共]?负?$"
+                                  r"|adjusted\s+(?:closing\s+|net\s+)?(?:balance|amount|carrying\s+(?:amount|value))(?:\s+of\s+[^.,;]{1,40}?)?"
+                                  r"(?:\s+(?:was|is|of|at|stood\s+at|amounted\s+to|totalled|totaled))?\s*(?:negative\s+|minus\s+|-\s*)?(?:CNY|RMB)?\s*$", re.IGNORECASE)
 _ADJUSTMENT_CAUSE_RE = re.compile(r"(?P<why>主要系|主要因|主要由于|由于|系|因)[^，。；]{0,6}?(?:管理层|审计|示意性)?调整(?:调增|调减|增加|减少)?")
 _MOVE_WORD_RE = re.compile(r"(?:增加|减少|上升|下降|增长|下滑)\s*(?:了|约)?\s*$")
 
@@ -746,6 +760,14 @@ def note_period(note: Dict[str, Any], periods: List[str]) -> Optional[str]:
     return hits[0] if len(hits) == 1 else None
 
 
+def _significant_digits(written: str) -> int:
+    """How many digits of a written figure say something: "198.87百万" 5, "300万" 1, "1,500万" 2. A figure of one or two digits meets another by chance."""
+    m = _WRITTEN_NUMBER.search(str(written or ""))
+    if not m:
+        return 0
+    return len(re.sub(r"\D", "", m.group(0)).strip("0"))
+
+
 def currency_conflicts(contract: Any) -> List[Dict[str, Any]]:
     """Notes that write an amount in another currency (US dollars, Hong Kong dollars, euros) that is, to the rounding it is written with, a figure of the
     account's own table, which is in yuan: "未还本金约198.87百万美元" beside a table of 198,870 CNY'000. The same number cannot be both, so one of the two
@@ -755,11 +777,17 @@ def currency_conflicts(contract: Any) -> List[Dict[str, Any]]:
     facts = [f for f in contract.facts if f.get("value") is not None]
     for note in contract.notes:
         seen = set()
+        # A note that belongs to a period is compared with that period's facts: a loan limit of 300万美元 written for 2023 is no clash with an interest
+        # payable of 3,000,000 yuan of 2025 (a review of 59763de).
+        own = note_period(note, contract.periods)
+        pool = [f for f in facts if not own or not (f.get("period") or f.get("periods"))
+                or own == f.get("period") or own in (f.get("periods") or [])] or facts
         for amount in note_figures(note, contract.periods)["amounts"]:
-            if amount["currency"] == "CNY" or abs(amount["value"]) < 100_000 or amount["written"] in seen:
+            if amount["currency"] == "CNY" or abs(amount["value"]) < 100_000 or amount["written"] in seen or _significant_digits(amount["written"]) < 3:
                 continue
+            # (three digits that say something keep the rounding under half a percent of the figure: 1百万 had a half-ulp of 500,000 and met 1,490,000 yuan)
             tolerance = max(display_half_ulp(amount["written"]), 0.5)
-            hit = next((f for f in facts if abs(abs(f["value"]) - abs(amount["value"])) <= tolerance), None)
+            hit = next((f for f in pool if abs(abs(f["value"]) - abs(amount["value"])) <= tolerance), None)
             if hit is not None:
                 seen.add(amount["written"])
                 out.append({"note": note.get("ref"), "written": amount["written"], "currency": amount["currency"], "fact": hit.get("ref"),
@@ -1863,7 +1891,23 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
         # in the app, 2026-12-07)
         off = next(((ref_n, a) for ref_n, figs in note_facts.items() for a in figs["amounts"] if (a.get("currency") or "CNY") == currency
                     and 0 < abs(abs(a["value"]) - target) <= max(2 * span["tolerance"], 1.0)), None)
-        if off is not None:
+        # The same figure, in yuan, is in the databook and the sentence writes it in another currency ("累计借款205.88百万美元" over a note that says
+        # 205.88million, "198.87百万美元" over a table of CNY'000). One of the two labels is wrong and the book's is the one a fact stands behind (the
+        # deck of 2026-12-11 carried it as an orange sentence, then a reader cleared it). Only where the figure has three digits that say something.
+        twin = None
+        if currency != "CNY" and stated_in is None and target >= 100_000 and _significant_digits(span["written"]) >= 3:
+            twin = next((o for o in others if o.get("value") is not None and (o.get("currency") or "CNY") == "CNY"
+                         and abs(abs(o["value"]) - target) <= span["tolerance"]), None)
+            if twin is None:
+                twin = next((n for n in contract.notes if any((a.get("currency") or "CNY") == "CNY" and abs(abs(a["value"]) - target) <= span["tolerance"]
+                                                              for a in note_figures(n, contract.periods)["amounts"])), None)
+        if twin is not None:
+            what = (f"{twin.get('ref')} ({twin.get('account') or ''} {twin.get('period') or ''} {twin.get('line') or twin.get('kind') or 'total'})".replace("  ", " ")
+                    if twin.get("value") is not None else f"note {twin.get('ref')}")
+            fail("CURRENCY_MISMATCH", "amounts",
+                 f"'{span['written']}' is written in {currency}, but the databook has this figure in yuan ({what}): the same number cannot be both. "
+                 f"Write it in yuan, or leave the currency as the databook gives it", contradicts=True)
+        elif off is not None:
             fail("AMOUNT_UNMATCHED", "amounts",
                  f"'{span['written']}' ({_fmt(target)} yuan) is not what the cited note {off[0]} gives ({off[1]['written']}): write the note's figure",
                  contradicts=True)
@@ -2543,16 +2587,50 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
                    "from the adjustment the period before: state that, or do not give it as the reason")
             break
 
+    # (9) "货币资金余额为790.1万元，均为银行存款": the line named is 457.0万元 of it, and the rest is another line. 均为/全部为 says the balance is that line and nothing
+    # else; the lines it names must make up the balance (a client deck, 2026-12-11: stated in black, and in the executive summary band)
+    for m in _ALL_ONE_RE.finditer(text):
+        object_text = m.group("what")
+        if re.search(r"\d", object_text):
+            continue                                            # "各期均为9,653.7万元": a figure and not a line
+        by_line: Dict[str, Dict[str, List[float]]] = {}
+        for f in contract.facts:
+            if f.get("role") == ROLE_COMPONENT and f.get("line") and f.get("value") is not None and f.get("period"):
+                by_line.setdefault(_bare(f["line"]), {}).setdefault(f["period"], []).append(f["value"])
+        named = [lab for lab in by_line if lab != account and any(len(n) >= 2 and n in object_text for n in _line_names(lab))]
+        named = [lab for lab in named if not any(o != lab and lab in o for o in named)]
+        if not named:
+            continue
+        mention = attached_period(text, m.start(), m.end(), period_mentions(text))
+        periods = [p for p in contract.periods if mention is not None and mention_matches(mention, p)] or ([max(claim_periods)] if claim_periods else [])
+        for period in periods:
+            total = contract.total(period)
+            if total is None or abs(total) < 1.0:
+                continue
+            made = sum(max(by_line[lab].get(period) or [0.0], key=abs) for lab in named)
+            if abs(total) - abs(made) > max(0.02 * abs(total), 10000.0):
+                fail("ALL_IS_ONE_LINE", "binding", f"{period}: the sentence says the balance of {_fmt(total)} yuan is {'、'.join(named)}, which is "
+                     f"{_fmt(made)} yuan of it: the rest is another line. Name every line it is made of, or do not say 均为")
+                break
+
     # (8) the adjustment line given as the balance after it: "对中行的借款1.99亿元，管理层调整后余额为负876.1万元", the 876.1万元 being the line 管理层调整
     # and the balance after it 1.90亿元 (a client deck, 2026-12-11). The line cited and the sentence say two different things, and the figure matched.
-    adjustment_lines = [f for f in contract.facts if f.get("role") == ROLE_COMPONENT and f.get("value") is not None
-                        and "调整" in _bare(f.get("line")) and "调整后" not in _bare(f.get("line"))]
+    def _is_adjustment(line: Any) -> bool:
+        name = _bare(line)
+        return (("调整" in name and "调整后" not in name)
+                or (bool(re.search(r"adjust|reclass", name, re.I)) and not re.search(r"adjusted|after\s+adjust", name, re.I)))
+    adjustment_lines = [f for f in contract.facts if f.get("role") == ROLE_COMPONENT and f.get("value") is not None and _is_adjustment(f.get("line"))]
     for a in sorted(amounts, key=lambda a: a["start"]):
-        if not adjustment_lines or not _ADJUSTED_BALANCE_RE.search(text[max(0, a["start"] - 16):a["start"]]):
+        if not adjustment_lines or not _ADJUSTED_BALANCE_RE.search(text[max(0, a["start"] - 70):a["start"]]):
             continue
         same = lambda f: abs(abs(f["value"]) - a["value"]) <= a["tolerance"]                       # noqa: E731
-        if any(same(f) for f in adjustment_lines) and not any(same(f) for f in contract.facts if f.get("role") == ROLE_TOTAL and f.get("value") is not None):
-            line = next(f for f in adjustment_lines if same(f))
+        # Only the adjustment of the period the sentence writes the figure under, and only when the figure is no other line of the book: a sub-line
+        # whose adjusted balance happens to equal another period's adjustment is a right sentence (a review of 59763de).
+        said = attached_period(text, a["start"], a["end"], period_mentions(text))
+        here = [f for f in adjustment_lines if said is None or not f.get("period") or mention_matches(said, f["period"])]
+        if any(same(f) for f in here) and not any(same(f) for f in contract.facts
+                                                    if f.get("value") is not None and f not in adjustment_lines):
+            line = next(f for f in here if same(f))
             review("ADJUSTMENT_AS_BALANCE", "amounts", f"'{a['written']}' is the line '{_bare(line.get('line'))}' ({line.get('period')}), the adjustment itself, "
                    "and the sentence gives it as the balance after the adjustment: say it is the adjustment, or give the adjusted balance")
             break
@@ -2790,14 +2868,16 @@ JUDGEABLE = frozenset({"WRONG_PERIOD", "PERIOD_UNBOUND", "MOVEMENT_END_UNSTATED"
 #: a cause the cited note reverses). Everything else fails a sentence for want of support or form (a figure no cited fact carries, a ref that does not
 #: exist, a cause with no note, an internal name in the prose). A site can say otherwise for one finding (fail(..., contradicts=...)).
 GRADE_CONTRADICTS = frozenset({
-    "SIGN_ERROR", "GAIN_LOSS_REVERSED", "UNIT_ERROR", "NOTE_FIGURE_ROUNDED", "WRONG_PERIOD", "WRONG_LINE", "WRONG_OPERATION", "WRONG_BASIS",
-    "WRONG_ACCOUNT", "SUM_STATED", "REST_NOT_REMAINDER", "REST_INCOMPLETE", "COMPOSITION_EXCEEDS_BALANCE", "COMPOSITION_BASIS", "GROSS_AS_MAKE_UP",
+    "SIGN_ERROR", "GAIN_LOSS_REVERSED", "UNIT_ERROR", "CURRENCY_MISMATCH", "NOTE_FIGURE_ROUNDED", "WRONG_PERIOD", "WRONG_LINE", "WRONG_OPERATION", "WRONG_BASIS",
+    "WRONG_ACCOUNT", "SUM_STATED", "REST_NOT_REMAINDER", "REST_INCOMPLETE", "COMPOSITION_EXCEEDS_BALANCE", "ALL_IS_ONE_LINE", "COMPOSITION_BASIS", "GROSS_AS_MAKE_UP",
     "ADJUSTMENT_DENIED", "CAUSE_CONTRADICTS_NOTE", "PERCENT_OVER_SIGN_CHANGE", "TERM_NOT_IN_NOTE", "DIRECTION_UNSUPPORTED", "ANNUALIZED_AS_FORECAST"})
 GRADE_UNSUPPORTED = frozenset({
     "AMOUNT_UNCITED", "AMOUNT_UNMATCHED", "AMOUNT_ELSEWHERE", "PERCENT_UNMATCHED", "PERCENT_ZERO_DENOMINATOR", "LINE_NOT_CITED", "UNKNOWN_REF",
     "NO_CONTRACT", "STALE_SOURCE", "INTERNAL_TERMS_IN_TEXT", "WORKBOOK_META", "PERIODS_UNDECLARED", "MOVEMENT_END_UNSTATED", "MOVEMENT_NOT_PERMITTED",
     "DETAIL_NOT_PERMITTED", "NIL_NOT_PERMITTED", "TOTAL_NOT_DESCRIBABLE", "DERIVED_NOT_VALID", "ANNUALIZATION_UNSUPPORTED", "ANNUALIZATION_UNLABELLED",
     "CAUSE_UNSUPPORTED", "CAUSE_NOTE_UNRELATED", "FLOW_AS_BALANCE_DATE", "PERIOD_UNBOUND"})
+#: contradictions the second agent's reading cannot clear to orange: Python found the same figure in the databook under another currency
+UNCLEARABLE = frozenset({"CURRENCY_MISMATCH"})
 #: what the second agent's reading of a refused sentence leaves in claim["judged"]["verdict"] under "grade" (check_reading's "faithful" and "wrong" stay as they were)
 JUDGED_CONTRADICTS, JUDGED_NOT_CONTRADICTED = "contradicts", "not_contradicted"
 
@@ -2852,7 +2932,12 @@ def to_legacy_result(account: str, claims: List[Dict[str, Any]], outcome: Dict[s
             judged = (claim.get("judged") or {}).get("verdict")
             confirmed = judged in ("wrong", JUDGED_CONTRADICTS)
             red = next((f for f in failed if f.get("dimension") in _RED_DIMENSIONS and (f.get("code") not in JUDGEABLE or confirmed)), None)
-            if grade and red is not None:
+            # a second agent can say a sentence is not contradicted, but it cannot make a figure the book holds in yuan a figure in dollars: the
+            # currency clash stays red whatever the reading says (the reader cleared 198.87百万美元 over a book of yuan, 2026-12-11)
+            held = next((f for f in failed if f.get("code") in UNCLEARABLE and f.get("dimension") in _RED_DIMENSIONS), None)
+            if grade and held is not None:
+                red = held
+            elif grade and red is not None:
                 # red is a fact the workbook contradicts; a sentence it merely does not support is orange. The second agent can confirm a
                 # contradiction the codes did not see (judged contradicts, checked by Python) or find there is none (not_contradicted).
                 red = None if judged == JUDGED_NOT_CONTRADICTED else (red if (judged == JUDGED_CONTRADICTS or finding_grade(red) == "contradicts") else next(

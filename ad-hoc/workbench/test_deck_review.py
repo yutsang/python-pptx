@@ -856,6 +856,21 @@ class OverviewBandSaysEachThingOnce(unittest.TestCase):
         kept = kept_sentences(claims, [{"verdict": "verified"}, {"verdict": "verified"}, {"verdict": "failed"}], budget=2000)
         self.assertEqual(len(kept), 1)
 
+    def test_a_sentence_that_says_the_opposite_is_not_a_repeat_and_a_paraphrase_is(self):
+        """A review of 59763de: 未 is a character of 未分配利润, so '目标公司未确认4,509.8万元利润分配' had no character the first sentence lacked and was left out."""
+        from fdd_utils.agent.overview import kept_sentences
+        verified = [{"verdict": "verified"}, {"verdict": "verified"}]
+
+        def kept(a, b):
+            claims = [{"text": a, "account": "X", "cites": ["F1"]}, {"text": b, "account": "X", "cites": ["F1"]}]
+            return len(kept_sentences(claims, verified, budget=10000))
+        self.assertEqual(kept("截至2026年1月31日，未分配利润累计亏损4,509.8万元，目标公司已确认利润分配。", "截至2026年1月31日，目标公司未确认4,509.8万元利润分配。"), 2)
+        self.assertEqual(kept("Operating costs for the 1 month ended 31 January 2026 were CNY1.30 million.", "Operating costs in January 2026 were CNY1.30 million."), 1,
+                         "a preposition is not a new fact")
+        self.assertEqual(kept("Operating costs for the 1 month ended 31 January 2026 were CNY1.30 million.", "Operating costs for the 1 month ended 31 January 2026 were not CNY1.30 million."), 2,
+                         "a negation is")
+        self.assertEqual(kept("借款1.90亿元，较上年末持平。", "借款1.90亿元，较上年末持平，已全部受限。"), 2, "a new fact at the end of a repeated sentence is kept")
+
     def test_one_month_is_not_months(self):
         from types import SimpleNamespace
         from fdd_utils.agent.controller import AgentController
@@ -928,6 +943,29 @@ class TableSizeIsTheNet(unittest.TestCase):
                [{"label": f"其他{i}", "values": {"2025-12-31": 0.0}} for i in range(3)]
         kept, _dropped = self.kept(rows, assets=3000000.0)
         self.assertEqual(kept, [], "the net is 100,000, 3.3% of 3,000,000: a bracket after the heading does not make it a line of the account")
+
+    def test_a_roll_whose_sections_are_called_cost_and_depreciation_is_a_roll(self):
+        """A review of 59763de: sections headed 成本, 折旧 and 账面净值 (no 原值, no 累计) were summed with their signs, 600k - 360k + 240k = 480k, 6% and
+        admitted; the net is 240k, 3% of 8,000,000."""
+        rows = [{"label": "成本", "is_header": True}] + [{"label": f"成本{i}", "values": {"2025-12-31": 120000.0}} for i in range(5)] \
+            + [{"label": "折旧", "is_header": True}] + [{"label": f"折旧{i}", "values": {"2025-12-31": -72000.0}} for i in range(5)] \
+            + [{"label": "账面净值", "is_header": True}] + [{"label": f"净值{i}", "values": {"2025-12-31": 48000.0}} for i in range(5)]
+        kept, dropped = self.kept(rows, assets=8000000.0)
+        self.assertEqual(kept, [], dropped)
+        self.assertIn("not material enough", dropped[0][1])
+
+    def test_an_expense_account_with_an_impairment_line_is_not_a_roll(self):
+        """A review of 59763de: 存货减值准备 of 500,000 made a 2.55M expense account a roll of cost and depreciation, 报废资产净值 - 转销 of 50,000 became its
+        net, and the account read 0.5% and lost its table."""
+        rows = [{"label": f"费用{i}", "values": {"2025-12-31": 500000.0}} for i in range(3)] + [{"label": "存货减值准备", "values": {"2025-12-31": 500000.0}},
+                                                                                              {"label": "报废资产净值 - 转销", "values": {"2025-12-31": 50000.0}}]
+        kept, dropped = H._select_presentation_tables([({"mapping_key": "GA", "_statement_type": "IS"}, {"rows": rows})], None, {"revenue": 10000000.0, "cost": 10000000.0})
+        self.assertEqual(len(kept), 1, dropped)
+        a_roll = [{"label": "原值", "is_header": True}, {"label": "房屋", "values": {"2025-12-31": 150000.0}}, {"label": "减值准备", "is_header": True},
+                  {"label": "房屋", "values": {"2025-12-31": -50000.0}}, {"label": "净值", "is_header": True}, {"label": "房屋", "values": {"2025-12-31": 100000.0}}] + \
+                 [{"label": f"其他{i}", "values": {"2025-12-31": 0.0}} for i in range(3)]
+        kept, dropped = self.kept(a_roll, assets=3000000.0)
+        self.assertEqual(kept, [], "a balance-sheet roll that has an impairment section is still a roll: its net is 100,000, 3.3%")
 
     def test_several_net_book_values_are_added(self):
         rows = [{"label": f"项目{i}净值", "values": {"2025-12-31": 200000.0}} for i in range(5)]

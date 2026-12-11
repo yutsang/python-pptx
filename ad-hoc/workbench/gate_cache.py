@@ -34,8 +34,13 @@ _FILES_THE_READ_DEPENDS_ON = ("fdd_utils/config.yml", "fdd_utils/mappings.yml")
 UNCACHED_SUITES = ("test_extraction_reuse", "test_variants_build")
 #: What a read runs, by module: any function of these that is not the one that was there when the cache was installed means a test has patched the
 #: extraction (a review of fc289d7 patched `fdd_utils.workbook.extract_balance_sheet_and_income_statement` and got the copy of the unpatched read).
-_WATCHED_PREFIXES = ("fdd_utils.workbook", "fdd_utils.ai.facts", "fdd_utils.ai.evidence_contract")
-_WATCHED_IMPORTS = ("fdd_utils.workbook", "fdd_utils.workbook.entity", "fdd_utils.ai.facts", "fdd_utils.ai.evidence_contract")
+#: A review of 59763de patched four more things a read depends on and got the copy of the unpatched read: a third-party reader
+#: (`openpyxl.load_workbook`), a method of a class (`EvidenceContract.to_dict`), a function of the session module that is not under the prefixes above
+#: (`fdd_utils.agent.session.find_financials_sheet`) and a module constant (`fdd_utils.keyword_registry.BS_END_KEYWORDS`). All four are watched now.
+_WATCHED_PREFIXES = ("fdd_utils.workbook", "fdd_utils.ai.facts", "fdd_utils.ai.evidence_contract", "fdd_utils.agent.session", "fdd_utils.keyword_registry")
+_WATCHED_IMPORTS = ("fdd_utils.workbook", "fdd_utils.workbook.entity", "fdd_utils.ai.facts", "fdd_utils.ai.evidence_contract", "fdd_utils.agent.session",
+                    "fdd_utils.keyword_registry")
+_WATCHED_THIRD_PARTY = (("openpyxl", "load_workbook"), ("pandas", "read_excel"))
 
 
 def cache_key(args: tuple, kwargs: Dict[str, Any]) -> Optional[str]:
@@ -112,7 +117,13 @@ def install(cache_dir: str) -> None:
     SourceSession.load = classmethod(load)
 
 
+def _is_constant_name(attribute: str) -> bool:
+    return attribute.upper() == attribute and any(ch.isalpha() for ch in attribute)
+
+
 def _the_extraction_as_it_is() -> Dict[tuple, Any]:
+    """What the read runs as it is now, to be compared with later: {(module, name): the function or constant, (module, class, name): a member of a class
+    defined in the module}. A key is a module's attribute or a class's member."""
     import importlib
     for module_name in _WATCHED_IMPORTS:
         try:
@@ -124,16 +135,37 @@ def _the_extraction_as_it_is() -> Dict[tuple, Any]:
         if module is None or not module_name.startswith(_WATCHED_PREFIXES):
             continue
         for attribute, value in list(vars(module).items()):
-            if callable(value) and not attribute.startswith("__") and not isinstance(value, type):
+            if attribute.startswith("__"):
+                continue
+            if isinstance(value, type):
+                # The members of a class are watched where the class is part of the read (the workbook, the facts, the evidence contract). The session
+                # module's own are not: `SourceSession.load` is the one this cache replaces (every later look would see it as patched and the cache
+                # would never answer: the first run of this watch took the gate from 153 s to 964 s), and a test that patches another method of the
+                # session is not patching the read.
+                if getattr(value, "__module__", None) == module_name and not module_name.startswith("fdd_utils.agent.session"):
+                    for member, held in list(vars(value).items()):
+                        if not member.startswith("__") and (callable(held) or isinstance(held, (staticmethod, classmethod, property))):
+                            out[(module_name, attribute, member)] = held
+            elif callable(value) or _is_constant_name(attribute):
                 out[(module_name, attribute)] = value
+    for module_name, attribute in _WATCHED_THIRD_PARTY:
+        module = sys.modules.get(module_name)
+        if module is not None and hasattr(module, attribute):
+            out[(module_name, attribute)] = getattr(module, attribute)
     return out
 
 
 def _extraction_is_patched(originals: Dict[tuple, Any]) -> bool:
-    """True while a test has replaced a function the read runs with a mock: a copy would answer it without running it."""
-    for (module_name, attribute), original in originals.items():
-        module = sys.modules.get(module_name)
-        if module is not None and getattr(module, attribute, original) is not original:
+    """True while a test has replaced a function, a method or a constant the read runs with a mock: a copy would answer it without running it."""
+    for key, original in originals.items():
+        module = sys.modules.get(key[0])
+        if module is None:
+            continue
+        if len(key) == 3:
+            holder = getattr(module, key[1], None)
+            if isinstance(holder, type) and vars(holder).get(key[2], original) is not original:
+                return True
+        elif getattr(module, key[1], original) is not original:
             return True
     return False
 

@@ -759,7 +759,7 @@ def _select_presentation_tables(
             count += 1
         return count
 
-    def _account_size(table: Dict[str, Any]) -> float:
+    def _account_size(table: Dict[str, Any], balance_side: bool = True) -> float:
         size = _peak((table.get("total_row") or {}).get("values"))
         if size:
             return size
@@ -777,13 +777,21 @@ def _select_presentation_tables(
         # table that has no cost or depreciation to take away: one 50,000 line stood for a 2.55M account, 0.5%, and the table was dropped (reviews
         # of 1e0f2ca and fc289d7, 2026-12-11).
         net_term = re.compile(r"(?:net book value|net carrying (?:amount|value)|carrying (?:amount|value)|净值|账面价值|账面净值|賬面價值|淨值)\s*[:：]?$", re.IGNORECASE)
-        roll_term = re.compile(r"原值|累计折旧|累计摊销|减值准备|^cost$|accumulated (?:depreciation|amortisation|amortization)|impairment", re.IGNORECASE)
+        roll_term = re.compile(r"原值|累计折旧|累计摊销|^cost$|accumulated (?:depreciation|amortisation|amortization)", re.IGNORECASE)
+        # Roll-forward wording that stands for a roll only beside another sign of one: an impairment line ("存货减值准备") sits in an expense table too and
+        # made a 2.55M expense account read as a roll whose "net" was one 50,000 line (0.5%, the table dropped); a bare 成本 or 折旧 heads the sections
+        # of a roll that names no total ("成本", "折旧", "账面净值") and is a line of cost in an income statement (a review of 59763de).
+        weak_roll_term = re.compile(r"^(?:成本|折旧|摊销)$|减值准备|^impairment|provision for impairment", re.IGNORECASE)
 
         def net_label_of(label: Any) -> bool:
             text = re.sub(r"\s*[（(][^）)]*[）)]\s*$", "", str(label or "")).strip()
             return any(net_term.search(part.strip()) for part in re.split(r"\s*[-－—–/]\s*", text))
 
-        is_roll = any(roll_term.search(part.strip()) for r in (table.get("rows") or []) for part in re.split(r"\s*[-－—–/]\s*", str(r.get("label") or "")))
+        parts_of = [part.strip() for r in (table.get("rows") or []) for part in re.split(r"\s*[-－—–/]\s*", str(r.get("label") or ""))]
+        has_net = any(net_label_of(r.get("label")) for r in (table.get("rows") or []))
+        # only a balance-sheet account is a roll of cost and depreciation; the lines of an income-statement account are what the account is made of
+        is_roll = balance_side and (any(roll_term.search(part) for part in parts_of)
+                                    or (has_net and any(weak_roll_term.search(part) for part in parts_of)))
         per_period: Dict[str, float] = {}
         net_period: Dict[str, float] = {}
         in_net_section = False
@@ -824,7 +832,7 @@ def _select_presentation_tables(
             names = (_BALANCE_SIDE.get(next((k for k in _BALANCE_SIDE if k.lower() == key), ""), "assets"),) if side == "balance" else ("revenue", "cost")
             known = {name: (totals or {})[name] for name in names if (totals or {}).get(name)}
             if known:
-                size = _account_size(table)
+                size = _account_size(table, side == "balance")
                 best = max(size / total for total in known.values())
                 if best < shares[side]:
                     dropped.append((item, f"{label} is {best:.1%} of {'/'.join(known)} (its largest total over the periods, against the statement's), under "

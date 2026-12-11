@@ -275,11 +275,19 @@ class Dismissals(unittest.TestCase):
 
     def test_nothing_that_means_there_is_nothing_to_send_can_be_dismissed(self):
         d = DeliveryDecision()
-        for code in ("NO_RESULTS", "NO_MODEL_OUTPUT", "NO_CONTENT", "ACCOUNT_EMPTY_TEXT", "ACCOUNT_PLACEHOLDER_TEXT", "IDENTITY_MISMATCH", "UNASSESSED"):
+        for code in ("NO_RESULTS", "NO_MODEL_OUTPUT", "NO_CONTENT", "ACCOUNT_EMPTY_TEXT", "ACCOUNT_PLACEHOLDER_TEXT", "IDENTITY_MISMATCH", "UNASSESSED",
+                     "BASE_RUN_MISMATCH", "BASE_ACCOUNT_CHANGED"):
             d.add(code, "blocked", "x " + code, "a")
         everything = {dismissal_key(f.code, f.account, f.message): {"reason": "go"} for f in d.findings}
         out = apply_dismissals(d, everything)
-        self.assertEqual((out.status, len(out.findings), out.dismissed), (STATUS_BLOCKED, 7, []))
+        self.assertEqual((out.status, len(out.findings), out.dismissed), (STATUS_BLOCKED, 9, []), "a base run of another workbook is as much 'not the run's' as a wrong identity")
+
+    def test_what_a_person_can_judge_for_themselves_can_be_dismissed(self):
+        d = DeliveryDecision()
+        for code in ("ACCOUNT_NOT_DRAFTED", "ACCOUNT_NOT_IN_DECK", "SEMANTIC_OBJECTION"):
+            d.add(code, "blocked", "x " + code, "a")
+        out = apply_dismissals(d, {dismissal_key(f.code, f.account, f.message): {"reason": "go"} for f in d.findings})
+        self.assertEqual((out.status, len(out.dismissed)), (STATUS_READY, 3))
 
     def test_what_was_dismissed_is_in_the_sidecar_the_file_properties_and_the_banner_and_reads_back(self):
         from pptx import Presentation

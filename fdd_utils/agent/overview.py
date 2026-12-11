@@ -154,13 +154,24 @@ def _check(session: Any, claims: List[Dict[str, Any]], allowed: Dict[str, set]) 
 _AMOUNT_TOKEN = re.compile(r"\d[\d,]*\.\d+|\d{1,3}(?:,\d{3})+|\d+(?=\s*(?:万|亿|元|million|billion|k\b))")
 
 
+#: words and characters that carry no fact of their own: a sentence that differs from an earlier one by these alone says the same thing
+_STOP_WORDS = frozenset({"a", "an", "the", "in", "on", "at", "of", "for", "to", "by", "and", "or", "was", "were", "is", "are", "be", "been", "as", "with", "from",
+                        "that", "which", "its", "it", "this", "these", "month", "ended"})
+_NEGATIONS = frozenset("未无不非没否")
+
+
 def _letters(text: str) -> set:
-    """What a sentence says besides its figures, as units that can be compared: the characters of Chinese text, and the words of the rest with a
-    plural taken off ("month" and "months" are one). Pairs of neighbouring characters were used first and let a short new fact at the end of a
-    repeated sentence ("，逾期", "已全部受限", "... nil") count as a repeat because it added two pairs (review of fc289d7)."""
+    """What a sentence says besides its figures, as units that can be compared: the characters of Chinese text, the pair of characters around each
+    negation (未确认 is not 已确认), and the words of the rest with a plural taken off ("month" and "months" are one) and the words that carry nothing
+    left out. A set of single characters alone read "目标公司未确认4,509.8万元利润分配" as said by "未分配利润累计亏损4,509.8万元，目标公司已确认利润分配"
+    (未 is in 未分配) and dropped the opposite sentence (a review of 59763de); pairs of all neighbouring characters, the first version, let a short new fact
+    at the end of a repeated sentence ("，逾期", "已全部受限", "... nil") count as a repeat because it added two pairs (review of fc289d7) and then split
+    a plain paraphrase into new units ("2024年度…为10万元" and "2024年…10万元")."""
     bare = re.sub(r"[\d,.%:：，。；;、()（）]", " ", text.lower())
     units = {ch for ch in bare if "\u4e00" <= ch <= "\u9fff"}
-    units |= {w[:-1] if len(w) > 3 and w.endswith("s") else w for w in re.findall(r"[a-z]+", bare)}
+    for run in re.findall(r"[\u4e00-\u9fff]+", bare):
+        units |= {run[i:i + 2] for i in range(len(run) - 1) if run[i] in _NEGATIONS or run[i + 1] in _NEGATIONS}
+    units |= {w for w in ((w[:-1] if len(w) > 3 and w.endswith("s") else w) for w in re.findall(r"[a-z]+", bare)) if w not in _STOP_WORDS}
     return units
 
 

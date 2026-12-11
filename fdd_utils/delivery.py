@@ -126,9 +126,13 @@ def _worse(a: str, b: str) -> str:
 # A person's "this finding does not hold" (2026-12-11)
 # ---------------------------------------------------------------------------
 
-#: Findings no one can dismiss: there is no commentary to send, its text is an error or a placeholder, or the workbook is not the run's. A person
-#: who sees one of these has the thing itself to fix; waving it off would send an empty or wrong deck as if it were read.
-UNDISMISSABLE = frozenset({"NO_RESULTS", "NO_MODEL_OUTPUT", "NO_CONTENT", "ACCOUNT_EMPTY_TEXT", "ACCOUNT_PLACEHOLDER_TEXT", "IDENTITY_MISMATCH", "UNASSESSED"})
+#: Findings no one can dismiss: there is no commentary to send, its text is an error or a placeholder, or the workbook is not the run's (the base
+#: run describes another workbook, or an account's data changed under its commentary: BASE_RUN_MISMATCH, BASE_ACCOUNT_CHANGED, added after a review of
+#: 59763de). A person who sees one of these has the thing itself to fix; waving it off would send an empty or wrong deck as if it were read.
+#: ACCOUNT_NOT_DRAFTED and ACCOUNT_NOT_IN_DECK stay dismissible on purpose: a person may know the account is not wanted in this deck, or can look at the
+#: deck and see the text is there; the reason is kept in the deck's record either way.
+UNDISMISSABLE = frozenset({"NO_RESULTS", "NO_MODEL_OUTPUT", "NO_CONTENT", "ACCOUNT_EMPTY_TEXT", "ACCOUNT_PLACEHOLDER_TEXT", "IDENTITY_MISMATCH", "UNASSESSED",
+                           "BASE_RUN_MISMATCH", "BASE_ACCOUNT_CHANGED"})
 
 
 def dismissal_key(code: str, account: str, message: str) -> str:

@@ -627,7 +627,7 @@ class WorkSession:
             return {"ok": False, "error": {"code": "NOT_DISMISSABLE", "message": f"{code} means there is nothing to send or the workbook is not the run's; fix it, it cannot be dismissed"}}
         if not code or not message:
             return {"ok": False, "error": {"code": "NO_FINDING", "message": "say which finding: its code and its wording as the page shows it"}}
-        if len(reason) < 3:
+        if len(reason) < 2:                 # 误判, 无误, OK are reasons (a review of 59763de: three characters locked out every two-character one)
             return {"ok": False, "error": {"code": "NO_REASON", "message": "a dismissal is kept with a reason: say why this finding does not hold"}}
         key = dismissal_key(code, account, message)
         self.source.dismissed_issues[key] = {"code": code, "account": account, "message": message, "reason": reason, "at": _now()}

@@ -1565,11 +1565,14 @@ class PreparedWrite(unittest.TestCase):
         before = decide()
         finding = next(f for f in before.findings if f.code == "ACCOUNT_NOT_DRAFTED")
         self.assertEqual((before.status, finding.account), ("blocked", OTHER))
-        for args, code in (((finding.code, OTHER, finding.message, ""), "NO_REASON"), (((finding.code, OTHER, finding.message, "ok")), "NO_REASON"),
+        for args, code in (((finding.code, OTHER, finding.message, ""), "NO_REASON"), (((finding.code, OTHER, finding.message, "x")), "NO_REASON"),
                            (("NO_RESULTS", "", "nothing", "go on"), "NOT_DISMISSABLE"), (("", OTHER, "", "because"), "NO_FINDING")):
             refused = work.dismiss_issue(*args)
             self.assertEqual((refused["ok"], refused["error"]["code"]), (False, code), args)
         self.assertEqual(work.source.dismissed_issues, {}, "nothing was kept by a refusal")
+        two = work.dismiss_issue(finding.code, OTHER, finding.message, "误判")
+        self.assertTrue(two["ok"], "a reason of two characters is a reason (a review of 59763de: three locked 误判 and OK out)")
+        self.assertTrue(work.undo_dismiss(two["key"]))
         done = work.dismiss_issue(finding.code, OTHER, finding.message, "the report does not cover this account")
         self.assertTrue(done["ok"], done)
         after = decide()

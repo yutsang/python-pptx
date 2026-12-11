@@ -428,6 +428,27 @@ class LoadCache(unittest.TestCase):
             SourceSession.load(str(self.book))
             self.assertEqual(len(reads), 2, "and once it is put back the copy answers again")
 
+    def test_a_third_party_reader_a_method_a_session_function_and_a_constant_are_watched_too(self):
+        """A review of 59763de patched each of these and got the copy of the unpatched read."""
+        from unittest import mock
+        import openpyxl
+        import fdd_utils.agent.session as session_module
+        import fdd_utils.keyword_registry as registry
+        from fdd_utils.ai.evidence_contract import EvidenceContract
+        from fdd_utils.agent.session import SourceSession
+        originals = self.gc._the_extraction_as_it_is()
+        self.assertFalse(self.gc._extraction_is_patched(originals))
+        with mock.patch.object(SourceSession, "load", classmethod(lambda cls, *a, **k: None)):
+            self.assertFalse(self.gc._extraction_is_patched(originals), "the cache replaces SourceSession.load itself: that is not a patched read")
+        constant = next(n for n in dir(registry) if n.isupper() and isinstance(getattr(registry, n), (list, tuple, set, dict)))
+        for what, patch in (("openpyxl.load_workbook", mock.patch.object(openpyxl, "load_workbook")),
+                            ("a method of a class", mock.patch.object(EvidenceContract, "to_dict")),
+                            ("a function of the session module", mock.patch.object(session_module, "find_financials_sheet")),
+                            ("a constant of the keyword registry", mock.patch.object(registry, constant, []))):
+            with patch:
+                self.assertTrue(self.gc._extraction_is_patched(originals), what)
+            self.assertFalse(self.gc._extraction_is_patched(originals), f"{what}: put back, the copy answers again")
+
     def test_an_entry_that_cannot_be_moved_into_place_leaves_no_temporary_file(self):
         from unittest import mock
         from fdd_utils.agent.session import SourceSession

@@ -479,13 +479,18 @@ class Comments(unittest.TestCase):
         self.assertFalse(any("a figure to look at" in e.value for e in list(at.error) + list(at.warning)), "another account's reason is not over this one")
         self.assertFalse(any("only information" in e.value for e in list(at.error) + list(at.warning)))
         self.assertFalse([e.value for e in list(at.error) + list(at.warning) + list(at.info) if "DELIVERY" in e.value], "no line over the page about the delivery")
-        self.assertEqual([e.label for e in at.expander], ["🔴 1 blocks the deck · 1 note to check"],
-                         "what is wrong with the account is ONE expander under its comment, and nothing about the deck as a whole")
+        self.assertEqual([e.label for e in at.expander], ["🔴 1 blocks the deck · 1 note to check", "⚠ 1 about the deck as a whole"],
+                         "what is wrong with the account is ONE expander under its comment; what is about the deck as a whole and can be set aside is one closed line at the end")
         self.assertFalse(at.expander[0].proto.expanded, "closed until the person opens it")
 
+    def _submit(self, at):
+        return next(b for b in at.button if b.label == "Dismiss the selected findings")
+
     def test_a_finding_that_does_not_hold_is_dismissed_on_the_page_with_a_reason_and_can_be_put_back(self):
-        """2026-12-11: a false positive kept the deck blocked and the person had no way to say so. A reason is needed, what cannot be waved off has no
-        button, the mark goes when it is dismissed, and Undo brings it back."""
+        """2026-12-11: a false positive kept the deck blocked and the person had no way to say so. Then a button greyed out until the text box was left
+        was clicked once and did nothing (the owner, and a review of 59763de): it is a form now, one reason for the findings picked, a reason of two
+        characters is a reason, what cannot be waved off is not in the list, the mark goes when it is dismissed, and Undo brings it back."""
+        import hashlib
         from fdd_utils.delivery import dismissal_key
         self.addCleanup(self.work.source.dismissed_issues.clear)
         message = "has no accepted paragraph (test)"
@@ -495,19 +500,54 @@ class Comments(unittest.TestCase):
         at = self.run_app(decision=decision)
         self.assertFalse(at.exception, at.exception)
         k = dismissal_key("ACCOUNT_NOT_DRAFTED", self.key, message)
-        self.assertEqual([b.key for b in at.button if str(b.key).startswith("dismiss_")], [f"dismiss_{k}"], "NO_CONTENT has no button")
-        self.assertTrue(at.button(key=f"dismiss_{k}").disabled, "no reason, no dismissal")
-        at.text_input(key=f"dismiss_reason_{k}").set_value("the report does not cover this account").run()
-        self.assertFalse(at.button(key=f"dismiss_{k}").disabled)
-        at.button(key=f"dismiss_{k}").click().run()
+        scope = hashlib.sha1(str(self.key).encode("utf-8")).hexdigest()[:8]
+        self.assertEqual(at.multiselect(key=f"dismiss_pick_{scope}").options, [f"ACCOUNT_NOT_DRAFTED: {message}"], "NO_CONTENT is not on the list")
+        self.assertEqual(len(at.multiselect(key=f"dismiss_pick_{scope}").value), 1, "and the one that can be is picked, a person unticks what holds")
+        self._submit(at).click().run()
+        self.assertTrue(any("Say why" in e.value or "two characters" in e.value or "kept with a reason" in e.value for e in at.error), "no reason, no dismissal")
+        self.assertEqual(self.work.source.dismissed_issues, {})
+        at.text_input(key=f"dismiss_reason_{scope}").set_value("误判")
+        self._submit(at).click().run()
         self.assertFalse(at.exception, at.exception)
-        self.assertEqual(list(self.work.source.dismissed_issues), [k])
-        self.assertTrue(any("Dismissed" in c.value and "the report does not cover this account" in c.value for c in at.caption))
+        self.assertEqual(list(self.work.source.dismissed_issues), [k], "one click on the form, once, with a reason of two characters")
+        self.assertTrue(any("Dismissed" in c.value and "误判" in c.value for c in at.caption))
         self.assertFalse(any(message in e.value for e in at.error), "it is no longer a reason inside the account")
         self.assertTrue(any("nothing to send (test)" in e.value for e in at.error), "and the one that cannot be dismissed still is")
         at.button(key=f"undo_dismiss_{k}").click().run()
         self.assertEqual(self.work.source.dismissed_issues, {})
         self.assertTrue(any(message in e.value for e in at.error), "Undo puts it back")
+
+    def test_one_reason_dismisses_the_findings_picked_together(self):
+        """A red sentence is two findings of one account; a reason is not asked twice for one problem (a review of 59763de)."""
+        import hashlib
+        self.addCleanup(self.work.source.dismissed_issues.clear)
+        decision = {"status": "blocked", "findings": [
+            {"code": "ACCOUNT_RESIDUAL_HALLUCINATION", "severity": "blocked", "account": self.key, "message": "a figure the workbook does not give (test)"},
+            {"code": "ACCOUNT_NOT_ACCEPTED", "severity": "blocked", "account": self.key, "message": "3 sentence(s) marked (test)"}]}
+        at = self.run_app(decision=decision)
+        scope = hashlib.sha1(str(self.key).encode("utf-8")).hexdigest()[:8]
+        self.assertEqual(len(at.multiselect(key=f"dismiss_pick_{scope}").options), 2)
+        at.text_input(key=f"dismiss_reason_{scope}").set_value("checked against the tab, it holds")
+        self._submit(at).click().run()
+        self.assertFalse(at.exception, at.exception)
+        self.assertEqual(len(self.work.source.dismissed_issues), 2, "both, with one reason")
+
+    def test_a_finding_about_the_deck_as_a_whole_can_be_dismissed_at_the_end_of_the_page(self):
+        """A review of 59763de: SUMMARY_SPLICED, TABLE_LABELS_NOT_TRANSLATED and the like belong to no account's tab and had nowhere to be set aside."""
+        import hashlib
+        self.addCleanup(self.work.source.dismissed_issues.clear)
+        decision = {"status": "review_required", "findings": [
+            {"code": "LABELS_NOT_TRANSLATED", "severity": "review", "account": "", "message": "2 labels left in the databook's language (test)"},
+            {"code": "NO_RESULTS", "severity": "blocked", "account": "", "message": "nothing to send (test)"}]}
+        at = self.run_app(decision=decision)
+        self.assertFalse(at.exception, at.exception)
+        self.assertEqual([e.label for e in at.expander][-1], "🔴 2 about the deck as a whole")
+        scope = hashlib.sha1(b"").hexdigest()[:8]
+        self.assertEqual(len(at.multiselect(key=f"dismiss_pick_{scope}").options), 1, "NO_RESULTS cannot be")
+        at.text_input(key=f"dismiss_reason_{scope}").set_value("the labels are names")
+        self._submit(at).click().run()
+        self.assertFalse(at.exception, at.exception)
+        self.assertEqual([v["code"] for v in self.work.source.dismissed_issues.values()], ["LABELS_NOT_TRANSLATED"])
 
     def test_the_tab_has_the_comment_and_the_data_and_one_chat_and_the_button_is_make_the_deck(self):
         at = self.run_app()
