@@ -266,6 +266,31 @@ class PackerSlots(unittest.TestCase):
         self.assertNotIn(0, [s for s, _n, _a in placed], placed)
         self.assertIn((1, "R", [("营业收入", None)]), placed)
 
+    def test_accounts_of_one_category_are_charged_one_heading_not_one_each(self):
+        """A review of 1e0f2ca: 预收款项, 应交税费, 其他应付款 and 一年内到期的非流动负债 are all 流动负债, which is drawn once; each was charged its own
+        heading, 32pt of them that were never drawn, and 未分配利润 (70 characters) went to a page of its own with 3 lines free."""
+        from fdd_utils.pptx.helpers import _planning_std_lh_pt
+        generator = self.generator()
+        cap = self.cap(generator, 0, "single")
+        tolerance = generator._tail_overflow_tolerance_units() * _planning_std_lh_pt(True)
+        heading = _planning_std_lh_pt(True)
+        table_pt = 0.4 * cap
+        room = cap + tolerance - table_pt
+        each = room / 3 + heading / 2                     # three of them with a heading each do not fit; with one heading between them they do
+        generator._estimate_table_account_parts_pt = lambda item, table, chinese: (0.0, table_pt, 0.0)
+        generator._estimate_lead_in_pt = lambda item, chinese: each
+        table_item = dict(self.item("投资性房地产"), category="非流动资产")
+        trailing = [{"mapping_key": k, "account_name": k, "commentary": "。", "category": "流动负债"} for k in ("预收款项", "应交税费", "其他应付款")]
+        other = dict(trailing[0], mapping_key="未分配利润", account_name="未分配利润", category="所有者权益")
+        plan = generator._append_table_accounts_to_distribution([table_item], [], max_slides=4, start_slide=5, is_chinese_databook=True,
+                                                                trailing_items=trailing)
+        placed = self.placed(plan)
+        self.assertEqual([n for _s, _slot, accounts in placed for n, _p in accounts][:4], ["投资性房地产", "预收款项", "应交税费", "其他应付款"])
+        self.assertEqual(len(placed), 1, "the first heading of the category is the table account's neighbour: all four in one column")
+        plan = generator._append_table_accounts_to_distribution([table_item], [], max_slides=4, start_slide=5, is_chinese_databook=True,
+                                                                trailing_items=[other] + trailing)
+        self.assertGreater(len(self.placed(plan)), 1, "a category that changes is charged its heading: this one does not fit in one column")
+
     def test_a_fragment_with_only_the_explanation_does_not_make_its_slot_a_slot_with_a_table(self):
         """The explanation of 营业收入 carried into (1, L) draws no table; the source caption is refunded only to a later table in a slot that
         has one drawn, so a block 8pt too tall for what is left does not fit by the 14pt refund of a table that is not there."""
@@ -284,6 +309,29 @@ class PackerSlots(unittest.TestCase):
         self.assertEqual(placed[0], (0, "single", [("营业收入", ("lead", "table"))]))
         self.assertEqual(placed[1], (1, "L", [("营业收入", ("expl",))]))
         self.assertEqual(placed[2], (1, "R", [("营业成本", None)]))
+
+
+@unittest.skipUnless(TEMPLATE.exists(), "no template on this machine")
+class SectionMarkerSaysTheStatementOfItsPage(unittest.TestCase):
+    """The hidden UpSlide marker of every statement page said "Balance sheet overview", the income statement's too (review of 1e0f2ca)."""
+
+    def test_the_marker_of_a_page_is_the_band_of_its_statement(self):
+        from pptx.util import Emu
+        from fdd_utils.pptx import PowerPointGenerator
+        for language, band in (("chinese", "利润表概览"), ("english", "Income statement overview")):
+            generator = PowerPointGenerator(template_path=str(TEMPLATE), language=language)
+            generator.load_template()
+            slide = generator.presentation.slides[0]
+            marker = slide.shapes.add_textbox(Emu(0), Emu(0), Emu(1000), Emu(1000))
+            marker.name = "UpSlide SubSection Marker 3"
+            marker.text_frame.text = "Balance sheet overview"
+            other = slide.shapes.add_textbox(Emu(0), Emu(0), Emu(1000), Emu(1000))
+            other.name = "Free note"
+            other.text_frame.text = "Balance sheet overview"
+            generator._statement_slides = {"IS": [slide]}
+            generator.label_statement_slides("甲项目")
+            self.assertEqual(marker.text_frame.text, band)
+            self.assertEqual(other.text_frame.text, "Balance sheet overview", "only the marker is rewritten")
 
 
 @unittest.skipUnless(TEMPLATE.exists(), "no template on this machine")
@@ -545,11 +593,14 @@ class OverviewStaysWhileTheParagraphsDo(unittest.TestCase):
     the same, and not after one was edited, taken out of the deck or stopped validating, or an account it did not mention gained a line. A review of
     2026-12-11 found the first generation of a book (the path of the app's Make the deck, every time) never asked."""
 
+    OVERVIEW = "截至2025年末，应收账款余额为70.0万元，占流动资产的比重较小，账龄主要在一年以内；货币资金余额为790.1万元，其中部分已受限；其他应付款余额为120.5万元，主要为押金和保证金。"
+
     def session(self, text="2025年末余额为70.0万元。", accepted=True, validated=True):
         from types import SimpleNamespace
         claims = [{"account": "AR", "kind": "amount", "text": text}]
         candidate = SimpleNamespace(claims=claims, accepted=accepted, validated=validated)
-        return SimpleNamespace(candidates={"AR": candidate}, contracts={}, overview={"BS": "摘要"}, overview_basis={}, base_summaries={"BS": "旧摘要"})
+        return SimpleNamespace(candidates={"AR": candidate}, contracts={}, overview={"BS": self.OVERVIEW}, overview_basis={}, base_summaries={"BS": "旧摘要"},
+                               language="Chi")
 
     def basis(self, session):
         from fdd_utils.agent.export import candidate_digest
@@ -600,7 +651,7 @@ class OverviewStaysWhileTheParagraphsDo(unittest.TestCase):
         """The app's Make the deck is a first generation every time (no base run), so it is the path an edit goes through."""
         from fdd_utils.agent.export import summary_source
         session = self.basis(self.session())
-        self.assertEqual(summary_source(session, first_generation=True), {"BS": "摘要"})
+        self.assertEqual(summary_source(session, first_generation=True), {"BS": self.OVERVIEW})
         session.candidates["AR"].claims[0]["text"] = "2025年末余额为71.0万元。"
         self.assertIsNone(summary_source(session, first_generation=True), "the exporter splices from the paragraphs as they are now")
         self.assertEqual(summary_source(session, first_generation=False), {"BS": "旧摘要"})
@@ -608,8 +659,23 @@ class OverviewStaysWhileTheParagraphsDo(unittest.TestCase):
     def test_a_session_saved_before_the_basis_was_kept_still_uses_its_overview_in_the_first_generation(self):
         from fdd_utils.agent.export import summary_source
         session = self.session()
-        self.assertEqual(summary_source(session, first_generation=True), {"BS": "摘要"})
+        self.assertEqual(summary_source(session, first_generation=True), {"BS": self.OVERVIEW})
         self.assertEqual(summary_source(session, first_generation=False), {"BS": "旧摘要"}, "a later export needs to know it is current")
+
+    def test_the_first_generation_says_so_when_it_cannot_tell_whether_the_overview_is_current(self):
+        """A review of 1e0f2ca: an old session (no basis) edited since was used with no word in the delivery decision."""
+        from unittest import mock
+        from fdd_utils.agent import export as E
+        for known, expected in ((False, True), (True, False)):
+            session = self.session()
+            session.selection, session.bs_is_results, session.contracts, session.base_run_check = None, {}, {}, {}
+            if known:
+                self.basis(session)
+            seen = {}
+            with mock.patch.object(E, "decide_delivery", side_effect=lambda **kw: seen.setdefault("codes", [f.code for f in kw["extra_findings"]])), \
+                    mock.patch("fdd_utils.agent.tools.financials_pairing", return_value={"suspect": False}), mock.patch.object(E, "review_findings", return_value=[]):
+                E.session_delivery(session, {}, first_generation=True)
+            self.assertEqual("SUMMARY_NOT_REGENERATED" in seen["codes"], expected, (known, seen))
 
     def test_an_account_that_gained_a_line_after_the_overview_was_written_makes_it_stale(self):
         from types import SimpleNamespace
@@ -621,6 +687,47 @@ class OverviewStaysWhileTheParagraphsDo(unittest.TestCase):
             self.assertEqual(E.overview_state(session), "stale")
         with mock.patch("fdd_utils.agent.overview._account_line", return_value=None):
             self.assertEqual(E.overview_state(session), "current", "a paragraph the overview never mentions changes nothing for it")
+
+
+class OverviewInputsAndFloor(unittest.TestCase):
+    """A review of 1e0f2ca: a balance sheet's band was one 36-character sentence of a small account, because the large accounts carried one orange
+    sentence each and an account was an input only when every sentence of it verified; and a band that short was put into the deck as it was."""
+
+    def candidate(self, orange=0, red=0):
+        from types import SimpleNamespace
+        verdicts, claims, flags = [{"verdict": "verified", "claim_id": "c0", "text": "甲余额为70.0万元。", "findings": []}], [{"text": "甲余额为70.0万元。", "kind": "amount"}], []
+        for n in range(orange):
+            claims.append({"text": "原因不明。", "kind": "causal"})
+            verdicts.append({"verdict": "unverified", "claim_id": f"o{n}", "text": "原因不明。", "findings": [{"code": "CAUSE_UNSUPPORTED", "severity": "review", "dimension": "causes", "message": "x"}]})
+        for n in range(red):
+            claims.append({"text": "2025年末余额为99.0万元。", "kind": "amount"})
+            verdicts.append({"verdict": "failed", "claim_id": f"r{n}", "text": "2025年末余额为99.0万元。",
+                             "findings": [{"code": "AMOUNT_UNMATCHED", "severity": "failed", "dimension": "amounts", "message": "x", "grade": "contradicts"}]})
+        return SimpleNamespace(claims=claims, outcome={"verdicts": verdicts, "ok": not (orange or red)}, validated=not (orange or red), flags=flags, review={},
+                               accepted=True)
+
+    def test_an_orange_account_is_an_input_with_grade_on_and_a_red_one_is_not(self):
+        from types import SimpleNamespace
+        from fdd_utils.agent.overview import eligible
+        grade, plain = SimpleNamespace(harness=["grade"]), SimpleNamespace(harness=[])
+        self.assertTrue(eligible(plain, "A", self.candidate()))
+        self.assertFalse(eligible(plain, "A", self.candidate(orange=1)), "without grade every refused sentence is a reason, as before")
+        self.assertTrue(eligible(grade, "A", self.candidate(orange=1)))
+        self.assertFalse(eligible(grade, "A", self.candidate(red=1)), "a sentence a figure of the databook contradicts is not summarised")
+        self.assertFalse(eligible(grade, "A", None))
+
+    def test_a_written_overview_under_half_the_length_asked_for_is_left_to_the_splice(self):
+        from types import SimpleNamespace
+        from fdd_utils.agent.export import summary_source, short_overview_sections
+        from fdd_utils.agent.overview import too_short
+        self.assertTrue(too_short("其他流动资产余额为36.0万元。", "Chi"))
+        self.assertFalse(too_short("甲" * 70, "Chi"))
+        self.assertTrue(too_short("Other current assets were CNY0.36 million.", "Eng"))
+        self.assertFalse(too_short("word " * 60, "Eng"))
+        session = SimpleNamespace(language="Chi", overview={"BS": "其他流动资产余额为36.0万元。", "IS": "营业收入为" + "1" * 90 + "万元。"}, overview_basis={},
+                                  candidates={}, base_summaries=None, contracts={})
+        self.assertEqual(short_overview_sections(session), ["BS"])
+        self.assertEqual(list(summary_source(session, first_generation=True)), ["IS"], "the exporter fills the statement that is missing")
 
 
 class AKeptSentenceIsOrangeEverywhere(unittest.TestCase):
@@ -685,6 +792,15 @@ class OverviewBandSaysEachThingOnce(unittest.TestCase):
                   {"account": "A", "text": "上述1.90亿元长期借款以目标物业及土地使用权全额抵押，未见逾期。", "cites": ["F1"]}]
         self.assertEqual(len(kept_sentences(claims, [{"verdict": "verified"}] * 2, budget=2000)), 2)
 
+    def test_a_short_new_fact_at_the_end_of_a_repeated_sentence_is_not_a_repeat(self):
+        """A review of 1e0f2ca: the same cash balance with 'is frozen' added was dropped, 8 new pairs of letters of 39 under a 40% share."""
+        from fdd_utils.agent.overview import kept_sentences
+        ok = [{"verdict": "verified"}] * 2
+        for first, second in (("Cash at bank and on hand of CNY7.90 million at 31 January 2026.", "Cash at bank and on hand of CNY7.90 million at 31 January 2026 is frozen."),
+                              ("截至2026年1月31日，目标公司货币资金余额790.1万元。", "截至2026年1月31日，目标公司货币资金余额790.1万元已全部受限。")):
+            claims = [{"account": "Cash", "text": first, "cites": ["F1"]}, {"account": "Cash", "text": second, "cites": ["F1"]}]
+            self.assertEqual(len(kept_sentences(claims, ok, budget=2000)), 2, second)
+
     def test_a_whole_number_before_a_unit_is_an_amount_too(self):
         from fdd_utils.agent.overview import kept_sentences
         claims = [{"account": "A", "text": "2024年度营业外收入为10万元。", "cites": ["F1"]}, {"account": "A", "text": "2024年营业外收入10万元。", "cites": ["F1"]}]
@@ -744,6 +860,17 @@ class TableSizeIsTheNet(unittest.TestCase):
         rows = [{"label": f"line{i}", "values": {"2025-12-31": 625000.0}} for i in range(4)] + [{"label": "水电费净额", "values": {"2025-12-31": 50000.0}}]
         kept, _dropped = self.kept(rows)
         self.assertEqual(len(kept), 1, "2,550,000 is 25.5% of 10,000,000")
+
+    def test_a_line_that_only_mentions_the_net_is_not_the_account(self):
+        """2026-12-11 review: 报废资产净值转销 of 50,000 among four lines of 625,000 (a 2.55M account) read 0.5% and the table was dropped."""
+        for label in ("报废资产净值转销", "Net book value written off", "水电费净额"):
+            rows = [{"label": f"line{i}", "values": {"2025-12-31": 625000.0}} for i in range(4)] + [{"label": label, "values": {"2025-12-31": 50000.0}}]
+            kept, _dropped = self.kept(rows)
+            self.assertEqual(len(kept), 1, label)
+        rows = [{"label": "房屋-原值-一期", "values": {"2025-12-31": 150000.0}}, {"label": "房屋-净值-一期", "values": {"2025-12-31": 90000.0}}] \
+            + [{"label": f"其他{i}", "values": {"2025-12-31": 0.0}} for i in range(3)]
+        kept, dropped = self.kept(rows, assets=3000000.0)
+        self.assertEqual(kept, [], "a part of the name that ends in 净值 makes it the net: 90,000 is 3%")
 
     def test_several_net_book_values_are_added(self):
         rows = [{"label": f"项目{i}净值", "values": {"2025-12-31": 200000.0}} for i in range(5)]
@@ -936,6 +1063,38 @@ class BreakdownTablesInTheLanguageOfTheReport(unittest.TestCase):
         self.assertEqual([r["label"] for r in got["rows"]], ["Building", "Accumulated depreciation", "上海某某有限公司", "车位使用费返还"])
         self.assertEqual(got["total_row"]["label"], "Net book value")
         self.assertEqual(left, ["车位使用费返还"])
+
+    def test_the_column_headers_of_a_breakdown_table_are_in_the_language_of_the_report(self):
+        """A Chinese deck had FY23..1M26 over three breakdown tables and 2023-12-31 over a fourth (a client deck, 2026-12-11)."""
+        from fdd_utils.pptx.localize import localize_payload_tables
+        table = {"title": "Cost", "periods": ["2023-12-31", "2025-12-31", "2026-01-31"], "period_labels": {"2023-12-31": "FY23", "2026-01-31": "1M26"},
+                 "rows": [{"label": "Land", "values": {}}]}
+        frame = self.item(table)
+        frame["financial_data"].attrs["statement_type"] = "IS"
+        out, _ = localize_payload_tables([frame], load_mappings(), to_chinese=True)
+        got = out[0]["financial_data"].attrs["presentation_detail_table"]
+        self.assertEqual(got["period_labels"], {"2023-12-31": "2023年", "2025-12-31": "2025年", "2026-01-31": "2026年1月"})
+        self.assertEqual(got["rows"][0]["label"], "土地")
+        self.assertEqual(table["period_labels"], {"2023-12-31": "FY23", "2026-01-31": "1M26"}, "the session's table is not changed")
+        balance = self.item({"title": "Cost", "periods": ["2023-12-31"], "rows": [{"label": "Land", "values": {}}]})
+        balance["financial_data"].attrs["statement_type"] = "BS"
+        out, _ = localize_payload_tables([balance], load_mappings(), to_chinese=True)
+        self.assertEqual(out[0]["financial_data"].attrs["presentation_detail_table"]["period_labels"], {"2023-12-31": "2023年12月31日"})
+        chinese = self.item({"title": "成本", "periods": ["2023-12-31", "2026-03-31"], "period_labels": {"2023-12-31": "2023年", "2026-03-31": "2026年1-3月"},
+                             "rows": [{"label": "土地", "values": {}}]})
+        chinese["financial_data"].attrs["statement_type"] = "IS"
+        out, _ = localize_payload_tables([chinese], load_mappings(), to_chinese=False)
+        self.assertEqual(out[0]["financial_data"].attrs["presentation_detail_table"]["period_labels"], {"2023-12-31": "FY23", "2026-03-31": "3M26"})
+
+    def test_a_name_made_of_glossary_words_is_told_part_by_part_and_a_heading_of_the_statement_is_known(self):
+        from fdd_utils.pptx.localize import translate_label
+        from fdd_utils.keyword_registry import translate_statement_line_to_english as heading
+        self.assertEqual(translate_label("土地-一期", False, None), "Land - Phase I")
+        self.assertEqual(translate_label("房屋-原值-一期", False, None), "Buildings - Cost - Phase I")
+        self.assertEqual(translate_label("合计", False, None), "Total")
+        self.assertEqual(translate_label("车位-一期", False, None), "车位-一期", "one part unknown: the name is left whole and counted")
+        self.assertEqual([heading(x) for x in ("流动资产", "非流动负债：", "所有者权益", "收入", "费用")],
+                         ["Current assets", "Non-current liabilities", "Owners' equity", "Revenue", "Expenses"])
 
     def test_a_table_already_in_the_right_language_is_the_same_object(self):
         from fdd_utils.pptx.localize import localize_payload_tables

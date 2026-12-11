@@ -23,18 +23,33 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 ENV = "FDD_GATE_LOAD_CACHE"
-_UNCACHED_ARGUMENTS = ("extraction", "base_run")           # a state handed over and used as it is; a run folder whose files are not hashed here
+_UNCACHED_ARGUMENTS = ("extraction", "base_run")           # a state handed over and used as it is (an empty one too); a run folder whose files are not hashed here
+ROOT = Path(__file__).resolve().parents[2]
+#: What a read depends on besides its arguments: the config of the machine and the account definitions. Another FDD_* variable in the environment is
+#: another read as well (the run's own FDD_GATE_LOAD_CACHE is the one that is not). A review of 1e0f2ca reproduced a changed variable answered by the
+#: copy of the read made under the old one.
+_FILES_THE_READ_DEPENDS_ON = ("fdd_utils/config.yml", "fdd_utils/mappings.yml")
+#: Suites that patch or count the extraction itself: they run without the cache (migration_checks._child_env), and `_extraction_is_patched` is the
+#: second net for one that is not named here.
+UNCACHED_SUITES = ("test_extraction_reuse", "test_variants_build")
+_THE_EXTRACTION = (("fdd_utils.workbook", "process_workbook_data"), ("fdd_utils.workbook.entity", "batch_extract_entity_data"),
+                   ("fdd_utils.workbook.entity", "extraction_key"))
 
 
 def cache_key(args: tuple, kwargs: Dict[str, Any]) -> Optional[str]:
     """What a load depends on, as a short digest: the bytes of every workbook it is given and the rest of its arguments. None when it cannot be
     known (an argument that is not plain data, or one of the arguments that are never cached)."""
-    if any(kwargs.get(name) not in (None, "", {}) for name in _UNCACHED_ARGUMENTS):
+    if any(kwargs.get(name) is not None and kwargs.get(name) != "" for name in _UNCACHED_ARGUMENTS):
         return None
-    parts = []
+    parts = [f"env:{k}={v}" for k, v in sorted(os.environ.items()) if k.startswith("FDD_") and k != ENV]
+    for rel in _FILES_THE_READ_DEPENDS_ON:
+        path = ROOT / rel
+        parts.append(f"{rel}=" + (hashlib.sha1(path.read_bytes()).hexdigest() if path.is_file() else "-"))
     for name, value in [(f"#{i}", v) for i, v in enumerate(args)] + [(k, kwargs[k]) for k in sorted(kwargs) if kwargs[k] is not None]:
         if isinstance(value, (str, os.PathLike)) and os.path.isfile(value):
-            parts.append(f"{name}=file:" + hashlib.sha1(Path(value).read_bytes()).hexdigest())
+            # The path is part of the key as well as the bytes: a session records the path it was read from, and a copy that names another suite's
+            # temporary file (deleted by now) failed the app flows' export only when the suites ran side by side (2026-12-11).
+            parts.append(f"{name}=file:{os.path.realpath(value)}:" + hashlib.sha1(Path(value).read_bytes()).hexdigest())
         elif value is None or isinstance(value, (str, int, float, bool)):
             parts.append(f"{name}={value!r}")
         elif isinstance(value, dict):
@@ -53,9 +68,10 @@ def install(cache_dir: str) -> None:
     real = SourceSession.__dict__["load"].__func__
     folder = Path(cache_dir)
     memory: Dict[str, Dict[str, Any]] = {}
+    originals = _the_extraction_as_it_is()
 
     def load(cls, *args, **kwargs):
-        key = cache_key(args, kwargs) if cls is SourceSession else None
+        key = cache_key(args, kwargs) if cls is SourceSession and not _extraction_is_patched(originals) else None
         if key is None:
             return real(cls, *args, **kwargs)
         entry = memory.get(key)
@@ -79,13 +95,36 @@ def install(cache_dir: str) -> None:
         except Exception:                                              # noqa: BLE001 -- a session that cannot be copied is simply not cached
             return session
         memory[key] = entry
-        fd, tmp = tempfile.mkstemp(dir=str(folder), suffix=".tmp")
-        with os.fdopen(fd, "wb") as handle:
-            pickle.dump(entry, handle)
-        os.replace(tmp, path)                                          # a reader never sees half a file
+        try:
+            fd, tmp = tempfile.mkstemp(dir=str(folder), suffix=".tmp")
+            with os.fdopen(fd, "wb") as handle:
+                pickle.dump(entry, handle)
+            os.replace(tmp, path)                                      # a reader never sees half a file
+        except OSError:                                                # noqa: BLE001 -- Windows: another process had the entry open; it wrote the same one
+            pass
         return session
 
     SourceSession.load = classmethod(load)
+
+
+def _the_extraction_as_it_is() -> Dict[tuple, Any]:
+    import importlib
+    out: Dict[tuple, Any] = {}
+    for module_name, attribute in _THE_EXTRACTION:
+        try:
+            out[(module_name, attribute)] = getattr(importlib.import_module(module_name), attribute, None)
+        except Exception:                                              # noqa: BLE001 -- a module that does not import has nothing to patch
+            continue
+    return out
+
+
+def _extraction_is_patched(originals: Dict[tuple, Any]) -> bool:
+    """True while a test has replaced the extraction (or a function it is read through) with a mock: a copy would answer it without running it."""
+    for (module_name, attribute), original in originals.items():
+        module = sys.modules.get(module_name)
+        if module is not None and getattr(module, attribute, None) is not original:
+            return True
+    return False
 
 
 def _start_recorder():

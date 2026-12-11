@@ -387,6 +387,12 @@ def attached_period(text: str, start: int, end: int, mentions: List[Dict[str, An
     # after the change word (client file, 2026-11-09: such amounts were refused as written under the wrong period)
     before = [m for m in before if not (re.search(r"(?:较|比|相比|相较|对比)\s*$", text[max(0, m["start"] - 3):m["start"]])
                                         and _has(text[m["end"]:start], _UP + _DOWN))]
+    # "2026年1月分别为102.8万元和10.3万元，均自2024年3月起计提；同期物业管理费9.6万元": 同期 is the period the sentence is about, not a date named on
+    # the way (2024年3月 is when the charge began). 9.6万元 was read under 2024年3月 and the one right sentence of a client deck was refused
+    # WRONG_PERIOD, blocking it (2026-12-11). 上年同期 and the like are another period and are not this rule's.
+    if before and any(not re.search(r"(?:上年|去年|上期|前期|上季度)$", text[max(0, h.start() - 4):h.start()]) and "。" not in text[h.end():start]
+                      for h in re.finditer(r"同期", text[:start])):
+        return min(before, key=lambda m: m["start"])
     if before:
         return max(before, key=lambda m: m["end"])
     after = [m for m in mentions if m["start"] >= end and "。" not in text[end:m["start"]]]
@@ -457,6 +463,8 @@ def _written_sign(text: str, start: int) -> str:
         return "-"
     if text[max(0, i - 7):i + 1].lower() == "negative" and (i < 8 or not text[i - 8].isalpha()):
         return "-"              # "a negative CNY7.07 million": how an English report says a balance below zero (2026-12-11)
+    if re.search(r"\bnegative\s+(?:[A-Za-z]+\s+){0,2}?(?:balance|amount|cash\s?flows?|position|equity|value)(?:\s+of)?$", text[max(0, i - 40):i + 1], re.I):
+        return "-"              # "a negative balance of CNY7.07 million": the same, with the noun a writer puts between (2026-12-11 review)
     if text[i] not in "-−－+＋":
         return ""
     j = i - 1
@@ -464,7 +472,7 @@ def _written_sign(text: str, start: int) -> str:
         j -= 1
     if j >= 0 and (text[j].isdigit() or text[j] in "%％"):
         return ""
-    if j >= 0 and re.match(r"[一-鿿A-Za-z]", text[j]) and re.match(r"\s*(?:人民币|人民幣|RMB|CNY)", text[i + 1:i + 8]):
+    if j == i - 1 and re.match(r"[一-鿿A-Za-z]", text[j]) and re.match(r"\s*(?:人民币|人民幣|RMB|CNY)", text[i + 1:i + 8]):
         return ""           # "应付利息-人民币37.2万元": a label and its currency, not a negative amount
     return "+" if text[i] in "+＋" else "-"
 

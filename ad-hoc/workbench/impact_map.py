@@ -35,7 +35,7 @@ ROOT = HERE.parents[1]
 MAP_DIR = ROOT / "fdd_utils" / "output" / "impact"
 
 #: Whole files that, when changed, change every suite: the runner and this recorder.
-RUNNER_FILES = ("ad-hoc/workbench/migration_checks.py", "ad-hoc/workbench/impact_map.py")
+RUNNER_FILES = ("ad-hoc/workbench/migration_checks.py", "ad-hoc/workbench/impact_map.py", "ad-hoc/workbench/gate_cache.py")
 
 _SKIP = (".venv/", ".git/", "fdd_utils/output/", "logs/", "__pycache__/", ".manus/", "site-packages/")
 _MODULE = "<module>"
@@ -245,9 +245,15 @@ def environment() -> str:
     return " ".join(parts)
 
 
+def named_material() -> List[str]:
+    """The FDD_* variables set when a record was made: the workbooks and runs a real-data suite is pointed at. A suite that skipped tests for want of
+    them has a record that says nothing about what they would run."""
+    return sorted(k for k in os.environ if k.startswith("FDD_") and k != "FDD_GATE_LOAD_CACHE")
+
+
 def write_record(name: str, recorded: Dict[str, Any], map_dir: Path = MAP_DIR) -> Path:
     map_dir.mkdir(parents=True, exist_ok=True)
-    payload = dict(recorded, suite=name, env=environment())
+    payload = dict(recorded, suite=name, env=environment(), named=named_material())
     fd, tmp = tempfile.mkstemp(dir=str(map_dir), suffix=".tmp")
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
         json.dump(payload, handle, ensure_ascii=False, indent=0, sort_keys=True)
@@ -273,6 +279,8 @@ def stale_reasons(name: str, root: Path = ROOT, map_dir: Path = MAP_DIR, limit: 
     reasons: List[str] = []
     if record.get("env") != environment():
         reasons.append("another interpreter or library version")
+    if record.get("skipped") and record.get("named") != named_material():
+        reasons.append("it skipped tests, and the material named to the gate (FDD_* variables) is not what it was then")
     for rel, blocks in (record.get("functions") or {}).items():
         now = block_hashes(Path(root) / rel)
         for block, old in blocks.items():

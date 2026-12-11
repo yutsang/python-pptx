@@ -875,6 +875,15 @@ class FourthRoundOfTheSixBooks(unittest.TestCase):
         return [(sp["written"], (cl.attached_period(text, sp["start"], sp["end"], mentions) or {}).get("text"))
                 for sp in cl.text_amounts(text)]
 
+    def test_the_same_period_is_the_period_of_the_sentence_and_not_a_date_named_on_the_way(self):
+        """A client deck was blocked by one right sentence (2026-12-11): 同期 after a clause that gave a start date was read under that date."""
+        got = dict(self.periods_of("2026年1月分别为102.8万元和10.3万元，均自2024年3月起计提；同期物业管理费9.6万元。"))
+        self.assertEqual((got["102.8万元"], got["10.3万元"], got["9.6万元"]), ("2026年1月", "2026年1月", "2026年1月"))
+        again = dict(self.periods_of("2025年度收入为500万元，较2024年度增加20万元；同期成本为300万元。"))
+        self.assertEqual(again["300万元"], "2025年", "the period the sentence began with, not the one it compared with")
+        last_year = dict(self.periods_of("2025年度费用为233.4万元，较2024年度增加；上年同期为30.9万元。"))
+        self.assertNotEqual(last_year["30.9万元"], "2025年度", "上年同期 is the earlier period and was never this rule's")
+
     def test_a_year_written_straight_before_its_amount_is_a_period_and_an_unlabelled_bracket_after_three_of_them_repeats_them(self):
         text = "物管成本中，能耗费为主要项目（2024年312.2万元、2025年330.7万元、2026年1-6月115.4万元），物业费（142.7万元、139.1万元、64.3万元）"
         got = dict(self.periods_of(text))
@@ -1294,6 +1303,20 @@ class SignAndChangeBinding(unittest.TestCase):
         from fdd_utils.ai.validator import display_half_ulp
         self.assertEqual((display_half_ulp("CNY1.3 million"), display_half_ulp("CNY835.3K"), display_half_ulp("CNY2.15bn"),
                           display_half_ulp("130.0万元")), (50_000.0, 50.0, 5_000_000.0, 500.0))
+
+    def test_an_english_negative_amount_keeps_its_sign_however_it_is_written(self):
+        """english_amount shows the writer "-CNY1.30 million" and the rule says 'negative CNY7.07 million'; a space before the dash made it a label
+        dash and "a negative balance of CNY7.07 million" had no sign at all, so a sign error on either could not be caught (neon review, 2026-12-11)."""
+        got = lambda text: [s["sign"] for s in cl.text_amounts(text)]
+        self.assertEqual(got("The balance was -CNY1.30 million at 31 December 2025."), ["-"])
+        self.assertEqual(got("a negative balance of CNY7.07 million"), ["-"])
+        self.assertEqual(got("negative cash flow of CNY3.1 million"), ["-"])
+        self.assertEqual(got("a negative impact of CNY1.2 million"), [""], "an impact is not a balance")
+        self.assertEqual(got("应付利息-人民币37.2万元"), [""], "a label, a dash and its currency is no minus")
+        rows = [("甲公司", "detail", {P1: 100_000, P2: -1_300_000}), ("Total", "total", {P1: 100_000, P2: -1_300_000})]
+        c = build(rows, notes=[])
+        self.assertEqual(verdict("As at 31 December 2025, the balance was -CNY1.30 million.", c, [ref(c, P2)], [P2])["verdict"], "verified")
+        self.assertIn("SIGN_ERROR", codes(verdict("As at 31 December 2025, the balance was +CNY1.30 million.", c, [ref(c, P2)], [P2])))
 
     def test_a_dash_after_a_figure_is_a_range_not_a_minus(self):
         self.assertEqual([s["sign"] for s in cl.text_amounts("约100-130万元")], [""])

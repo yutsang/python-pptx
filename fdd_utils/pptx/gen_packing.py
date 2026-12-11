@@ -209,6 +209,23 @@ class _PackingMixin:
             parts = item.get("_render_parts")
             return bool(item.get("_presentation_table")) and (parts is None or "table" in parts)
 
+        def _heading_already_drawn_pt(key: Optional[Tuple[int, str]], item: Dict[str, Any]) -> float:
+            """The category heading a block is charged and the render does not draw: _render_table_accounts_stack (and the ordinary packer's own
+            `prev_cat`) write a heading only where the category changes, and _estimate_lead_in_pt charges one for every account. An account of the
+            category the column already ends on is charged one line it does not use. On a client deck four accounts of 流动负债 and one of 所有者权益
+            were charged 43pt of headings that were never drawn, and a 70-character account went to a page of its own (review of 1e0f2ca, 2026-12-11).
+            The whole-block fit test is the only place this is taken off: a block that has to open a column, or be split, is costed as before."""
+            category = str(item.get("category") or "").strip()
+            if key is None or not category or item.get("is_continuation") or item.get("_render_parts"):
+                return 0.0
+            for slide_idx, slot_name, accounts in result:
+                if (slide_idx, slot_name) == key and accounts:
+                    last = accounts[-1]
+                    if str(last.get("category") or "").strip() == category and not last.get("is_continuation") \
+                            and (last.get("_render_parts") or ("lead",))[0] != "expl":
+                        return _planning_std_lh_pt(is_chinese_databook)
+            return 0.0
+
         def _append_to_slot(key: Tuple[int, str], item: Dict[str, Any], block_pt: float) -> None:
             slide_idx, slot_name = key
             for i, (s, n, accounts) in enumerate(result):
@@ -286,8 +303,11 @@ class _PackingMixin:
                 # Same currency flow() measures in, so the fit test below is
                 # comparing like with like.
                 slot_fill_pt[key] = sum(
-                    self._estimate_lead_in_pt(a, is_chinese_databook) for a in accounts
-                )
+                    self._estimate_lead_in_pt(a, is_chinese_databook)
+                    - (_planning_std_lh_pt(is_chinese_databook)
+                       if i and a.get("category") and a.get("category") == accounts[i - 1].get("category") else 0.0)
+                    for i, a in enumerate(accounts)
+                )                                       # a heading is drawn where the category changes, not for every account
                 cursor = key
                 logger.debug(
                     "Table flow continues in the packer's last slot %s (%.0f of %.0fpt used)",
@@ -374,8 +394,9 @@ class _PackingMixin:
             # What this block costs IN THIS COLUMN -- a second table here does
             # not pay for a second source caption (see _refunded).
             block_pt, parts_pt = _refunded(cursor, block_pt, parts_pt)
-            if _fits(cursor, block_pt):
-                _append_to_slot(cursor, item, block_pt)
+            here_pt = block_pt - _heading_already_drawn_pt(cursor, item)
+            if _fits(cursor, here_pt):
+                _append_to_slot(cursor, item, here_pt)
                 return
 
             if parts_pt is not None and self._TABLE_ALLOW_LEAD_TABLE_SPLIT:

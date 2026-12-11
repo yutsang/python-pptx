@@ -15,8 +15,12 @@ from typing import Any, Dict, List, Optional
 
 from ..ai import claims as cl
 from ..ai import evidence_contract as ec
+from . import harness as H
 
 SECTIONS = {"BS": "资产负债表", "IS": "利润表"}
+#: what write_overview asks the model for; a band written at less than OVERVIEW_FLOOR of it is not used (see too_short)
+DEFAULT_CHARS = 140
+OVERVIEW_FLOOR = 0.5
 
 
 def overview_prompt(section: str, language: str, chars: int) -> str:
@@ -43,10 +47,36 @@ def overview_prompt(section: str, language: str, chars: int) -> str:
     )
 
 
+def eligible(session: Any, key: str, cand: Any) -> bool:
+    """A paragraph the overview may be written from: every sentence verified or, with agent.harness "grade", no sentence a fact of the databook
+    contradicts. An orange paragraph is in the deck for a person to read; the overview takes the account's balance and movement from the facts and
+    its words from the sentences that did verify, so it stands on nothing the paragraph's orange sentences say. Until 2026-12-11 only an account
+    with every sentence verified was an input, and the accounts of a real balance sheet that carried one orange sentence each (the largest ones)
+    were left out of it, so that its band was one small account's sentence of 36 characters (review of 1e0f2ca)."""
+    if cand is None:
+        return False
+    if getattr(cand, "validated", False):
+        return True
+    if not H.on(session, "grade") or not getattr(cand, "claims", None) or not getattr(cand, "outcome", None):
+        return False
+    from .export import kept_claims
+    result = cl.to_legacy_result(key, cand.claims, cand.outcome, flags=getattr(cand, "flags", None), grade=True, kept=kept_claims(cand))
+    return not any(r.get("category") == "hallucination" for r in ((result.get("agent_4_validation") or {}).get("clause_reviews") or []))
+
+
+def too_short(text: str, language: str, chars: int = DEFAULT_CHARS) -> bool:
+    """A written overview under half of what the model was asked for. One that short (36 characters for a balance sheet whose band holds 300) is a
+    band that reads as unfinished; the exporter's own splice of each account's first sentence is used instead and the delivery says so."""
+    chinese = language in ("Chi", "Chn")
+    size = len(re.sub(r"\s+", "", str(text or ""))) if chinese else len(str(text or "").split())
+    wanted = chars if chinese else max(40, chars * 3 // 4)
+    return size < OVERVIEW_FLOOR * wanted
+
+
 def _account_line(session: Any, key: str, labels: Dict[str, str]) -> Optional[Dict[str, Any]]:
     c = session.contracts.get(key)
     cand = session.candidates.get(key)
-    if c is None or cand is None or not cand.validated or not c.periods:
+    if c is None or cand is None or not eligible(session, key, cand) or not c.periods:
         return None
     cl.standard_derived(c)
     latest = c.periods[-1]
@@ -146,8 +176,10 @@ def kept_sentences(claims: List[Dict[str, Any]], verdicts: List[Dict[str, Any]],
         amounts, cites, letters = frozenset(_AMOUNT_TOKEN.findall(text_)), frozenset(c.get("cites") or []), _letters(text_)
         # Again, and not another sentence: the same ACCOUNT (a ref is only meant within its account: F1 of the long-term loans is not F1 of the
         # loans due in a year, review of 2026-12-11), the same amounts out of the same cited figures, and nothing said in it that the earlier one did
-        # not say (a second sentence about the same 1.90亿元 that gives the security and says nothing is overdue is new).
-        if amounts and any(account == acct and amounts <= a and cites <= k and len(letters - seen_letters) <= 0.4 * max(1, len(letters))
+        # not say (a second sentence about the same 1.90亿元 that gives the security and says nothing is overdue is new). "Nothing" is at most three
+        # new pairs of letters (a plural, an article, a reworded label): the share of a long sentence let "... is frozen" and "已全部受限" at the end of
+        # one go unsaid, 8 and 5 new pairs of 39 and 21 (review of 1e0f2ca, 2026-12-11).
+        if amounts and any(account == acct and amounts <= a and cites <= k and len(letters - seen_letters) <= min(3, 0.4 * max(1, len(letters)))
                            for acct, a, k, seen_letters in said):
             continue
         if kept and used + len(text_) > budget * 1.15:
@@ -160,7 +192,7 @@ def kept_sentences(claims: List[Dict[str, Any]], verdicts: List[Dict[str, Any]],
 
 
 def write_overview(session: Any, router: Any, *, role: str, language: str, accounts: List[str], period_labels: Dict[str, Dict[str, str]],
-                   chars: int = 140) -> Dict[str, Any]:
+                   chars: int = DEFAULT_CHARS) -> Dict[str, Any]:
     """{section: {"text", "claims", "dropped", "calls", "error"}} for BS and IS, written by `role` (primary / escalation)."""
     result: Dict[str, Any] = {}
     for section in SECTIONS:

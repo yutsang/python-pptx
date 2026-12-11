@@ -719,6 +719,19 @@ class PowerPointGenerator(
                     except Exception as exc:                # noqa: BLE001
                         logger.debug("Could not label the statement title: %s", exc)
                 for shape in slide.shapes:
+                    if "subsection marker" in _shape_name(shape).lower() and getattr(shape, "has_text_frame", False) and shape.text_frame.text.strip():
+                        # The template's hidden add-in marker (UpSlide SubSection Marker) names the section a page is in for the add-in's navigation;
+                        # every page was cloned from the balance sheet's and said "Balance sheet overview" on the income statement's too (review of
+                        # 1e0f2ca, 2026-12-11). Text only, run by run, like the rest of this method.
+                        try:
+                            runs = [r for para in shape.text_frame.paragraphs for r in para.runs]
+                            if runs and runs[0].text != band:
+                                runs[0].text = band
+                                for extra in runs[1:]:
+                                    extra.text = ""
+                        except Exception as exc:            # noqa: BLE001
+                            logger.debug("Could not label the section marker: %s", exc)
+                        continue
                     if _shape_name(shape) not in {"Text-commentary", "Text-commentary_L", "Text-commentary_R"} or not getattr(shape, "has_text_frame", False):
                         continue
                     try:

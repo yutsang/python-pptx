@@ -771,15 +771,21 @@ def _select_presentation_tables(
         # lines of an expense table: one of them stood for the whole account and a 2.55M account read 50,000, review of 2026-12-11). Several net
         # rows (a net book value for each class of asset) are added, as the lines of one period are; and a section the sheet heads with the net
         # (净值, with the lines of it below) is the net rows too.
-        net_label = re.compile(r"(net book|carrying (?:amount|value)|净值|账面价值|账面净值|賬面價值|淨值)", re.IGNORECASE)
+        # A line is the net when a part of its name ENDS in the term ("固定资产净值", "房屋-净值-一期", "Net book value"); a name that merely contains it
+        # ("报废资产净值转销", "Net book value written off" in an expense table) is a line of the account (review of 2026-12-11, the 报废资产净值转销 case:
+        # one 50,000 line stood for a 2.55M account, 0.5%, and the table was dropped).
+        net_term = re.compile(r"(?:net book value|net carrying (?:amount|value)|carrying (?:amount|value)|净值|账面价值|账面净值|賬面價值|淨值)\s*[:：]?$", re.IGNORECASE)
+
+        def net_label_of(label: Any) -> bool:
+            return any(net_term.search(part.strip()) for part in re.split(r"\s*[-－—–/]\s*", str(label or "")))
         per_period: Dict[str, float] = {}
         net_period: Dict[str, float] = {}
         in_net_section = False
         for row in (table.get("rows") or []):
             if row.get("is_header"):
-                in_net_section = bool(net_label.search(str(row.get("label") or "")))
+                in_net_section = net_label_of(row.get("label"))
                 continue
-            is_net = in_net_section or bool(net_label.search(str(row.get("label") or "")))
+            is_net = in_net_section or net_label_of(row.get("label"))
             for period, value in (row.get("values") or {}).items():
                 if _finite(value):
                     per_period[period] = per_period.get(period, 0.0) + float(value)

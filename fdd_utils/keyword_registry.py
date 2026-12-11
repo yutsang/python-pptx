@@ -224,6 +224,10 @@ STATEMENT_LINE_TRANSLATIONS_EN = {
     "净利润": "Net profit/(loss)",
     "净利润/(亏损)": "Net profit/(loss)",
     "净亏损": "Net loss",
+    # the section headings of a statement (a Chinese Financials sheet names the block a run of lines belongs to; 2026-12-11 review)
+    "资产": "Assets", "负债": "Liabilities", "流动资产": "Current assets", "非流动资产": "Non-current assets", "流动负债": "Current liabilities",
+    "非流动负债": "Non-current liabilities", "所有者权益": "Owners' equity", "收入": "Revenue", "费用": "Expenses", "营业总收入": "Total revenue",
+    "营业总成本": "Total expenses",
 }
 
 
@@ -254,7 +258,7 @@ ENGLISH_ACCOUNT_NAMES = {
 def translate_statement_line_to_english(label: str) -> Optional[str]:
     """The English of a Chinese statement total or subtotal line ('流动资产合计' -> 'Total current assets'), or None when it is not one of them
     (an account line goes through mappings.yml first, as `translate_statement_line_to_chinese` documents for the other direction)."""
-    key = re.sub(r"\s+", "", str(label or ""))
+    key = re.sub(r"\s+", "", str(label or "")).rstrip(":：")
     key = key.replace("（", "(").replace("）", ")").replace("／", "/").replace("股东", "所有者")
     return STATEMENT_LINE_TRANSLATIONS_EN.get(key)
 

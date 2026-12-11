@@ -38,6 +38,7 @@ import json
 import math
 import subprocess
 import os
+import re
 import sys
 import time
 import unittest
@@ -273,18 +274,31 @@ def _run_child(name: str, record: bool, json_path: str, shard=None, plan_path: s
     return 0
 
 
-def _child_env(workdir: Path) -> dict:
-    cache = workdir / "load_cache"
-    return dict(os.environ, FDD_GATE_LOAD_CACHE=str(cache)) if cache.is_dir() else dict(os.environ)
+def _child_env(workdir: Path, name: str = "", cache_name: str = "load_cache") -> dict:
+    """The environment of a suite's process: the run's cache of loaded books (gate_cache.py), unless the suite is one that patches or counts the
+    extraction. A retry gets a cache of its own, empty, so a bug that only a cold read shows is not hidden by the copies the first try left."""
+    cache = workdir / cache_name
+    if name in _uncached_suites() or not (workdir / "load_cache").is_dir():
+        return {k: v for k, v in os.environ.items() if k != "FDD_GATE_LOAD_CACHE"}
+    if cache_name != "load_cache":
+        cache.mkdir(exist_ok=True)
+    return dict(os.environ, FDD_GATE_LOAD_CACHE=str(cache))
 
 
-def _start_child(name: str, record: bool, workdir: Path, index: int = 0, count: int = 1, plan_path: str = ""):
+def _uncached_suites() -> tuple:
+    if str(HERE) not in sys.path:
+        sys.path.insert(0, str(HERE))
+    import gate_cache
+    return gate_cache.UNCACHED_SUITES
+
+
+def _start_child(name: str, record: bool, workdir: Path, index: int = 0, count: int = 1, plan_path: str = "", cache_name: str = "load_cache"):
     out = workdir / f"{name}.{index}.json"
     log = open(workdir / f"{name}.{index}.log", "w", encoding="utf-8", errors="replace")
     cmd = [sys.executable, str(HERE / "migration_checks.py"), "--child", name, "--json", str(out)] + (["--record"] if record else [])
     if count > 1:
         cmd += ["--shard", f"{index}/{count}", "--plan", plan_path]
-    return subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, cwd=str(ROOT), env=_child_env(workdir)), out, log
+    return subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, cwd=str(ROOT), env=_child_env(workdir, name, cache_name)), out, log
 
 
 def _read_child(out: Path) -> tuple:
@@ -295,10 +309,20 @@ def _read_child(out: Path) -> tuple:
         return None, [], None
 
 
+def _has_module_fixture(name: str) -> bool:
+    """A module with a setUpModule or tearDownModule is run whole by one process: cut into several, each would run it again, and the ones that
+    write a stub run into fdd_utils/logs would take each other's `new` folder (test_agent_flows, test_workspace_flows; a review of 1e0f2ca)."""
+    try:
+        text = (HERE / f"{name}.py").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return bool(re.search(r"^def (?:setUpModule|tearDownModule)\(", text, re.MULTILINE))
+
+
 def _shards_for(name: str, target: float = SHARD_TARGET_SECONDS) -> tuple:
     """(how many processes the suite is cut into, the plan they read). One when it has no record or was quick."""
     record = _impact().read_record(name)
-    if not record:
+    if not record or _has_module_fixture(name):
         return 1, {}
     seconds, tests, classes = float(record.get("seconds") or 0), int(record.get("tests") or 0), record.get("unit_seconds") or {}
     count = max(1, min(MAX_SHARDS, math.ceil(seconds / max(target, 1.0))))
@@ -399,6 +423,10 @@ def run_parallel(names: list, jobs: int, record: bool, baseline: str = "", shard
             if report is None:
                 last = (workdir / f"{name}.{index}.log").read_text(encoding="utf-8", errors="replace").strip().splitlines()[-1:] or [""]
                 report = failed_report(name, index, last[0])
+            elif proc.returncode != 0 and report["status"] == "PASS":
+                # the report was written and the process then died (an atexit, a teardown): the suite did not end cleanly
+                report = dict(report, status="FAIL", errors=list(report.get("errors") or []) + [
+                    {"test": name, "message": f"the process ended with exit code {proc.returncode} after it wrote a passing report"}])
             done[name][index], snapshots[name][index] = report, snap
             tried[name] += got
             attempts.extend(got)
@@ -416,11 +444,11 @@ def run_parallel(names: list, jobs: int, record: bool, baseline: str = "", shard
             for index in sorted(i for i, r in done[name].items() if r["status"] not in ("PASS", "MISSING")):
                 first = done[name][index]
                 count, plan_path = counts[name], str(workdir / f"{name}.plan.json")
-                proc, out, log = _start_child(name, record, workdir, index, count, plan_path)
+                proc, out, log = _start_child(name, record, workdir, index, count, plan_path, cache_name=f"retry_cache_{name}_{index}")
                 proc.wait()
                 log.close()
                 again, got, snap = _read_child(out)
-                if again is not None and again["status"] == "PASS":
+                if again is not None and again["status"] == "PASS" and proc.returncode == 0:
                     again["first_failure"] = (first["failures"] + first["errors"] or [{"message": "?"}])[0]["message"][:160]
                     done[name][index], snapshots[name][index] = again, snap
                     attempts.extend(got)
@@ -438,7 +466,8 @@ def run_parallel(names: list, jobs: int, record: bool, baseline: str = "", shard
             reports.append(report)
             if record and report["status"] == "PASS" and not tried[name] and len(parts) == counts[name]:
                 impact.write_record(name, dict(merge_snapshots([snapshots[name][k] for k in sorted(snapshots[name])]),
-                                               seconds=report["seconds"], tests=report["tests"], unit_seconds=report["unit_seconds"]))
+                                               seconds=report["seconds"], tests=report["tests"], unit_seconds=report["unit_seconds"],
+                                               skipped=report.get("skipped", 0)))
     return reports, attempts, flaky, baseline_report
 
 
@@ -557,7 +586,8 @@ def main() -> int:
                 print(f"       | {line}")
     print(f"provider calls attempted: {len(attempts)}")
     print(f"wall {wall:.0f} s")
-    print(f"{'ALL GREEN' if ok else 'NOT GREEN'}: {summary['total_tests']} test(s), revision {summary['revision']}")
+    print(f"{'ALL GREEN' if ok else 'NOT GREEN'}: {summary['total_tests']} test(s), revision {summary['revision']}"
+          + (f", {len(flaky)} suite(s) only green on a second try alone ({', '.join(flaky)})" if flaky and ok else ""))
     if args.json:
         Path(args.json).write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
     return 0 if ok else 1

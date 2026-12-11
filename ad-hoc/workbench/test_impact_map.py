@@ -287,6 +287,39 @@ class Sharding(unittest.TestCase):
                 self.assertEqual(self.mc._shards_for("never_ran")[0], 1)
 
 
+class WhatTheGateCanMiss(unittest.TestCase):
+    """Three ways a gate could be green without having looked (a review of 1e0f2ca, 2026-12-11)."""
+
+    def test_a_module_with_a_fixture_of_its_own_is_not_cut_into_processes(self):
+        import migration_checks as mc
+        from unittest import mock
+        self.assertTrue(mc._has_module_fixture("test_agent_flows"))
+        self.assertTrue(mc._has_module_fixture("test_workspace_flows"))
+        self.assertFalse(mc._has_module_fixture("test_claims"))
+        record = {"seconds": 400.0, "tests": 20, "unit_seconds": {f"t{i}": 20.0 for i in range(20)}}
+        with mock.patch.object(im, "read_record", return_value=record):
+            self.assertEqual(mc._shards_for("test_claims")[0], 8)
+            self.assertEqual(mc._shards_for("test_agent_flows"), (1, {}))
+
+    def test_the_cache_is_a_file_every_suite_that_uses_it_ran(self):
+        self.assertIn("ad-hoc/workbench/gate_cache.py", im.RUNNER_FILES)
+
+    def test_a_suite_that_skipped_tests_runs_again_when_the_material_named_to_the_gate_is_not_the_same(self):
+        from unittest import mock
+        import os
+        with tempfile.TemporaryDirectory() as tmp:
+            root, maps = Path(tmp), Path(tmp) / "map"
+            (root / "m.py").write_text("X = 1\n", encoding="utf-8")
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("FDD_FLOW_WORKBOOK", None)
+                im.write_record("s", {"functions": {}, "files": {"m.py": im.file_hash(root / "m.py")}, "skipped": 3}, maps)
+                im.write_record("t", {"functions": {}, "files": {"m.py": im.file_hash(root / "m.py")}, "skipped": 0}, maps)
+                self.assertEqual(im.stale_reasons("s", root, maps), [])
+                os.environ["FDD_FLOW_WORKBOOK"] = "book.xlsx"
+                self.assertTrue(any("skipped" in r for r in im.stale_reasons("s", root, maps)), "the tests it skipped might run now")
+                self.assertEqual(im.stale_reasons("t", root, maps), [], "a suite that skipped nothing has nothing to run again")
+
+
 class LoadCache(unittest.TestCase):
     """A databook is read once per gate run and every test gets its own copy (gate_cache.py): the key is what the read depends on, a copy is not the
     object that was cached, and a copy still counts as the read in the record of the suite that got it."""
@@ -306,12 +339,78 @@ class LoadCache(unittest.TestCase):
         self.assertNotEqual(first, self.gc.cache_key((str(self.book),), {"entity": "A", "sheet": "Financials"}))
         self.book.write_bytes(b"two")
         self.assertNotEqual(first, self.gc.cache_key((str(self.book),), {"entity": "A"}), "the same name with other bytes is another book")
+        copy = Path(self.tmp.name) / "copy.xlsx"
+        copy.write_bytes(b"two")
+        self.assertNotEqual(self.gc.cache_key((str(self.book),), {}), self.gc.cache_key((str(copy),), {}),
+                            "the same bytes under another path: the session names the path, and a copy of the other one's would name a file that may be gone")
 
     def test_a_handed_over_reading_and_a_run_folder_are_never_cached(self):
         self.assertIsNone(self.gc.cache_key((str(self.book),), {"extraction": {"key": "k", "state": object()}}))
         self.assertIsNone(self.gc.cache_key((str(self.book),), {"base_run": "somewhere"}))
         self.assertIsNone(self.gc.cache_key((str(self.book),), {"entity": object()}), "an argument that is not plain data cannot be keyed")
         self.assertIsNotNone(self.gc.cache_key((str(self.book),), {"extraction": None, "base_run": None}))
+
+    def test_what_the_read_depends_on_besides_its_arguments_is_in_the_key(self):
+        """A review of 1e0f2ca reproduced a changed FDD_* variable answered by the copy of the read made under the old one."""
+        import os
+        from unittest import mock
+        first = self.gc.cache_key((str(self.book),), {})
+        with mock.patch.dict(os.environ, {"FDD_TEST_MODE": "B"}):
+            second = self.gc.cache_key((str(self.book),), {})
+            with mock.patch.dict(os.environ, {"FDD_TEST_MODE": "A"}):
+                third = self.gc.cache_key((str(self.book),), {})
+        self.assertEqual(len({first, second, third}), 3)
+        with mock.patch.dict(os.environ, {self.gc.ENV: "somewhere"}):
+            self.assertEqual(first, self.gc.cache_key((str(self.book),), {}), "the cache's own folder is not an input of a read")
+        fake = Path(self.tmp.name) / "root"
+        (fake / "fdd_utils").mkdir(parents=True)
+        (fake / "fdd_utils" / "config.yml").write_text("a: 1", encoding="utf-8")
+        with mock.patch.object(self.gc, "ROOT", fake):
+            one = self.gc.cache_key((str(self.book),), {})
+            (fake / "fdd_utils" / "config.yml").write_text("a: 2", encoding="utf-8")
+            self.assertNotEqual(one, self.gc.cache_key((str(self.book),), {}), "another config.yml is another read")
+
+    def test_an_empty_reading_handed_over_is_not_cached_either(self):
+        self.assertIsNone(self.gc.cache_key((str(self.book),), {"extraction": {}}))
+
+    def test_a_test_that_patched_the_extraction_gets_the_real_read(self):
+        from unittest import mock
+        import fdd_utils.workbook as wb
+        from fdd_utils.agent.session import SourceSession
+        reads = []
+
+        def real(cls, workbook, **kw):
+            reads.append(workbook)
+            return {"read": len(reads)}
+        folder = Path(self.tmp.name) / "cache"
+        folder.mkdir()
+        with mock.patch.object(SourceSession, "load", classmethod(real)):
+            self.gc.install(str(folder))
+            SourceSession.load(str(self.book))
+            SourceSession.load(str(self.book))
+            self.assertEqual(len(reads), 1)
+            with mock.patch.object(wb, "process_workbook_data", side_effect=lambda **kw: {}):
+                SourceSession.load(str(self.book))
+                SourceSession.load(str(self.book))
+            self.assertEqual(len(reads), 3, "a patched extraction is run each time, and what it answered is not kept for the next test")
+            SourceSession.load(str(self.book))
+            self.assertEqual(len(reads), 3, "and the copy of the unpatched read is still there")
+
+    def test_the_suites_that_patch_the_extraction_are_named(self):
+        """A guard: a suite that patches the extraction and is not in gate_cache.UNCACHED_SUITES gets copies and not the call it counts."""
+        import re
+        patching = re.compile(r"patch[^\n]*(?:process_workbook_data|batch_extract_entity_data|extraction_key)")
+        found = sorted(p.stem for p in HERE.glob("test_*.py") if p.name != Path(__file__).name and patching.search(p.read_text(encoding="utf-8", errors="replace")))
+        self.assertEqual([n for n in found if n not in self.gc.UNCACHED_SUITES], [], "name them in gate_cache.UNCACHED_SUITES")
+
+    def test_a_suite_in_that_list_is_run_without_the_cache(self):
+        import migration_checks as mc
+        work = Path(self.tmp.name)
+        (work / "load_cache").mkdir()
+        self.assertIn("FDD_GATE_LOAD_CACHE", mc._child_env(work, "test_claims"))
+        self.assertNotIn("FDD_GATE_LOAD_CACHE", mc._child_env(work, "test_extraction_reuse"))
+        retry = mc._child_env(work, "test_claims", "retry_cache_x_0")
+        self.assertTrue(retry["FDD_GATE_LOAD_CACHE"].endswith("retry_cache_x_0") and Path(retry["FDD_GATE_LOAD_CACHE"]).is_dir(), "a retry reads cold")
 
     def test_the_book_is_read_once_and_each_caller_has_a_copy_of_its_own(self):
         from unittest import mock

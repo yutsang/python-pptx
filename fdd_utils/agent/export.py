@@ -68,9 +68,10 @@ def overview_state(session: SourceSession) -> str:
     basis = getattr(session, "overview_basis", None) or {}
     if not basis:
         return "unknown"
+    from .overview import eligible
     for account, digest in basis.items():
         candidate = session.candidates.get(account)
-        if candidate is None or not getattr(candidate, "validated", True):
+        if candidate is None or not eligible(session, account, candidate):
             return "stale"
         if ":" in str(digest):
             now = candidate_digest(candidate)
@@ -83,7 +84,7 @@ def overview_state(session: SourceSession) -> str:
         if now != digest:
             return "stale"
     for account, candidate in session.candidates.items():
-        if account not in basis and getattr(candidate, "validated", False) and _has_overview_line(session, account):
+        if account not in basis and eligible(session, account, candidate) and _has_overview_line(session, account):
             return "stale"
     return "current"
 
@@ -98,8 +99,20 @@ def summary_source(session: SourceSession, first_generation: bool) -> Optional[D
     known to be current, and else the base run's summaries."""
     state = overview_state(session)
     if first_generation:
-        return (session.overview if state != "stale" else None) or None
-    return (session.overview if state == "current" else None) or session.base_summaries or None
+        return (usable_overview(session) if state != "stale" else None) or None
+    return (usable_overview(session) if state == "current" else None) or session.base_summaries or None
+
+
+def short_overview_sections(session: SourceSession) -> List[str]:
+    """The statements whose written overview is under half the length the model was asked for (overview.too_short): their band is the splice."""
+    from .overview import too_short
+    return [s for s, text in sorted((getattr(session, "overview", None) or {}).items()) if text and too_short(text, getattr(session, "language", ""))]
+
+
+def usable_overview(session: SourceSession) -> Dict[str, str]:
+    """The written overview without the statements that are too short to be a band."""
+    short = set(short_overview_sections(session))
+    return {s: t for s, t in (getattr(session, "overview", None) or {}).items() if s not in short}
 
 
 def kept_claims(candidate: Any) -> List[int]:
@@ -200,6 +213,15 @@ def session_delivery(session: SourceSession, results: Dict[str, Any], edited: It
                                  "sentence; no summary was written for this first generation" if overview_state(session) == "none" else
                                  "the executive summary band is the exporter's splice of each account's first sentence; the summary that was "
                                  "written no longer matches the paragraphs after an edit"))
+        short = short_overview_sections(session) if overview_state(session) not in ("none", "stale") else []
+        if short:
+            extra.append(Finding("SUMMARY_SPLICED", "info", f"the written executive summary of {', '.join(short)} is under half the length asked for, so that "
+                                 "band is the exporter's splice of each account's first sentence"))
+        if overview_state(session) == "unknown":
+            # A session saved before the overview recorded what it was written from is used as it is in the first generation (summary_source), and
+            # an edit since then cannot be told. The deck did not say so (a review of 1e0f2ca, 2026-12-11).
+            extra.append(Finding("SUMMARY_NOT_REGENERATED", "info", "the executive summary band is the overview saved with this session, which did not "
+                                 "record what it was written from: read it against the paragraphs as they are now"))
         for account in results:
             candidate = session.candidates.get(account)
             if candidate is not None and not candidate.validated:

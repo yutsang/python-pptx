@@ -144,7 +144,7 @@ def export_pptx_from_structured_data_combined(
 
         # The lines of each account's breakdown table in the language of the report, whatever language the tab wrote them in (2026-12-11).
         from .localize import localize_payload_tables
-        _to_chinese = str(language or "").strip().lower().startswith(("chi", "zh", "cn"))
+        _to_chinese = str(language or "").strip().lower().startswith(("chi", "chn", "zh", "cn"))
         bs_data, _left_bs = localize_payload_tables(bs_data, mappings, _to_chinese)
         is_data, _left_is = localize_payload_tables(is_data, mappings, _to_chinese)
         _left_tables = _left_bs + [x for x in _left_is if x not in _left_bs]
@@ -178,7 +178,7 @@ def export_pptx_from_structured_data_combined(
         # financials with a blank own-file sheet, or a synthesized BS/IS
         # built purely from schedule tabs with no Financials sheet at all)
         # even though there was real BS/IS data ready to embed.
-        if bs_is_results and not str(language or "").strip().lower().startswith(("chi", "zh", "cn")):
+        if bs_is_results and not str(language or "").strip().lower().startswith(("chi", "chn", "zh", "cn")):
             # An English deck names the rows of its statements in English whatever language the databook is in (2026-12-11); a label neither
             # the statement-line table nor mappings.yml knows is left as written and said, not dropped.
             from .payloads import english_statement_frames
