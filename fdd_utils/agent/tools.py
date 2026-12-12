@@ -16,6 +16,8 @@ not succeed. Three rules the wrappers enforce, because a model will not:
 from __future__ import annotations
 
 import os
+import contextlib
+import threading
 import time
 import traceback
 from dataclasses import dataclass, field
@@ -586,6 +588,11 @@ def describe_tools(extra: Any = ()) -> str:
     return "\n".join(lines)
 
 
+#: tools that take the next binding id and the next fact ref of the book: accounts written side by side (agent.parallel) take them one at a time
+_WRITES_THE_BOOKS_STATE = ("bind", "unbind")
+_WRITE_LOCK = threading.RLock()
+
+
 def call_tool(session: SourceSession, name: str, args: Optional[Dict[str, Any]] = None) -> ToolResult:
     """Run one tool. Never raises; never reports a failure as a success."""
     started = time.perf_counter()
@@ -620,7 +627,8 @@ def call_tool(session: SourceSession, name: str, args: Optional[Dict[str, Any]] 
         return fail("STALE_SOURCE", stale, {"hint": "call refresh_sources"})
     emit("tool_start", label, tool=tool_name, account=account_label, status="started")
     try:
-        data = tool.fn(session, **args)
+        with (_WRITE_LOCK if tool.name in _WRITES_THE_BOOKS_STATE else contextlib.nullcontext()):         # agent.parallel: one bind at a time (the next id, the next ref)
+            data = tool.fn(session, **args)
     except ToolError as exc:
         result = fail(exc.code, exc.message, exc.data)
         session.log(tool=tool.name, ok=False, code=exc.code)

@@ -32,6 +32,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -321,6 +322,11 @@ class CallRecord:
         return self.prompt_est + self.completion_est
 
 
+#: one lock for the books of every session: a lock held by the object would stop a session from being copied (a clone for a background job is a deepcopy)
+#: and the time a check or an add holds it is a few comparisons
+_BOOKS_LOCK = threading.RLock()
+
+
 class SharedBudget:
     """One set of books for every model, every turn and every attempt of a working session."""
 
@@ -330,6 +336,10 @@ class SharedBudget:
         self.escalations: List[Dict[str, Any]] = []
         self.started = time.perf_counter()
         self._seconds_before = 0.0
+        #: agent.parallel: accounts written side by side share these books. A call is reserved at the gate (check(reserve=True)) and released when its
+        #: record is added, so the caps hold with calls in flight; with one call at a time nothing is ever in flight at the gate and it is the old check.
+        self._inflight = 0
+        self._reserved_tokens = 0
 
     # -- reading ------------------------------------------------------------------------------------------------------------------
     @property
@@ -425,21 +435,29 @@ class SharedBudget:
                 "if the provider bills cached input lower, the real charge is lower than this figure")
 
     # -- the gate before a call ------------------------------------------------------------------------------------------------
-    def check(self, prompt_est: int, reserve_tokens: int, price: Optional[Tuple[float, float]]) -> None:
-        lim = self.limits
-        if lim.max_calls is not None and self.calls + 1 > lim.max_calls:
-            raise BudgetExhausted("calls", f"this session's model-call cap ({lim.max_calls}) is used up")
-        if lim.max_tokens is not None and self.charged_tokens + prompt_est + reserve_tokens > lim.max_tokens:
-            raise BudgetExhausted("tokens", f"this session's token cap ({lim.max_tokens:,}) would be passed: "
-                                  f"{self.charged_tokens:,} charged so far, this call needs up to {prompt_est + reserve_tokens:,}")
-        if lim.max_seconds is not None and self.seconds > lim.max_seconds:
-            raise BudgetExhausted("seconds", f"this session's time cap ({lim.max_seconds:.0f}s) is used up")
-        if lim.max_cost is not None:
-            if price is None:
-                raise BudgetExhausted("cost", "a cost cap is set but this model has no price in config.yml (price_in / price_out)")
-            spent = self.cost or 0.0
-            if spent + (prompt_est * price[0] + reserve_tokens * price[1]) / 1e6 > lim.max_cost:
-                raise BudgetExhausted("cost", f"this session's cost cap ({lim.max_cost:g} yuan) would be passed ({spent:.2f} spent)")
+    def check(self, prompt_est: int, reserve_tokens: int, price: Optional[Tuple[float, float]], reserve: bool = False) -> int:
+        """Raises BudgetExhausted when the call may not be made. reserve=True also holds the call's calls and tokens against the caps until add() releases
+        them (the value returned); a direct caller that does not reserve sees the books as they were."""
+        with _BOOKS_LOCK:
+            lim = self.limits
+            if lim.max_calls is not None and self.calls + self._inflight + 1 > lim.max_calls:
+                raise BudgetExhausted("calls", f"this session's model-call cap ({lim.max_calls}) is used up")
+            if lim.max_tokens is not None and self.charged_tokens + self._reserved_tokens + prompt_est + reserve_tokens > lim.max_tokens:
+                raise BudgetExhausted("tokens", f"this session's token cap ({lim.max_tokens:,}) would be passed: "
+                                      f"{self.charged_tokens:,} charged so far, this call needs up to {prompt_est + reserve_tokens:,}")
+            if lim.max_seconds is not None and self.seconds > lim.max_seconds:
+                raise BudgetExhausted("seconds", f"this session's time cap ({lim.max_seconds:.0f}s) is used up")
+            if lim.max_cost is not None:
+                if price is None:
+                    raise BudgetExhausted("cost", "a cost cap is set but this model has no price in config.yml (price_in / price_out)")
+                spent = self.cost or 0.0
+                if spent + (prompt_est * price[0] + reserve_tokens * price[1]) / 1e6 > lim.max_cost:
+                    raise BudgetExhausted("cost", f"this session's cost cap ({lim.max_cost:g} yuan) would be passed ({spent:.2f} spent)")
+            if reserve:
+                self._inflight += 1
+                self._reserved_tokens += prompt_est + reserve_tokens
+                return prompt_est + reserve_tokens
+            return 0
 
     def remaining(self) -> Dict[str, Any]:
         lim = self.limits
@@ -451,8 +469,14 @@ class SharedBudget:
     def can_escalate(self) -> bool:
         return self.limits.max_escalations is None or len(self.escalations) < self.limits.max_escalations
 
-    def add(self, record: CallRecord) -> None:
-        self.records.append(record)
+    def add(self, record: CallRecord, release: Optional[int] = None) -> None:
+        """Take a call into the books; `release` is what check(reserve=True) held for it. The number of a call is its place in the books."""
+        with _BOOKS_LOCK:
+            record.n = len(self.records) + 1
+            self.records.append(record)
+            if release is not None:
+                self._inflight = max(0, self._inflight - 1)
+                self._reserved_tokens = max(0, self._reserved_tokens - release)
 
     # -- persistence (the books survive a resumed session, so a cap is a cap over the whole work) ------------------------------
     def to_dict(self) -> Dict[str, Any]:
@@ -588,14 +612,12 @@ class RoutedModel:
         not an escalation and does not count as one. The call is recorded with its purpose."""
         if role not in self.roles:
             raise KeyError(f"no {role} model configured")
-        current, before = self.role, self.budget.calls
+        current = self.role
         self.role, self._purpose = role, purpose
         try:
-            return self(system, user, max_tokens)
+            return self(system, user, max_tokens)               # the record is made with the purpose, a failed call's too
         finally:
             self.role, self._purpose = current, ""
-            if self.budget.calls > before:
-                self.budget.records[-1].purpose = purpose       # a failed call keeps its purpose too
 
     def note_rejection(self) -> None:
         """The gate sent the last answer back: the next call is a retry of it, and is recorded as one."""
@@ -615,7 +637,7 @@ class RoutedModel:
         if prompt_est > self.policy.max_input_tokens:
             raise BudgetExhausted("input", f"estimated request input {prompt_est:,} tokens exceeds agent.max_input_tokens "
                                   f"({self.policy.max_input_tokens:,}); narrow the evidence or verify gateway capacity before raising it")
-        self.budget.check(prompt_est, max_tokens, spec.price)
+        held = self.budget.check(prompt_est, max_tokens, spec.price, reserve=True)
         started = time.perf_counter()
         thinking = spec.thinking + ("" if not spec.thinking or spec.thinking_applied else " (not sent by this provider branch)")
         if spec.thinking and spec.thinking_applied and spec.thinking_unverified:
@@ -625,7 +647,7 @@ class RoutedModel:
                                 ("discarded" if previous is not None and not previous.reply_used else ""))
         self._after = ""
         record = CallRecord(n=self.budget.calls + 1, role=spec.role, turn=self.turn, model=spec.model, provider=spec.provider, ok=True,
-                            usage_source="estimate", prompt_est=prompt_est, thinking=thinking, max_output=int(max_tokens), after=after)
+                            usage_source="estimate", prompt_est=prompt_est, thinking=thinking, max_output=int(max_tokens), after=after, purpose=self._purpose)
         from .activity import emit
         label = f"{self._purpose or 'agent'} · {spec.role} · {spec.model or 'configured model'} · request {record.n}"
         emit('model_start', f"{label} · estimated input {prompt_est:,} tokens", status='started')
@@ -637,7 +659,7 @@ class RoutedModel:
             record.ok, record.usage_source = False, "failed"
             record.error = f"{type(exc).__name__}: {_ADDRESS.sub('<address>', str(exc))[:160]}"     # a gateway address is not for a file that gets pasted around
             record.seconds = round(time.perf_counter() - started, 2)
-            self.budget.add(record)
+            self.budget.add(record, release=held)
             emit('model_error', f"{label} · failed ({type(exc).__name__})", status='failed')
             raise
         record.seconds = round(time.perf_counter() - started, 2)
@@ -665,7 +687,7 @@ class RoutedModel:
             else:
                 cost_in = _int(tin) * spec.price[0]
             record.cost = round((cost_in + _int(tout) * spec.price[1]) / 1e6, 6)
-        self.budget.add(record)
+        self.budget.add(record, release=held)
         emit('model_end', f"{label} · {record.usage_source} · {record.seconds:.1f}s", status='completed')
         return {**reply, "role": spec.role, "model": spec.model, "call_n": record.n}
 

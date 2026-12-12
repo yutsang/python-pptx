@@ -395,6 +395,137 @@ class OnARealBook(unittest.TestCase):
         self.assertEqual([str(x) for x in work.source.dfs[key].iloc[:, 0]], labels)
 
 
+class LayoutPass(unittest.TestCase):
+    """agent.autoapply_wide (2026-12-12): before a whole book is written every tab is read for a better layout; Python's suggestion, or the agent's choice of
+    the two columns when a tab repeats its labels and Python has none; held by the repeated labels coming down and by every account's totals after it."""
+
+    COLUMNS = [{"col": "B", "header": "分类", "text_rows": 5, "number_rows": 0, "distinct_text": 2, "role": "label (read by the extractor)", "examples": ["设计费", "工程款"]},
+               {"col": "C", "header": "供应商", "text_rows": 5, "number_rows": 0, "distinct_text": 4, "role": "text", "examples": ["甲设计院"]}]
+    REPEATED = [{"label": "设计费", "times": 2, "excel_rows": [4, 5]}, {"label": "工程款", "times": 2, "excel_rows": [6, 8]}]
+
+    def described(self, suggestion=None, repeated=None, in_force=None, columns=None):
+        return {"account": "A", "sheet": "S", "rows_read": 5, "layout_in_force": in_force, "columns": self.COLUMNS if columns is None else columns,
+                "repeated_labels": self.REPEATED if repeated is None else repeated, "rows": [{"excel_row": 4, "label": "设计费"}], "suggestion": suggestion}
+
+    @staticmethod
+    def proposal(before=2, after=0, rows=5):
+        return {"layout": {"item_col": "C", "category_col": "B"}, "figures_changed": False, "rows_relabelled": rows, "headings": 1,
+                "repeated_before": before, "repeated_after": after, "total_ties_before": {"checked": True, "ties": False}}
+
+    def work(self, reply=None, moved=False):
+        from types import SimpleNamespace
+        source = SimpleNamespace(harness=frozenset(), source_version="abc", book_state=None, proposals={},
+                                 contracts={"A": SimpleNamespace(facts=[{"role": "total", "period": "p", "basis": "b", "value": 100.0}])})
+        calls = {"set": [], "clear": 0, "asked": []}
+        original = dict(source.contracts)
+
+        def set_layout(key, item_col="", category_col="", block_headings=False):
+            calls["set"].append((item_col, category_col))
+            source.proposals.pop(key, None)
+            if moved:
+                source.contracts = {"A": SimpleNamespace(facts=[{"role": "total", "period": "p", "basis": "b", "value": 101.0}])}
+            return {"ok": True}
+
+        def clear_layout(key):
+            calls["clear"] += 1
+            source.contracts = dict(original)
+            return {"ok": True}
+
+        def call_as(role, system, user, max_tokens, purpose):
+            calls["asked"].append((role, purpose, user))
+            return {"content": reply if isinstance(reply, str) else json.dumps(reply)}
+        router = SimpleNamespace(call_as=call_as)
+        return SimpleNamespace(source=source, set_layout=set_layout, clear_layout=clear_layout, _router=lambda: router), calls
+
+    def run_with(self, work, described, proposal):
+        from fdd_utils.agent import layout_pass as LP
+        with mock.patch.object(LY, "describe_account", return_value=described), mock.patch.object(LY, "propose_layout", return_value=proposal):
+            return LP.run(work, ["A"])
+
+    def test_a_suggestion_of_python_is_applied_without_the_harness_and_without_the_tab_tying(self):
+        work, calls = self.work()
+        out = self.run_with(work, self.described({"item_col": "C", "category_col": "B"}), self.proposal())
+        self.assertEqual(out["A"]["applied"], True, out)
+        self.assertEqual(out["A"]["by"], "python")
+        self.assertEqual(calls["set"], [("C", "B")])
+        self.assertEqual(calls["asked"], [], "Python had a suggestion: nobody is asked")
+
+    def test_a_reading_after_which_a_total_moved_is_taken_back(self):
+        work, calls = self.work(moved=True)
+        out = self.run_with(work, self.described({"item_col": "C", "category_col": "B"}), self.proposal())
+        self.assertEqual((out["A"]["applied"], out["A"].get("reverted")), (False, True))
+        self.assertEqual((len(calls["set"]), calls["clear"]), (1, 1))
+        self.assertEqual(work.source.contracts["A"].facts[0]["value"], 100.0)
+
+    def test_with_repeated_labels_and_no_suggestion_the_agent_chooses_the_columns_and_python_holds_it(self):
+        work, calls = self.work(reply={"item_col": "c", "category_col": "B", "why": "suppliers differ row by row"})
+        out = self.run_with(work, self.described(None), self.proposal(before=2, after=0))
+        self.assertEqual((out["A"]["applied"], out["A"]["by"]), (True, "agent"))
+        self.assertEqual(calls["set"], [("C", "B")])
+        self.assertEqual(calls["asked"][0][:2], ("primary", "layout"))
+        self.assertIn("REPEATED LABELS", calls["asked"][0][2])
+
+    def test_a_choice_that_does_not_take_the_repeats_down_is_not_applied(self):
+        work, calls = self.work(reply={"item_col": "B", "category_col": ""})
+        out = self.run_with(work, self.described(None), self.proposal(before=2, after=2))
+        self.assertEqual(out["A"]["applied"], False)
+        self.assertIn("repeated labels", out["A"]["why"])
+        self.assertEqual(calls["set"], [])
+
+    def test_a_column_that_gives_no_label_is_python_refusing_the_agents_reading(self):
+        from fdd_utils.agent import layout_pass as LP
+        work, calls = self.work(reply={"item_col": "Z", "category_col": ""})
+        with mock.patch.object(LY, "describe_account", return_value=self.described(None)), \
+                mock.patch.object(LY, "propose_layout", side_effect=ValueError("column Z gives no label")):
+            out = LP.run(work, ["A"])
+        self.assertEqual((out["A"]["applied"], out["A"]["by"]), (False, "agent"))
+        self.assertEqual(calls["set"], [])
+
+    def test_none_is_an_answer_and_a_model_that_fails_is_not_a_failure_of_the_book(self):
+        work, calls = self.work(reply={"none": True, "why": "no column differs"})
+        self.assertEqual(self.run_with(work, self.described(None), self.proposal())["A"]["applied"], False)
+        self.assertEqual(calls["set"], [])
+        work, calls = self.work(reply="not json at all")
+        self.assertEqual(self.run_with(work, self.described(None), self.proposal())["A"]["applied"], False)
+        work, _ = self.work()
+        work._router = lambda: (_ for _ in ()).throw(RuntimeError("no model"))
+        self.assertEqual(self.run_with(work, self.described(None), self.proposal())["A"]["applied"], False)
+
+    def test_a_tab_that_needs_nothing_is_not_looked_at_and_costs_no_call(self):
+        for described in (self.described(None, repeated=[]), self.described(None, repeated=self.REPEATED[:1]),
+                          self.described({"item_col": "C", "category_col": "B"}, in_force={"item_col": "C"}), self.described(None, columns=[])):
+            work, calls = self.work(reply={"item_col": "C"})
+            self.assertEqual(self.run_with(work, described, self.proposal()), {}, described)
+            self.assertEqual((calls["set"], calls["asked"]), ([], []))
+
+    def test_a_reading_taken_back_is_not_tried_again_and_the_flag_is_off_by_default(self):
+        from fdd_utils.agent import flag as F
+        self.assertFalse(F.autoapply_wide({}))
+        self.assertTrue(F.autoapply_wide({"agent": {"autoapply_wide": True}}))
+        work, calls = self.work(moved=True)
+        self.run_with(work, self.described({"item_col": "C", "category_col": "B"}), self.proposal())
+        out = self.run_with(work, self.described({"item_col": "C", "category_col": "B"}), self.proposal())
+        self.assertEqual(len(calls["set"]), 1, "the second pass finds the account in the skipped list")
+        self.assertFalse(out["A"]["applied"])
+
+
+class OnARealBookWide(unittest.TestCase):
+    def test_the_pass_reads_a_real_tab_with_pythons_suggestion_and_no_total_moves(self):
+        found = find_reading()
+        if not found:
+            self.skipTest("no workbook with an account whose label column repeats beside a text column that does not")
+        from fdd_utils.agent import harness as HN
+        from fdd_utils.agent import layout_pass as LP
+        path, key, s = found
+        work = OnARealBook().open(path)
+        before = HN.contract_totals(work.source)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            out = LP.run(work, [key])
+        self.assertEqual((out[key]["applied"], out[key]["by"]), (True, "python"), out)
+        self.assertEqual(list(work.layout_overrides.values()), [s])
+        self.assertEqual(HN.contract_totals(work.source), before, "the totals of every account are what they were")
+
+
 class ThroughTheTools(unittest.TestCase):
     def test_the_agent_looks_and_proposes_through_its_tools_and_nothing_is_applied(self):
         from fdd_utils.agent import tools as T

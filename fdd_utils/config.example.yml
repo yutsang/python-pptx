@@ -246,6 +246,31 @@ agent:
   #   python fdd_agent.py survey <databook> --ask --trail      (with harness: true)
   harness: false
   harness_off: []
+  # -- the agent finds its own answers (2026-12-12): the model costs next to nothing, so the fences come down one at a time; Python still holds every
+  #    figure of a sentence (it is a fact Python read, or one the agent bound and Python tied). Every key below is off or as it was; a run with all of them
+  #    off is the run without them.
+  # profile: "open" widens the numbers below, together: max_steps 12 -> 24, max_seconds 300 -> 900, max_tokens 120000 -> 400000, max_no_progress 3 -> 4,
+  #   max_rejections 3 -> 4, max_calls_per_account 40 -> 120, max_tokens_per_account 120000 -> 400000, findings_steps 24 -> 64, survey_steps 32 -> 64,
+  #   research_lookups 3 -> 12, research_rounds 1 -> 3, inquiry_rounds 4 -> 6. A number you have chosen in this file wins (the shipped default
+  #   written out is not a choice); "" keeps every number as it is.
+  profile: ""
+  # investigate_refusals: a sentence the checker refused is looked into by the agent before it goes back to the writer: it greps and reads the workbook,
+  #   may bind a range as a SUPPORT, then answers; Python holds the answer (a reading must match the cited facts, a contradiction must be a fact of this
+  #   account, a support must be a figure its own bind filed). An answer that does not hold changes nothing. inquiry_rounds (4, at most 8) = replies per
+  #   inquiry; inquiry_max (2, at most 4) = inquiries per account. Look at them with: python ad-hoc/workbench/harness_report.py
+  investigate_refusals: false
+  # inquiry_rounds: 4
+  # inquiry_max: 2
+  # research_rounds: how many replies of one account's write may ask for lookups (research must be on); 1 = once, as the prompt says. research_hands: the
+  #   survey's hands too (grep, read, stages, map, lookup, bind); a bind files a support whose figures Python read, and the paragraph may cite them.
+  # research_rounds: 1
+  research_hands: false
+  # autoapply_wide: before a whole book is written every tab whose labels repeat is read for a better layout (item column and category column): Python's
+  #   suggestion, else the agent's choice; applied only when it takes the repeats down, and taken back, with the reason, when any account's total moved.
+  autoapply_wide: false
+  # parallel: how many accounts of a book are written at the same time (1 = one after another; at most 8). The results are those of one after another,
+  #   the call and token caps hold with calls in flight. A gateway that limits concurrent requests answers slower, not wrong.
+  parallel: 1
   # repair_inference: a draft that passes only as an inference (a reason such as "主要因X所致" with no note behind it) goes back to the
   # writer ONCE, before the deck colours the sentence orange, to cite the note or leave the reason out; what comes back is taken as
   # it is. On (the verifier colours only what the writer could not settle); false restores the colour without the extra call.

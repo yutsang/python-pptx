@@ -43,6 +43,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from ..ai import claims as cl
 from . import grading as GR
+from . import inquiry as IQ
 from . import harness as H
 from . import knowledge as K
 from . import playbooks as P
@@ -375,6 +376,15 @@ LOOK_PROTOCOL = (
     "shown to you next; a search hit is filed as a note (N ref) you may cite. If the workbook does not have it, say so in 'unresolved'.\n"
     "Do not state a term from habit.\n"
 )
+#: agent.research_rounds > 1: the same lookups, asked again after the answer is read (the default protocol says ONCE; the cap on replies is _research_cap)
+LOOK_AGAIN = ("You may ask again after you have read what came back (each ask is one of the replies the account may spend on lookups); "
+              "stop asking when EVIDENCE and RESEARCH answer, or when the workbook does not have it.\n")
+#: agent.research_hands: the survey's hands too; a bind files a SUPPORT whose figures Python read, and the paragraph may cite them like any fact
+LOOK_HANDS = ('Hands for the workbook itself: {"tool": "grep", "args": {"number": "1,234.5", "unit": "yuan|千元|万元"}} or {"query": "words"}; '
+              '{"tool": "read", "args": {"sheet": "...", "range": "T5:W40"}} (or "row" and "around"); {"tool": "stages", "args": {"sheet": "..."}}; '
+              '{"tool": "map", "args": {}}; {"tool": "lookup", "args": {"sheet": "...", "where": {"B": "<company>"}, "sum": "M", "by": "A"}}; '
+              '{"tool": "bind", "args": {"sheet": "...", "range": "A5:E30", "kind": "breakdown|ageing|movement|terms|list|other", "why": "..."}} '
+              "binds a range as a support of this account: Python reads it and files its figures as facts you may cite (their refs come back).\n")
 #: the reads a prepared write's writer may ask for (investigate.py); none of them writes, calls a model or leaves the workbook
 RESEARCH_TOOLS = ("search_notes", "get_account_components", "adjustment_evidence", "cross_account_evidence", "read_source_block")
 #: what one lookup's answer may take of the next prompt
@@ -803,8 +813,15 @@ class AgentController:
                  memory: Optional[Memory] = None, prepare: bool = False, seed: bool = False, review: bool = False,
                  lead: bool = False, plan: bool = False, tool_loop_on_repeat: bool = False, review_mark: bool = False,
                  research: bool = False, research_lookups: int = 3, repair_inference: bool = False, judge_binding: bool = False,
-                 buyside: bool = False, explore: bool = False):
+                 buyside: bool = False, explore: bool = False, investigate: bool = False, inquiry_rounds: int = 4, inquiry_max: int = 2,
+                 research_rounds: int = 1, research_hands: bool = False):
         self.session = session
+        #: prepared write only (agent.investigate_refusals): a refused sentence is looked into by the agent, with the survey's hands, before it goes
+        #: back to the writer (inquiry.py); replaces the one-shot readers judge_binding and grade
+        self.investigate = investigate
+        self.inquiry_rounds, self.inquiry_max = max(1, int(inquiry_rounds)), max(1, int(inquiry_max))
+        #: agent.research_rounds / research_hands: how many replies may ask for lookups, and whether the survey's hands are among them
+        self.research_rounds, self.research_hands = max(1, int(research_rounds)), bool(research_hands)
         #: agent.explore: the writer is shown the account's line in the databook's one state (state.line_state_text) right after its evidence
         self.explore = explore
         #: prepared write only (agent.buyside): the writer is the buyer's adviser (BUYSIDE_RULES), may offer a cause the notes do not state as an
@@ -1496,6 +1513,10 @@ class AgentController:
         parts.append(f"REQUEST: {goal}")
         if not claims:
             look = LOOK_PROTOCOL.replace("{n}", str(self._lookups_left)) if (self.research and self._lookups_left > 0 and K.missing(account, view)) else ""
+            if look and self.research_rounds > 1:
+                look = look.replace("ONCE, ", "") + LOOK_AGAIN
+            if look and self.research_hands:
+                look += LOOK_HANDS
             parts.append(WRITER_PROTOCOL + look + "Your JSON object:")
             return "\n\n".join(parts)
         if not rejected and not unresolved:          # the first prompt of a seeded write: Python's sentences, the model adds
@@ -1763,6 +1784,12 @@ class AgentController:
             run.report["judged"] = judge
             return claims, False, {}
         turn, _error = parse_turn(called[0])
+        return self._hold_readings(run, account, claims, soft, turn, called[1] or "model", record, judge)
+
+    def _hold_readings(self, run: AgentRun, account: str, claims: List[Dict[str, Any]], soft: List[int], turn: Optional[Dict[str, Any]], by: str,
+                       record: Dict[str, Any], judge: Dict[str, int]) -> Tuple[List[Dict[str, Any]], bool, Dict[int, str]]:
+        """What the agent said of the sentences the checker may have misread (`readings`), held to the evidence by cl.check_reading. Shared by the
+        one-shot reader (_adjudicate) and the inquiry (_inquire). Returns (claims, changed, {index: what to tell the writer})."""
         readings = {}
         for item in (turn or {}).get("readings") or []:
             if isinstance(item, dict):
@@ -1780,14 +1807,14 @@ class AgentController:
             if item.get("faithful") is True:
                 ok, reason = cl.check_reading(dict(claims[n], account=account), item.get("figures") or [], self.session.contracts)
                 if ok:
-                    out[n] = dict(claims[n], judged={"verdict": "faithful", "by": called[1] or "model", "why": why})
+                    out[n] = dict(claims[n], judged={"verdict": "faithful", "by": by, "why": why})
                     judge["cleared"] += 1
                     changed = True
                 else:
                     judge["not_held"] += 1
                     feedback[n] = f"a reading of the sentence figure by figure does not hold against the evidence: {reason}"
             elif item.get("faithful") is False and why:
-                out[n] = dict(claims[n], judged={"verdict": "wrong", "by": called[1] or "model", "why": why})
+                out[n] = dict(claims[n], judged={"verdict": "wrong", "by": by, "why": why})
                 judge["wrong"] += 1
                 changed = True
                 feedback[n] = why
@@ -1840,6 +1867,96 @@ class AgentController:
         record["graded"] = counts
         H.log_event(self.session, "grade", account=account, **counts)
         return out, counts["contradicts"] + counts["cleared"] > 0, feedback
+
+    def _inquire(self, run: AgentRun, account: str, claims: List[Dict[str, Any]], outcome: Dict[str, Any], usage: Dict[str, Any],
+                 record: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], bool, Dict[int, str], List[str]]:
+        """agent.investigate_refusals: the agent looks into the refused sentences with the survey's hands over up to `inquiry_rounds` replies (inquiry.py),
+        and answers; Python holds each answer as the one-shot readers do (_hold_readings, grading.apply) and holds `found` to the refs its own bind filed.
+        Returns (claims, changed, {index: what to tell the writer}, the refs it filed). What does not hold changes nothing."""
+        picked = IQ.pick(outcome)
+        contract = self.session.contracts.get(account)
+        if not picked or contract is None:
+            return claims, False, {}, []
+        soft, graded = IQ.split(outcome, picked)
+        line = IQ.line_name(self.session, account)
+        head = [f"ACCOUNT: {account}; the account's periods: {', '.join(contract.periods)}",
+                f"FINANCIALS LINE FOR bind: {line}" if line else "FINANCIALS LINE FOR bind: none (this account has no line in the book's state: you cannot bind)"]
+        for n in picked:
+            c, v = claims[n], outcome["verdicts"][n]
+            head.append(f"[{n}] ANSWER IN {'readings' if n in soft else 'verdicts'}: {c.get('text')}")
+            head.append(f"    declared periods: {', '.join(c.get('periods') or [])}")
+            head.append("    the checker's complaints: " + " | ".join(
+                f"{f['code']} ({cl.finding_grade(f)}): {str(f.get('message') or '')[:240]}" for f in v.get("findings") or [] if f.get("severity") in ("failed", "review")))
+            head.append("    CITED FACTS:")
+            head.extend("      " + self._judge_fact(contract, str(r)) for r in c.get("cites") or [])
+            others = [f for f in contract.facts if f.get("period") in (c.get("periods") or contract.periods[-1:]) and f.get("ref") not in (c.get("cites") or [])
+                      and f.get("role") in ("total", "component")][:10]
+            if others:
+                head.append("    OTHER FACTS of the same periods:")
+                head.extend("      " + self._judge_fact(contract, str(f["ref"])) for f in others)
+            found_at = GR.hints(self.session, c)
+            if found_at:
+                head.append("    HINTS (Python searched the workbook for the sentence's figures):")
+                head.extend("      " + h for h in found_at)
+        base = "\n".join(head)
+        role = R.ROLE_ESCALATION if (self.router is not None and R.ROLE_ESCALATION in self.router.roles) else ""
+        role = role or (R.ROLE_PRIMARY if self.router is not None else "")
+        stop_before = run.stop_reason
+        seen: List[str] = []
+        filed: List[str] = []
+        final: Optional[Dict[str, Any]] = None
+        by, rounds = "model", 0
+        for rnd in range(1, self.inquiry_rounds + 1):
+            last = rnd == self.inquiry_rounds
+            user = base + ("\n\nWHAT YOU HAVE LOOKED AT SO FAR:\n" + "\n".join(seen)[-IQ.SEEN_CHARS:] if seen else "") + "\n\n" \
+                + (IQ.LAST if last else f"Reply {rnd} of at most {self.inquiry_rounds}: look further, or answer if you have looked enough.") + "\nYour JSON object:"
+            called = self._call_model(run, IQ.SYSTEM, user, 3000, usage, role=role, purpose="inquiry")
+            if called is None:
+                if run.stop_reason not in (STOP_SESSION, STOP_TOKENS):
+                    run.stop_reason = stop_before
+                break
+            rounds += 1
+            by = called[1] or by
+            turn, _error = parse_turn(called[0])
+            if not isinstance(turn, dict):
+                seen.append(f"[{rnd}] your reply was not a JSON object")
+                continue
+            if any(k in turn for k in ("readings", "verdicts", "found")) or last:
+                final = turn
+                break
+            actions = [a for a in (turn.get("actions") or []) if isinstance(a, dict)][:IQ.MAX_ACTIONS]
+            if not actions:
+                seen.append(f"[{rnd}] your reply had no steps and no answer")
+                continue
+            for action in actions:
+                seen.append(f"[{rnd}] " + IQ.run_action(self.session, account, action, line, filed))
+        report = {"asked": len(picked), "rounds": rounds, "looked": len([x for x in seen if not x.endswith("ignored")]), "filed": len(filed),
+                  "readings": {"cleared": 0, "wrong": 0, "not_held": 0}, "contradicts": 0, "cleared": 0, "not_held": 0, "found": 0}
+        if final is None:
+            report["unavailable"] = rounds == 0
+            run.report["inquiry"] = report
+            run.report.setdefault("inquiries", []).append(report)
+            record["inquiry"] = report
+            H.log_event(self.session, "inquiry", account=account, **{k: v for k, v in report.items() if isinstance(v, (int, bool))})
+            return claims, False, {}, filed
+        judge = {"asked": len(soft), "cleared": 0, "wrong": 0, "not_held": 0}
+        out, changed_read, feedback = self._hold_readings(run, account, claims, soft, final, by, record, judge)
+        report["readings"] = {k: judge[k] for k in ("cleared", "wrong", "not_held")}
+        out, counts, grade_feedback = GR.apply(out, outcome, graded, final, contract, by=by)
+        report.update(contradicts=counts["contradicts"], cleared=counts["cleared"], not_held=counts["not_held"])
+        feedback.update(grade_feedback)
+        held, not_held = IQ.held_found(contract, final.get("found"), filed)
+        for n, refs in held.items():
+            why = next((str(i.get("why") or "")[:200] for i in final.get("found") or [] if isinstance(i, dict) and str(i.get("index")) == str(n)), "")
+            feedback[n] = f"the workbook backs this sentence in a range you bound: cite {', '.join(refs)} (figures read from the workbook by Python)" + (f"; {why}" if why else "")
+        for n, why in not_held.items():
+            feedback.setdefault(n, why)
+        report["found"] = len(held)
+        run.report["inquiry"], record["inquiry"] = report, report
+        run.report.setdefault("inquiries", []).append(report)             # `inquiry` is the latest, `inquiries` every one of this account's write
+        H.log_event(self.session, "inquiry", account=account, **{k: v for k, v in report.items() if isinstance(v, (int, bool))})
+        changed = changed_read or counts["contradicts"] + counts["cleared"] > 0
+        return out, changed, feedback, filed
 
     def _required_unstated(self, required: List[str], claims: List[Dict[str, Any]], outcome: Dict[str, Any],
                            view: Dict[str, Any], account: Optional[str] = None) -> List[str]:
@@ -2226,6 +2343,7 @@ class AgentController:
         inference_asked = False
         judged_once = False
         graded_once = False
+        inquiries = 0
         judge_feedback: Dict[int, str] = {}
         judged_texts: Dict[str, Dict[str, Any]] = {}          # what the agent found of a sentence stays with its words
         self._bonus_rounds = 0
@@ -2330,7 +2448,27 @@ class AgentController:
                     unaddressed = self._unaddressed(self._must, claims, outcome, unresolved)
                     record.update(claims=len(claims), verified=outcome.get("verified"), failed=outcome.get("failed"),
                                   unverified=outcome.get("unverified"))
-                    if (self.judge_binding and not result.ok and not judged_once and self.rejections + 1 >= self.budget.max_rejections
+                    if (self.investigate and not result.ok and inquiries < self.inquiry_max and IQ.pick(outcome)
+                            and not (review is not None and review["status"] == "objected")):
+                        # agent.investigate_refusals: the agent looks into what was refused, with its hands, before the writer is sent back with a message
+                        inquiries += 1
+                        claims, changed, inquiry_feedback, filed_refs = self._inquire(run, account, claims, outcome, usage, record)
+                        judged_texts.update({str(c.get("text")): c["judged"] for c in claims if c.get("judged")})
+                        if filed_refs:
+                            fresh = self._prepare_evidence(account)          # what a bind filed is now part of what may be cited
+                            if fresh is not None:
+                                self._view = view = fresh
+                        if changed:
+                            result = T.call_tool(self.session, "validate_candidate", {"account": account, "claims": claims})
+                            self._absorb("validate_candidate", {"account": account, "claims": claims}, result)
+                            outcome = (result.data or {}).get("outcome") or {}
+                            missing = self._required_unstated(required, claims, outcome, view, account)
+                            unaddressed = self._unaddressed(self._must, claims, outcome, unresolved)
+                            record.update(verified=outcome.get("verified"), failed=outcome.get("failed"), unverified=outcome.get("unverified"))
+                        if inquiry_feedback:
+                            judge_feedback.update(inquiry_feedback)
+                            self._bonus_rounds = max(self._bonus_rounds, 1)          # the writer answers what the agent found, once, beyond the usual rounds
+                    if (self.judge_binding and not self.investigate and not result.ok and not judged_once and self.rejections + 1 >= self.budget.max_rejections
                             and not (review is not None and review["status"] == "objected")):
                         soft = self._soft_refused(outcome)
                         if soft:
@@ -2346,7 +2484,7 @@ class AgentController:
                                 record.update(verified=outcome.get("verified"), failed=outcome.get("failed"), unverified=outcome.get("unverified"))
                             if judge_feedback:
                                 self._bonus_rounds = 1          # the writer answers what the reading found, once, beyond the usual rounds
-                    if (self.grade and not result.ok and not graded_once and self.rejections + 1 >= self.budget.max_rejections
+                    if (self.grade and not self.investigate and not result.ok and not graded_once and self.rejections + 1 >= self.budget.max_rejections
                             and not (review is not None and review["status"] == "objected")):
                         # the second agent: before a sentence is red, the databook is searched for what backs it and another reading decides whether a fact
                         # of the databook contradicts it (agent.harness "grade", the owner, 2026-12-10)
@@ -2476,7 +2614,7 @@ class AgentController:
         if isinstance(look, list) and look:
             self._asked_for_evidence += 1
             record["action"] = "research"
-            if self._asked_for_evidence > 3:
+            if self._asked_for_evidence > 2 + self.research_rounds:         # 3 with one round, as it always was
                 run.stop_reason, run.report["source_gap"] = STOP_SOURCE_GAP, list(self._research_open) + ["lookups asked for without a draft"]
                 return "stop"
             looked: List[Dict[str, Any]] = []
@@ -2489,8 +2627,15 @@ class AgentController:
                 self._lookups_left -= 1
                 name = str(item.get("tool") or "")
                 args = dict(item.get("args")) if isinstance(item.get("args"), dict) else {}
+                if self.research_hands and name in IQ.HANDS:
+                    # the survey's hands (agent.research_hands): the same code the inquiry runs; a refusal is a result the writer reads
+                    text = IQ.run_action(self.session, account, {"action": name, **args}, IQ.line_name(self.session, account), [])
+                    self._research_log.append(f"- {name}: " + text[:RESEARCH_RESULT_CHARS])
+                    self.transcript.append({"tool": name, "args": args, "by": "writer_hands"})
+                    looked.append({"tool": name, "ok": " refused" not in text[:60].lower() and " sent back" not in text[:120].lower(), "hands": True})
+                    continue
                 if name not in RESEARCH_TOOLS:
-                    self._research_log.append(f"- {name or '(no tool)'}: not a lookup you may ask for ({', '.join(RESEARCH_TOOLS)})")
+                    self._research_log.append(f"- {name or '(no tool)'}: not a lookup you may ask for ({', '.join(RESEARCH_TOOLS + (IQ.HANDS if self.research_hands else ()))})")
                     looked.append({"tool": name, "ok": False, "error": "NOT_A_LOOKUP"})
                     continue
                 spec = T.TOOLS[name].args

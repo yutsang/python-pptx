@@ -105,6 +105,7 @@ class BookResult:
     seconds: float = 0.0
     survey: Any = None                  # graph.Survey when agent.survey is on: what the supervising model looked at, before the paragraphs were written
     survey_error: str = ""
+    layout_pass: Dict[str, Any] = field(default_factory=dict)     # agent.autoapply_wide: {account: what the reading before its paragraph did}
 
     @property
     def deck(self) -> Dict[str, Any]:
@@ -322,6 +323,11 @@ def run_book(work: Any, accounts: Optional[List[str]] = None, *, on_account: Opt
         except Exception as exc:                                            # noqa: BLE001 -- the survey is an addition: the paragraphs are written without it
             result.survey_error = f"{type(exc).__name__}: {exc}"
         phases["survey"] = time.perf_counter() - phase
+    if F.autoapply_wide(work.config):
+        from . import layout_pass as LP
+        phase = time.perf_counter()
+        result.layout_pass = LP.run(work, keys)                              # before the first paragraph: the labels the writer reads are the better ones
+        phases["layout"] = time.perf_counter() - phase
     work.deck["whole_book"] = {"at": time.strftime("%Y-%m-%dT%H:%M:%S"), "accounts": len(keys)}     # the session's drafts are now the deck
     remarks = {k: request_for(k, v) for k, v in (guidance or {}).items() if str(v or "").strip()}
     phase = time.perf_counter()

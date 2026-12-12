@@ -9,6 +9,7 @@ or how the page looks; the scripted run through a real workbook is baseline_snap
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
 import tempfile
@@ -182,6 +183,20 @@ class RunBook(unittest.TestCase):
         self.assertTrue(any(l.strip().startswith("primary: m on") and "calls" in l for l in lines), "the model that wrote is named in the summary")
         self.assertTrue(any(l.strip().startswith(f"{OTHER}: a draft carried with marked sentences") for l in lines), lines)
 
+    def test_the_layout_pass_runs_before_the_paragraphs_only_with_autoapply_wide(self):
+        from fdd_utils.agent import layout_pass as LP
+        seen = []
+        for wide in (False, True):
+            work = two_account_work(finishes_one_account, config={"agent": {"autoapply_wide": wide}})
+            order = []
+            with mock.patch.object(LP, "run", side_effect=lambda w, keys: order.append("layout") or {k: {"applied": True, "by": "python"} for k in keys}), \
+                    mock.patch.object(type(work), "draft_entity", side_effect=lambda keys, **kw: order.append("write") or {"rows": []}):
+                result = B.run_book(work, overview=False, deck=False, issues_dir=None)
+            seen.append((order, sorted(result.layout_pass)))
+        self.assertEqual(seen[0], (["write"], []), "off: nothing runs and nothing is recorded")
+        self.assertEqual(seen[1][0], ["layout", "write"], "on: the reading comes before the first paragraph")
+        self.assertEqual(len(seen[1][1]), 2)
+
     def test_a_deck_that_needs_review_says_why_even_when_informational_findings_come_first(self):
         work = two_account_work(finishes_one_account)
         findings = [{"code": "SELECTION_UNCHECKED_HISTORY", "severity": "info", "account": f"A{i}", "message": "history not checked"} for i in range(12)]
@@ -263,6 +278,113 @@ class RunBook(unittest.TestCase):
             kept = list(Path(folder).rglob("*.json"))
         self.assertEqual(result.issue_cases, 1)
         self.assertEqual(len(kept), 1)
+
+
+class WrittenSideBySide(unittest.TestCase):
+    """agent.parallel (2026-12-12): the accounts of a book written several at a time have the results of one after another, and the caps hold with calls in
+    flight. The real-book comparison is skipped without a databook in the repo folder."""
+
+    @staticmethod
+    def slow(fn, pause=0.05):
+        import threading
+        import time
+        seen = {"now": 0, "max": 0, "lock": threading.Lock()}
+
+        def wrapped(system, user, n):
+            with seen["lock"]:
+                seen["now"] += 1
+                seen["max"] = max(seen["max"], seen["now"])
+            time.sleep(pause)
+            try:
+                return fn(system, user, n)
+            finally:
+                with seen["lock"]:
+                    seen["now"] -= 1
+        return wrapped, seen
+
+    @staticmethod
+    def shape(work, done):
+        return ([(r["account"], r["ok"], r["stop_reason"], r.get("turn")) for r in done["rows"]],
+                # the claims without `source_version`: each fixture is its own temporary workbook and the version follows the file
+                {k: (json.dumps([{x: y for x, y in cl.items() if x != "source_version"} for cl in c.claims], ensure_ascii=False, sort_keys=True),
+                     c.accepted, c.validated, c.turn) for k, c in sorted(work.source.candidates.items())},
+                [(t.n, t.ok, t.text, [c.get("text") for c in t.claims]) for t in work.turns],
+                sorted(work.source.draft_failures))
+
+    def test_two_at_a_time_is_the_same_book_as_one_after_another(self):
+        results = []
+        for workers in (1, 2):
+            fn, seen = self.slow(finishes_one_account)
+            work = two_account_work(fn, config={"agent": {"parallel": workers}})
+            order = []
+            done = work.draft_entity([ACCOUNT, OTHER], on_account=lambda key, turn: order.append((key, turn.n)))
+            results.append((self.shape(work, done), order, seen["max"], work.shared.calls))
+        serial, parallel = results
+        self.assertEqual(serial[2], 1)
+        self.assertEqual(parallel[2], 2, "the two accounts were really in the model at the same time")
+        self.assertEqual(parallel[0], serial[0])
+        self.assertEqual(parallel[1], serial[1], "on_account is called in the order of the accounts, from the caller's thread")
+        self.assertEqual(parallel[3], serial[3], "the same number of model calls")
+        turns = parallel[0][2]
+        self.assertEqual([t[0] for t in turns], [1, 2])
+
+    def test_each_turn_keeps_its_own_call_records_when_two_run_together(self):
+        fn, _ = self.slow(finishes_one_account)
+        work = two_account_work(fn, config={"agent": {"parallel": 2}})
+        work.draft_entity([ACCOUNT, OTHER])
+        for turn in work.turns:
+            records = turn.usage["call_records"]
+            self.assertTrue(records, turn.n)
+            self.assertEqual({r["turn"] for r in records}, {turn.n})
+        self.assertEqual(sorted(r.n for r in work.shared.records), list(range(1, work.shared.calls + 1)), "a call's number is its place in the books")
+
+    def test_a_call_cap_holds_when_two_calls_reach_it_together(self):
+        fn, seen = self.slow(finishes_one_account, pause=0.2)
+        work = two_account_work(fn, config={"agent": {"parallel": 2}})
+        work.max_model_calls = 1
+        done = work.draft_entity([ACCOUNT, OTHER])
+        self.assertEqual(work.shared.calls, 1, "one call was allowed: the second was held at the gate, not sent")
+        # which account wins the one call is a race (OTHER needs a repair call and stops on the cap too when it wins): the cap is what must hold
+        self.assertGreaterEqual(sum(1 for r in done["rows"] if r["stop_reason"] == "budget_session"), 1, done["rows"])
+        self.assertEqual(work.shared._inflight, 0, "nothing is left reserved")
+        self.assertEqual(work.shared._reserved_tokens, 0)
+
+    def test_an_account_that_breaks_is_recorded_and_the_other_is_written(self):
+        def fn(system, user, n):
+            if writer_view(user)["account"] == OTHER:
+                raise KeyError("evidence of this account")
+            return finishes_one_account(system, user, n)
+        outcomes = []
+        for workers in (1, 2):
+            work = two_account_work(fn, config={"agent": {"parallel": workers}})
+            done = work.draft_entity([ACCOUNT, OTHER])
+            outcomes.append(([(r["account"], r["ok"], r["stop_reason"]) for r in done["rows"]], done["ok"], done["not_finished"]))
+        self.assertEqual(outcomes[0], outcomes[1])
+        self.assertEqual(outcomes[1][1], [ACCOUNT])
+
+    def test_the_run_of_a_book_asks_for_one_account_at_a_time_unless_told_otherwise(self):
+        self.assertEqual(F.parallel({}), 1)
+        self.assertEqual(F.parallel({"agent": {"parallel": 4}}), 4)
+        self.assertEqual(F.parallel({"agent": {"parallel": 99}}), 8)
+        self.assertEqual(F.parallel({"agent": {"parallel": 0}}), 1)
+
+    def test_a_real_book_written_two_at_a_time_is_the_book_written_one_at_a_time(self):
+        import glob
+        books = sorted(p for p in glob.glob(str(HERE.parents[1] / "databook.xlsx")))
+        if not books:
+            self.skipTest("no databook.xlsx in the repo folder")
+        import contextlib
+        import io
+        import entity_trial
+        shapes = []
+        for workers in (1, 4):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                work = B.open_book(books[0], model=entity_trial.ScriptedWriter("flash"), model_name="scripted-flash", config={"agent": {"parallel": workers}})
+                done = work.draft_entity()
+            digests = {k: c.claims_digest for k, c in sorted(work.source.candidates.items())}
+            shapes.append(([(r["account"], r["ok"], r["stop_reason"]) for r in done["rows"]], digests, [(t.n, t.text) for t in work.turns]))
+        self.assertGreater(len(shapes[0][0]), 3)
+        self.assertEqual(shapes[1], shapes[0])
 
 
 class WhatWentWrong(unittest.TestCase):

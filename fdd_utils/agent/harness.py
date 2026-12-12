@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 import time
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
@@ -142,6 +143,9 @@ def untraced_amounts(text: str, *sources: Any) -> List[str]:
     return out
 
 
+_LOG_LOCK = threading.Lock()
+
+
 def log_event(source: Any, kind: str, **fields: Any) -> None:
     """Append one line to the log when the harness is on for this session. Never raises, never makes a run wait for it."""
     if not parts_of(source):
@@ -151,7 +155,7 @@ def log_event(source: Any, kind: str, **fields: Any) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         row = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "book": str(getattr(source, "source_version", "") or "")[:12], "kind": kind,
                **{k: (v if isinstance(v, (bool, int, float)) or v is None else str(v)[:400]) for k, v in fields.items()}}
-        with open(path, "a", encoding="utf-8") as fh:
+        with _LOG_LOCK, open(path, "a", encoding="utf-8") as fh:             # accounts written side by side (agent.parallel) do not interleave a line
             fh.write(json.dumps(row, ensure_ascii=False) + "\n")
     except Exception:                                                        # noqa: BLE001 -- a log that cannot be written is no reason to stop a run
         pass
@@ -423,14 +427,17 @@ def contract_totals(source: Any) -> Dict[str, List[Tuple[str, str, float]]]:
     return out
 
 
-def autoapply(work: Any, key: str) -> Dict[str, Any]:
+def autoapply(work: Any, key: str, *, wide: bool = False) -> Dict[str, Any]:
     """agent.harness "autoapply" (the owner, 2026-12-10: the model can control much now): the reading proposed for `key` (an item and a category
     column, or the ready-made block's headings) is applied without a person pressing Apply, when it is the kind that cannot move a figure and the tab
     ties; every account's totals are read again after it and the reading is taken back, with the reason, when any of them moved. A reading that was
     taken back, or refused, is not tried again for the session (the page would otherwise apply and revert on every draw).
-    {"applied": True, ...} | {"applied": False, "why": ...} | {"applied": False, "reverted": True, "moved": [...]}"""
+    {"applied": True, ...} | {"applied": False, "why": ...} | {"applied": False, "reverted": True, "moved": [...]}
+
+    wide=True (agent.autoapply_wide, layout_pass.py): the book-level pass before the paragraphs. It does not need the harness part, and it does not ask the
+    tab to tie before the reading (a relabel can neither cause nor cure that; the check that counts is every account's totals after it)."""
     source = work.source
-    if not on(source, "autoapply"):
+    if not wide and not on(source, "autoapply"):
         return {"applied": False, "why": "off"}
     skipped = getattr(source, "autoapply_skipped", None)
     if skipped is None:
@@ -454,7 +461,7 @@ def autoapply(work: Any, key: str) -> Dict[str, Any]:
     if int(proposal.get("rows_relabelled") or 0) < 1:
         return refuse("the proposal relabels no row")
     tie = proposal.get("total_ties_before") or {}
-    if tie.get("checked") and not tie.get("ties"):
+    if not wide and tie.get("checked") and not tie.get("ties"):
         return refuse("the tab's rows do not add up to its total before the reading: a person looks at it")
     layout = proposal.get("layout") or {}
     before = contract_totals(source)

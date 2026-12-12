@@ -198,6 +198,56 @@ class Round(unittest.TestCase):
         turn = self._work(writer).edit("撰写应收账款的段落", ACCOUNT)
         self.assertEqual(turn.report.get("prepared_fallback"), "账龄资料")
 
+    def _asks_four_times_then_writes(self):
+        def fn(system, user, n):
+            if n <= 4:
+                return {"look": [{"tool": "search_notes", "args": {"query": ("审计调整", "备注", "租金", "调整")[n - 1]}}]}
+            return {"draft": {"claims": [amount_claim(writer_view(user), P2, GOOD)], "unresolved": []}}
+        return Writer(fn)
+
+    def test_one_round_is_what_it_was_and_the_prompt_says_once(self):
+        writer = self._asks_four_times_then_writes()
+        turn = self._work(writer, config={"agent": {"research": True, "research_lookups": 6}}).edit("撰写应收账款的段落", ACCOUNT)
+        self.assertFalse(turn.ok, "the fourth request without a draft ends the round, as it always did")
+        self.assertEqual(turn.stop_reason, C.STOP_SOURCE_GAP)
+        self.assertIn("ONCE", writer.users[0])
+        self.assertNotIn("ask again", writer.users[0])
+
+    def test_with_more_rounds_the_writer_may_look_again_after_it_has_read_what_came_back(self):
+        writer = self._asks_four_times_then_writes()
+        turn = self._work(writer, config={"agent": {"research": True, "research_lookups": 6, "research_rounds": 3}}).edit("撰写应收账款的段落", ACCOUNT)
+        self.assertTrue(turn.ok, turn.report)
+        self.assertEqual(len(writer.users), 5)
+        self.assertNotIn("ONCE", writer.users[0])
+        self.assertIn("ask again", writer.users[0])
+        self.assertEqual([x["tool"] for x in turn.report["research"]], ["search_notes"] * 4)
+
+    def test_more_rounds_are_still_capped_and_the_gap_is_still_named(self):
+        writer = Writer(lambda system, user, n: {"look": [{"tool": "search_notes", "args": {"query": "账龄"}}]})
+        turn = self._work(writer, config={"agent": {"research": True, "research_lookups": 12, "research_rounds": 3}}).edit("撰写应收账款的段落", ACCOUNT)
+        self.assertFalse(turn.ok)
+        self.assertEqual(turn.stop_reason, C.STOP_SOURCE_GAP)
+        self.assertEqual(len(writer.users), 6, "five requests are answered, the sixth ends it")
+
+    def test_the_hands_are_refused_unless_research_hands_is_on_and_a_result_the_writer_reads_when_it_is(self):
+        def fn(system, user, n):
+            if n == 1:
+                return {"look": [{"tool": "map", "args": {}}, {"tool": "grep", "args": {"query": "审计调整"}}, {"tool": "bind", "args": {"sheet": "nope", "range": "A1:B2"}}]}
+            return {"draft": {"claims": [amount_claim(writer_view(user), P2, GOOD)], "unresolved": []}}
+        off = Writer(fn)
+        turn = self._work(off, config={"agent": {"research": True, "research_lookups": 6}}).edit("撰写应收账款的段落", ACCOUNT)
+        self.assertTrue(turn.ok, turn.report)
+        self.assertEqual([(x["tool"], x["ok"]) for x in turn.report["research"]], [("map", False), ("grep", False), ("bind", False)])
+        self.assertNotIn("Hands for the workbook", off.users[0])
+        on = Writer(fn)
+        turn = self._work(on, config={"agent": {"research": True, "research_lookups": 6, "research_hands": True}}).edit("撰写应收账款的段落", ACCOUNT)
+        self.assertTrue(turn.ok, turn.report)
+        self.assertIn("Hands for the workbook", on.users[0])
+        self.assertIn("- map: ", on.users[1])
+        self.assertIn("- grep: GREP", on.users[1])
+        self.assertTrue(all(x.get("hands") for x in turn.report["research"]), turn.report["research"])
+        self.assertTrue(turn.report["research"][2]["ok"] is False, "a bind the book cannot take is a result the writer reads, never an error")
+
 
 class RepairRecord(unittest.TestCase):
     """What each repair round was told is kept with the run, so a trial can count the rounds and the hints."""

@@ -19,21 +19,36 @@ def _config(config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         return {}
 
 
+def profile_open(config: Optional[Dict[str, Any]] = None) -> bool:
+    """agent.profile: open (default: not set). The app's agent runs on a model that costs next to nothing (Flash), and the owner wants it to find
+    its own answers (2026-12-12): with this profile every limit below that is a number is wider unless the config names it. A value written in
+    the config (0 for no cap included) always wins. Nothing but these numbers changes: the verifier, the budgets' meaning and every prompt are the
+    same, and off, the defaults are what they were."""
+    return str(((_config(config).get("agent") or {}).get("profile")) or "").strip().lower() == "open"
+
+
+def _wide(config: Optional[Dict[str, Any]], key: str, normal: Any, opened: Any, kind: Any = int) -> Any:
+    """The config's own value for `key`, else the wider default under the open profile, else the normal one."""
+    value = (_config(config).get("agent") or {}).get(key)
+    if value not in (None, "") and not (profile_open(config) and kind(value) == kind(normal)):
+        return kind(value)                  # a number the machine chose; the shipped default written out in config.yml is not a choice, so `open` still widens it
+    return opened if profile_open(config) else normal
+
+
 def agent_budget(config: Optional[Dict[str, Any]] = None) -> Budget:
-    block = _config(config).get("agent") or {}
     defaults = Budget()
     return Budget(
-        max_steps=int(block.get("max_steps", defaults.max_steps)), max_seconds=float(block.get("max_seconds", defaults.max_seconds)),
-        max_tokens=int(block.get("max_tokens", defaults.max_tokens)), max_no_progress=int(block.get("max_no_progress", defaults.max_no_progress)),
-        max_rejections=int(block.get("max_rejections", defaults.max_rejections)))
+        max_steps=_wide(config, "max_steps", defaults.max_steps, 24), max_seconds=_wide(config, "max_seconds", defaults.max_seconds, 900.0, float),
+        max_tokens=_wide(config, "max_tokens", defaults.max_tokens, 400_000), max_no_progress=_wide(config, "max_no_progress", defaults.max_no_progress, 4),
+        max_rejections=_wide(config, "max_rejections", defaults.max_rejections, 4))
 
 
 def max_calls_per_account(config: Optional[Dict[str, Any]] = None) -> Optional[int]:
     """agent.max_calls_per_account (default 40, 0 = no cap): the runaway guard of a whole book is this times its accounts (book.py). It is
     far above what an account needs (a write, a repair or two, a read of a sentence's binding); it is there for a loop that does not end."""
     value = (_config(config).get("agent") or {}).get("max_calls_per_account")
-    if value in (None, ""):
-        return 40
+    if value in (None, "") or (profile_open(config) and int(value) == 40):
+        return 120 if profile_open(config) else 40
     return int(value) or None
 
 
@@ -42,8 +57,8 @@ def max_tokens_per_account(config: Optional[Dict[str, Any]] = None) -> Optional[
     accounts (book.py). A normal account charges a small fraction of it. agent.max_session_tokens is for one ask or edit session and is not
     applied to a book: a cap that stops a model half way costs the run again."""
     value = (_config(config).get("agent") or {}).get("max_tokens_per_account")
-    if value in (None, ""):
-        return 120_000
+    if value in (None, "") or (profile_open(config) and int(value) == 120_000):
+        return 400_000 if profile_open(config) else 120_000
     return int(value) or None
 
 
@@ -83,7 +98,7 @@ def findings_role(config: Optional[Dict[str, Any]] = None) -> str:
 def findings_steps(config: Optional[Dict[str, Any]] = None) -> int:
     """agent.findings_steps (default 24, at most 64): the most replies the agent takes in step 4 (each is one model call and carries up to eight steps)."""
     try:
-        return max(2, min(int(_agent_block(config).get("findings_steps") or 24), 64))
+        return max(2, min(int(_agent_block(config).get("findings_steps") or (64 if profile_open(config) else 24)), 64))
     except (TypeError, ValueError):
         return 24
 
@@ -108,7 +123,7 @@ def survey(config: Optional[Dict[str, Any]] = None) -> bool:
 
 def survey_steps(config: Optional[Dict[str, Any]] = None) -> int:
     try:
-        return max(1, min(int(_agent_block(config).get("survey_steps") or 32), 64))
+        return max(1, min(int(_agent_block(config).get("survey_steps") or (64 if profile_open(config) else 32)), 64))
     except (TypeError, ValueError):
         return 32
 
@@ -207,7 +222,63 @@ def judge_binding(config: Optional[Dict[str, Any]] = None) -> bool:
 def research_lookups(config: Optional[Dict[str, Any]] = None) -> int:
     """agent.research_lookups (default 3, at most 6): the lookups one account's writer may ask for, in all."""
     value = _agent_block(config).get("research_lookups")
-    return max(0, min(6, int(value))) if value not in (None, "") else 3
+    ceiling = 12 if profile_open(config) else 6
+    return max(0, min(ceiling, int(value))) if value not in (None, "") else (12 if profile_open(config) else 3)
+
+
+def research_rounds(config: Optional[Dict[str, Any]] = None) -> int:
+    """agent.research_rounds (default 1, 3 under agent.profile: open, at most 6): with agent.research, how many replies of the writer may be a request for
+    lookups before it must write (it was ONCE). The lookups in all are still agent.research_lookups."""
+    value = _agent_block(config).get("research_rounds")
+    return max(1, min(6, int(value))) if value not in (None, "") else (3 if profile_open(config) else 1)
+
+
+def research_hands(config: Optional[Dict[str, Any]] = None) -> bool:
+    """agent.research_hands (default false): with agent.research, the writer may also use the hands the survey has (map, grep, stages, read, lookup)
+    and not only the five read-only lookups: it can look for a figure or a word anywhere in the workbook. What it finds is read-only context; a
+    figure it writes still has to be a fact the account's contract holds."""
+    return bool(_agent_block(config).get("research_hands"))
+
+
+def investigate_refusals(config: Optional[Dict[str, Any]] = None) -> bool:
+    """agent.investigate_refusals (default false): a sentence the verifier refused is not sent straight back to the writer with the checker's
+    message. The agent looks into it first, with the hands of the survey (map, grep, stages, read, lookup, and bind for a support), over up to
+    agent.inquiry_rounds replies, and says for each sentence: the checker misread it (a reading Python holds to the evidence), a fact of the
+    workbook contradicts it (a ref Python holds), or where the workbook backs it (a range bound as a support, whose facts the writer may then
+    cite). What the agent says that Python cannot hold changes nothing. Replaces the one-shot readings of judge_binding and grade when on."""
+    return bool(_agent_block(config).get("investigate_refusals"))
+
+
+def inquiry_rounds(config: Optional[Dict[str, Any]] = None) -> int:
+    """agent.inquiry_rounds (default 4, 6 under agent.profile: open, at most 8): the replies one inquiry may take, the last of them the answer."""
+    value = _agent_block(config).get("inquiry_rounds")
+    return max(1, min(8, int(value))) if value not in (None, "") else (6 if profile_open(config) else 4)
+
+
+def inquiry_max(config: Optional[Dict[str, Any]] = None) -> int:
+    """agent.inquiry_max (default 2, at most 4): the inquiries one account's write may start (the first refusal, and once more after a rewrite)."""
+    value = _agent_block(config).get("inquiry_max")
+    return max(1, min(4, int(value))) if value not in (None, "") else 2
+
+
+def autoapply_wide(config: Optional[Dict[str, Any]] = None) -> bool:
+    """agent.autoapply_wide (default false): before the paragraphs of a whole book are written every account's tab is read for a better layout (an
+    item column and a category column, headings in the source) without a person pressing Apply: Python's own suggestion, or, for a tab with repeated
+    labels and no suggestion, the agent's choice of the two columns. A reading moves labels only; every account's totals are read again after it
+    and it is taken back, with the reason, when any moved. Unlike the harness's autoapply it does not wait for the tab to tie before the reading:
+    a relabel can neither cause nor cure that, and the check that counts is the one after."""
+    return bool(_agent_block(config).get("autoapply_wide"))
+
+
+def parallel(config: Optional[Dict[str, Any]] = None) -> int:
+    """agent.parallel (default 1 = one account after another, at most 8): how many accounts of a book are written at the same time. Each account is
+    its own task (a fresh memory, its own contract); the model-call budget is shared and counted under a lock, the results are put in the order of
+    the accounts, and the page is told of each from the thread that asked."""
+    value = _agent_block(config).get("parallel")
+    try:
+        return max(1, min(8, int(value))) if value not in (None, "") else 1
+    except (TypeError, ValueError):
+        return 1
 
 
 def seed_facts(config: Optional[Dict[str, Any]] = None) -> bool:

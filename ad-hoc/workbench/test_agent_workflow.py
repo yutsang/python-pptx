@@ -28,7 +28,8 @@ from fdd_utils.agent import controller as C
 from fdd_utils.agent import harness as H  # noqa: E402
 from fdd_utils.agent import routing as R  # noqa: E402
 from fdd_utils.agent import tools as T  # noqa: E402
-from fdd_utils.agent import workspace as W  # noqa: E402
+from fdd_utils.agent import workspace as W
+from fdd_utils.agent import inquiry as IQ  # noqa: E402
 from fdd_utils.agent.session import capture_context, context_changes  # noqa: E402
 from fdd_utils.ai import claims as cl  # noqa: E402
 from test_agent_controller import Policy, evidence_of, returned, tool, total_ref  # noqa: E402
@@ -1070,6 +1071,115 @@ class PreparedWrite(unittest.TestCase):
         work = self._graded_work(Writer(fn))
         work.edit("撰写应收账款的段落", ACCOUNT)
         self.assertEqual([m["colour"] for m in deck_marks(ACCOUNT, work.source.candidates[ACCOUNT], grade=True)], ["orange"])
+
+    # -- 2026-12-12, agent.investigate_refusals: the agent looks into a refused sentence with its hands before the writer is sent back -----------------
+
+    ASKER = "The checker flags; you decide"
+
+    def _inquiring_work(self, writer, **agent):
+        tmp = tempfile.mkdtemp(prefix="inquiry_")
+        book = os.path.join(tmp, "wb.xlsx")
+        write_book(book)
+        source = session_on(book)
+        source.load_params = {"workbook": book}
+        config = {"repair_inference": False, "judge_binding": True, "investigate_refusals": True}
+        config.update(agent)
+        return W.WorkSession(source, model=writer, model_name="m", policy=R.Policy(mode="single"), budget=C.Budget(max_steps=8, max_rejections=1),
+                             prepare=True, config={"agent": config})
+
+    def _unsupported_writer(self, asker):
+        def fn(system, user, n):
+            if self.ASKER in system:
+                return asker(user)
+            view = writer_view(user)
+            bad = amount_claim(view, P2, self.UNSUPPORTED)
+            return {"fix": [{"index": 0, "claim": bad}]} if "REJECTED" in user else {"draft": {"claims": [bad], "unresolved": []}}
+        return Writer(fn)
+
+    def test_the_agent_looks_in_the_workbook_before_it_answers_and_python_holds_what_it_says(self):
+        from entity_trial import deck_marks
+        asked = []
+
+        def asker(user):
+            asked.append(user)
+            if len(asked) == 1:
+                return {"actions": [{"action": "grep", "number": "9990000", "unit": "yuan"}, {"action": "map"}]}
+            return {"verdicts": [{"index": 0, "contradicts": False, "why": "no cell of the workbook holds it"}]}
+        work = self._inquiring_work(self._unsupported_writer(asker))
+        turn = work.edit("撰写应收账款的段落", ACCOUNT)
+        self.assertEqual(len(asked), 2, "one reply to look, one to answer")
+        self.assertNotIn("WHAT YOU HAVE LOOKED AT", asked[0])
+        self.assertIn("WHAT YOU HAVE LOOKED AT SO FAR", asked[1])
+        self.assertIn("GREP", asked[1], "the agent read what its own grep found")
+        report = turn.report["inquiry"]
+        self.assertEqual((report["rounds"], report["cleared"], report["contradicts"]), (2, 1, 0), report)
+        self.assertIn("HINTS", asked[0])
+        self.assertEqual([m["colour"] for m in deck_marks(ACCOUNT, work.source.candidates[ACCOUNT], grade=True)], ["orange"], "unsupported, not contradicted")
+
+    def test_with_the_flag_off_nobody_looks_and_the_one_shot_readers_are_as_they_were(self):
+        asked = []
+        work = self._inquiring_work(self._unsupported_writer(lambda user: asked.append(user) or {"verdicts": []}), investigate_refusals=False)
+        work.edit("撰写应收账款的段落", ACCOUNT)
+        self.assertEqual(asked, [])
+
+    def test_a_sentence_the_rules_misread_is_cleared_by_an_inquiry_when_its_reading_holds(self):
+        def asker(user):
+            return self._reading(user, "130.0万元", "2025年12月31日")
+        with mock.patch.object(cl, "attached_period", return_value=self.MISREAD):
+            work = self._inquiring_work(Writer(lambda system, user, n: asker(user) if self.ASKER in system else
+                                               {"draft": {"claims": [amount_claim(writer_view(user), P2, GOOD)], "unresolved": []}}))
+            turn = work.edit("撰写应收账款的段落", ACCOUNT)
+        self.assertTrue(turn.ok, turn.report)
+        self.assertEqual(turn.report["inquiry"]["readings"]["cleared"], 1)
+        self.assertEqual(work.source.candidates[ACCOUNT].claims[0]["judged"]["verdict"], "faithful")
+
+    def test_an_answer_python_cannot_hold_changes_nothing_and_the_writer_hears_why(self):
+        from entity_trial import deck_marks
+        writer = self._unsupported_writer(lambda user: {"verdicts": [{"index": 0, "contradicts": True, "ref": "F9999", "why": "made up"}]})
+        work = self._inquiring_work(writer)
+        turn = work.edit("撰写应收账款的段落", ACCOUNT)
+        report = turn.report["inquiry"]
+        self.assertEqual((report["contradicts"], report["found"], report["not_held"]), (0, 0, 1), report)
+        self.assertIn("which is not a fact of this account", "\n".join(writer.users))
+        self.assertEqual([m["colour"] for m in deck_marks(ACCOUNT, work.source.candidates[ACCOUNT], grade=True)], ["orange"])
+        found = self._unsupported_writer(lambda user: {"found": [{"index": 0, "refs": ["F8888"], "why": "it is in a range I bound"}]})
+        self._inquiring_work(found).edit("撰写应收账款的段落", ACCOUNT)
+        self.assertIn("not a figure your own bind filed", "\n".join(found.users), "a support the agent never filed is no support")
+
+    def test_a_refused_hand_is_a_result_the_agent_reads_and_a_headline_is_never_bound_here(self):
+        asked = []
+
+        def asker(user):
+            asked.append(user)
+            if len(asked) == 1:
+                return {"actions": [{"action": "bind", "sheet": "应收账款", "range": "A1:C9", "role": "headline"}, {"action": "bind", "sheet": "应收账款", "range": "A1:C9"},
+                                    {"action": "delete_everything"}]}
+            return {"verdicts": [{"index": 0, "contradicts": False, "why": "nothing found"}]}
+        work = self._inquiring_work(self._unsupported_writer(asker))
+        work.edit("撰写应收账款的段落", ACCOUNT)
+        self.assertEqual(len(asked), 2)
+        self.assertIn("a headline is not changed here", asked[1])
+        self.assertIn("not one of the hands", asked[1], "an action that is no hand is named and ignored")
+
+    def test_an_agent_that_keeps_looking_is_told_which_reply_is_its_last_and_the_inquiry_ends(self):
+        asked = []
+
+        def asker(user):
+            asked.append(user)
+            return {"actions": [{"action": "map"}]}
+        work = self._inquiring_work(self._unsupported_writer(asker), inquiry_rounds=3)
+        turn = work.edit("撰写应收账款的段落", ACCOUNT)
+        first = [u for u in asked if "WHAT YOU HAVE LOOKED AT" not in u]
+        self.assertEqual(len(first), 1)
+        self.assertIn("LAST REPLY", [u for u in asked][2])
+        self.assertNotIn("LAST REPLY", asked[1])
+        self.assertEqual(turn.report["inquiry"]["rounds"], 3)
+
+    def test_a_sentence_no_reading_can_clear_is_not_looked_into(self):
+        self.assertEqual(IQ.pick({"verdicts": [{"verdict": "failed", "findings": [{"code": "CURRENCY_MISMATCH", "severity": "failed"}]}]}), [])
+        self.assertEqual(IQ.pick({"verdicts": [{"verdict": "failed", "findings": [{"code": "CURRENCY_MISMATCH", "severity": "failed"},
+                                                                                 {"code": "AMOUNT_UNMATCHED", "severity": "failed"}]}]}), [0])
+        self.assertEqual(IQ.pick({"verdicts": [{"verdict": "verified", "findings": []}]}), [])
 
     # -- 2026-12-10, agent.harness "leads": the book's notes about an account reach its writer, as leads and nothing more --------------------------
 

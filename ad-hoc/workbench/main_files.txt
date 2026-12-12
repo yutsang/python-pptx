@@ -171,10 +171,12 @@ fdd_utils/agent/flag.py
 fdd_utils/agent/grading.py
 fdd_utils/agent/graph.py
 fdd_utils/agent/harness.py
+fdd_utils/agent/inquiry.py
 fdd_utils/agent/investigate.py
 fdd_utils/agent/issues.py
 fdd_utils/agent/knowledge.py
 fdd_utils/agent/layout.py
+fdd_utils/agent/layout_pass.py
 fdd_utils/agent/lengths.py
 fdd_utils/agent/overview.py
 fdd_utils/agent/playbooks.py

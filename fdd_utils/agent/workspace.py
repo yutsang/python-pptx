@@ -309,23 +309,36 @@ class WorkSession:
             return self.refresh()
         return None
 
-    def _run(self, request: str, mode: str, account: str = "", memory: Optional[Memory] = None) -> Turn:
+    def _controller(self, memory: Optional[Memory] = None) -> AgentController:
         from . import flag as F
-        notice = self.ensure_fresh()
         prepare = self.prepare if self.prepare is not None else F.prepared_write(self.config)
-        controller = AgentController(self.source, self._router(), budget=self.budget or _default_budget(),
-                                     language=self.source.language, memory=memory or self.memory, prepare=prepare,
-                                     seed=F.seed_facts(self.config), review=F.review_meaning(self.config), lead=F.lead_write(self.config),
-                                     plan=F.plan_first(self.config),
-                                     tool_loop_on_repeat=F.tool_loop_on_repeat(self.config),
-                                     review_mark=F.review_marks_only(self.config),
-                                     research=F.research(self.config), research_lookups=F.research_lookups(self.config), buyside=F.buyside(self.config),
-                                     repair_inference=F.repair_inference(self.config), judge_binding=F.judge_binding(self.config),
-                                     explore=F.explore(self.config))
+        return AgentController(self.source, self._router(), budget=self.budget or _default_budget(),
+                               language=self.source.language, memory=memory or self.memory, prepare=prepare,
+                               seed=F.seed_facts(self.config), review=F.review_meaning(self.config), lead=F.lead_write(self.config),
+                               plan=F.plan_first(self.config),
+                               tool_loop_on_repeat=F.tool_loop_on_repeat(self.config),
+                               review_mark=F.review_marks_only(self.config),
+                               research=F.research(self.config), research_lookups=F.research_lookups(self.config), buyside=F.buyside(self.config),
+                               repair_inference=F.repair_inference(self.config), judge_binding=F.judge_binding(self.config),
+                               explore=F.explore(self.config), investigate=F.investigate_refusals(self.config),
+                               inquiry_rounds=F.inquiry_rounds(self.config), inquiry_max=F.inquiry_max(self.config),
+                               research_rounds=F.research_rounds(self.config), research_hands=F.research_hands(self.config))
+
+    def _start_strong(self, account: str) -> bool:
+        return bool(account) and self.plan.get(self.source.resolve_account(account) or account) == "pro"
+
+    def _run(self, request: str, mode: str, account: str = "", memory: Optional[Memory] = None) -> Turn:
+        notice = self.ensure_fresh()
+        controller = self._controller(memory)
         before = {a: c.claims_digest for a, c in self.source.candidates.items()}
         run = controller.run(request, mode=mode, account=account, export=False, turn_number=len(self.turns) + 1,
-                             start_strong=bool(account) and self.plan.get(self.source.resolve_account(account) or account) == "pro")
-        turn = self._record(run, mode, request, before)
+                             start_strong=self._start_strong(account))
+        return self._finish_run(run, mode, request, before, notice)
+
+    def _finish_run(self, run: AgentRun, mode: str, request: str, before: Dict[str, str], notice: Optional[Dict[str, Any]],
+                    number: Optional[int] = None) -> Turn:
+        """What a finished run leaves in the session: its turn, the candidates it moved, its notes. The session's own bookkeeping, one run at a time."""
+        turn = self._record(run, mode, request, before, number=number)
         if notice:
             turn.notes.append(f"the workbook had changed: {self._effects_line(notice.get('candidate_effects'))}")
         self._autosave()
@@ -414,43 +427,114 @@ class WorkSession:
         could not finish has no paragraph, and the export says so. `on_account(key, turn)` is called after each account.
         `instructions` gives an account its own request (a person's remarks on it), which wins over `instruction`."""
         keys = [k for k in (accounts or self.entity_accounts()) if k in self.source.contracts]
-        rows = []
-        for key in keys:
-            text = (instructions or {}).get(key) or instruction or f"根据工作簿中的证据，撰写{key}的报告段落"
-            try:
-                turn = self._run(text, "edit", key, memory=Memory())
-            except R.BudgetExhausted as exc:
-                rows.append({"account": key, "ok": False, "stop_reason": "budget_session", "error": str(exc)})
-                self._note_draft_result(key, rows[-1])
-                break
-            except Exception as exc:  # noqa: BLE001 -- one account's fault stops that account, not the entity
-                # a KeyError in one account's evidence stopped two whole trial arms (2026-11-09); the account is recorded as
-                # failed with the error and the rest are written
-                error = f"{type(exc).__name__}: {exc}"[:300]
-                turn = Turn(n=len(self.turns) + 1, mode="edit", request=text, ok=False, stop_reason="error", at=_now(),
-                            report={"error": error}, source_version=self.source.source_version)
-                rows.append({"account": key, "ok": False, "stop_reason": "error", "error": error})
-                self._note_draft_result(key, rows[-1], turn)
-                if on_account is not None:
-                    on_account(key, turn)
+        rows: List[Dict[str, Any]] = []
+        texts = {key: (instructions or {}).get(key) or instruction or f"根据工作簿中的证据，撰写{key}的报告段落" for key in keys}
+        from . import flag as F
+        workers = F.parallel(self.config)
+        if workers > 1 and len(keys) > 1:
+            outcomes = self._write_side_by_side(keys, texts, workers)
+        else:
+            outcomes = self._write_one_after_another(keys, texts)
+        for key, outcome in zip(keys, outcomes):
+            if outcome is None:                                  # not started: the budget ran out before this account
                 continue
-            if turn.ok:
-                self.accept(key)
-            rows.append({"account": key, "ok": turn.ok, "stop_reason": turn.stop_reason, "turn": turn.n,
-                         "stop_class": ((turn.report or {}).get("routing") or {}).get("stop_class"),
-                         "unresolved": list(turn.unresolved), "prepared_fallback": (turn.report or {}).get("prepared_fallback")})
-            self._note_draft_result(key, rows[-1], turn)
-            if on_account is not None:
-                on_account(key, turn)
-        for k in keys[len(rows):]:
-            self.source.draft_failures[k] = "the model-call budget of this run was reached before it was written"
+            if not self._settle(key, texts[key], outcome, rows, on_account):
+                break
+        written = {r["account"] for r in rows}
+        for k in keys:
+            if k not in written:
+                self.source.draft_failures[k] = "the model-call budget of this run was reached before it was written"
         out = {"accounts": keys, "rows": rows, "ok": [r["account"] for r in rows if r["ok"]],
-               "not_finished": [r["account"] for r in rows if not r["ok"]] + [k for k in keys[len(rows):]]}
+               "not_finished": [r["account"] for r in rows if not r["ok"]] + [k for k in keys if k not in written]}
         from . import flag as F
         if F.review_marks_only(self.config):
             out["review"] = self.review_pass(keys, on_account=on_review)
         self._autosave()
         return out
+
+    def _write_one_after_another(self, keys: List[str], texts: Dict[str, str]):
+        """The accounts in order, one at a time, as a generator: the caller stops asking when the budget is gone."""
+        for key in keys:
+            try:
+                yield ("turn", self._run(texts[key], "edit", key, memory=Memory()))
+            except Exception as exc:  # noqa: BLE001 -- one account's fault stops that account, not the entity (settled by _settle)
+                yield ("error", exc)
+
+    def _write_side_by_side(self, keys: List[str], texts: Dict[str, str], workers: int) -> List[Optional[tuple]]:
+        """agent.parallel: the accounts written `workers` at a time, each by its own controller, memory and router on the session's one set of books
+        (routing.SharedBudget holds the caps for calls in flight). Only the model work runs on the threads. What a run leaves in the session (its turn,
+        the candidates it moved, the autosave) is done afterwards, one account at a time in the order of `keys` (_settle), so the turn numbers, the
+        results and the order of the report are those of one account after another. A run that reached BudgetExhausted stops the accounts not yet
+        started (None); the ones in flight finish and are kept, as drafts that exist must be in a turn."""
+        import contextvars
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+        from . import flag as F
+        notice = self.ensure_fresh()
+        if F.explore(self.config):
+            from . import state as S
+            S.attach(self.source)                            # the book's one state is built here, not by whichever account asks first
+        base = len(self.turns)
+        stop = threading.Event()
+        digests = {a: c.claims_digest for a, c in self.source.candidates.items()}
+
+        def one(key: str, number: int):
+            if stop.is_set():
+                return None
+            try:
+                controller = self._controller(Memory())
+                run = controller.run(texts[key], mode="edit", account=key, export=False, turn_number=number, start_strong=self._start_strong(key))
+                return ("run", run, number, notice if number == base + 1 else None)
+            except R.BudgetExhausted as exc:
+                stop.set()
+                return ("error", exc)
+            except Exception as exc:  # noqa: BLE001
+                return ("error", exc)
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="account") as pool:
+            futures = [pool.submit(contextvars.copy_context().run, one, key, base + i + 1) for i, key in enumerate(keys)]
+            results = [f.result() for f in futures]
+        self._digests_before_parallel = digests
+        return results
+
+    def _settle(self, key: str, text: str, outcome: tuple, rows: List[Dict[str, Any]], on_account: Optional[Callable[..., Any]]) -> bool:
+        """One account's outcome into the session and the report; False when the budget is gone and the accounts after this one are not to be written."""
+        kind, payload = outcome[0], outcome[1]
+        if kind == "run":
+            before = dict(getattr(self, "_digests_before_parallel", {}))
+            for other, candidate in self.source.candidates.items():
+                if other != key:
+                    before[other] = candidate.claims_digest          # another account's draft is not this run's change
+            try:
+                payload = self._finish_run(payload, "edit", text, before, outcome[3], number=outcome[2])
+                kind = "turn"
+            except Exception as exc:  # noqa: BLE001
+                kind, payload = "error", exc
+        if kind == "error":
+            exc = payload
+            if isinstance(exc, R.BudgetExhausted):
+                rows.append({"account": key, "ok": False, "stop_reason": "budget_session", "error": str(exc)})
+                self._note_draft_result(key, rows[-1])
+                return False
+            # a KeyError in one account's evidence stopped two whole trial arms (2026-11-09); the account is recorded as
+            # failed with the error and the rest are written
+            error = f"{type(exc).__name__}: {exc}"[:300]
+            turn = Turn(n=len(self.turns) + 1, mode="edit", request=text, ok=False, stop_reason="error", at=_now(),
+                        report={"error": error}, source_version=self.source.source_version)
+            rows.append({"account": key, "ok": False, "stop_reason": "error", "error": error})
+            self._note_draft_result(key, rows[-1], turn)
+            if on_account is not None:
+                on_account(key, turn)
+            return True
+        turn = payload
+        if turn.ok:
+            self.accept(key)
+        rows.append({"account": key, "ok": turn.ok, "stop_reason": turn.stop_reason, "turn": turn.n,
+                     "stop_class": ((turn.report or {}).get("routing") or {}).get("stop_class"),
+                     "unresolved": list(turn.unresolved), "prepared_fallback": (turn.report or {}).get("prepared_fallback")})
+        self._note_draft_result(key, rows[-1], turn)
+        if on_account is not None:
+            on_account(key, turn)
+        return True
 
     def review_pass(self, accounts: Optional[List[str]] = None, on_account: Optional[Callable[..., Any]] = None) -> Dict[str, Any]:
         """agent.review_meaning: mark -- after the drafts are written, the escalation model reads each one the deck will carry
@@ -554,9 +638,9 @@ class WorkSession:
         self._autosave()
         return turn
 
-    def _record(self, run: AgentRun, mode: str, request: str, digests_before: Dict[str, str]) -> Turn:
+    def _record(self, run: AgentRun, mode: str, request: str, digests_before: Dict[str, str], number: Optional[int] = None) -> Turn:
         answer = run.answer or {}
-        turn = Turn(n=len(self.turns) + 1, mode=mode, request=request, ok=run.ok, stop_reason=run.stop_reason,
+        turn = Turn(n=number or len(self.turns) + 1, mode=mode, request=request, ok=run.ok, stop_reason=run.stop_reason,
                     text=str(answer.get("text") or ""), claims=list(answer.get("claims") or []), sources=list(answer.get("sources") or []),
                     unresolved=list(answer.get("unresolved") or []), verification=dict(answer.get("verification") or {}),
                     question=run.question, report=dict(run.report), tool_path=run.tool_path, usage=dict(run.usage),

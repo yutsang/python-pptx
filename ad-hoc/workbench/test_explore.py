@@ -286,6 +286,58 @@ class BoundWriter:
 
 
 @unittest.skipUnless(os.path.exists(WORKBOOK), "needs a databook (FDD_FLOW_WORKBOOK)")
+class InquiryOnABook(unittest.TestCase):
+    """agent.investigate_refusals on a real book (2026-12-12): the agent looks into a refused sentence, binds the schedule that backs the account as a
+    support through its own hands, names the figures it filed, and Python holds it to them."""
+
+    def open(self, asker):
+        import re
+        from fdd_utils.agent.workspace import WorkSession
+        from test_agent_controller import total_ref
+
+        class Writer(BoundWriter):
+            def __call__(self, system, user, max_tokens):
+                if "The checker flags; you decide" in system:
+                    return {"content": json.dumps(asker(user), ensure_ascii=False), "prompt_tokens": None, "completion_tokens": None}
+                reply = super().__call__(system, user, max_tokens)
+                if "draft" in json.loads(reply["content"]):
+                    import entity_trial
+                    view = entity_trial._writer_view(user)
+                    period = view["periods"][-1]
+                    y, m, d = period.split("-")
+                    body = json.loads(reply["content"])
+                    body["draft"]["claims"].append({"account": view["account"], "kind": "amount", "periods": [period], "cites": [total_ref(view, period)],
+                                                    "text": f"{y}年{int(m)}月{int(d)}日营业收入999.0万元"})
+                    reply = {"content": json.dumps(body, ensure_ascii=False), "prompt_tokens": None, "completion_tokens": None}
+                return reply
+        self.writer = Writer()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            return WorkSession.open(WORKBOOK, model=self.writer, model_name="scripted", config={"agent": {"investigate_refusals": True}})
+
+    def test_the_agent_binds_a_support_with_its_own_hands_and_the_figures_it_filed_are_what_it_may_name(self):
+        import re
+        asked = []
+
+        def asker(user):
+            asked.append(user)
+            if "refs you may name" not in user:
+                return {"actions": [{"action": "bind", "sheet": CROSS_SHEET, "range": CROSS_RANGE, "kind": "breakdown", "why": "revenue by customer"}]}
+            refs = re.findall(r"\n\s+(F\d+): ", user.split("refs you may name")[1])
+            return {"found": [{"index": 1, "refs": refs[:1], "why": "the by-customer table backs the account"}]}
+        work = self.open(asker)
+        turn = work.edit("重写这段", account=REVENUE_TAB)
+        self.assertGreaterEqual(len(asked), 2, [a[-300:] for a in asked])
+        self.assertIn("refs you may name", asked[1], "the agent was told the refs its bind filed")
+        report = turn.report["inquiries"][0]
+        self.assertEqual((report["rounds"], report["found"] >= 1, report["filed"] > 0), (2, True, True), report)
+        self.assertTrue(any("the workbook backs this sentence in a range you bound: cite F" in u for u in self.writer.users), "the writer heard where it is")
+        facts = [f for f in work.source.contracts[REVENUE_TAB].facts if f.get("basis") == "located_support"]
+        self.assertTrue(facts, "Python filed the figures as facts of the account")
+        later = next(u for u in reversed(self.writer.users) if "REJECTED" in u or "READING" in u)
+        self.assertIn(facts[0]["ref"], later, "the figures it bound are in the evidence the writer is shown next")
+
+
+@unittest.skipUnless(os.path.exists(WORKBOOK), "needs a databook (FDD_FLOW_WORKBOOK)")
 class ExploringSurvey(unittest.TestCase):
     """S4: the survey with agent.explore, driven by a scripted model. What the model says it does, and what the state becomes."""
 
