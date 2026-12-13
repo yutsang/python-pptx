@@ -511,8 +511,8 @@ def _build_financial_result(
 
     data_start_row = date_row_idx + 1
     if data_start_row < len(df):
-        row_text = ' '.join(_cell_text(value).lower() for value in df.iloc[data_start_row].values)
-        if _contains_indicative_marker(row_text):
+        first_row_text = ' '.join(_cell_text(value).lower() for value in df.iloc[data_start_row].values)    # not `row_text`: that name is the function used above
+        if _contains_indicative_marker(first_row_text):
             data_start_row += 1
 
     data_end_row = _find_table_end_row(df, desc_col_idx, data_start_row, table_name)

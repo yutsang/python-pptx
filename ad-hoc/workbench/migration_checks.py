@@ -105,6 +105,7 @@ SUITES = [
     "test_score_review",
     "test_agent_panel",
     "test_impact_map",           # which suites a change can reach: what each suite ran, hashed; --affected runs only those
+    "test_static_names",         # a name used and not defined (pyflakes), found without running the line; needs pyflakes
     "test_workspace_flows",      # real workbook + archived run named by FDD_FLOW_WORKBOOK / FDD_FLOW_BASE_RUN; skipped without them
 ]
 
@@ -224,8 +225,8 @@ def run_suite(name: str, module=None, shard=None, plan=None) -> dict:
         "status": "PASS" if result.wasSuccessful() and (result.testsRun or sharded) else ("NO_TESTS" if not result.testsRun else "FAIL"),
         "tests": result.testsRun,
         "skipped": len(result.skipped),
-        "failures": [{"test": t.id(), "message": m.strip().splitlines()[-1][:300]} for t, m in result.failures],
-        "errors": [{"test": t.id(), "message": m.strip().splitlines()[-1][:300]} for t, m in result.errors],
+        "failures": [{"test": t.id(), "message": m.strip().splitlines()[-1][:300], "trace": _trace_tail(m)} for t, m in result.failures],
+        "errors": [{"test": t.id(), "message": m.strip().splitlines()[-1][:300], "trace": _trace_tail(m)} for t, m in result.errors],
         "failed_ids": failed,
         "seconds": round(time.perf_counter() - started, 2),
         "unit_seconds": {k: round(v, 2) for k, v in result.unit_seconds.items()},
@@ -299,6 +300,16 @@ def _start_child(name: str, record: bool, workdir: Path, index: int = 0, count: 
     if count > 1:
         cmd += ["--shard", f"{index}/{count}", "--plan", plan_path]
     return subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, cwd=str(ROOT), env=_child_env(workdir, name, cache_name)), out, log
+
+
+def _trace_tail(text: str, lines: int = 4) -> str:
+    """The last lines of a traceback, as one line: which statement raised, not only what it raised (a FLAKY first failure used to be `IndexError: list
+    index out of range` and nothing else, 2026-12-13)."""
+    return " | ".join(x.strip() for x in text.strip().splitlines()[-lines:])[-500:]
+
+
+def _first_failure_line(entry: dict) -> str:
+    return (f"{entry.get('test', '?')}: {entry.get('trace') or entry.get('message', '?')}")[:600]
 
 
 def _read_child(out: Path) -> tuple:
@@ -450,7 +461,7 @@ def run_parallel(names: list, jobs: int, record: bool, baseline: str = "", shard
                 log.close()
                 again, got, snap = _read_child(out)
                 if again is not None and again["status"] == "PASS" and proc.returncode == 0:
-                    again["first_failure"] = (first["failures"] + first["errors"] or [{"message": "?"}])[0]["message"][:160]
+                    again["first_failure"] = _first_failure_line((first["failures"] + first["errors"] or [{"message": "?"}])[0])
                     done[name][index], snapshots[name][index] = again, snap
                     attempts.extend(got)
                     tried[name] += got

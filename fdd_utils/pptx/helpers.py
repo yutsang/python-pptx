@@ -38,6 +38,9 @@ from pptx.dml.color import RGBColor
 from pptx.enum.text import PP_ALIGN
 from pptx.enum.shapes import MSO_SHAPE_TYPE
 
+logger = logging.getLogger(__name__)
+logger.setLevel(logging.WARNING)
+
 def find_shape_by_name(shapes, name: str):
     """Find shape by name in slide (case-insensitive), recursive"""
     name_lower = name.lower()
@@ -1058,6 +1061,7 @@ def _textbox_usable_and_inset_pt(shape) -> Tuple[float, float]:
         from fdd_utils.text_metrics import text_box_from_shape
         usable_pt = text_box_from_shape(shape).height_pt
     except Exception:
+        from .generation import PowerPointGenerator     # here and not at the top: generation imports this module
         usable_pt = max(1.0, raw_pt - PowerPointGenerator._TEXTBOX_INSET_PT)
     return usable_pt, max(0.0, raw_pt - usable_pt)
 

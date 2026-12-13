@@ -250,6 +250,7 @@ class ProbePairing(unittest.TestCase):
         self.assertEqual(raw.getvalue().decode("utf-8").strip(), "甲公司 Financials")
 
 
+@unittest.skipUnless(BOOKS, "needs a local databook")
 class OnTheLocalBooks(unittest.TestCase):
     """S2 on every local book: the adjusted balance of every account is found by a number grep on its own tab, in the stage and the period production
     projected; the columns `stages` reports for that stage hold every column production projected. A tab with no stage row of its own (a roll-forward

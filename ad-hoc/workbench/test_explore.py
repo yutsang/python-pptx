@@ -750,6 +750,7 @@ def on_a_long_table(frame, sheet="TB"):
         yield
 
 
+@unittest.skipUnless(os.path.exists(WORKBOOK), "needs a databook (FDD_FLOW_WORKBOOK)")
 class LongTable(unittest.TestCase):
     """lookup: the agent names the columns and the values; Python reads the rows and adds them up."""
 
@@ -797,6 +798,7 @@ class LongTable(unittest.TestCase):
         self.assertEqual(refused.error["code"], "BAD_ARGS")
 
 
+@unittest.skipUnless(os.path.exists(WORKBOOK), "needs a databook (FDD_FLOW_WORKBOOK)")
 class OnePaidRun(unittest.TestCase):
     """fdd_agent.py findings --survey --explore prints what the survey bound and confirmed, then the findings: steps 2 and 3 of the acceptance in one
     run, the survey paid once (2026-12-05, the owner: fewer rounds)."""
