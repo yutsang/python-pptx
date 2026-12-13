@@ -78,6 +78,7 @@ ad-hoc/workbench/ping_model.py
 ad-hoc/workbench/portfolio_trial.py
 ad-hoc/workbench/privacy_check.py
 ad-hoc/workbench/probe_unresolved_reasons.py
+ad-hoc/workbench/prove_red.py
 ad-hoc/workbench/range_probe.py
 ad-hoc/workbench/recheck_session.py
 ad-hoc/workbench/repair_pack.py
@@ -127,6 +128,7 @@ ad-hoc/workbench/test_label_normalization.py
 ad-hoc/workbench/test_layout.py
 ad-hoc/workbench/test_overview_unit.py
 ad-hoc/workbench/test_privacy_check.py
+ad-hoc/workbench/test_prove_red.py
 ad-hoc/workbench/test_public_config.py
 ad-hoc/workbench/test_reconciliation_selection.py
 ad-hoc/workbench/test_review_flow.py
