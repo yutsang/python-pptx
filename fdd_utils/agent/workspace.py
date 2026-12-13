@@ -366,10 +366,23 @@ class WorkSession:
         self.events.append({"at": _now(), "type": "dispatch", "by": record["by"], "pro": record["pro"], "error": record["error"]})
         return record
 
-    def write_overview(self, role: str = "escalation", accounts: Optional[List[str]] = None, chars: int = 140) -> Dict[str, Any]:
+    def write_overview(self, role: str = "escalation", accounts: Optional[List[str]] = None, chars: Optional[int] = None) -> Dict[str, Any]:
         """The executive summary of each statement from the finished paragraphs, each sentence verified against its account
-        (overview.py). Kept on the source session, where a first-generation export puts it in the summary band."""
-        from .overview import write_overview as _write
+        (overview.py). Kept on the source session, where a first-generation export puts it in the summary band.
+
+        `chars` None is the size overview.DEFAULT_CHARS (140), or, with agent.overview_fit, the size the template's band holds (overview_fit.py).
+        A size passed in is used as it is."""
+        from .overview import DEFAULT_CHARS, write_overview as _write
+        fit = None
+        if chars is None:
+            chars = DEFAULT_CHARS
+            from . import flag as F
+            if F.overview_fit(self.config):
+                from . import harness as HN
+                from . import overview_fit as OF
+                fit = OF.band(self.source.language)
+                HN.log_event(self.source, "overview_fit", language=self.source.language, measured=bool(fit), **(fit or {}))
+                chars = fit["chars"] if fit else chars
         router = self._router()
         if role not in router.roles:
             role = R.ROLE_PRIMARY
@@ -379,11 +392,13 @@ class WorkSession:
                                             "annualization": self.source.contracts[k].annualization}) for k in keys}
         result = _write(self.source, router, role=role, language=self.source.language, accounts=keys, period_labels=labels, chars=chars)
         self.source.overview = {s: e["text"] for s, e in result.items() if e.get("text")}
+        self.source.overview_chars = fit["chars"] if fit else None         # a rewrite at another size forgets the one before
         from .export import candidate_digest, _has_overview_line
         self.source.overview_basis = {k: candidate_digest(self.source.candidates[k]) for k in keys
                                       if k in self.source.candidates and _has_overview_line(self.source, k)}      # only what it was written from
         self.events.append({"at": _now(), "type": "overview", "role": role,
-                            "sections": {s: {"dropped": e["dropped"], "calls": e["calls"], "error": e["error"]} for s, e in result.items()}})
+                            "sections": {s: {"dropped": e["dropped"], "calls": e["calls"], "error": e["error"]} for s, e in result.items()},
+                            **({"fit": fit} if fit else {})})
         return result
 
     def editorial_review(self, role: str = "escalation", accounts: Optional[List[str]] = None) -> Dict[str, Any]:
@@ -1164,6 +1179,7 @@ class WorkSession:
             "events": self.events[-200:], "usage": self.usage_total, "model_calls": self.model_calls, "max_model_calls": self.max_model_calls,
             "budget": self.shared.to_dict(), "routing": self.policy.mode, "deck": self.deck,
             "plan": self.plan, "overview": self.source.overview, "overview_basis": self.source.overview_basis,
+            **({"overview_chars": self.source.overview_chars} if getattr(self.source, "overview_chars", None) is not None else {}),
             **({"editorial": self.source.editorial} if getattr(self.source, "editorial", None) else {}),
             **({"dismissed_issues": self.source.dismissed_issues} if getattr(self.source, "dismissed_issues", None) else {}),
             **({"book_state": self.source.book_state.to_dict()} if F.explore(self.config) and getattr(self.source, "book_state", None) is not None else {}),
@@ -1231,6 +1247,7 @@ class WorkSession:
         if same:
             self.source.overview = dict(data.get("overview") or {})
             self.source.overview_basis = dict(data.get("overview_basis") or {})
+            self.source.overview_chars = data.get("overview_chars")
             self.source.editorial = dict(data.get("editorial") or {})
             self.source.dismissed_issues = {str(k): dict(v) for k, v in (data.get("dismissed_issues") or {}).items() if isinstance(v, dict)}
         mem = data.get("memory") or {}

@@ -157,87 +157,8 @@ class _SummaryMixin:
             return 0.0
 
     def _summary_length_targets(self, is_chinese: bool) -> Tuple[int, int]:
-        """(target_chars_chi, target_words_eng) sized to the REAL summary box
-        rather than to a static config number.
-
-        The static values had to be re-tuned by hand for every template and
-        were consistently short -- a real deck filled about 2 of the 4 lines
-        the box can hold. Measuring the actual `coSummaryShape` width and
-        multiplying by `target_lines` self-corrects, and keeps the AI's own
-        length instruction honest about the space it is writing into.
-
-        Falls back to the configured values whenever the shape can't be
-        resolved or measured."""
-        settings = self._summary_settings()
-        static_chi = int(settings.get("target_chars_chi", 144))
-        static_eng = int(settings.get("target_words_eng", 110))
-        target_lines = max(1, int(settings.get("target_lines", 4) or 4))
-        try:
-            shape = None
-            spare_pt = 0.0
-            for slide in self.presentation.slides:
-                shape = find_shape_by_name(slide.shapes, "coSummaryShape")
-                if shape is not None:
-                    spare_pt = self._summary_band_spare_pt(slide, shape)
-                    break
-            if shape is None:
-                return static_chi, static_eng
-            from fdd_utils.text_metrics import get_measurer, text_box_from_shape
-            box = text_box_from_shape(shape)
-            packing = self._packing_settings()
-            font_pt = _real_font_size_pt(is_chinese)
-            measurer = get_measurer(
-                _measurer_family(is_chinese, packing), font_pt, is_cjk=is_chinese,
-                line_spacing=_real_line_spacing(is_chinese),
-                metrics_path=_resolve_font_metrics_path(is_chinese, packing),
-            )
-            probe = ("财务尽职调查评述示例文字内容测算每行可容纳字数上限" * 12) if is_chinese else (
-                "financial due diligence commentary sample text measuring how many words fit " * 6)
-            wrapped = measurer.wrap(probe, box.width_pt)
-            if not wrapped:
-                return static_chi, static_eng
-            per_line = max(1.0, len(probe) / len(wrapped))
-            # How many lines the box HOLDS, measured -- not the configured
-            # guess. The width here has always been measured while the line
-            # count was a static 4, which is wrong in both directions on a
-            # per-machine template: this Mac's band holds 2.99 lines (so 4
-            # over-fills it), while the band that prompted "exe sum 非常短"
-            # is evidently taller. target_lines survives only as the fallback
-            # for when the shape can't be measured, which is exactly the role
-            # the static width fallback already plays.
-            from fdd_utils.text_metrics import POWERPOINT_LINE_PITCH_FACTOR
-            pitch = font_pt * POWERPOINT_LINE_PITCH_FACTOR * _real_line_spacing(is_chinese)
-            # Measure the SPACE, not the drawing: the band's own height plus
-            # whatever sits unclaimed between it and the table below. Using
-            # box.height_pt alone is circular -- it can only ever ask for
-            # enough text to fill the box someone happened to draw.
-            usable_pt = box.height_pt + spare_pt
-            fitting_lines = (usable_pt / pitch) if pitch > 0 else 0
-            lines = fitting_lines if fitting_lines >= 1 else target_lines
-            # 0.92: aim just under a full box so a slightly long sentence
-            # doesn't push a whole extra line past the table beneath it.
-            chars = int(per_line * lines * 0.92)
-            logger.info(
-                "Executive summary target: %d chars (band %.0fx%.0fpt + %.1fpt spare "
-                "below = %.2f lines at %.1fpt, ~%.0f chars/line)",
-                chars, box.width_pt, box.height_pt, spare_pt, fitting_lines, font_pt, per_line,
-            )
-            # No max(static, ...) floor once BOTH dimensions are measured.
-            # The floor existed because the line count was a guess; raising a
-            # measured 127-char band to a static 144 just overflows it, which
-            # is the same mistake as shrinking a box to absorb 0.3 lines. If
-            # the resulting summary is too short for the reader's taste, the
-            # band itself is too small -- the log line above says by how much,
-            # so that is now a decision that can be made on a real number.
-            if fitting_lines >= 1:
-                return (chars, static_eng) if is_chinese else (static_chi, int(chars / 6))
-            if is_chinese:
-                return max(static_chi, chars), static_eng
-            # English targets are in WORDS; ~6 chars per word including space.
-            return static_chi, max(static_eng, int(chars / 6))
-        except Exception as exc:
-            logger.debug("Could not size summary targets from the real shape: %s", exc)
-            return static_chi, static_eng
+        """See summary_length_targets (module level, above): the same question with the template and the settings given in."""
+        return summary_length_targets(self.presentation, is_chinese, self._summary_settings(), self._packing_settings())
 
 
     @classmethod
@@ -415,3 +336,97 @@ class _SummaryMixin:
             summary = summary[:max_chars].rstrip(" ,;:/-") + "…"
         return summary.strip()
 
+
+def summary_length_targets(presentation: Any, is_chinese: bool, summary_settings: Optional[Dict[str, Any]] = None,
+                           packing_settings: Optional[Dict[str, Any]] = None, info: Optional[Dict[str, Any]] = None) -> Tuple[int, int]:
+    """(target_chars_chi, target_words_eng) sized to the REAL summary box
+    rather than to a static config number.
+
+    The static values had to be re-tuned by hand for every template and
+    were consistently short -- a real deck filled about 2 of the 4 lines
+    the box can hold. Measuring the actual `coSummaryShape` width and
+    multiplying by `target_lines` self-corrects, and keeps the AI's own
+    length instruction honest about the space it is writing into.
+
+    Falls back to the configured values whenever the shape can't be
+    resolved or measured.
+    `presentation` is the template as python-pptx opened it; the two settings are the `executive_summary` and `commentary_packing` blocks of the pptx
+    settings. Taken out of the generator on 2026-12-13 so that the agent can ask the same question before it writes the executive summary (agent.overview_fit:
+    the writer was asked for a fixed 140 characters while this said the band holds 300); the exporter calls it with the same arguments as before.
+    `info`, when given, is filled in: `measured` is True only when BOTH the width and the number of lines came from the shape (the last branch below
+    that returns static values or a guessed line count leaves it False), with `chars`, `lines` and `chars_per_line` of that measurement.
+    """
+    settings = dict(summary_settings or {})
+    if info is not None:
+        info["measured"] = False
+    static_chi = int(settings.get("target_chars_chi", 144))
+    static_eng = int(settings.get("target_words_eng", 110))
+    target_lines = max(1, int(settings.get("target_lines", 4) or 4))
+    try:
+        shape = None
+        spare_pt = 0.0
+        for slide in presentation.slides:
+            shape = find_shape_by_name(slide.shapes, "coSummaryShape")
+            if shape is not None:
+                spare_pt = _SummaryMixin._summary_band_spare_pt(slide, shape)
+                break
+        if shape is None:
+            return static_chi, static_eng
+        from fdd_utils.text_metrics import get_measurer, text_box_from_shape
+        box = text_box_from_shape(shape)
+        packing = dict(packing_settings or {})
+        font_pt = _real_font_size_pt(is_chinese)
+        measurer = get_measurer(
+            _measurer_family(is_chinese, packing), font_pt, is_cjk=is_chinese,
+            line_spacing=_real_line_spacing(is_chinese),
+            metrics_path=_resolve_font_metrics_path(is_chinese, packing),
+        )
+        probe = ("财务尽职调查评述示例文字内容测算每行可容纳字数上限" * 12) if is_chinese else (
+            "financial due diligence commentary sample text measuring how many words fit " * 6)
+        wrapped = measurer.wrap(probe, box.width_pt)
+        if not wrapped:
+            return static_chi, static_eng
+        per_line = max(1.0, len(probe) / len(wrapped))
+        # How many lines the box HOLDS, measured -- not the configured
+        # guess. The width here has always been measured while the line
+        # count was a static 4, which is wrong in both directions on a
+        # per-machine template: this Mac's band holds 2.99 lines (so 4
+        # over-fills it), while the band that prompted "exe sum 非常短"
+        # is evidently taller. target_lines survives only as the fallback
+        # for when the shape can't be measured, which is exactly the role
+        # the static width fallback already plays.
+        from fdd_utils.text_metrics import POWERPOINT_LINE_PITCH_FACTOR
+        pitch = font_pt * POWERPOINT_LINE_PITCH_FACTOR * _real_line_spacing(is_chinese)
+        # Measure the SPACE, not the drawing: the band's own height plus
+        # whatever sits unclaimed between it and the table below. Using
+        # box.height_pt alone is circular -- it can only ever ask for
+        # enough text to fill the box someone happened to draw.
+        usable_pt = box.height_pt + spare_pt
+        fitting_lines = (usable_pt / pitch) if pitch > 0 else 0
+        lines = fitting_lines if fitting_lines >= 1 else target_lines
+        # 0.92: aim just under a full box so a slightly long sentence
+        # doesn't push a whole extra line past the table beneath it.
+        chars = int(per_line * lines * 0.92)
+        logger.info(
+            "Executive summary target: %d chars (band %.0fx%.0fpt + %.1fpt spare "
+            "below = %.2f lines at %.1fpt, ~%.0f chars/line)",
+            chars, box.width_pt, box.height_pt, spare_pt, fitting_lines, font_pt, per_line,
+        )
+        # No max(static, ...) floor once BOTH dimensions are measured.
+        # The floor existed because the line count was a guess; raising a
+        # measured 127-char band to a static 144 just overflows it, which
+        # is the same mistake as shrinking a box to absorb 0.3 lines. If
+        # the resulting summary is too short for the reader's taste, the
+        # band itself is too small -- the log line above says by how much,
+        # so that is now a decision that can be made on a real number.
+        if fitting_lines >= 1:
+            if info is not None:
+                info.update(measured=True, chars=chars, lines=fitting_lines, chars_per_line=per_line)
+            return (chars, static_eng) if is_chinese else (static_chi, int(chars / 6))
+        if is_chinese:
+            return max(static_chi, chars), static_eng
+        # English targets are in WORDS; ~6 chars per word including space.
+        return static_chi, max(static_eng, int(chars / 6))
+    except Exception as exc:
+        logger.debug("Could not size summary targets from the real shape: %s", exc)
+        return static_chi, static_eng

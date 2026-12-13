@@ -270,6 +270,16 @@ def autoapply_wide(config: Optional[Dict[str, Any]] = None) -> bool:
     return bool(_agent_block(config).get("autoapply_wide"))
 
 
+def overview_fit(config: Optional[Dict[str, Any]] = None) -> bool:
+    """agent.overview_fit (default false): the executive summary of each statement is written to the size the template's summary band really holds
+    (the exporter's own measurement of coSummaryShape, taken out of the generator so that the agent can ask it first) and not to the fixed 140
+    characters. On the template of the machine this was written on the band holds 300 Chinese characters, and a summary written at less than half of
+    what was asked is thrown away for a splice of each account's first sentence (overview.too_short). Where the band cannot be measured (no template,
+    no shape, a band under one line) the size is the 140 it always was. The size is kept with the overview, and an overview written at another size
+    is stale."""
+    return bool(_agent_block(config).get("overview_fit"))
+
+
 def parallel(config: Optional[Dict[str, Any]] = None) -> int:
     """agent.parallel (default 1 = one account after another, at most 8): how many accounts of a book are written at the same time. Each account is
     its own task (a fresh memory, its own contract); the model-call budget is shared and counted under a lock, the results are put in the order of

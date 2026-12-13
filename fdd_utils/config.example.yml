@@ -271,6 +271,10 @@ agent:
   # parallel: how many accounts of a book are written at the same time (1 = one after another; at most 8). The results are those of one after another,
   #   the call and token caps hold with calls in flight. A gateway that limits concurrent requests answers slower, not wrong.
   parallel: 1
+  # overview_fit: the executive summary of each statement is written to the size the template's summary band really holds (measured from coSummaryShape, the
+  #   exporter's own number) and not to a fixed 140 characters; where the band cannot be measured it is 140 as before. An overview written at another size is
+  #   stale and is written again. The number of the template on the machine that exports is the one that counts: a template without the band falls back to 140.
+  overview_fit: false
   # repair_inference: a draft that passes only as an inference (a reason such as "主要因X所致" with no note behind it) goes back to the
   # writer ONCE, before the deck colours the sentence orange, to cite the note or leave the reason out; what comes back is taken as
   # it is. On (the verifier colours only what the writer could not settle); false restores the colour without the extra call.

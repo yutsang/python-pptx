@@ -60,6 +60,23 @@ def _has_overview_line(session: SourceSession, account: str) -> bool:
         return False
 
 
+def _fit_changed(session: SourceSession) -> bool:
+    """agent.overview_fit: an overview written to the size the template's band held is stale when the band holds another size now (another template, another
+    setting). Only an overview that recorded its size is asked, and only while the flag is on, so one written without the flag is never made stale by it."""
+    written = getattr(session, "overview_chars", None)
+    if written is None:
+        return False
+    try:
+        from . import flag as F
+        from . import overview_fit as OF
+        if not F.overview_fit(None):
+            return False
+        now = OF.band(session.language)
+        return bool(now) and now["chars"] != written
+    except Exception:                                               # noqa: BLE001 -- not knowing is not a reason to throw an overview away
+        return False
+
+
 def overview_state(session: SourceSession) -> str:
     """'none' (no overview), 'unknown' (one written before the session recorded what it rested on), 'current', or 'stale': an account it was
     written from has another paragraph, is out of the deck, or no longer validates; or an account that would have a line now has no mention in it."""
@@ -68,6 +85,8 @@ def overview_state(session: SourceSession) -> str:
     basis = getattr(session, "overview_basis", None) or {}
     if not basis:
         return "unknown"
+    if _fit_changed(session):
+        return "stale"
     from .overview import eligible
     for account, digest in basis.items():
         candidate = session.candidates.get(account)

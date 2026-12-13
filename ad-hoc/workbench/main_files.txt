@@ -142,6 +142,7 @@ ad-hoc/workbench/test_stale_files.py
 ad-hoc/workbench/test_state.py
 ad-hoc/workbench/test_static_names.py
 ad-hoc/workbench/test_subtable_selection.py
+ad-hoc/workbench/test_summary_budget.py
 ad-hoc/workbench/test_tab_context.py
 ad-hoc/workbench/test_text_transfer.py
 ad-hoc/workbench/test_ui_jobs.py
@@ -188,6 +189,7 @@ fdd_utils/agent/layout.py
 fdd_utils/agent/layout_pass.py
 fdd_utils/agent/lengths.py
 fdd_utils/agent/overview.py
+fdd_utils/agent/overview_fit.py
 fdd_utils/agent/playbooks.py
 fdd_utils/agent/playbooks/borrowings.playbook
 fdd_utils/agent/playbooks/cash.playbook
