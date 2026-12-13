@@ -103,6 +103,7 @@ ad-hoc/workbench/test_book.py
 ad-hoc/workbench/test_buyside.py
 ad-hoc/workbench/test_chat_lookup.py
 ad-hoc/workbench/test_claims.py
+ad-hoc/workbench/test_codebase_index.py
 ad-hoc/workbench/test_codemap.py
 ad-hoc/workbench/test_config_report.py
 ad-hoc/workbench/test_dashscope_connectivity.py

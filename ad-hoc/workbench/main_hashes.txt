@@ -68,7 +68,7 @@ d20edb2c1780b325  ad-hoc/workbench/import_audit.py
 b7fde54d09cefd40  ad-hoc/workbench/inventory_sources.py
 8f7cf3ef9c7ed1f4  ad-hoc/workbench/issue_cases.py
 0203ba2118b73dae  ad-hoc/workbench/list_archived_runs.py
-d917566e82654f19  ad-hoc/workbench/migration_checks.py
+f56848ff3013d9be  ad-hoc/workbench/migration_checks.py
 766dc1581f9b8411  ad-hoc/workbench/period_audit.py
 4f64e963f0f16d4d  ad-hoc/workbench/ping_model.py
 d549e3d09860d9cc  ad-hoc/workbench/portfolio_trial.py
@@ -99,6 +99,7 @@ cda039ee17153432  ad-hoc/workbench/test_baseline_snapshot.py
 334b4912513b2b78  ad-hoc/workbench/test_buyside.py
 4fb3c7a8f756b2d8  ad-hoc/workbench/test_chat_lookup.py
 f3eddf98d7298f01  ad-hoc/workbench/test_claims.py
+0bfbfa4df5ae0634  ad-hoc/workbench/test_codebase_index.py
 abf0a649725fb5b9  ad-hoc/workbench/test_codemap.py
 1eedbd76cd5a2bd5  ad-hoc/workbench/test_config_report.py
 98f3d1826bb53492  ad-hoc/workbench/test_dashscope_connectivity.py
