@@ -1,0 +1,348 @@
+"""The verifier's two-sided corpus: sentences it must refuse and sentences it must let through, one row each (2026-12-13). Free, synthetic books only.
+
+    python ad-hoc/workbench/test_verifier_corpus.py
+
+Why a table: the verifier was changed by four review rounds in a row (2026-12-09 to 12-11), each a batch of counterexamples, and each fix was a new test method in a
+3,000-line file. A fix that refuses one more sentence is how a verifier drifts into refusing everything (the acceptance run that scored 11% precision), so the
+sentences it must keep are as much a part of a row as the ones it must refuse. Here a row is one line, and a diff shows what was admitted or refused.
+
+HOW TO ADD ONE. When a reviewer or a real deck shows a sentence the verifier gets wrong, add the row on the side it is wrong (`refused` or `verified`) AND a row
+on the other side that looks like it (the right version of the sentence it wrongly refused, or the wrong one next to the one it wrongly passed). A row that
+cannot say what its neighbour on the other side is has not been understood yet. Put the fixture in FIXTURES, the sentence's cites in CITES, and name the review
+that found it in `source`. The older methods of test_claims.py stay where they are; this is where new ones go.
+
+WHAT A ROW EXPECTS (`want`):
+  verified(...)    the verdict is `verified`
+  refused(c, ..)   the verdict is not `verified` and every code named is among the failed findings
+  not_verified()   the verdict is not `verified`, for whatever reason (a figure that is no one's)
+  clear_of(c, ..)  none of the codes is found, at any severity: the sentence is not what that rule is about
+  flagged(c, ..)   every code named is among the `review` findings (marked for a person, not refused)
+
+`TwoSided` proves the table can fail on both sides: a verifier that lets everything through must fail every row that expects a refusal, and one that refuses
+everything must fail every row that expects `verified`.
+"""
+from __future__ import annotations
+
+import sys
+import unittest
+from collections import namedtuple
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(HERE))
+
+from fdd_utils.ai import claims as cl  # noqa: E402
+from test_claims import P1, P2, build, ref  # noqa: E402  (the fixture helpers only: no test class is taken over)
+
+Case = namedtuple("Case", "id source fixture text cites periods want kind extra")
+
+
+def case(id, source, fixture, text, cites, periods, want, kind="amount", **extra):
+    return Case(id, source, fixture, text, cites, periods, want, kind, extra)
+
+
+def verified():
+    return ("verified", frozenset())
+
+
+def not_verified():
+    return ("not_verified", frozenset())
+
+
+def refused(*codes):
+    return ("refused", frozenset(codes))
+
+
+def clear_of(*codes):
+    return ("clear_of", frozenset(codes))
+
+
+def flagged(*codes):
+    return ("flagged", frozenset(codes))
+
+
+# ---------------------------------------------------------------------------------------------------------------- fixtures: a book each
+
+P3 = ("2023-12-31", "2024-12-31", "2025-12-31")
+T = "2026-03-31"
+
+
+def _rows(*lines, total):
+    return [(n, "detail", v) for n, v in lines] + [("Total", "total", total)]
+
+
+def _with_moves(c):
+    cl.standard_derived(c)
+    return c
+
+
+def _tax():
+    q = ("2025-12-31", T)
+    rows = [("房产税", "detail", {q[0]: 1066000, q[1]: 1066000}), ("应付土地使用税", "detail", {q[0]: 368000, q[1]: 368000}),
+            ("印花税", "detail", {q[0]: 3000, q[1]: 3000}), ("Total", "total", {q[0]: 1437000, q[1]: 1437000})]
+    return build(rows, periods=q, account="应交税费", sheet="Tax", notes=None)
+
+
+def _cash(*lines, account="货币资金"):
+    total = {P1: sum(v[P1] for _, v in lines), P2: sum(v[P2] for _, v in lines)}
+    return build(_rows(*lines, total=total), notes=[], account=account, sheet="Cash")
+
+
+def _loan(p1, p2, notes, line="中行"):
+    return build([(line, "detail", {P1: p1, P2: p2}), ("Total", "total", {P1: p1, P2: p2})], notes=notes)
+
+
+def _adj_en():
+    rows = [("Bank loan", "detail", {P1: 199_862_079.55, P2: 198_870_238.82}), ("Management adjustment", "detail", {P1: -6_803_815.47, P2: -8_760_803.64}),
+            ("Total", "total", {P1: 193_058_264.08, P2: 190_109_435.18})]
+    return build(rows, notes=[], account="Long-term loans", sheet="LTL")
+
+
+def _adj_cn():
+    rows = [("中行", "detail", {P1: 199_862_079.55, P2: 198_870_238.82}), ("工行", "detail", {P1: 8_761_000, P2: 0}),
+            ("管理层调整", "detail", {P1: -6_803_815.47, P2: -8_760_803.64}), ("Total", "total", {P1: 201_819_264, P2: 190_109_435.18})]
+    return build(rows, notes=[], account="长期借款", sheet="LTL")
+
+
+def _deficit(before, after):
+    rows = [("未分配利润", "detail", {P1: before, P2: after}), ("Total", "total", {P1: before, P2: after})]
+    return _with_moves(build(rows=rows, notes=[], account="未分配利润"))
+
+
+def _admin_expenses():
+    rows = [("坏账损失", "detail", {P1: -309000, P2: 1000000}), ("办公费", "detail", {P1: 0, P2: 1334000}), ("Total", "total", {P1: -309000, P2: 2334000})]
+    return _with_moves(build(rows, statement="IS", periods=(P1, P2), account="管理费用", sheet="GA", notes=None))
+
+
+def _revenue_three_years():
+    rows = [("租金收入", "detail", {P3[0]: 25844700, P3[1]: 16552000, P3[2]: 19300000}), ("物业管理费收入", "detail", {P3[0]: 11076300, P3[1]: 7093600, P3[2]: 8492400}),
+            ("Total", "total", {P3[0]: 36921000, P3[1]: 23645600, P3[2]: 27792400})]
+    return _with_moves(build(rows, statement="IS", periods=P3, account="营业收入", sheet="Rev", notes=None))
+
+
+CASH_CN = (("银行存款", {P1: 4_000_000, P2: 4_570_000}), ("其他货币资金", {P1: 3_000_000, P2: 3_331_000}))
+CASH_THREE = (("银行存款", {P1: 4_000_000, P2: 4_570_000}), ("其他货币资金", {P1: 3_000_000, P2: 3_000_000}), ("库存现金", {P1: 0, P2: 331_000}))
+
+FIXTURES = {
+    "tax": _tax,
+    "ar_policy_notes": lambda: build(notes=["房屋建筑物按直线法20年折旧，预计净残值率10%；土地使用权按直线法20年摊销，预计净残值率5.75%。", "本公司按预期信用损失模型计提坏账准备"]),
+    "ar_plain": lambda: build(notes=[]),
+    "cash_two": lambda: _cash(*CASH_CN),
+    "cash_three": lambda: _cash(*CASH_THREE),
+    "cash_english": lambda: _cash(("Deposits with banks", {P1: 4_000_000, P2: 4_570_000}), ("Other monetary funds", {P1: 3_000_000, P2: 3_331_000})),
+    "cash_english_one_line": lambda: _cash(("Deposits with banks", {P1: 7_000_000, P2: 7_901_000}), ("Other monetary funds", {P1: 0, P2: 0})),
+    "cash_english_other": lambda: _cash(("Deposits with banks", {P1: 4_000_000, P2: 4_570_000}), ("Other", {P1: 3_000_000, P2: 3_331_000})),
+    "loan_yuan_note_in_million": lambda: _loan(199_862_079.55, 198_870_238.82, ["据管理层说明，累计借款205.88million，未还本金约198.87 million，但借款合同尚未提供。"], "中行某支行"),
+    "loan_yuan_note_in_yuan": lambda: _loan(100, 198_870_238.82, ["累计借款198.87百万元，未还本金198.87百万元"]),
+    "loan_dollar_note": lambda: _loan(100, 1_980_000, ["借款本金$1.98 million"], "借款"),
+    "loan_yuan_in_the_other_year": lambda: _loan(198_870_238.82, 100, []),
+    "loan_small": lambda: _loan(1_000_000, 1_300_000, [], "甲"),
+    "adjustment_cn_line": lambda: build([("押金及保证金调整后余额", "detail", {P1: 0, P2: 800_000}), ("审计调整", "detail", {P1: 800_000, P2: 0}),
+                                         ("其他", "detail", {P1: 4_000_000, P2: 4_780_000}), ("Total", "total", {P1: 4_800_000, P2: 5_580_000})],
+                                        notes=[], account="其他应付款", sheet="OP"),
+    "adjustment_english": _adj_en,
+    "adjustment_cn": _adj_cn,
+    "deficit_grows": lambda: _deficit(-63_621_000, -70_677_000),
+    "deficit_shrinks": lambda: _deficit(-70_677_000, -63_621_000),
+    "zero_to_deficit": lambda: _deficit(0, -5_000_000),
+    "profit_to_deficit": lambda: _deficit(1_000_000, -5_000_000),
+    "deficit_to_profit": lambda: _deficit(-10_000_000, 70_000_000),
+    "deficit_both_years": lambda: _deficit(-7_131_000, -5_574_000),
+    "admin_expenses": _admin_expenses,
+    "revenue_three_years": _revenue_three_years,
+}
+
+# how a row names what its sentence cites: a period (the account's total then), (period, line), ("note", i), "moves" (every movement derived) or "moves_total"
+CITES_TOTAL = P2
+TWO_TOTALS = (P1, P2, "moves_total")
+
+
+def cites_of(c, spec):
+    out = []
+    for item in spec:
+        if item == "moves":
+            out += [d["ref"] for d in c.derived if d.get("kind") == cl.KIND_MOVEMENT]
+        elif item == "moves_total":
+            out += [d["ref"] for d in c.derived if d.get("kind") == cl.KIND_MOVEMENT and not d.get("line")]
+        elif isinstance(item, tuple) and item[0] == "note":
+            out.append(c.notes[item[1]]["ref"])
+        elif isinstance(item, tuple):
+            out.append(ref(c, item[0], item[1]))
+        else:
+            out.append(ref(c, item))
+    return out
+
+
+# ---------------------------------------------------------------------------------------------------------------- the rows
+
+R1207 = "app run 2026-12-07"
+R59 = "review of 59763de 2026-12-11"
+R1F = "review of 1f496ac 2026-12-11"
+RE4 = "review of e41892f and the client deck 2026-12-11"
+R1209 = "review of the company's run 2026-12-09"
+R1210 = "reviews of 2026-12-10"
+
+CASH2_CITES = (P2, (P2, "银行存款"), (P2, "其他货币资金"))
+CASH3_CITES = (P2, (P2, "银行存款"), (P2, "其他货币资金"), (P2, "库存现金"))
+ENGLISH_CITES = (P2, (P2, "Deposits with banks"), (P2, "Other monetary funds"))
+HEAD = "2025年12月31日货币资金余额为790.1万元，"
+ADJ_EN_CITES = ((P2, "Bank loan"), (P2, "Management adjustment"), P2)
+DEF_CITES = (P1, P2, "moves")
+DEF = "截至2025年12月31日，未分配利润为累计亏损{bal}万元，较上年末{word}705.6万元。"
+GA = "2025年度管理费用为233.4万元，较上年增加264.3万元"
+REV_CITES = (*P3, "moves_total")
+
+CASES = [
+    # a reason beyond the lines is a cause; the lines that make a balance up are not
+    case("tax_lines_are_not_a_cause", R1207, "tax", "主要系应付房产税106.6万元及土地使用税36.8万元。", ((T, "房产税"), (T, "应付土地使用税")), [T], verified()),
+    case("tax_a_reason_beyond_the_lines_is_a_cause", R1207, "tax", "主要系房产税106.6万元及土地使用税36.8万元未及时缴纳所致。", ((T, "房产税"), (T, "应付土地使用税")), [T], refused("CAUSE_UNSUPPORTED")),
+    case("tax_a_figure_that_is_not_the_lines", R1207, "tax", "主要系房产税116.6万元及土地使用税36.8万元。", ((T, "房产税"), (T, "应付土地使用税")), [T], not_verified()),
+    # a policy word is not a forecast; a forecast needs its note
+    case("policy_residual_value_is_not_a_forecast", R59, "ar_policy_notes", "房屋建筑物按直线法20年折旧，预计净残值率10%。", (("note", 0),), [P2], clear_of("CAUSE_UNSUPPORTED"), "descriptive"),
+    case("policy_credit_loss_model_is_not_a_forecast", R59, "ar_policy_notes", "本公司按预期信用损失模型计提坏账准备。", (("note", 1),), [P2], clear_of("CAUSE_UNSUPPORTED"), "descriptive"),
+    case("a_forecast_nothing_cited_says", R59, "ar_policy_notes", "2025年12月31日应收账款余额为130.0万元，预计下季度收回。", (P2,), [P2], refused("CAUSE_UNSUPPORTED")),
+    case("a_provision_account_is_not_a_forecast", R1F, "ar_plain", "2025年12月31日预计负债余额为120.0万元。", (P2,), [P2], clear_of("CAUSE_UNSUPPORTED")),
+    # "all of it is one line" over a balance that is two
+    case("all_is_one_line_when_it_is_two", R59, "cash_two", HEAD + "均为银行存款。", CASH2_CITES, [P2], refused("ALL_IS_ONE_LINE")),
+    case("all_is_one_line_both_named", R59, "cash_two", HEAD + "均为银行存款及其他货币资金。", CASH2_CITES, [P2], verified()),
+    case("mostly_one_line_is_not_all", R59, "cash_two", HEAD + "主要为银行存款。", CASH2_CITES, [P2], verified()),
+    case("all_is_one_line_after_a_change", RE4, "cash_two", HEAD + "较上年末增加90.1万元，均为银行存款。", CASH2_CITES, [P2], refused("ALL_IS_ONE_LINE")),
+    case("all_is_one_line_three_lines_named", R1F, "cash_three", HEAD + "均为银行存款、其他货币资金及库存现金。", CASH3_CITES, [P2], clear_of("ALL_IS_ONE_LINE")),
+    case("all_is_one_line_rest_is_the_object", R1F, "cash_three", HEAD + "其中银行存款457.0万元，其余333.1万元均为其他货币资金。", CASH3_CITES, [P2], clear_of("ALL_IS_ONE_LINE")),
+    case("all_is_one_line_a_part_of_it", R1F, "cash_three", HEAD + "其中活期部分均为银行存款对应的协定存款。", CASH3_CITES, [P2], clear_of("ALL_IS_ONE_LINE")),
+    case("all_is_one_line_another_year", R1F, "cash_three", "2025年12月31日货币资金余额为790.1万元（含其他货币资金300.0万元），上年末货币资金700.0万元均为银行存款。", CASH3_CITES, [P2], clear_of("ALL_IS_ONE_LINE")),
+    case("all_is_one_line_two_of_three_named", R1F, "cash_three", HEAD + "均为银行存款、库存现金。", CASH3_CITES, [P2], refused("ALL_IS_ONE_LINE")),
+    case("all_is_one_line_english_tab_wrong", RE4, "cash_english", HEAD + "均为银行存款。", ENGLISH_CITES, [P2], refused("ALL_IS_ONE_LINE")),
+    case("all_is_one_line_english_tab_both_named", RE4, "cash_english", HEAD + "均为银行存款及其他货币资金。", ENGLISH_CITES, [P2], clear_of("ALL_IS_ONE_LINE")),
+    case("all_is_one_line_english_tab_it_is_all_deposits", RE4, "cash_english_one_line", HEAD + "均为银行存款。", (P2, (P2, "Deposits with banks")), [P2], clear_of("ALL_IS_ONE_LINE")),
+    case("all_is_one_line_a_short_glossary_word_names_no_line", RE4, "cash_english_other", HEAD + "均为其他货币资金。", (P2,), [P2], clear_of("ALL_IS_ONE_LINE")),
+    # dollars written over a book held in yuan
+    case("dollars_over_a_book_in_yuan", R59, "loan_yuan_note_in_million", "2025年12月31日，累计借款205.88百万美元，未还本金约198.87百万美元。", (("note", 0), P2), [P2], refused("CURRENCY_MISMATCH")),
+    case("the_same_sentence_in_yuan", R59, "loan_yuan_note_in_million", "2025年12月31日，累计借款205.88百万元，未还本金约198.87百万元。", (("note", 0), P2), [P2], verified()),
+    case("a_dollar_figure_the_book_does_not_hold", R59, "loan_small", "2025年12月31日，另有美元借款150.0万美元。", (P2,), [P2], clear_of("CURRENCY_MISMATCH")),
+    case("a_bare_dollar_sign_in_the_note_is_dollars", R1F, "loan_dollar_note", "2025年12月31日，借款本金USD1.98 million。", (("note", 0),), [P2], clear_of("CURRENCY_MISMATCH")),
+    case("a_note_that_says_yuan_and_a_sentence_in_dollars", R1F, "loan_yuan_note_in_yuan", "2025年12月31日，累计借款198.87百万美元。", (("note", 0), P2), [P2], refused("CURRENCY_MISMATCH")),
+    case("the_yuan_figure_sits_in_another_year", R1F, "loan_yuan_in_the_other_year", "2025年12月31日，借款本金198.87百万美元。", (P2,), [P2], clear_of("CURRENCY_MISMATCH")),
+    # an adjustment line quoted as the balance
+    case("an_adjusted_balance_line_is_the_balance", R59, "adjustment_cn_line", "2025年12月31日，押金及保证金调整后余额为80.0万元。", ((P2, "押金及保证金调整后余额"),), [P2], verified()),
+    case("an_adjustment_quoted_as_the_balance", R59, "adjustment_english", "At 31 December 2025, the adjusted balance of long-term loans was negative CNY8.76 million.", ADJ_EN_CITES, [P2], flagged("ADJUSTMENT_AS_BALANCE")),
+    case("an_adjustment_called_an_adjustment", R59, "adjustment_english", "At 31 December 2025, the management adjustment was negative CNY8.76 million.", ADJ_EN_CITES, [P2], clear_of("ADJUSTMENT_AS_BALANCE")),
+    case("the_adjusted_balance_is_the_first_figure", R1F, "adjustment_english", "At 31 December 2025, the adjusted balance of CNY190 million included an adjustment of negative CNY8.76 million.", ADJ_EN_CITES, [P2], clear_of("ADJUSTMENT_AS_BALANCE")),
+    case("a_line_of_another_year_excuses_nothing", R1F, "adjustment_cn", "2025年12月31日，对中行的借款1.99亿元，管理层调整后余额为负876.1万元。", ((P2, "中行"), (P2, "管理层调整"), P2), [P2], flagged("ADJUSTMENT_AS_BALANCE")),
+    # 扩大 / 收窄 of a deficit follow the figures
+    case("a_deficit_that_grows_is_kuoda", R1209, "deficit_grows", DEF.format(bal="7,067.7", word="扩大"), DEF_CITES, [P1, P2], verified(), "movement"),
+    case("a_deficit_that_grows_is_not_shouzhai", R1209, "deficit_grows", DEF.format(bal="7,067.7", word="收窄"), DEF_CITES, [P1, P2], refused("SIGN_ERROR"), "movement"),
+    case("a_deficit_that_shrinks_is_shouzhai", R1209, "deficit_shrinks", DEF.format(bal="6,362.1", word="收窄"), DEF_CITES, [P1, P2], verified(), "movement"),
+    case("a_deficit_that_shrinks_is_not_kuoda", R1209, "deficit_shrinks", DEF.format(bal="6,362.1", word="扩大"), DEF_CITES, [P1, P2], refused("SIGN_ERROR"), "movement"),
+    case("a_balance_that_turns_negative_grew_a_deficit", R1210, "zero_to_deficit", "未分配利润转为累计亏损，亏损扩大500.0万元。", DEF_CITES, [P1, P2], clear_of("SIGN_ERROR"), "movement"),
+    case("a_balance_that_turns_negative_did_not_narrow", R1210, "zero_to_deficit", "未分配利润转为累计亏损，亏损收窄500.0万元。", DEF_CITES, [P1, P2], refused("SIGN_ERROR"), "movement"),
+    case("a_profit_that_turns_into_a_deficit_grew_it", R1210, "profit_to_deficit", "未分配利润转为累计亏损，亏损扩大400.0万元。", DEF_CITES, [P1, P2], clear_of("SIGN_ERROR"), "movement"),
+    case("a_profit_that_turns_into_a_deficit_did_not_narrow", R1210, "profit_to_deficit", "未分配利润转为累计亏损，亏损收窄400.0万元。", DEF_CITES, [P1, P2], refused("SIGN_ERROR"), "movement"),
+    case("a_deficit_that_turns_into_a_profit_narrowed", R1210, "deficit_to_profit", "未分配利润转为累计亏损，亏损收窄1,000.0万元。", DEF_CITES, [P1, P2], clear_of("SIGN_ERROR"), "movement"),
+    case("a_word_about_the_business_is_not_about_the_account", R1210, "deficit_both_years", "随着二期业务规模扩大，未分配利润为-557.4万元（上年末为-713.1万元）。", DEF_CITES, [P1, P2], clear_of("SIGN_ERROR"), "movement"),
+    # 上年 is the year before; a figure that is neither year is no one's
+    case("last_year_in_a_bracket_is_the_year_before", R1210, "admin_expenses", GA + "（上年为负30.9万元）。", TWO_TOTALS, [P1, P2], verified(), "movement"),
+    case("last_year_after_a_comma_is_the_year_before", R1210, "admin_expenses", GA + "，上年为负30.9万元。", TWO_TOTALS, [P1, P2], verified(), "movement"),
+    case("last_year_a_figure_that_is_neither_year", R1210, "admin_expenses", GA + "（上年为负50.0万元）。", TWO_TOTALS, [P1, P2], not_verified(), "movement"),
+    # three years: each word is read against the movement of the years its clause writes
+    case("a_fall_and_a_rise_over_three_years", R1207, "revenue_three_years", "2024年度营业收入2,364.6万元，较2023年度3,692.1万元下降35.96%；2025年度回升至2,779.2万元，增长17.54%。", REV_CITES, list(P3), verified(), "movement"),
+    case("a_fall_written_as_a_rise", R1207, "revenue_three_years", "2024年度营业收入2,364.6万元，较2023年度3,692.1万元上升35.96%。", REV_CITES, list(P3), refused("SIGN_ERROR"), "movement"),
+    case("a_rise_written_as_a_fall_in_the_next_year", R1207, "revenue_three_years", "2025年度营业收入2,779.2万元，较2024年度下降17.54%。", REV_CITES, list(P3), refused("SIGN_ERROR"), "movement"),
+]
+
+
+# ---------------------------------------------------------------------------------------------------------------- running a row
+
+def _codes(verdict_, severity=None):
+    return {f["code"] for f in verdict_["findings"] if severity is None or f["severity"] == severity}
+
+
+def check(row, verify=cl.verify_claim):
+    """None when the row holds, else one line saying what the verifier did instead."""
+    c = FIXTURES[row.fixture]()
+    claim = {"account": c.account, "kind": row.kind, "text": row.text, "periods": list(row.periods), "cites": cites_of(c, row.cites), **row.extra}
+    v = verify(claim, {c.account: c})
+    kind, wanted = row.want
+    failed, review, anywhere = _codes(v, "failed"), _codes(v, "review"), _codes(v)
+    ok = {"verified": v["verdict"] == "verified",
+          "not_verified": v["verdict"] != "verified",
+          "refused": v["verdict"] != "verified" and wanted <= failed,
+          "clear_of": not (wanted & anywhere),
+          "flagged": wanted <= review}[kind]
+    if ok:
+        return None
+    return (f"{row.id} [{row.source}] expected {kind} {sorted(wanted) or ''}: got verdict {v['verdict']}, failed {sorted(failed)}, review {sorted(review)}"
+            f"\n    {row.text}")
+
+
+class Corpus(unittest.TestCase):
+    """One test per row, so a failure names the row."""
+
+
+def _make(row):
+    def test(self):
+        problem = check(row)
+        self.assertIsNone(problem, problem)
+    test.__doc__ = f"{row.source}: {row.text}"
+    return test
+
+
+for _row in CASES:
+    setattr(Corpus, "test_" + _row.id, _make(_row))
+
+
+LET_EVERYTHING_THROUGH = lambda claim, contracts, **kw: {"verdict": "verified", "findings": []}                                                        # noqa: E731
+REFUSE_EVERYTHING = lambda claim, contracts, **kw: {"verdict": "failed", "findings": [{"severity": "failed", "code": "STUB", "dimension": "stub"}]}   # noqa: E731
+
+
+class TwoSided(unittest.TestCase):
+    """The table can fail on both sides. A verifier that has drifted one way is caught by the rows of the other kind."""
+
+    def failing(self, verify):
+        return {row.id for row in CASES if check(row, verify)}
+
+    def test_row_ids_are_unique_and_every_fixture_is_used(self):
+        ids = [row.id for row in CASES]
+        self.assertEqual(len(ids), len(set(ids)), "a duplicated id would hide a row")
+        self.assertEqual({row.fixture for row in CASES} - set(FIXTURES), set(), "a row names a fixture that is not there")
+        self.assertEqual(set(FIXTURES) - {row.fixture for row in CASES}, set(), "a fixture no row uses")
+
+    def test_a_verifier_that_lets_everything_through_fails_every_row_that_expects_a_refusal(self):
+        expects_a_refusal = {row.id for row in CASES if row.want[0] in ("refused", "not_verified", "flagged")}
+        self.assertEqual(self.failing(LET_EVERYTHING_THROUGH), expects_a_refusal)
+
+    def test_a_verifier_that_refuses_everything_fails_every_row_that_expects_verified(self):
+        expects_verified = {row.id for row in CASES if row.want[0] == "verified"}
+        failing = self.failing(REFUSE_EVERYTHING)
+        self.assertLessEqual(expects_verified, failing)
+        self.assertEqual({row.id for row in CASES if row.want[0] == "refused"} - failing, set(), "a refusal row names the code it expects, so a stub's code does not satisfy it")
+
+    def test_taking_a_rule_out_of_the_real_verifier_turns_the_rows_that_name_it_red(self):
+        """The two stubs above are the extremes. This is the drift that actually happens: one rule stops firing. Every code the table names must be held by
+        at least one row, and every row that names it must go red."""
+        named = {}
+        for row in CASES:
+            if row.want[0] in ("refused", "flagged"):
+                for code in row.want[1]:
+                    named.setdefault(code, set()).add(row.id)
+        self.assertGreaterEqual(len(named), 5, sorted(named))
+        for code, rows in sorted(named.items()):
+            def without(claim, contracts, _code=code, **kw):
+                v = cl.verify_claim(claim, contracts, **kw)
+                findings = [f for f in v["findings"] if f["code"] != _code]
+                still_failed = any(f["severity"] == "failed" for f in findings)
+                return {**v, "findings": findings, "verdict": v["verdict"] if still_failed or v["verdict"] == "verified" else "verified"}
+            self.assertLessEqual(rows, self.failing(without), f"the rows that name {code} are not all red with {code} taken out")
+
+    def test_each_side_is_a_real_part_of_the_table(self):
+        refuse_side = sum(1 for row in CASES if row.want[0] in ("refused", "not_verified", "flagged"))
+        keep_side = len(CASES) - refuse_side
+        self.assertGreaterEqual(refuse_side, 15)
+        self.assertGreaterEqual(keep_side, 15)
+        self.assertGreaterEqual(min(refuse_side, keep_side) / len(CASES), 0.35, "a table that is almost all one side cannot say the verifier has not drifted that way")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)

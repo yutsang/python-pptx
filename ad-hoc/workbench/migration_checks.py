@@ -108,6 +108,7 @@ SUITES = [
     "test_static_names",         # a name used and not defined (pyflakes), found without running the line; needs pyflakes
     "test_privacy_check",        # what a public repo must never hold (client material, config, keys), in tracked files and history; privacy_check.py
     "test_prove_red",            # a test a commit adds or changes must fail on the code before it; prove_red.py unpacks the base and runs the touched methods there
+    "test_verifier_corpus",      # the verifier's two-sided table: sentences it must refuse and sentences it must keep, one row each; a row per review counterexample
     "test_workspace_flows",      # real workbook + archived run named by FDD_FLOW_WORKBOOK / FDD_FLOW_BASE_RUN; skipped without them
 ]
 

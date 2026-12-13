@@ -236,7 +236,12 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
     count = sum(len(v) for v in spec.values())
     label = "index" if head is None else head
     if not spec:
-        note = f"{len(code)} code file(s) changed and no test was added or changed with them" if code else "no test file changed"
+        test_files = [p for p in paths if is_test_file(p)]
+        if test_files:
+            note = (f"{len(test_files)} test file(s) changed but no test method in them was touched: a row of a table, a fixture or a helper is not judged here, "
+                    "so it is not proven by this check")
+        else:
+            note = f"{len(code)} code file(s) changed and no test was added or changed with them" if code else "no test file changed"
         print(f"prove_red: {label}: nothing to prove ({note})")
         return 0
     if skip:

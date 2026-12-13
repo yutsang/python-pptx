@@ -162,6 +162,14 @@ class OptOutsAndNotes(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("1 code file(s) changed and no test was added or changed with them", out)
 
+    def test_a_test_file_changed_outside_every_method_says_so_and_does_not_claim_no_test_changed(self):
+        repo = Repo()
+        repo.stage({"ad-hoc/workbench/test_mod.py": TEST_HEAD.replace("from pkg import mod\n", "from pkg import mod\n\nTABLE = [1, 2]\n")})
+        code, out = repo.run("--staged")
+        self.assertEqual(code, 0, out)
+        self.assertIn("no test method in them was touched", out)
+        self.assertNotIn("no test file changed", out)
+
     def test_nothing_changed_is_nothing_to_prove(self):
         code, out = Repo().run("--staged")
         self.assertEqual(code, 0, out)
