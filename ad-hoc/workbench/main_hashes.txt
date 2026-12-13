@@ -1,5 +1,5 @@
 # the content of every .py/.yml file git tracks (line endings left out), written by `stale_files.py --write` before a push
-a3ca67fef55b8a67  .github/workflows/gate.yml
+b0a5694c8a02083f  .github/workflows/gate.yml
 1cd825f5ad5df5a5  .github/workflows/privacy.yml
 be378c3549e0c553  ad-hoc/contracts/contract_template_schema.py
 9116b9995c16e6bc  ad-hoc/contracts/contract_vision.py

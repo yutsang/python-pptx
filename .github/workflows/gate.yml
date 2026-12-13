@@ -35,7 +35,8 @@ jobs:
         include:
           - {os: ubuntu-latest, python: "3.12", pandas: "pandas>=3,<4"}
           - {os: windows-latest, python: "3.12", pandas: "pandas>=3,<4"}
-          - {os: ubuntu-latest, python: "3.9", pandas: "pandas==2.1.4"}
+          # pinned, not ubuntu-latest: that image (26.04 on 2026-12-13) has no Python 3.9 build, and the first run of this cell failed in setup-python for that reason alone
+          - {os: ubuntu-24.04, python: "3.9", pandas: "pandas==2.1.4"}
     env:
       PYTHONUTF8: "1"          # the company's own commands run with -X utf8; the reports hold Chinese
     steps:
