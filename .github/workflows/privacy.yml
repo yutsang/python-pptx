@@ -1,0 +1,27 @@
+# What a public repo must never hold (2026-12-13): client material, per-machine config, keys. The rules and the reason are in ad-hoc/workbench/privacy_check.py.
+# It runs after a push, so it finds a leak and does not stop one; GitHub's secret scanning and push protection are the layer that stops one.
+# The list of client names is not here on purpose (a public list of names would be the leak); that check stays in the maintainer's local hook.
+name: privacy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  privacy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0             # every branch and the whole history: a file pushed once and removed is still there for whoever cloned it
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Tracked files and the whole history
+        run: python ad-hoc/workbench/privacy_check.py --history

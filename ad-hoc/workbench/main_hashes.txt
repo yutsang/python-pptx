@@ -1,4 +1,6 @@
 # the content of every .py/.yml file git tracks (line endings left out), written by `stale_files.py --write` before a push
+a3ca67fef55b8a67  .github/workflows/gate.yml
+1cd825f5ad5df5a5  .github/workflows/privacy.yml
 be378c3549e0c553  ad-hoc/contracts/contract_template_schema.py
 9116b9995c16e6bc  ad-hoc/contracts/contract_vision.py
 cadeae9930bec0e9  ad-hoc/contracts/extract_contract_clauses.py
@@ -66,10 +68,11 @@ d20edb2c1780b325  ad-hoc/workbench/import_audit.py
 b7fde54d09cefd40  ad-hoc/workbench/inventory_sources.py
 8f7cf3ef9c7ed1f4  ad-hoc/workbench/issue_cases.py
 0203ba2118b73dae  ad-hoc/workbench/list_archived_runs.py
-da3d33d46087bdf7  ad-hoc/workbench/migration_checks.py
+939861954a285e40  ad-hoc/workbench/migration_checks.py
 766dc1581f9b8411  ad-hoc/workbench/period_audit.py
 4f64e963f0f16d4d  ad-hoc/workbench/ping_model.py
 d549e3d09860d9cc  ad-hoc/workbench/portfolio_trial.py
+22b25f994a003dae  ad-hoc/workbench/privacy_check.py
 6a9956095e360595  ad-hoc/workbench/probe_unresolved_reasons.py
 4548546b1d081d25  ad-hoc/workbench/range_probe.py
 6ccb0e926580cb9c  ad-hoc/workbench/recheck_session.py
@@ -119,6 +122,7 @@ d34e1d085fb1f4f0  ad-hoc/workbench/test_import_audit.py
 af78c5a2d4947a16  ad-hoc/workbench/test_label_normalization.py
 95ae11f5df47ba68  ad-hoc/workbench/test_layout.py
 4e2494cfea341188  ad-hoc/workbench/test_overview_unit.py
+1bedbbdb28031d4e  ad-hoc/workbench/test_privacy_check.py
 0e86b830e607f0f6  ad-hoc/workbench/test_public_config.py
 712447a40bae3483  ad-hoc/workbench/test_reconciliation_selection.py
 c38be718566ca49c  ad-hoc/workbench/test_review_flow.py
@@ -157,7 +161,7 @@ d5462d50663df4cd  fdd_utils/agent/activity.py
 e1fb6969bacf10e5  fdd_utils/agent/book.py
 abab959d72f133c3  fdd_utils/agent/chat_lookup.py
 f3ca1dfbc0703956  fdd_utils/agent/codemap.py
-dc0ea8f61ae24594  fdd_utils/agent/controller.py
+60fc3d375a7ff68d  fdd_utils/agent/controller.py
 9285f0f6fc2f779f  fdd_utils/agent/dispatch.py
 05d376acdc66a8ed  fdd_utils/agent/editorial.py
 07e89b790b16242e  fdd_utils/agent/explore.py

@@ -1745,7 +1745,8 @@ class AgentController:
         if f is not None and f.get("basis") != "derived":
             value = f.get("value")
             nested = f" (a line under {f['nested_in']})" if f.get("nested_in") else ""
-            return (f"{ref}: {f.get('period')} {f.get('line') or '(the account\'s balance)'} {float(value) / 1e4:,.2f}万元 "
+            line = f.get("line") or "(the account's balance)"          # not inside the f-string: a backslash there is a SyntaxError before Python 3.12
+            return (f"{ref}: {f.get('period')} {line} {float(value) / 1e4:,.2f}万元 "
                     f"[{f.get('role')}, {f.get('basis')}]{nested}")
         d = f or next((x for x in contract.derived if x.get("ref") == ref), None)
         if d is not None:

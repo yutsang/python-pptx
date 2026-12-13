@@ -106,6 +106,7 @@ SUITES = [
     "test_agent_panel",
     "test_impact_map",           # which suites a change can reach: what each suite ran, hashed; --affected runs only those
     "test_static_names",         # a name used and not defined (pyflakes), found without running the line; needs pyflakes
+    "test_privacy_check",        # what a public repo must never hold (client material, config, keys), in tracked files and history; privacy_check.py
     "test_workspace_flows",      # real workbook + archived run named by FDD_FLOW_WORKBOOK / FDD_FLOW_BASE_RUN; skipped without them
 ]
 
