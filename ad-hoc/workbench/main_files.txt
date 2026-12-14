@@ -20,6 +20,7 @@ ad-hoc/databook-probes/inspect_is_variance.py
 ad-hoc/databook-probes/inspect_mapping_patterns.py
 ad-hoc/databook-probes/inspect_stage_labels.py
 ad-hoc/databook-probes/probe_adjustment_bridge.py
+ad-hoc/databook-probes/probe_bridges.py
 ad-hoc/databook-probes/probe_financials_extraction.py
 ad-hoc/databook-probes/probe_house_style_delta.py
 ad-hoc/databook-probes/probe_nil_period_rewrite.py
@@ -100,6 +101,7 @@ ad-hoc/workbench/test_app_flows.py
 ad-hoc/workbench/test_baseline_pack.py
 ad-hoc/workbench/test_baseline_snapshot.py
 ad-hoc/workbench/test_book.py
+ad-hoc/workbench/test_bridges.py
 ad-hoc/workbench/test_buyside.py
 ad-hoc/workbench/test_chat_lookup.py
 ad-hoc/workbench/test_claims.py
@@ -263,6 +265,7 @@ fdd_utils/usage_ledger.py
 fdd_utils/workbook/__init__.py
 fdd_utils/workbook/analysis.py
 fdd_utils/workbook/authority.py
+fdd_utils/workbook/bridges.py
 fdd_utils/workbook/databook.py
 fdd_utils/workbook/digest.py
 fdd_utils/workbook/entity.py

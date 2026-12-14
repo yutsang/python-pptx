@@ -18,6 +18,7 @@ c46dc246898f2d48  ad-hoc/databook-probes/inspect_financials_structure.py
 4690e0dac87fb38e  ad-hoc/databook-probes/inspect_mapping_patterns.py
 15c38a60779e0b41  ad-hoc/databook-probes/inspect_stage_labels.py
 a9e22bc530884a93  ad-hoc/databook-probes/probe_adjustment_bridge.py
+9d5c2bdeaa0fb237  ad-hoc/databook-probes/probe_bridges.py
 023a14cc47cc1e6d  ad-hoc/databook-probes/probe_financials_extraction.py
 e09659e0dc041bac  ad-hoc/databook-probes/probe_house_style_delta.py
 0b1224da44abb240  ad-hoc/databook-probes/probe_nil_period_rewrite.py
@@ -68,7 +69,7 @@ d20edb2c1780b325  ad-hoc/workbench/import_audit.py
 b7fde54d09cefd40  ad-hoc/workbench/inventory_sources.py
 8f7cf3ef9c7ed1f4  ad-hoc/workbench/issue_cases.py
 0203ba2118b73dae  ad-hoc/workbench/list_archived_runs.py
-7c98132589d217ce  ad-hoc/workbench/migration_checks.py
+7938adf8757c6720  ad-hoc/workbench/migration_checks.py
 766dc1581f9b8411  ad-hoc/workbench/period_audit.py
 4f64e963f0f16d4d  ad-hoc/workbench/ping_model.py
 d549e3d09860d9cc  ad-hoc/workbench/portfolio_trial.py
@@ -96,6 +97,7 @@ f75bbcb16a629c8e  ad-hoc/workbench/test_app_book.py
 93c8a12adde24845  ad-hoc/workbench/test_baseline_pack.py
 cda039ee17153432  ad-hoc/workbench/test_baseline_snapshot.py
 42d47c6bdd072329  ad-hoc/workbench/test_book.py
+233e4cdbef4047b9  ad-hoc/workbench/test_bridges.py
 334b4912513b2b78  ad-hoc/workbench/test_buyside.py
 4fb3c7a8f756b2d8  ad-hoc/workbench/test_chat_lookup.py
 f3eddf98d7298f01  ad-hoc/workbench/test_claims.py
@@ -174,7 +176,7 @@ f3ca1dfbc0703956  fdd_utils/agent/codemap.py
 9e947c37a6a7932e  fdd_utils/agent/export.py
 0b6075236faea609  fdd_utils/agent/findings.py
 a3d9a0d40e7344bd  fdd_utils/agent/findings_metrics.py
-d208036ef0399490  fdd_utils/agent/flag.py
+115ca4bed5b6daa1  fdd_utils/agent/flag.py
 01d17f4cbdefc12d  fdd_utils/agent/grading.py
 20d11ab441b74777  fdd_utils/agent/graph.py
 881dbd26d06e4543  fdd_utils/agent/harness.py
@@ -205,7 +207,7 @@ e635465eeb1aebaf  fdd_utils/ai/claims.py
 6293b58d622ed656  fdd_utils/ai/facts.py
 d27c5fb6bc59717b  fdd_utils/ai/response_cache.py
 2cc9dff99b08680c  fdd_utils/ai/validator.py
-ca23fc39b0d6ad87  fdd_utils/config.example.yml
+88c7e6eee6b22ba0  fdd_utils/config.example.yml
 33d3377930577eb7  fdd_utils/delivery.py
 84fd6d8951348874  fdd_utils/financial_common.py
 4c1139840f4a6dd3  fdd_utils/financial_display_format.py
@@ -244,6 +246,7 @@ a380cad8f6129707  fdd_utils/usage_ledger.py
 85bde60bd3ef73df  fdd_utils/workbook/__init__.py
 3bdea9e88314c151  fdd_utils/workbook/analysis.py
 295763451eee1259  fdd_utils/workbook/authority.py
+898ed0b481c1ce67  fdd_utils/workbook/bridges.py
 3e31102939cf0ce8  fdd_utils/workbook/databook.py
 c2af722b1e599803  fdd_utils/workbook/digest.py
 e9bb5da0eb5a5ab6  fdd_utils/workbook/entity.py

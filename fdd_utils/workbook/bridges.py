@@ -1,0 +1,333 @@
+"""Find and read the two bridge tables of a databook that are not accounts: quality of earnings (QoE) and net assets (NAV) (2026-12-14, agent.nav_qoe).
+
+A balance-sheet or income-statement account is a schedule tab matched to a line of the Financials. A QoE or NAV table is a different thing: a short bridge
+that starts from a total of the Financials (reported EBITDA, total equity), adds lines the team has judged (illustrative accounting adjustments,
+normalisations) down to an adjusted figure, ties that figure back to the Financials in a CHECK row that reads 0, and then lists other considerations that
+are not summed. On the one databook this was written from the table is on a tab of its own, formula-linked to the Financials, with a Note column and
+some hidden rows, and the figures the team judged are typed in, not calculated. Of the 23 databooks reachable when this was planned, 2 had such a tab.
+
+So the work is in this order, and the order is the cost:
+  1. shortlist(frames): which tabs look like one, from LABELS ALONE, on frames the profile already read (no second read of the workbook). A label that
+     appears in nearly every databook ("示意性调整" heads a column of each period tab) is never enough by itself.
+  2. read_bridge(): only for a shortlisted tab, read it twice, once with formulas and once with the stored values (every other reader of this repo
+     reads values only), and read which rows are hidden from the sheet's XML (openpyxl does not give that in read-only mode).
+  3. the CHECK row decides: a candidate with no CHECK row, or one that does not read 0, is a candidate, not a bridge.
+Python reads; nothing here calls a model. Where the agent has to choose between candidates (more than one passes, or none does and the owner ticked the box),
+it binds a range with agent.explore and `read_range` below reads the same thing and holds it to the same check.
+"""
+from __future__ import annotations
+
+import re
+import zipfile
+from dataclasses import dataclass, field
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from xml.etree import ElementTree as ET
+
+KINDS = ("QoE", "NAV")
+#: a bridge tab is short; a tab with more labelled rows than this is a schedule that happens to use the words
+MAX_ROWS = 120
+MAX_COLS = 12
+#: the CHECK row of a bridge reads 0 up to rounding of the unit the table is in (thousands)
+CHECK_TOLERANCE = 0.5
+
+#: label classes, listed from the most specific to the least: a label counts for the FIRST class it matches, so one cell is never two pieces of evidence.
+#: A tab is a candidate for a kind when it has the kind's key class and at least MIN_CLASSES distinct classes in all. Left out on purpose: "示意性调整"
+#: (it heads a column of the period tab of almost every databook) and a total of equity (every balance sheet has one); the Financials tab itself, which
+#: has EBITDA and an adjusted EBITDA, is left out by name (see shortlist) because it is what a bridge ties to, not a bridge.
+_CLASSES: Dict[str, Dict[str, "re.Pattern[str]"]] = {
+    "QoE": {
+        "adjusted": re.compile(r"adjusted\s+ebitda|调整后\s*ebitda|ebitda\s*调整后|调整后息税|調整後\s*ebitda", re.I),
+        "normalised": re.compile(r"normali[sz]|正常化|标准化", re.I),
+        "quality": re.compile(r"quality\s+of\s+earnings|盈利质量|盈利品质|盈利質量|\\bqoe\\b", re.I),
+        "considerations": re.compile(r"other\s+considerations?|其他考虑|其他事项|其他考慮", re.I),
+        "ebitda": re.compile(r"ebitda|息税折旧摊销前|息税折旧|息稅折舊", re.I),
+    },
+    "NAV": {
+        "adjusted": re.compile(r"adjusted\s+(?:nav|net\s+assets?)|调整后净资产|調整後淨資產|示意性调整后净资产", re.I),
+        "considerations": re.compile(r"other\s+considerations?|其他考虑|其他事项|其他考慮", re.I),
+        "nav": re.compile(r"net\s+assets?|\\bnav\\b|净资产|淨資產", re.I),
+    },
+}
+_KEY_CLASS = {"QoE": "ebitda", "NAV": "nav"}
+MIN_CLASSES = {"QoE": 3, "NAV": 3}
+#: the Financials tab ties the bridges and is not one; the profile knows which tab it is, and this is the name when the caller does not say
+_FINANCIALS_NAME = re.compile(r"^\s*(?:financials?|财务报表|財務報表|财务数据)\s*$", re.I)
+_CHECK = re.compile(r"\bcheck\b|核对|核對|检查|檢查|校验|校驗|差异|差異", re.I)
+_NOTE_HEADER = re.compile(r"^\s*(?:notes?|注释|注釋|附注|附註|备注)\s*$", re.I)
+_SHEET_REF = re.compile(r"(?:'((?:[^']|'')+)'|([A-Za-z0-9_.一-鿿]+))!")
+_FORMULA_SUM = re.compile(r"^=\s*sum\(", re.I)
+
+
+@dataclass
+class Candidate:
+    kind: str
+    sheet: str
+    score: int
+    classes: List[str]
+    rows: int
+
+
+@dataclass
+class BridgeRow:
+    row: int
+    label: str
+    note: str = ""
+    values: Dict[str, Optional[float]] = field(default_factory=dict)
+    formulas: Dict[str, str] = field(default_factory=dict)
+    refs: List[str] = field(default_factory=list)
+    kind: str = "line"                     # header | line | subtotal | check | blank
+    hidden: bool = False
+
+
+@dataclass
+class Bridge:
+    kind: str
+    sheet: str
+    label_col: str
+    note_col: str
+    value_cols: List[str]
+    periods: Dict[str, str]
+    rows: List[BridgeRow]
+    check_rows: List[int]
+    check_ok: Optional[bool]               # None: there is no CHECK row; False: one reads other than 0
+    ties_to: List[str]                     # the sheets the formulas of the table read from
+    evidence: List[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        """A bridge found by itself is a table with a CHECK row that reads 0: that row is what ties it to the Financials, and a tab that has the words and no
+        such row is a schedule. A block an agent bound may have no CHECK row (check_ok is None); it is the agent's to defend, and the page shows that none was found."""
+        return bool(self.rows) and bool(self.value_cols) and self.check_ok is True
+
+    def hidden_with_values(self) -> List[BridgeRow]:
+        return [r for r in self.rows if r.hidden and any(v not in (None, 0, 0.0) for v in r.values.values())]
+
+
+@dataclass
+class Located:
+    bridges: Dict[str, Bridge] = field(default_factory=dict)
+    candidates: List[Candidate] = field(default_factory=list)
+    ambiguous: Dict[str, List[str]] = field(default_factory=dict)       # kind -> sheets that all passed
+
+
+# ---------------------------------------------------------------------------------------------------------------------------
+# 1. the shortlist: labels only, on frames that are already read
+# ---------------------------------------------------------------------------------------------------------------------------
+def _text(value: Any) -> str:
+    if value is None:
+        return ""
+    try:
+        if value != value:                  # NaN
+            return ""
+    except Exception:                        # noqa: BLE001
+        pass
+    return re.sub(r"\s+", " ", str(value)).strip()
+
+
+def _class_of(kind: str, label: str) -> Optional[str]:
+    for name, pattern in _CLASSES[kind].items():
+        if pattern.search(label):
+            return name
+    return None
+
+
+def shortlist(frames: Dict[str, Any], visible: Optional[Iterable[str]] = None, exclude: Iterable[str] = ()) -> List[Candidate]:
+    """The tabs that look like a QoE or a NAV bridge, best first. `frames` is {sheet: DataFrame read with header=None} (inspector.load_workbook_frames);
+    `visible` limits it to visible sheets when given, `exclude` names the Financials tab (the profile knows it; a tab called
+    Financials is left out when it is not given). Nothing is opened."""
+    allowed = None if visible is None else set(visible)
+    skip = set(exclude)
+    out: List[Candidate] = []
+    for sheet, frame in frames.items():
+        if (allowed is not None and sheet not in allowed) or sheet in skip or (not skip and _FINANCIALS_NAME.match(sheet)):
+            continue
+        try:
+            head = frame.iloc[:MAX_ROWS, :MAX_COLS]
+            labels = [t for t in (_text(v) for v in head.to_numpy().ravel().tolist()) if t and len(t) <= 80]
+        except Exception:                    # noqa: BLE001 -- a frame that cannot be read is not a candidate
+            continue
+        if not labels or len(frame.index) > 4 * MAX_ROWS:
+            continue                          # empty, or a schedule: a bridge tab is short
+        for kind in KINDS:
+            found = sorted({_class_of(kind, t) for t in labels} - {None})
+            if _KEY_CLASS[kind] in found and len(found) >= MIN_CLASSES[kind]:
+                out.append(Candidate(kind, sheet, len(found), found, len(frame.index)))
+    out.sort(key=lambda c: (-c.score, c.rows, c.sheet))
+    return out
+
+
+# ---------------------------------------------------------------------------------------------------------------------------
+# 2. reading a shortlisted tab
+# ---------------------------------------------------------------------------------------------------------------------------
+def hidden_rows(path: str, sheet: str) -> Optional[set]:
+    """The 1-based numbers of the rows the sheet hides, read from its XML (<row hidden="1">); None when that cannot be read."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            ns_main = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+            ns_rel = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+            wb = ET.fromstring(z.read("xl/workbook.xml"))
+            rid = next((s.get(ns_rel + "id") for s in wb.iter(ns_main + "sheet") if s.get("name") == sheet), None)
+            if rid is None:
+                return None
+            rels = ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))
+            target = next((r.get("Target") for r in rels if r.get("Id") == rid), None)
+            if not target:
+                return None
+            member = target.lstrip("/") if target.startswith("/") else "xl/" + target
+            hidden: set = set()
+            with z.open(member) as handle:
+                for _event, element in ET.iterparse(handle, events=("end",)):
+                    if element.tag == ns_main + "row":
+                        if str(element.get("hidden") or "").lower() in ("1", "true"):
+                            hidden.add(int(element.get("r")))
+                        element.clear()
+            return hidden
+    except Exception:                        # noqa: BLE001
+        return None
+
+
+def _refs(formula: str) -> List[str]:
+    names = []
+    for quoted, bare in _SHEET_REF.findall(formula or ""):
+        name = (quoted.replace("''", "'") if quoted else bare)
+        if name and name not in names:
+            names.append(name)
+    return names
+
+
+def _number(value: Any) -> Optional[float]:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value) if value == value else None
+    return None
+
+
+def _column_letter(index: int) -> str:
+    from openpyxl.utils import get_column_letter
+    return get_column_letter(index)
+
+
+def _read_grid(path: str, sheet: str, max_row: int, max_col: int) -> Tuple[List[List[Any]], List[List[Any]]]:
+    """(formulas, values) of the top-left block, both as lists of rows; formulas are the cell text ("=Financials!F100"), values the stored result."""
+    from openpyxl import load_workbook
+
+    def block(data_only: bool) -> List[List[Any]]:
+        wb = load_workbook(path, read_only=True, data_only=data_only)
+        try:
+            ws = wb[sheet]
+            return [[c.value for c in row] for row in ws.iter_rows(min_row=1, max_row=max_row, max_col=max_col)]
+        finally:
+            wb.close()
+    return block(False), block(True)
+
+
+def read_bridge(path: str, sheet: str, kind: str, top: Optional[int] = None, bottom: Optional[int] = None) -> Optional[Bridge]:
+    """Read one tab as a bridge of `kind`; None when it has no label column with numbers beside it. `top`/`bottom` limit it to a block (an agent bound a range)."""
+    try:
+        formulas, values = _read_grid(path, sheet, bottom or MAX_ROWS, MAX_COLS)
+    except Exception:                        # noqa: BLE001 -- unreadable: not a bridge
+        return None
+    first = max(0, (top or 1) - 1)
+    rows_f, rows_v = formulas[first:], values[first:]
+    if not rows_v:
+        return None
+    width = max(len(r) for r in rows_v)
+
+    def num_count(col: int) -> int:
+        return sum(1 for r in rows_v if col < len(r) and _number(r[col]) is not None)
+
+    def text_count(col: int) -> int:
+        return sum(1 for r in rows_v if col < len(r) and isinstance(r[col], str) and _text(r[col]))
+
+    label_idx = max(range(width), key=lambda c: (text_count(c), -c), default=0)
+    if text_count(label_idx) < 3:
+        return None
+    # the Note column is named by its header ("Note", "注释"); its entries are numbers (1, 2, 3) and would pass for a column of figures
+    note_idx = next((c for c in range(label_idx + 1, width)
+                     if any(c < len(r) and isinstance(r[c], str) and _NOTE_HEADER.match(_text(r[c])) for r in rows_v)), -1)
+    value_idx = [c for c in range(label_idx + 1, width) if c != note_idx and num_count(c) >= 3]
+    if not value_idx:
+        return None
+    hidden = hidden_rows(path, sheet) or set()
+    # the period labels: the nearest text above the first numeric row, per value column
+    first_numeric = next((i for i, r in enumerate(rows_v) if any(_number(r[c]) is not None for c in value_idx if c < len(r))), 0)
+    periods: Dict[str, str] = {}
+    for c in value_idx:
+        for i in range(first_numeric - 1, -1, -1):
+            label = _text(rows_v[i][c]) if c < len(rows_v[i]) else ""
+            if label:
+                periods[_column_letter(c + 1)] = label
+                break
+    out: List[BridgeRow] = []
+    for i, (rf, rv) in enumerate(zip(rows_f, rows_v)):
+        number = first + i + 1
+        label = _text(rv[label_idx]) if label_idx < len(rv) else ""
+        vals = {_column_letter(c + 1): _number(rv[c]) if c < len(rv) else None for c in value_idx}
+        fms = {_column_letter(c + 1): str(rf[c]) for c in value_idx if c < len(rf) and isinstance(rf[c], str) and str(rf[c]).startswith("=")}
+        refs: List[str] = []
+        for f in fms.values():
+            refs += [n for n in _refs(f) if n not in refs]
+        has_numbers = any(v is not None for v in vals.values())
+        if not label and not has_numbers:
+            kind_of = "blank"
+        elif _CHECK.search(label) and has_numbers:
+            kind_of = "check"
+        elif not has_numbers:
+            kind_of = "header"
+        elif any(_FORMULA_SUM.match(f) for f in fms.values()):
+            kind_of = "subtotal"
+        else:
+            kind_of = "line"
+        note = _text(rv[note_idx]) if 0 <= note_idx < len(rv) else ""
+        out.append(BridgeRow(number, label, note, vals, fms, refs, kind_of, number in hidden))
+    while out and out[-1].kind == "blank":
+        out.pop()
+    while out and out[0].kind == "blank":
+        out.pop(0)
+    checks = [r for r in out if r.kind == "check"]
+    check_ok: Optional[bool] = None
+    if checks:
+        check_ok = all(abs(v) <= CHECK_TOLERANCE for r in checks for v in r.values.values() if v is not None)
+    ties: List[str] = []
+    for r in out:
+        ties += [n for n in r.refs if n != sheet and n not in ties]
+    evidence = [f"label column {_column_letter(label_idx + 1)}, value columns {', '.join(_column_letter(c + 1) for c in value_idx)}",
+                f"{len(out)} rows, {sum(1 for r in out if r.hidden)} hidden", f"reads from: {', '.join(ties) or 'nothing (values only)'}"]
+    return Bridge(kind, sheet, _column_letter(label_idx + 1), _column_letter(note_idx + 1) if note_idx >= 0 else "", [_column_letter(c + 1) for c in value_idx],
+                  periods, out, [r.row for r in checks], check_ok, ties, evidence)
+
+
+def read_range(path: str, sheet: str, kind: str, first_row: int, last_row: int) -> Optional[Bridge]:
+    """The same reading for a block an agent bound (agent.explore): the result is held to the same CHECK row."""
+    return read_bridge(path, sheet, kind, top=max(1, int(first_row)), bottom=max(1, int(last_row)))
+
+
+# ---------------------------------------------------------------------------------------------------------------------------
+# 3. the whole thing
+# ---------------------------------------------------------------------------------------------------------------------------
+def locate(path: str, frames: Optional[Dict[str, Any]] = None, visible: Optional[Sequence[str]] = None, financials_sheet: str = "") -> Located:
+    """Shortlist by labels, read each shortlisted tab, keep the ones whose CHECK row reads 0. With nothing shortlisted (most databooks) this opens nothing
+    but the frames the profile already has."""
+    if frames is None:
+        from .inspector import load_workbook_frames
+        frames = load_workbook_frames(path)
+    if visible is None:
+        try:
+            from .visibility import visible_sheet_names
+            visible = visible_sheet_names(path)
+        except Exception:                    # noqa: BLE001
+            visible = None
+    result = Located(candidates=shortlist(frames, visible, [financials_sheet] if financials_sheet else ()))
+    for kind in KINDS:
+        passed = []
+        for cand in (c for c in result.candidates if c.kind == kind):
+            bridge = read_bridge(path, cand.sheet, kind)
+            if bridge is not None and bridge.ok:
+                passed.append(bridge)
+        if len(passed) == 1:
+            result.bridges[kind] = passed[0]
+        elif len(passed) > 1:
+            # more than one tab passes: not guessed. The caller shows the sheets and the agent or the person chooses.
+            result.ambiguous[kind] = [b.sheet for b in passed]
+    return result

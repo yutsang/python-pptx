@@ -280,6 +280,13 @@ def overview_fit(config: Optional[Dict[str, Any]] = None) -> bool:
     return bool(_agent_block(config).get("overview_fit"))
 
 
+def nav_qoe(config: Optional[Dict[str, Any]] = None) -> bool:
+    """agent.nav_qoe (default false): the kill switch of the net-asset (NAV) and quality-of-earnings (QoE) sections. With it false the tick box "inc NAV&QoE"
+    of the left panel does nothing, the workbook is not searched for the two bridge tables and the deck is what it was. With it true the tick box decides per
+    run. Most databooks have neither table (2 of 23 had), so the search is by labels over frames the profile already read (workbook/bridges.py)."""
+    return bool(_agent_block(config).get("nav_qoe"))
+
+
 def parallel(config: Optional[Dict[str, Any]] = None) -> int:
     """agent.parallel (default 1 = one account after another, at most 8): how many accounts of a book are written at the same time. Each account is
     its own task (a fresh memory, its own contract); the model-call budget is shared and counted under a lock, the results are put in the order of
