@@ -437,6 +437,37 @@ def render_ai_generation_section(session_state: Any, get_model_display_name) -> 
             st.rerun()                                  # the page again, with the error where the person looks (the workspace puts it over the tabs)
 
 
+def _render_bridge_pages(session_state: Any) -> None:
+    """The QoE and NAV pages' commentary (agent.nav_qoe and the "inc NAV&QoE" box): what passed, what the delivery will say about the rest, and a button to write
+    them again after the remark boxes of the left panel were filled in (the statements' accounts are not written again). Nothing is drawn when the book was not
+    run with the pages."""
+    work = session_state.get("agent_work")
+    if work is None:
+        return
+    from ..agent import nav_qoe
+    session = nav_qoe.session_of(work)
+    found = getattr(getattr(session, "bridge_located", None), "bridges", None)          # the search the run made; none is made here
+    if not nav_qoe.enabled(session) or not found:
+        return
+    try:
+        sentences, findings = nav_qoe.commentary_from(session)
+    except Exception as exc:                                              # noqa: BLE001 -- a page of the app does not fail for an addition
+        sentences, findings = {}, [("BRIDGE_NOT_WRITTEN", "review", f"could not be read: {type(exc).__name__}: {exc}"[:200])]
+    with st.expander("NAV & QoE pages", expanded=any(sev == "review" for _code, sev, _msg in findings)):
+        for kind in nav_qoe.KINDS:
+            if kind in found:
+                st.markdown(f"**{kind}**: {len(sentences.get(kind) or [])} sentence(s) will be on the page")
+        for code, severity, message in findings:
+            (st.warning if severity == "review" else st.caption)(f"{code}: {message}")
+        if st.button("Write the NAV and QoE pages again", key="nav_qoe_rewrite", use_container_width=True,
+                     help="Uses what is in the two remark boxes under the tick box in the left panel. The statements' accounts are not written again."):
+            remarks = {key: text for key, text in (session_state.get("account_comments") or {}).items() if key.startswith("__") and str(text or "").strip()}
+            with st.spinner("Writing the NAV and QoE pages again..."):
+                nav_qoe.write(work, remarks)
+            session_state.pptx_ready = False
+            st.rerun()
+
+
 def render_generated_content(session_state: Any, account_display_dfs, mappings: Dict[str, Any], get_model_display_name) -> None:
     if not session_state.ai_results:
         return
@@ -565,6 +596,7 @@ def render_generated_content(session_state: Any, account_display_dfs, mappings: 
 
     if st.session_state.get("book_notice"):
         st.warning(st.session_state.pop("book_notice"))
+    _render_bridge_pages(session_state)
     if bs_keys:
         with ai_tabs[tab_idx]:
             create_account_tabs(bs_keys, "bs_")

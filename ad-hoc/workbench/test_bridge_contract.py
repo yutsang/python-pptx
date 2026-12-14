@@ -74,13 +74,16 @@ class Periods(unittest.TestCase):
             "2024年度": ("2024-12-31", 12.0), "FY2024A": ("2024-12-31", 12.0), "10M2025": ("2025-10-31", 10.0), "10M25": ("2025-10-31", 10.0),
             "YTD Oct-24": ("2024-10-31", 10.0), "Oct-24": ("2024-10-31", None), "Oct 2024": ("2024-10-31", None), "LTM Sep-24": ("2024-09-30", 12.0),
             "2024年1-10月": ("2024-10-31", 10.0), "2024年10月": ("2024-10-31", None), "2025年1至3月": ("2025-03-31", 3.0),
+            "31/12/2023": ("2023-12-31", None), "12/31/2023": ("2023-12-31", None), "31.12.2023": ("2023-12-31", None), "2024/12/31": ("2024-12-31", None),
+            "2025.10.31": ("2025-10-31", None), "2024年12月31日": ("2024-12-31", None), "2024-12": ("2024-12-31", None), "2024/10": ("2024-10-31", None),
+            "31-Dec-23": ("2023-12-31", None), "Dec'23": ("2023-12-31", None), "Year ended 31 Dec 2023": ("2023-12-31", None), "As at 31 Oct 2025": ("2025-10-31", None),
         }
         for label, expected in cases.items():
             with self.subTest(label=label):
                 self.assertEqual(BC.period_of(label), expected)
 
     def test_a_header_that_is_no_period_is_none(self):
-        for label in ("Latest balance sheet date", "Note", "", None, "Total", "Q1"):
+        for label in ("Latest balance sheet date", "Note", "", None, "Total", "Q1", "FY1", "YTD", "YTD 2025", "01/02/2024", "1-10月", "2024-13"):
             with self.subTest(label=label):
                 self.assertIsNone(BC.period_of(label))
 
@@ -136,6 +139,22 @@ class Contract(unittest.TestCase):
         self.assertEqual([(d["periods"], d["valid"]) for d in self.c.derived if d["kind"] == "movement"], [([P23, P24], True), ([P24, P25], False)])
         self.assertIn("different length", self.c.permissions[P25]["movement_block"])
         self.assertTrue(self.c.permissions[P24]["compute_movement"])
+
+    def test_two_flow_columns_that_say_no_length_are_one_year_apart_only_when_they_end_in_the_same_month(self):
+        same = BC.build_bridge_contract(bridge(periods={"D": "Dec-22", "E": "Dec-23", "F": "Dec-24"}), "QoE")
+        self.assertEqual([same.permissions[k]["compute_movement"] for k in ("2023-12-31", "2024-12-31")], [True, True])
+        mixed = BC.build_bridge_contract(bridge(periods={"D": "Dec-23", "E": "Dec-24", "F": "Oct-25"}), "QoE")
+        self.assertTrue(mixed.permissions["2024-12-31"]["compute_movement"])
+        self.assertFalse(mixed.permissions["2025-10-31"]["compute_movement"], "Oct-25 may be ten months or one; the table does not say")
+        self.assertIn("does not say", mixed.permissions["2025-10-31"]["movement_block"])
+        one_says = BC.build_bridge_contract(bridge(periods={"D": "FY2023", "E": "FY2024", "F": "Oct-25"}), "QoE")
+        self.assertFalse(one_says.permissions["2025-10-31"]["compute_movement"], "one column says its length and the other does not")
+
+    def test_a_balance_may_be_compared_between_any_two_dates(self):
+        rows = [row(4, "Management net assets", (8000, 7000, 7500)), row(5, "Adjustments", (None,) * 3, "header"), row(6, "Write-down of equipment", (-300, -200, -100)),
+                row(8, "Adjusted net assets", (7700, 6800, 7400), "subtotal")]
+        nav = BC.build_bridge_contract(bridge("NAV", rows=rows, periods={"D": "Dec-23", "E": "Dec-24", "F": "Oct-25"}), "NAV")
+        self.assertTrue(all(p["compute_movement"] for k, p in nav.permissions.items() if k != "2023-12-31"))
 
     def test_the_lines_under_the_total_are_notes_with_their_figures_and_the_ratio_row_is_said_not_to_be_citable(self):
         self.assertEqual([n["kind"] for n in self.c.notes], ["other_consideration"])

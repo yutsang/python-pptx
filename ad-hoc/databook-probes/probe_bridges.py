@@ -3,6 +3,7 @@
     python ad-hoc/databook-probes/probe_bridges.py <folder or .xlsx> [<folder or .xlsx> ...]
     python ad-hoc/databook-probes/probe_bridges.py <folder> --names     # also print sheet names (they may carry a client's name: do not paste them)
     python ad-hoc/databook-probes/probe_bridges.py <book.xlsx> --why <tab name>   # for one tab: which label matched which class, which had none (labels, no figures)
+    python ad-hoc/databook-probes/probe_bridges.py <book.xlsx> --contract         # what the evidence contract makes of each table found (2026-12-14): headers, unit, checks, issues; no row label, no figure
 
 Free and quick (no model): shortlists by labels over the frames of each workbook, reads only the shortlisted tabs, and holds each to its CHECK row
 (workbook/bridges.py, agent.nav_qoe phase 1). Prints one line per book, the book by its number and never its file name, and no row label and no figure:
@@ -52,6 +53,29 @@ def explain(path, tab):
     return 0
 
 
+def contract_lines(found):
+    """One block per table found: how its column headers and unit were read, what became facts, and what stops the page. Row labels and figures are never printed."""
+    from fdd_utils.ai import bridge_contract as BC
+    out = []
+    for kind, br in found.bridges.items():
+        contract = BC.build_bridge_contract(br, kind)
+        out.append(f"{kind}: unit text={br.unit!r} -> x{BC.unit_multiplier(br.unit)} yuan per figure; value columns={len(br.value_cols)}")
+        for col in br.value_cols:
+            header = br.periods.get(col, "")
+            out.append(f"   column {col}: header {header!r} -> {BC.period_of(header)}")
+        roles = {}
+        for f in contract.facts:
+            roles[f["role"]] = roles.get(f["role"], 0) + 1
+        out.append(f"   facts={len(contract.facts)} by role {roles}; notes={len(contract.notes)}; derived={len(contract.derived)}; visible rows={len(br.visible_rows())} of {len(br.rows)}")
+        out.append("   checks: " + ", ".join(f"{k['kind']}@{k['period']}={k['status']}" for k in contract.checks))
+        out.append("   permissions: " + ", ".join(f"{p}: detail={v.get('detail_basis')} movement={v.get('compute_movement')}" for p, v in contract.permissions.items()))
+        for issue in contract.issues:
+            out.append(f"   issue {issue['severity']} {issue['code']}: {str(issue['message'])[:160]}")
+        if not contract.issues:
+            out.append("   issues: none")
+    return out
+
+
 def main(argv):
     if "--why" in argv:
         i = argv.index("--why")
@@ -99,6 +123,13 @@ def main(argv):
         counts["no_check"] += sum(1 for c in found.candidates if c.kind not in found.bridges and c.kind not in found.ambiguous)
         lines.append(f"{i:>3}  {time.time() - started:5.1f}s  " + ("; ".join(parts) if parts else "none"))
     print("\n".join(lines))
+    if "--contract" in argv:
+        for i, path in enumerate(paths, 1):
+            try:
+                block = contract_lines(B.locate(path))
+            except Exception as exc:                                                    # noqa: BLE001
+                block = [f"UNREADABLE {type(exc).__name__}"]
+            print(f"\nbook {i} contract:\n" + ("\n".join(block) if block else "  no table found"))
     print("\n" + ", ".join(f"{k}={v}" for k, v in counts.items()))
     print("no_check = shortlisted tabs that did not become a bridge (no CHECK row, or one that does not read 0)")
     return 0

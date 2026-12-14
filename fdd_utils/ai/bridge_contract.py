@@ -37,6 +37,10 @@ _N_MONTHS = re.compile(r"^(\d{1,2})\s*M\s*'?(\d{4}|\d{2})\s*[AE]?$", re.I)
 _MONTH_YEAR = re.compile(r"(?:^|\b)(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[\s\-'.]*(\d{4}|\d{2})\b", re.I)
 _CN_RANGE = re.compile(r"^(\d{4})\s*年\s*(\d{1,2})\s*[-–—~至到]\s*(\d{1,2})\s*月(?:份)?$")
 _CN_MONTH = re.compile(r"^(\d{4})\s*年\s*(\d{1,2})\s*月(?:末|底|份)?$")
+_CN_DATE = re.compile(r"^(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日?$")
+_YMD = re.compile(r"^(\d{4})[/.](\d{1,2})[/.](\d{1,2})$")
+_DMY = re.compile(r"^(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{4})$")
+_YM = re.compile(r"^(\d{4})[/.\-](\d{1,2})$")
 _MONTHS = {m: i for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
 _YTD = re.compile(r"\bYTD\b|累计|累計|年初至", re.I)
 _LTM = re.compile(r"\bLTM\b|\bTTM\b|近十二个月|滚动12", re.I)
@@ -61,6 +65,21 @@ def period_of(label: Any, fy_end_month: int = 12) -> Optional[Tuple[str, Optiona
         y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
         if 1 <= mo <= 12 and 1 <= d <= 31:
             return f"{y:04d}-{mo:02d}-{d:02d}", None
+    m = _CN_DATE.match(text) or _YMD.match(text)
+    if m:
+        y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if 1 <= mo <= 12 and 1 <= d <= 31:
+            return f"{y:04d}-{mo:02d}-{d:02d}", None
+    m = _DMY.match(text)
+    if m:
+        # 31/12/2023 or 12/31/2023: the day is the number that cannot be a month; with both under 13 the writer's order is a guess, so the header is not read
+        a, b = int(m.group(1)), int(m.group(2))
+        day, mo = (a, b) if a > 12 >= b else ((b, a) if b > 12 >= a else (0, 0))
+        if 1 <= mo <= 12 and 1 <= day <= 31:
+            return f"{int(m.group(3)):04d}-{mo:02d}-{day:02d}", None
+    m = _YM.match(text)
+    if m and 1 <= int(m.group(2)) <= 12:
+        return _month_end(int(m.group(1)), int(m.group(2))), None
     m = _CN_RANGE.match(text)
     if m:
         first, last = int(m.group(2)), int(m.group(3))
@@ -225,11 +244,21 @@ def build_bridge_contract(bridge: Any, kind: str, *, binding: Optional[Dict[str,
         perm.reasons.append("a figure the table shows as nil is nil in the table; it is not said to be nil in the company")
         if previous is not None and perm.describe_total and contract.permissions[previous]["describe_total"]:
             before, after = contract.period_meta[previous].get("months"), contract.period_meta[iso].get("months")
-            comparable = before is None or after is None or abs(before - after) < 0.5
+            if contract.statement_type.startswith("IS"):
+                # a flow: two columns that both say how many months they cover must say the same number; two that say none are the same length only when they end in the
+                # same month (Dec-23 and Dec-24: years; Dec-24 and Oct-25: the second may be ten months), and one that says it and one that does not is not known
+                if before is not None and after is not None:
+                    comparable = abs(before - after) < 0.5
+                elif before is None and after is None:
+                    comparable = previous[5:7] == iso[5:7]
+                else:
+                    comparable = False
+            else:
+                comparable = True                                       # a balance at two dates is a balance at two dates, whatever lies between them
             perm.compute_movement = comparable
             if not comparable:
-                perm.movement_block = "the two columns cover periods of different length"
-                perm.reasons.append("the two columns cover periods of different length; no movement is computed")
+                perm.movement_block = "the two columns cover periods of different length, or the table does not say how long they are"
+                perm.reasons.append("the two columns cover periods of different length, or the table does not say how long they are; no movement is computed")
         contract.permissions[iso] = perm.to_dict()
         previous = iso
     # -- what the table states as a ratio itself: not citable yet. A margin or a per cent row needs a line name the verifier can bind a share to (it takes them from

@@ -149,6 +149,23 @@ class Written(Run):
         self.assertIn("BRIDGE_PERSON_REMARK", codes)
         self.assertTrue(any(n["kind"] == "person_remark" for n in script.views["__QoE__"]["notes"]), "the writer sees it as a note of the evidence")
 
+    def test_a_page_written_again_with_the_remark_gets_the_reason_and_the_statements_are_not_written_again(self):
+        def plan(contract):
+            note = next((n for n in contract.notes if n["kind"] == "person_remark"), None)
+            return qoe_claims(contract, with_cause=True, remark_ref=note["ref"] if note else "")
+        script = Script(plan, nav_claims)
+        first, work = self.run_book(script)
+        self.assertIn("BRIDGE_CONTEXT_NEEDED", self.codes(first))
+        self.assertNotIn("无法收回", self.pages(first)[-2]["textMainBullets"])
+        asked = len(script.asked)
+        NQ.write(work, {"__QoE__": REMARK})
+        self.assertEqual(script.asked[asked:].count("__NAV__") + script.asked[asked:].count("__QoE__"), len(script.asked) - asked,
+                         "only the two pages' accounts were asked about")
+        second = work.export(out_path=os.path.join(self.dir, "again.pptx"), first_generation=True)["data"]
+        self.assertIn("无法收回", [texts_of(s) for s in Presentation(second["path"]).slides][-2]["textMainBullets"])
+        self.assertNotIn("BRIDGE_CONTEXT_NEEDED", {f["code"] for f in second["delivery"]["findings"]})
+        self.assertIn("BRIDGE_PERSON_REMARK", {f["code"] for f in second["delivery"]["findings"]})
+
     def test_the_pages_say_what_they_could_not_say_when_the_writer_gave_nothing(self):
         script = Script(lambda c: [], None)
         result, _ = self.run_book(script)
@@ -200,6 +217,55 @@ class Written(Run):
             self.assertFalse([f for f in result.delivery["findings"] if f["code"].startswith("BRIDGE_")])
             self.assertNotIn("bridges", work.deck)
         self.assertEqual([p.get("projTitle") for p in self.pages(base)], [p.get("projTitle") for p in self.pages(off)])
+
+
+class ThePage(unittest.TestCase):
+    """The commentary section of the app, after a run with the pages: what passed and what will be said, and a button that writes only the pages again."""
+
+    def run_page(self, *, tick):
+        from unittest import mock
+
+        from streamlit.testing.v1 import AppTest
+
+        from fdd_utils.ui import agent_run
+        from test_app_book import page
+        script = Script(lambda c: qoe_claims(c, with_cause=True), nav_claims)
+        work = two_account_work(script, config={"agent": {"nav_qoe": True}})
+        script.work = work
+        work.source.include_bridges = tick
+        work.source.bridge_located = B.Located(bridges={"QoE": bridge(), "NAV": nav_bridge()})
+
+        def scripted(session_state, *, progress_callback=None):
+            return BK.run_book(work, work.entity_accounts(), overview=False, deck=False, issues_dir=None)
+        mappings = {a: {"type": "BS"} for a in work.entity_accounts()}
+        with mock.patch.object(agent_run, "run_for_state", side_effect=scripted):
+            at = AppTest.from_function(page, kwargs={"mappings": mappings}, default_timeout=60).run()
+        return at, work
+
+    def test_the_page_shows_what_will_be_on_the_pages_and_what_is_missing(self):
+        at, work = self.run_page(tick=True)
+        self.assertFalse(at.exception, at.exception)
+        self.assertEqual([b.key for b in at.button if b.key == "nav_qoe_rewrite"], ["nav_qoe_rewrite"])
+        text = " ".join(m.value for m in at.markdown) + " ".join(w.value for w in at.warning)
+        self.assertIn("QoE", text)
+        self.assertIn("BRIDGE_CONTEXT_NEEDED", " ".join(w.value for w in at.warning), "the reason nothing supports is said, with what to do about it")
+
+    def test_the_button_writes_only_the_pages_again_with_the_remark_boxes_and_marks_the_deck_out_of_date(self):
+        from unittest import mock
+        at, work = self.run_page(tick=True)
+        at.session_state["account_comments"]["__QoE__"] = REMARK
+        at.session_state["account_comments"]["应收账款"] = "must not go to the pages"
+        seen = []
+        with mock.patch.object(NQ, "write", side_effect=lambda w, guidance=None, on_account=None: seen.append(dict(guidance or {})) or {}):
+            at.button(key="nav_qoe_rewrite").click().run()
+        self.assertFalse(at.exception, at.exception)
+        self.assertEqual(seen, [{"__QoE__": REMARK}])
+        self.assertFalse(at.session_state["pptx_ready"])
+
+    def test_without_the_tick_the_section_is_not_there(self):
+        at, work = self.run_page(tick=False)
+        self.assertFalse(at.exception, at.exception)
+        self.assertEqual([b.key for b in at.button if b.key == "nav_qoe_rewrite"], [])
 
 
 class Asked(unittest.TestCase):
