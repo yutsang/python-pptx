@@ -2,6 +2,7 @@
 
     python ad-hoc/databook-probes/probe_bridges.py <folder or .xlsx> [<folder or .xlsx> ...]
     python ad-hoc/databook-probes/probe_bridges.py <folder> --names     # also print sheet names (they may carry a client's name: do not paste them)
+    python ad-hoc/databook-probes/probe_bridges.py <book.xlsx> --why <tab name>   # for one tab: which label matched which class, which had none (labels, no figures)
 
 Free and quick (no model): shortlists by labels over the frames of each workbook, reads only the shortlisted tabs, and holds each to its CHECK row
 (workbook/bridges.py, agent.nav_qoe phase 1). Prints one line per book, the book by its number and never its file name, and no row label and no figure:
@@ -30,7 +31,31 @@ def books(args):
     return out
 
 
+def frames_of(path):
+    from fdd_utils.workbook.inspector import load_workbook_frames
+    return load_workbook_frames(path)
+
+
+def explain(path, tab):
+    from fdd_utils.workbook.inspector import load_workbook_frames
+    report = B.why(load_workbook_frames(path), tab)
+    if not report:
+        print(f"no tab named {tab!r}")
+        return 1
+    print(f"tab has {report['rows']} rows")
+    for kind, info in report["kinds"].items():
+        print(f"\n{kind}: key class '{info['key']}', a candidate needs {info['needs']} classes; no label for: {', '.join(info['missing']) or 'none'}")
+        for cls, labels in info["matched"].items():
+            print(f"   {cls}: " + " | ".join(labels[:4]))
+    print("\nlabels that matched no class (first 40):")
+    print("   " + " | ".join(report["unmatched"]))
+    return 0
+
+
 def main(argv):
+    if "--why" in argv:
+        i = argv.index("--why")
+        return explain(argv[0], " ".join(argv[i + 1:]))
     names = "--names" in argv
     paths = books([a for a in argv if not a.startswith("--")])
     if not paths:
@@ -59,6 +84,13 @@ def main(argv):
             parts.append(f"{kind}: rows={len(br.rows)} hidden_with_figures={len(br.hidden_with_values())} value_cols={len(br.value_cols)} "
                          f"check={br.check_ok} reads_from={len(br.ties_to)} tab(s)" + (f" tab={br.sheet!r}" if names else ""))
             counts[kind] += 1
+        near = {}
+        for c in B.near_misses(frames_of(path)):
+            if c.kind not in found.bridges:
+                near.setdefault((c.kind, "+".join(c.classes), c.rows), []).append(c.sheet)
+        for (kind, classes, rows), sheets in near.items():
+            parts.append(f"near {kind} (not enough labels) classes={classes} rows={rows}" + (f" x{len(sheets)}" if len(sheets) > 1 else "")
+                         + (f" tab={sheets[0]!r}" if names else ""))
         for kind, sheets in found.ambiguous.items():
             parts.append(f"AMBIGUOUS {kind}: {len(sheets)} tabs passed")
             counts["ambiguous"] += 1

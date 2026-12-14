@@ -49,10 +49,14 @@ _CLASSES: Dict[str, Dict[str, "re.Pattern[str]"]] = {
     },
 }
 _KEY_CLASS = {"QoE": "ebitda", "NAV": "nav"}
-MIN_CLASSES = {"QoE": 3, "NAV": 3}
+#: NAV has three classes in all, so 3 would need every one of them and any label worded another way would lose the tab; the CHECK row is the real test
+MIN_CLASSES = {"QoE": 3, "NAV": 2}
 #: the Financials tab ties the bridges and is not one; the profile knows which tab it is, and this is the name when the caller does not say
+#: a tab that is simply called what the table is is a candidate whatever its labels say (the example's tabs are called QoE and NAV); the CHECK row still decides
+_NAME = {"QoE": re.compile(r"^\s*(?:qoe|quality\s+of\s+earnings|盈利质量(?:分析)?|盈利品质|盈利質量)\s*$", re.I),
+         "NAV": re.compile(r"^\s*(?:nav|net\s+assets?|净资产(?:分析)?|淨資產)\s*$", re.I)}
 _FINANCIALS_NAME = re.compile(r"^\s*(?:financials?|财务报表|財務報表|财务数据)\s*$", re.I)
-_CHECK = re.compile(r"\bcheck\b|核对|核對|检查|檢查|校验|校驗|差异|差異", re.I)
+_CHECK = re.compile(r"\bcheck\b|核对|核對|检查|檢查|校验|校驗", re.I)       # not 差异: any variance table has a row of that name
 _NOTE_HEADER = re.compile(r"^\s*(?:notes?|注释|注釋|附注|附註|备注)\s*$", re.I)
 _SHEET_REF = re.compile(r"(?:'((?:[^']|'')+)'|([A-Za-z0-9_.一-鿿]+))!")
 _FORMULA_SUM = re.compile(r"^=\s*sum\(", re.I)
@@ -124,6 +128,11 @@ def _text(value: Any) -> str:
     return re.sub(r"\s+", " ", str(value)).strip()
 
 
+def _labels(block: Any) -> List[str]:
+    """The text cells of a block, as labels: a number is a figure, not a label."""
+    return [t for t in (_text(v) for v in block.to_numpy().ravel().tolist() if isinstance(v, str)) if t and len(t) <= 80]
+
+
 def _class_of(kind: str, label: str) -> Optional[str]:
     for name, pattern in _CLASSES[kind].items():
         if pattern.search(label):
@@ -131,28 +140,61 @@ def _class_of(kind: str, label: str) -> Optional[str]:
     return None
 
 
-def shortlist(frames: Dict[str, Any], visible: Optional[Iterable[str]] = None, exclude: Iterable[str] = ()) -> List[Candidate]:
-    """The tabs that look like a QoE or a NAV bridge, best first. `frames` is {sheet: DataFrame read with header=None} (inspector.load_workbook_frames);
-    `visible` limits it to visible sheets when given, `exclude` names the Financials tab (the profile knows it; a tab called
-    Financials is left out when it is not given). Nothing is opened."""
+def _scan(frames: Dict[str, Any], visible: Optional[Iterable[str]], exclude: Iterable[str]) -> Iterable[Tuple[str, Any, List[str], str, List[str]]]:
+    """(sheet, frame, labels, kind, classes found) for every tab a bridge could be on and every kind."""
     allowed = None if visible is None else set(visible)
     skip = set(exclude)
-    out: List[Candidate] = []
     for sheet, frame in frames.items():
         if (allowed is not None and sheet not in allowed) or sheet in skip or (not skip and _FINANCIALS_NAME.match(sheet)):
             continue
         try:
             head = frame.iloc[:MAX_ROWS, :MAX_COLS]
-            labels = [t for t in (_text(v) for v in head.to_numpy().ravel().tolist()) if t and len(t) <= 80]
+            labels = _labels(head)
         except Exception:                    # noqa: BLE001 -- a frame that cannot be read is not a candidate
             continue
         if not labels or len(frame.index) > 4 * MAX_ROWS:
             continue                          # empty, or a schedule: a bridge tab is short
         for kind in KINDS:
             found = sorted({_class_of(kind, t) for t in labels} - {None})
-            if _KEY_CLASS[kind] in found and len(found) >= MIN_CLASSES[kind]:
-                out.append(Candidate(kind, sheet, len(found), found, len(frame.index)))
+            if _NAME[kind].match(str(sheet)):
+                found = sorted(set(found) | {"name"})
+            yield sheet, frame, labels, kind, found
+
+
+def shortlist(frames: Dict[str, Any], visible: Optional[Iterable[str]] = None, exclude: Iterable[str] = ()) -> List[Candidate]:
+    """The tabs that look like a QoE or a NAV bridge, best first. `frames` is {sheet: DataFrame read with header=None} (inspector.load_workbook_frames);
+    `visible` limits it to visible sheets when given, `exclude` names the Financials tab (the profile knows it; a tab called
+    Financials is left out when it is not given). Nothing is opened."""
+    out = [Candidate(kind, sheet, len(found), found, len(frame.index)) for sheet, frame, _labels, kind, found in _scan(frames, visible, exclude)
+           if "name" in found or (_KEY_CLASS[kind] in found and len(found) >= MIN_CLASSES[kind])]
     out.sort(key=lambda c: (-c.score, c.rows, c.sheet))
+    return out
+
+
+def near_misses(frames: Dict[str, Any], visible: Optional[Iterable[str]] = None, exclude: Iterable[str] = ()) -> List[Candidate]:
+    """Tabs that have a kind's key word and fewer other kinds of label than a candidate needs: what to look at when a table the team has is not found."""
+    out = [Candidate(kind, sheet, len(found), found, len(frame.index)) for sheet, frame, _labels, kind, found in _scan(frames, visible, exclude)
+           if "name" not in found and _KEY_CLASS[kind] in found and len(found) < MIN_CLASSES[kind]]
+    out.sort(key=lambda c: (-c.score, c.rows, c.sheet))
+    return out
+
+
+def why(frames: Dict[str, Any], sheet: str, limit: int = 40) -> Dict[str, Any]:
+    """For one tab: per kind, which label matched which class and which classes had no label, and the first labels that matched nothing. Labels only,
+    no figures; they may carry a name, so this is for the person who owns the book."""
+    frame = frames.get(sheet)
+    if frame is None:
+        return {}
+    labels = _labels(frame.iloc[:MAX_ROWS, :MAX_COLS])
+    out: Dict[str, Any] = {"rows": len(frame.index), "kinds": {}}
+    for kind in KINDS:
+        hits: Dict[str, List[str]] = {}
+        for t in labels:
+            c = _class_of(kind, t)
+            if c:
+                hits.setdefault(c, []).append(t)
+        out["kinds"][kind] = {"matched": hits, "missing": [c for c in _CLASSES[kind] if c not in hits], "needs": MIN_CLASSES[kind], "key": _KEY_CLASS[kind]}
+    out["unmatched"] = [t for t in labels if not any(_class_of(k, t) for k in KINDS)][:limit]
     return out
 
 

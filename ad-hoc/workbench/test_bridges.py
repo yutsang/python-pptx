@@ -262,6 +262,62 @@ class Locating(unittest.TestCase):
         self.assertEqual((located.bridges, located.candidates, located.ambiguous), ({}, [], {}))
 
 
+class WhenATableIsNotFound(unittest.TestCase):
+    """The first run on the real example found the QoE tab and not the NAV one (2026-12-14): NAV had asked for all three of its classes, so a label worded
+    another way lost it, and nothing said why. A NAV tab needs two, the near misses are reported with the classes they had, and one tab can be explained."""
+
+    def frames(self, rows):
+        return {"T": pd.DataFrame([[label, 1] for label in rows])}
+
+    def test_a_nav_tab_with_its_key_word_and_one_other_kind_of_label_is_a_candidate(self):
+        found = B.shortlist(self.frames(["Management net assets", "Illustratively adjusted net assets", "Write-down"]))
+        self.assertEqual([(c.kind, c.classes) for c in found], [("NAV", ["adjusted", "nav"])])
+        found = B.shortlist(self.frames(["管理层净资产", "其他考虑事项", "固定资产减值"]))
+        self.assertEqual([(c.kind, c.classes) for c in found], [("NAV", ["considerations", "nav"])])
+
+    def test_the_key_word_alone_is_a_near_miss_and_says_what_it_had(self):
+        frames = self.frames(["Management net assets", "Write-down", "Deferred expenses"])
+        self.assertEqual(B.shortlist(frames), [])
+        near = B.near_misses(frames)
+        self.assertEqual([(c.kind, c.classes) for c in near], [("NAV", ["nav"])])
+        self.assertEqual(B.near_misses({"Financials": frames["T"]}), [], "the Financials tab is left out here too")
+
+    def test_one_tab_can_be_explained_in_labels_and_missing_classes(self):
+        report = B.why(self.frames(["Management net assets", "Illustratively adjusted NAV", "Write-down"]), "T")
+        nav = report["kinds"]["NAV"]
+        self.assertEqual(nav["matched"], {"adjusted": ["Illustratively adjusted NAV"], "nav": ["Management net assets"]})
+        self.assertEqual((nav["missing"], nav["needs"], nav["key"]), (["considerations"], 2, "nav"))
+        self.assertEqual(report["unmatched"], ["Write-down"])
+        self.assertEqual(B.why({}, "No such tab"), {})
+
+    def test_a_tab_called_what_the_table_is_is_a_candidate_whatever_its_labels_say(self):
+        odd = pd.DataFrame([["Line one", 1], ["Line two", 2], ["Line three", 3]])
+        for name, kind in (("NAV", "NAV"), ("nav", "NAV"), ("QoE", "QoE"), ("净资产", "NAV"), ("盈利质量", "QoE")):
+            with self.subTest(name=name):
+                self.assertEqual([(c.kind, c.sheet) for c in B.shortlist({name: odd})], [(kind, name)])
+        self.assertEqual(B.shortlist({"NAV bridge draft": odd}), [], "only a tab that is called that and nothing else")
+        self.assertEqual(B.near_misses({"NAV": odd}), [], "a candidate is not a near miss")
+
+    def test_a_tab_with_that_name_and_no_check_row_is_still_not_a_bridge(self):
+        path = build(os.path.join(tempfile.mkdtemp(prefix="br_"), "named.xlsx"), nav_name="NAV")
+        from openpyxl import load_workbook
+        wb = load_workbook(path)
+        wb["NAV"]["B13"] = None
+        wb["NAV"]["D13"] = None
+        wb.save(path)
+        located = B.locate(path)
+        self.assertIn(("NAV", "NAV"), {(c.kind, c.sheet) for c in located.candidates})
+        self.assertNotIn("NAV", located.bridges)
+
+    def test_a_row_called_difference_is_not_a_check_row(self):
+        path = build(os.path.join(tempfile.mkdtemp(prefix="br_"), "diff.xlsx"))
+        from openpyxl import load_workbook
+        wb = load_workbook(path)
+        wb["Tab D"]["B13"] = "差异分析"
+        wb.save(path)
+        self.assertEqual(B.read_bridge(path, "Tab D", "NAV").check_rows, [])
+
+
 class TheFlag(unittest.TestCase):
     def test_it_is_off_by_default_in_the_code_and_in_the_example_config(self):
         import yaml
