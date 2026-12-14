@@ -219,10 +219,10 @@ fde28f980532695e  fdd_utils/mappings.yml
 59d7a8c658a4fd89  fdd_utils/pptx/bridge_slides.py
 b71afb9526021d8e  fdd_utils/pptx/exporters.py
 cc2fcd0decbee43b  fdd_utils/pptx/gen_measurement.py
-62fb6fcf87274932  fdd_utils/pptx/gen_packing.py
+9d88dd2ca18ec915  fdd_utils/pptx/gen_packing.py
 35e3615bcd5165da  fdd_utils/pptx/gen_splitting.py
 697b2c8d2b4789ff  fdd_utils/pptx/gen_summary.py
-80e8ffc0334f0a1a  fdd_utils/pptx/gen_tables.py
+b34cef689fe4442e  fdd_utils/pptx/gen_tables.py
 e6d9324c8a0af526  fdd_utils/pptx/generation.py
 bbde1d2c7ad2eaf8  fdd_utils/pptx/helpers.py
 178ffacebc603aef  fdd_utils/pptx/lineage.py
