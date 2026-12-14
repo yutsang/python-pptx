@@ -1,10 +1,10 @@
-"""The "inc NAV&QoE" tick box in the left panel (2026-12-14), and under it, once ticked, the two remark boxes of the pages.
+"""The "inc NAV&QoE" tick box in the left panel (2026-12-14).
 
     python ad-hoc/workbench/test_nav_qoe_toggle.py
 
 Free, no model, no workbook. The box exists, is unticked by default, keeps its value across reruns and across the reset of a processing session, and the
-whole sidebar still renders with it there. Ticked, there is a remark box for each page, and what is typed in it is in session_state["account_comments"] under
-`__QoE__` / `__NAV__`, where the run the page starts reads the remarks of every account; unticked there is none and nothing is written there.
+whole sidebar still renders with it there. Ticked, it brings nothing else with it: the two remark boxes ("facts the databook does not have") that were under it
+were taken out on 2026-12-14 because the owner had no use for them, and a test says they stay out.
 """
 from __future__ import annotations
 
@@ -29,14 +29,6 @@ def toggle_only():
         st.session_state["seen"] = render_nav_qoe_toggle(st.session_state)
 
 
-def toggle_with_remarks():
-    import streamlit as st
-    from fdd_utils.ui.sidebar import render_nav_qoe_toggle
-    st.session_state.setdefault("account_comments", {})
-    with st.sidebar:
-        render_nav_qoe_toggle(st.session_state)
-
-
 def whole_sidebar():
     import streamlit as st
     from fdd_utils.ui.sidebar import render_sidebar_upload
@@ -57,6 +49,12 @@ class TheTickBox(unittest.TestCase):
         self.assertEqual(box(at).label, "inc NAV&QoE")
         self.assertFalse(box(at).value)
         self.assertIs(at.session_state["seen"], False)
+
+    def test_ticked_it_brings_no_text_box_with_it(self):
+        """The remark boxes under the tick (2026-12-14) were taken out on the owner's word: nothing but the tick is there, ticked or not."""
+        at = AppTest.from_function(toggle_only, default_timeout=30).run()
+        box(at).check().run()
+        self.assertEqual([t.key for t in at.sidebar.text_area], [])
 
     def test_ticking_it_is_recorded_and_survives_the_next_rerun(self):
         at = AppTest.from_function(toggle_only, default_timeout=30).run()
@@ -86,34 +84,6 @@ class TheTickBox(unittest.TestCase):
         out = subprocess.run(["git", "grep", "-n", "include_nav_qoe", "--", "fdd_utils", "fdd_app.py"], capture_output=True, text=True, cwd=str(HERE.parents[1])).stdout
         readers = [line for line in out.splitlines() if "ui/sidebar.py" not in line and "ui/agent_run.py" not in line]
         self.assertEqual(readers, [], readers)
-
-
-@unittest.skipIf(AppTest is None, "streamlit.testing is not available")
-class TheRemarkBoxes(unittest.TestCase):
-    def areas(self, at):
-        return {t.key: t for t in at.sidebar.text_area}
-
-    def test_unticked_there_is_none_and_nothing_is_written_to_the_remarks(self):
-        at = AppTest.from_function(toggle_with_remarks, default_timeout=30).run()
-        self.assertEqual(self.areas(at), {})
-        self.assertEqual(at.session_state["account_comments"], {})
-
-    def test_ticked_there_is_one_for_each_page_and_what_is_typed_is_the_pages_remark(self):
-        at = AppTest.from_function(toggle_with_remarks, default_timeout=30).run()
-        box(at).check().run()
-        areas = self.areas(at)
-        self.assertEqual(sorted(areas), ["nav_qoe_remark_NAV", "nav_qoe_remark_QoE"])
-        areas["nav_qoe_remark_QoE"].input("The impairment relates to a customer that went insolvent.").run()
-        self.assertEqual(at.session_state["account_comments"]["__QoE__"], "The impairment relates to a customer that went insolvent.")
-        self.assertEqual(at.session_state["account_comments"]["__NAV__"], "")
-        at.run()
-        self.assertEqual(self.areas(at)["nav_qoe_remark_QoE"].value, "The impairment relates to a customer that went insolvent.", "kept across a rerun")
-
-    def test_a_page_with_no_remarks_dict_gets_no_box_and_no_error(self):
-        at = AppTest.from_function(toggle_only, default_timeout=30).run()
-        box(at).check().run()
-        self.assertFalse(at.exception)
-        self.assertEqual(self.areas(at), {})
 
 
 if __name__ == "__main__":

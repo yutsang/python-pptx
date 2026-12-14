@@ -8,10 +8,10 @@ The accounts are `__QoE__` and `__NAV__` (the double underscore is the repo's na
   * the line the table starts from and the adjustments down to the last total are COMPONENTS of that total (BASIS_RAW), and the last total is the
     account's TOTAL (BASIS_ADJUSTED): the detail check then says whether the visible lines add up to it. A table whose hidden rows hold figures does not
     add up as drawn, and the contract says so (detail_basis "untied") instead of letting a sentence call the lines its make-up.
-  * a subtotal in the middle and the lines under the last total ("other considerations", which the table does not add) are SUPPORT: citable, never part
-    of the detail.
+  * a subtotal in the middle and the lines under the last total ("other considerations", which the table does not add, and a total of their own) are SUPPORT:
+    citable, never part of the detail. The last total is the last one above the "other considerations" heading when the table has one.
   * the CHECK row that read 0 against the Financials is the total's tie (it is why the table was accepted at all).
-  * a ratio the table itself states (a margin, a per cent row) is a derived share with its figure as the table has it.
+  * a ratio the table itself states (a margin, a per cent row) is on the page and not a fact: it is listed as BRIDGE_RATIO_ROWS_NOT_CITABLE.
 
 Not here: any sentence, any word about why. A period is read from the column's header (a date, FY2024, 10M24, YTD Oct-24, 2024年1-10月...); where no header can
 be read as a period, or two read as the same one, or the table has no unit, the contract is blocked with the reason, and nothing is written for the page.
@@ -177,7 +177,12 @@ def build_bridge_contract(bridge: Any, kind: str, *, binding: Optional[Dict[str,
         contract.issues.append({"code": "BRIDGE_NO_TOTAL", "severity": "blocked",
                                 "message": "the table has no total row (a row summed from the rows above it): nothing is written for the page"})
         return contract
-    last_total = subtotals[-1]
+    # the adjusted figure is the last total ABOVE the "other considerations" heading: what is listed under it has a total of its own (the tax exposure, a SUM) and the
+    # table does not add it in. Taking the last total of the sheet made that exposure the account's total and every line above it a component (neon, 2026-12-14, on the
+    # real example: detail_vs_total mismatch in every period). With no such heading, or no total above it, the last total of the table is the one, as before.
+    heading_row = bridge.consideration_heading()
+    heading = next((i for i, r in enumerate(rows) if r.row == heading_row), None) if heading_row is not None else None
+    last_total = ([i for i in subtotals if heading is None or i < heading] or subtotals)[-1]
     first_line: Optional[int] = next((i for i, r in enumerate(rows) if r.kind == "line" and any(_figure(r, c) is not None for c, _i, _m in columns)), None)
     taken: set = set()
     section = ""
@@ -206,7 +211,7 @@ def build_bridge_contract(bridge: Any, kind: str, *, binding: Optional[Dict[str,
                 continue
             if i == last_total and row.kind == "subtotal":
                 add(iso, BASIS_ADJUSTED, ROLE_TOTAL, "", value, row, col, stage="total", name=row.label)
-            elif row.kind == "subtotal":
+            elif row.kind == "subtotal" and i < last_total:
                 add(iso, BASIS_SUPPORT, ROLE_SUPPORT, row.label, value, row, col, stage="subtotal")
             elif i < last_total:
                 add(iso, BASIS_RAW, ROLE_COMPONENT, row.label, value, row, col, stage="starting point" if i == first_line else "adjustment")
@@ -272,12 +277,15 @@ def build_bridge_contract(bridge: Any, kind: str, *, binding: Optional[Dict[str,
     CL.standard_derived(contract)
     # -- the lines the table does not add: what a sentence may name as a consideration, with its figure ------------------------
     seen = set()
+    #    (a line between the total and the heading, such as the revenue the margin is of, is a supporting fact above and not a consideration)
     for i, row in enumerate(rows):
-        if i <= last_total or row.kind != "line" or not row.label or row.label in seen or not any(_figure(row, col) is not None for col, _i, _m in columns):
+        if (i <= last_total or (heading is not None and i <= heading) or row.kind not in ("line", "subtotal") or not row.label or row.label in seen
+                or not any(_figure(row, col) is not None for col, _i, _m in columns)):
             continue
         figures = [f"{iso}: {_figure(row, col) * multiplier:,.0f} yuan" for col, iso, _m in columns if _figure(row, col)]
         text = f"{row.label}" + (f" ({'; '.join(figures)})" if figures else "")
-        if len(re.findall(r"[一-鿿A-Za-z]", text)) >= 8:
+        # the label decides, not the figures after it: a tax is three characters ("企业所得税" is five) and the old count of eight letters in the whole text, "yuan" included, lost it
+        if len(re.findall(r"[一-鿿A-Za-z]", row.label)) >= 2:
             seen.add(row.label)
             contract.notes.append({"id": f"{account}|note|{len(contract.notes) + 1}", "kind": "other_consideration", "text": text[:NOTE_CHARS], "period": None,
                                    "sheet": bridge.sheet, "row": row.row})

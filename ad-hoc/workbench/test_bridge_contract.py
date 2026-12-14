@@ -183,6 +183,67 @@ class Contract(unittest.TestCase):
         self.assertEqual([(f["ref"], f["id"], f["value"]) for f in self.c.facts], [(f["ref"], f["id"], f["value"]) for f in again.facts])
 
 
+def exposure_rows(heading=True):
+    """The shape of the real example (neon's reading of it, 2026-12-14): the adjusted figure is a total, a revenue line and the margins follow it, and under the
+    "other considerations" heading come lines named in two or three characters and a total of their own (a SUM) that the table does not add to the adjusted figure."""
+    rows = [
+        row(4, "Reported EBITDA", (1000, 1200, 700)),
+        row(5, "Adjustments", (None, None, None), "header"),
+        row(6, "Impairment of receivables", (-40, 10, 5)),
+        row(7, "Cut-off accruals", (-50, 20, 5)),
+        row(8, "Adjusted EBITDA", (910, 1230, 710), "subtotal"),
+        row(9, "Adjusted revenue", (9000, 9500, 6000)),
+        row(10, "Adjusted EBITDA margin", (0.1, 0.13, 0.12), fmt={c: "0.0%" for c in COLS}),
+    ]
+    if heading:
+        rows.append(row(11, "Other considerations", (None, None, None), "header"))
+    rows += [
+        row(12, "增值税", (50, 60, 70)),
+        row(13, "企业所得税", (20, 25, 30)),
+        row(14, "Total tax exposure", (70, 85, 100), "subtotal"),
+    ]
+    return rows
+
+
+class TheTotalAndTheConsiderations(unittest.TestCase):
+    """neon, 2026-12-14, on the real example: the last total of the sheet was the tax exposure under "other considerations", so the adjusted EBITDA became support, the
+    lines between the two components and the detail check a mismatch in every period."""
+
+    def setUp(self):
+        self.c = BC.build_bridge_contract(bridge(rows=exposure_rows()), "QoE")
+
+    def lines(self, role, period=P24):
+        return sorted(f["line"] or "(total)" for f in self.c.facts if f["period"] == period and f["role"] == role)
+
+    def test_the_total_is_the_last_one_above_the_heading_and_not_the_exposure_under_it(self):
+        self.assertEqual(self.c.total(P24), 1_230_000.0)
+        total = next(f for f in self.c.facts if f["period"] == P24 and f["role"] == "total")
+        self.assertEqual((total["name"], total["address"]), ("Adjusted EBITDA", "E8"))
+
+    def test_the_lines_above_the_total_are_its_components_and_the_detail_check_passes(self):
+        self.assertEqual(self.lines("component"), ["Cut-off accruals", "Impairment of receivables", "Reported EBITDA"])
+        self.assertEqual({k["period"]: k["status"] for k in self.c.checks if k["kind"] == "detail_vs_total"}, {P23: "pass", P24: "pass", P25: "pass"})
+
+    def test_what_is_under_the_total_is_support_the_exposures_own_total_included(self):
+        self.assertEqual(self.lines("supporting"), ["Adjusted revenue", "Total tax exposure", "企业所得税", "增值税"])
+        self.assertTrue(all(f["stage"] == "not summed" for f in self.c.facts if f["role"] == "supporting"), "nothing under the total is a subtotal of the table's sum")
+
+    def test_the_lines_under_the_heading_are_the_considerations_short_names_and_their_total_too_and_the_revenue_above_it_is_not(self):
+        texts = [n["text"] for n in self.c.notes if n["kind"] == "other_consideration"]
+        self.assertEqual(sorted(t.split(" (")[0] for t in texts), ["Total tax exposure", "企业所得税", "增值税"])
+        self.assertFalse([t for t in texts if "revenue" in t])
+
+    def test_a_table_with_no_heading_takes_its_last_total_as_before(self):
+        c = BC.build_bridge_contract(bridge(rows=exposure_rows(heading=False)), "QoE")
+        self.assertEqual(next(f["name"] for f in c.facts if f["period"] == P24 and f["role"] == "total"), "Total tax exposure")
+
+    def test_a_heading_with_no_total_above_it_leaves_the_last_total_of_the_table_the_total(self):
+        rows = [row(4, "Other considerations", (None, None, None), "header"), row(5, "Reported EBITDA", (100, 110, 60)), row(6, "Adjustment", (-10, -10, -5)),
+                row(7, "Adjusted EBITDA", (90, 100, 55), "subtotal")]
+        c = BC.build_bridge_contract(bridge(rows=rows), "QoE")
+        self.assertEqual(next(f["name"] for f in c.facts if f["period"] == P24 and f["role"] == "total"), "Adjusted EBITDA")
+
+
 class Blocked(unittest.TestCase):
     def reason(self, **kw):
         c = BC.build_bridge_contract(bridge(**kw), "QoE")

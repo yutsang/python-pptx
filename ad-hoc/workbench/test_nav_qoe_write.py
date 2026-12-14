@@ -5,9 +5,9 @@
 What this holds, through run_book on a two-account book with the tick box on and the flag on:
   * the two bridge tables are accounts of their own (`__QoE__`, `__NAV__`) the writer is asked about with the table as evidence, and nothing else is asked of it;
   * only a sentence the verifier passed reaches the page; a wrong figure, a movement across columns of different length and a reason nothing supports are
-    left out and the delivery says so, the last of them as what a person has to supply (BRIDGE_CONTEXT_NEEDED);
-  * a line the person pasted into the page's remark box is a note a sentence may cite, and with it the same reason passes and the delivery says it rests on
-    the person's word;
+    left out and the delivery says so, the last of them as what the databook does not have (BRIDGE_CONTEXT_NEEDED);
+  * a line of guidance a script passes for a page is a note a sentence may cite, and with it the same reason passes and the delivery says it rests on
+    the person's word (the app has no box for it since 2026-12-14);
   * a table that is blocked (no unit, a header that is no period) is drawn and not written about, and the reason is in the delivery;
   * the bridge accounts are no account of the statements: not in the finished list, not marked, not in the overview, not in the deck's own export, not in
     the entity's accounts; the ceilings count them;
@@ -134,7 +134,8 @@ class Written(Run):
         left = next(f for f in result.delivery["findings"] if f["code"] == "BRIDGE_SENTENCES_LEFT_OUT")
         self.assertIn("AMOUNT_UNMATCHED", left["message"])
         needed = next(f for f in result.delivery["findings"] if f["code"] == "BRIDGE_CONTEXT_NEEDED")
-        self.assertIn("remark box", needed["message"])
+        self.assertIn("supports, so they are left out of the page", needed["message"])
+        self.assertNotIn("remark box", needed["message"], "the app has no remark box any more: the message must not send the reader to one")
 
     def test_a_remark_the_person_pasted_is_a_note_the_reason_can_cite(self):
         def plan(contract):
@@ -199,6 +200,68 @@ class Written(Run):
         plain = self.run_book(Script(lambda c: [], None), tick=False)[0]
         self.assertEqual([p.get("projTitle") for p in self.pages(result)[:-2]], [p.get("projTitle") for p in self.pages(plain)],
                          "the statements' pages are the ones of the run without the pages")
+
+    # neon, 2026-12-14: six more places walked every contract or candidate of the session and took `__QoE__` and `__NAV__` for accounts of the statements. One test each,
+    # so that taking any one filter out is seen by its own test.
+    def pages_session(self):
+        script = Script(lambda c: qoe_claims(c), nav_claims)
+        work = self.run_book(script)[1]
+        source = work.source
+        self.assertTrue(all(source.contracts[k].periods for k in ("__QoE__", "__NAV__")), "the pages' contracts are there, with periods: the filter is what keeps them out")
+        return work, source
+
+    def test_the_pairing_with_the_financials_counts_the_statements_only(self):
+        from fdd_utils.agent import tools as T
+        _work, source = self.pages_session()
+        counted = sum(1 for k, c in source.contracts.items() if not k.startswith("__") and c.periods
+                      and (c.check(c.periods[-1], "total_vs_financials") or {}).get("status") in ("pass", "mismatch"))
+        self.assertEqual(T.financials_pairing(source)["compared"], counted, "the two pages' CHECK rows pass and would raise the count by two")
+
+    def test_what_the_session_read_lists_the_statements_only(self):
+        from fdd_utils.agent import tools as T
+        _work, source = self.pages_session()
+        self.assertEqual([a["account"] for a in T.inspect_sources(source)["accounts"] if a["account"].startswith("__")], [])
+
+    def test_the_draft_cards_and_the_status_are_the_statements_only(self):
+        work, _source = self.pages_session()
+        self.assertEqual([v["account"] for v in work.candidates_view() if v["account"].startswith("__")], [])
+        self.assertEqual([k for k in work.status()["candidates"] if k.startswith("__")], [])
+
+    def test_the_numerical_summary_is_of_the_statements_only(self):
+        from fdd_utils.agent import summary as SM
+        _work, source = self.pages_session()
+        self.assertEqual([r["account"] for r in SM.build_numerical_summary(source)["rows"] if r["account"].startswith("__")], [])
+
+    def test_the_escalation_model_is_not_asked_to_read_the_pages_drafts_as_a_statements_account(self):
+        from unittest import mock
+        work, _source = self.pages_session()
+        asked = []
+
+        class Reviewer:
+            def __init__(self, *a, **k):
+                pass
+
+            def review_draft(self, key):
+                asked.append(key)
+                return {"status": "ok"}
+        with mock.patch("fdd_utils.agent.workspace.AgentController", Reviewer):
+            work.review_pass()
+        self.assertEqual([k for k in asked if k.startswith("__")], [])
+        self.assertTrue(asked, "and the statements' drafts are still read")
+
+    def test_an_export_of_every_candidate_is_the_statements_deck_and_the_pages_are_added_after_it_is_saved(self):
+        from unittest import mock
+
+        from fdd_utils.agent import tools as T
+        _work, source = self.pages_session()
+        candidate_type = type(source.candidates["__QoE__"])
+        # the book's second account is not validated in this fixture, and the export tool refuses an unvalidated one before it exports
+        with mock.patch.object(candidate_type, "validated", new_callable=mock.PropertyMock, return_value=True), \
+                mock.patch("fdd_utils.agent.export.export_session_deck") as export:
+            export.return_value = {}
+            T.export_candidate(source)
+        self.assertEqual([a for a in export.call_args[0][1] if a.startswith("__")], [])
+        self.assertTrue(export.call_args[0][1], "and the statements are still there")
 
     def test_the_ceilings_count_the_pages_accounts(self):
         ticked = self.run_book(Script(lambda c: [], None))[1]

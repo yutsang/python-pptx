@@ -439,8 +439,7 @@ def render_ai_generation_section(session_state: Any, get_model_display_name) -> 
 
 def _render_bridge_pages(session_state: Any) -> None:
     """The QoE and NAV pages' commentary (agent.nav_qoe and the "inc NAV&QoE" box): what passed, what the delivery will say about the rest, and a button to write
-    them again after the remark boxes of the left panel were filled in (the statements' accounts are not written again). Nothing is drawn when the book was not
-    run with the pages."""
+    them again (the statements' accounts are not written again). Nothing is drawn when the book was not run with the pages."""
     work = session_state.get("agent_work")
     if work is None:
         return
@@ -460,7 +459,7 @@ def _render_bridge_pages(session_state: Any) -> None:
         for code, severity, message in findings:
             (st.warning if severity == "review" else st.caption)(f"{code}: {message}")
         if st.button("Write the NAV and QoE pages again", key="nav_qoe_rewrite", use_container_width=True,
-                     help="Uses what is in the two remark boxes under the tick box in the left panel. The statements' accounts are not written again."):
+                     help="The agent writes the two pages again, for a draft that did not come out or after the workbook changed. The statements' accounts are not written again."):
             remarks = {key: text for key, text in (session_state.get("account_comments") or {}).items() if key.startswith("__") and str(text or "").strip()}
             with st.spinner("Writing the NAV and QoE pages again..."):
                 nav_qoe.write(work, remarks)

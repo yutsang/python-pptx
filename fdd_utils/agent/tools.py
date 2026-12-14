@@ -90,8 +90,8 @@ PAIRING_FLOOR = 0.7
 
 def financials_pairing(session: SourceSession) -> Dict[str, Any]:
     compared = agreeing = 0
-    for contract in session.contracts.values():
-        if not contract.periods:
+    for key, contract in session.contracts.items():
+        if not contract.periods or str(key).startswith("__"):          # the QoE and NAV tables (agent.nav_qoe) are checked by their own CHECK row, not a statement's pairing
             continue
         check = contract.check(contract.periods[-1], ec.CHECK_TOTAL_VS_FINANCIALS) or {}
         if check.get("status") in (ec.PASS, ec.MISMATCH):
@@ -108,6 +108,8 @@ def inspect_sources(session: SourceSession) -> Dict[str, Any]:
     hidden = list((session.digest or {}).get("hidden_sheets") or [])
     accounts = []
     for key, contract in session.contracts.items():
+        if str(key).startswith("__"):                    # the QoE and NAV tables are not tabs of the databook the session read
+            continue
         decision = session.selection.by_key().get(key) if session.selection is not None else None
         matrix = contract.status_matrix()
         counts: Dict[str, int] = {}
@@ -251,7 +253,7 @@ def export_candidate(session: SourceSession, out_path: str = "", accounts: Optio
     """`first_generation` is passed only by export_first_generation (not a model-facing argument). A first generation may carry a
     draft the gate did not accept (drafts_to_mark): its rejected sentences are marked and the delivery decision blocks."""
     from .export import export_session_deck
-    chosen = [_account(session, a) for a in accounts] if accounts else list(session.candidates)
+    chosen = [_account(session, a) for a in accounts] if accounts else [a for a in session.candidates if not str(a).startswith("__")]
     if not chosen:
         raise ToolError("NO_CANDIDATE", "nothing to export: validate a candidate first")
     markable = set(drafts_to_mark(session)) if first_generation else set()

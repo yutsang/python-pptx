@@ -46,7 +46,7 @@ def _status_flags(contract: ec.EvidenceContract, period: str) -> List[str]:
 def build_numerical_summary(session: Any, accounts: Optional[List[str]] = None) -> Dict[str, Any]:
     """Rows, rendered lines, and the count of printed numbers that resolve to a fact."""
     rows: List[Dict[str, Any]] = []
-    keys = [session.resolve_account(a) or a for a in (accounts or list(session.contracts))]
+    keys = [session.resolve_account(a) or a for a in (accounts or [k for k in session.contracts if not str(k).startswith("__")])]
     for key in keys:
         contract = session.contracts.get(key)
         if contract is None:

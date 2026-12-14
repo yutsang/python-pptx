@@ -67,10 +67,19 @@ def contract_lines(found):
         for f in contract.facts:
             roles[f["role"]] = roles.get(f["role"], 0) + 1
         out.append(f"   facts={len(contract.facts)} by role {roles}; notes={len(contract.notes)}; derived={len(contract.derived)}; visible rows={len(br.visible_rows())} of {len(br.rows)}")
+        # which row became the total, and where the "other considerations" heading, the subtotals and the per cent rows are: sheet row numbers, to be read against the tab (no labels)
+        total = next((f for f in contract.facts if f["role"] == "total"), None)
+        shown = br.visible_rows()
+        heading = br.consideration_heading()
+        out.append(f"   total row: {total['row'] if total else None}; 'other considerations' heading row: {heading if heading else 'none found'}; "
+                   f"subtotal rows: {[r.row for r in shown if r.kind == 'subtotal']}; per cent rows: {[r.row for r in shown if any('%' in f for f in (r.formats or {}).values())]}; "
+                   f"notes: {sorted({n['kind'] for n in contract.notes})}")
         out.append("   checks: " + ", ".join(f"{k['kind']}@{k['period']}={k['status']}" for k in contract.checks))
         out.append("   permissions: " + ", ".join(f"{p}: detail={v.get('detail_basis')} movement={v.get('compute_movement')}" for p, v in contract.permissions.items()))
         for issue in contract.issues:
-            out.append(f"   issue {issue['severity']} {issue['code']}: {str(issue['message'])[:160]}")
+            # the ratio rows' message names the rows (labels of the databook): not printed, the row numbers above say which they are
+            message = "(row names withheld; see 'per cent rows' above)" if issue["code"] == "BRIDGE_RATIO_ROWS_NOT_CITABLE" else str(issue["message"])[:160]
+            out.append(f"   issue {issue['severity']} {issue['code']}: {message}")
         if not contract.issues:
             out.append("   issues: none")
     return out

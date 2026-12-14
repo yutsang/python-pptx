@@ -556,7 +556,7 @@ class WorkSession:
         (accepted, or carried with its rejected sentences marked) once and marks what it objects to; see
         AgentController.review_draft. Returns {account: status}."""
         markable = set(T.drafts_to_mark(self.source))
-        keys = [k for k in (accounts or list(self.source.candidates)) if k in self.source.candidates
+        keys = [k for k in (accounts or list(self.source.candidates)) if k in self.source.candidates and not str(k).startswith("__")
                 and (k in markable or (self.source.candidates[k].accepted and self.source.candidates[k].validated))]
         controller = AgentController(self.source, self._router(), budget=self.budget or _default_budget(),
                                      language=self.source.language, memory=Memory(), prepare=True)
@@ -754,6 +754,8 @@ class WorkSession:
         out = []
         blocking = {i.account: i for i in self.memory.issues.values() if i.severity == "blocking" and not i.resolved and i.account}
         for key, candidate in self.source.candidates.items():
+            if str(key).startswith("__"):                # the QoE and NAV pages' drafts are read through nav_qoe, not as a statement's account
+                continue
             text = cl.render_claims(candidate.claims)
             before = self.base_text(key)
             old_sentences, new_sentences = _sentences(before), _sentences(text)

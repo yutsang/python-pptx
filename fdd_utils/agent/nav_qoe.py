@@ -3,8 +3,9 @@
 A ticked book gets two pages after the others (pptx/bridge_slides.py): the QoE table and the NAV table, drawn from the cells of the databook (workbook/bridges.py).
 Each table is also an evidence contract (ai/bridge_contract.py, the accounts `__QoE__` and `__NAV__`), so the agent writes the page's commentary the way it writes an
 account's, and every sentence is held to the cells it cites. Only the sentences the verifier passed reach the page; the others are left out and the delivery lists
-them, and the ones that say WHY or what lies beyond the table (nothing in the databook supports them) are listed as what a person has to supply (BRIDGE_CONTEXT_NEEDED):
-the page's remark box (T3) becomes notes of kind person_remark that a sentence may cite.
+them, and the ones that say WHY or what lies beyond the table (nothing in the databook supports them) are listed as what the databook does not have (BRIDGE_CONTEXT_NEEDED).
+A person's remark for a page (guidance under `__QoE__` / `__NAV__`) is still read as notes of kind person_remark that a sentence may cite, but the app has no box for it
+since 2026-12-14 (the owner did not want one): only a script that passes guidance reaches it.
 
 Two switches, both needed. agent.nav_qoe (config, off) is the kill switch; the tick box "inc NAV&QoE" of the left panel (session.include_bridges) is the
 person's choice for this book. With either off nothing here runs: no search, no contract, no page, no finding, and the deck is the one it always was.
@@ -16,7 +17,7 @@ from typing import Any, Dict, List, Optional, Tuple
 KINDS = ("QoE", "NAV")
 ACCOUNT_OF = {"QoE": "__QoE__", "NAV": "__NAV__"}
 #: what the writer is told about a page, by language: the table's structure and the order of the paragraph. No figure and no client's word (the figures are the
-#: table's, and what lies beyond it is the person's, through the page's remark box).
+#: table's, and what lies beyond it is not said unless a note of the evidence says it).
 _BRIEF = {
     "Chi": {
         "QoE": ("这是盈利质量分析（QoE）页的评论，表格已在页面上，数字全部来自databook里的那张表。表的结构：从报告的EBITDA出发，加上管理层判断的各项调整，得到调整后的EBITDA，"
@@ -160,7 +161,7 @@ def commentary_from(session: Any) -> Tuple[Dict[str, List[str]], List[tuple]]:
             commentary[kind] = passed
         if needs:
             findings.append(("BRIDGE_CONTEXT_NEEDED", "review", f"the {kind} page: {len(needs)} sentence(s) give a reason or a fact beyond the table that nothing in the databook "
-                             "supports, so they are left out. Put the fact in the page's remark box (one line each) and write the page again: "
+                             "supports, so they are left out of the page: "
                              + " | ".join(t[:90] for t in needs[:4])))
         others = [(t, c) for t, c in left_out if "CAUSE_UNSUPPORTED" not in c]
         if others:
@@ -169,7 +170,7 @@ def commentary_from(session: Any) -> Tuple[Dict[str, List[str]], List[tuple]]:
         if not passed:
             findings.append(("BRIDGE_NOT_WRITTEN", "review", f"no sentence for the {kind} page passed the verifier"))
         if passed and any(n.get("origin") == "person" for n in contract.notes):
-            findings.append(("BRIDGE_PERSON_REMARK", "info", f"the {kind} page's remark box is in its evidence: a sentence that cites it rests on the person's word, not on the databook"))
+            findings.append(("BRIDGE_PERSON_REMARK", "info", f"the {kind} page has a person's remark in its evidence: a sentence that cites it rests on the person's word, not on the databook"))
     return commentary, findings
 
 

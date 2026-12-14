@@ -30,6 +30,10 @@ MAX_COLS = 12
 #: the CHECK row of a bridge reads 0 up to rounding of the unit the table is in (thousands)
 CHECK_TOLERANCE = 0.5
 
+#: the heading of the lines a bridge lists under its adjusted figure without adding them. ai/bridge_contract.py reads it too: the adjusted figure is the last total ABOVE
+#: this heading, because the tax or other exposure listed under it has a total of its own (a SUM) and is not what the table adjusts to (neon, 2026-12-14, the real example)
+CONSIDERATIONS = re.compile(r"other\s+considerations?|其他考虑|其他事项|其他考慮", re.I)
+
 #: label classes, listed from the most specific to the least: a label counts for the FIRST class it matches, so one cell is never two pieces of evidence.
 #: A tab is a candidate for a kind when it has the kind's key class and at least MIN_CLASSES distinct classes in all. Left out on purpose: "示意性调整"
 #: (it heads a column of the period tab of almost every databook) and a total of equity (every balance sheet has one); the Financials tab itself, which
@@ -39,12 +43,12 @@ _CLASSES: Dict[str, Dict[str, "re.Pattern[str]"]] = {
         "adjusted": re.compile(r"adjusted\s+ebitda|调整后\s*ebitda|ebitda\s*调整后|调整后息税|調整後\s*ebitda", re.I),
         "normalised": re.compile(r"normali[sz]|正常化|标准化", re.I),
         "quality": re.compile(r"quality\s+of\s+earnings|盈利质量|盈利品质|盈利質量|\\bqoe\\b", re.I),
-        "considerations": re.compile(r"other\s+considerations?|其他考虑|其他事项|其他考慮", re.I),
+        "considerations": CONSIDERATIONS,
         "ebitda": re.compile(r"ebitda|息税折旧摊销前|息税折旧|息稅折舊", re.I),
     },
     "NAV": {
         "adjusted": re.compile(r"adjusted\s+(?:nav|net\s+assets?)|调整后净资产|調整後淨資產|示意性调整后净资产", re.I),
-        "considerations": re.compile(r"other\s+considerations?|其他考虑|其他事项|其他考慮", re.I),
+        "considerations": CONSIDERATIONS,
         "nav": re.compile(r"net\s+assets?|\\bnav\\b|净资产|淨資產", re.I),
     },
 }
@@ -111,6 +115,11 @@ class Bridge:
 
     def hidden_with_values(self) -> List[BridgeRow]:
         return [r for r in self.rows if r.hidden and any(v not in (None, 0, 0.0) for v in r.values.values())]
+
+    def consideration_heading(self) -> Optional[int]:
+        """The sheet row of the heading of the lines the table lists without adding them ("Other considerations"), among the rows a reader sees; None when it has none.
+        The contract builder asks the table for it, so ai/ does not import this reader (test_bridges.TheFlag)."""
+        return next((r.row for r in self.visible_rows() if r.label and CONSIDERATIONS.search(r.label)), None)
 
     def visible_rows(self) -> List[BridgeRow]:
         """The rows a reader of the workbook sees: not hidden, not blank, not the CHECK row. The page draws these and the contract's figures come from these,
