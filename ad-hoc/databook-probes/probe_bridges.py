@@ -75,6 +75,8 @@ def contract_lines(found):
         out.append(f"   total row: {total['row'] if total else None}; 'other considerations' heading row: {heading if heading else 'none found'}; "
                    f"subtotal rows: {[r.row for r in shown if r.kind == 'subtotal']}; per cent rows: {[r.row for r in shown if any('%' in f for f in (r.formats or {}).values())]}; "
                    f"notes: {sorted({n['kind'] for n in contract.notes})}")
+        ratios = [d for d in contract.derived if d["kind"] == "ratio"]
+        out.append(f"   stated ratios: {len(ratios)} figure(s) from per cent rows; worked again from two rows: {sum(1 for d in ratios if d['inputs'])}; not valid: {sum(1 for d in ratios if not d['valid'])}")
         components = sorted({f["row"] for f in contract.facts if f["role"] == "component"})
         out.append(f"   component rows: {components}; supporting rows: {sorted({f['row'] for f in contract.facts if f['role'] == 'supporting'})}")
         # what each formula of the table reads on its own sheet (row numbers only: no label, no figure, no other sheet's name): the structure the contract's components follow
@@ -87,9 +89,7 @@ def contract_lines(found):
         out.append("   checks: " + ", ".join(f"{k['kind']}@{k['period']}={k['status']}" for k in contract.checks))
         out.append("   permissions: " + ", ".join(f"{p}: detail={v.get('detail_basis')} movement={v.get('compute_movement')}" for p, v in contract.permissions.items()))
         for issue in contract.issues:
-            # the ratio rows' message names the rows (labels of the databook): not printed, the row numbers above say which they are
-            message = "(row names withheld; see 'per cent rows' above)" if issue["code"] == "BRIDGE_RATIO_ROWS_NOT_CITABLE" else str(issue["message"])[:160]
-            out.append(f"   issue {issue['severity']} {issue['code']}: {message}")
+            out.append(f"   issue {issue['severity']} {issue['code']}: {str(issue['message'])[:160]}")
         if not contract.issues:
             out.append("   issues: none")
     return out

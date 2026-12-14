@@ -18,7 +18,7 @@ c46dc246898f2d48  ad-hoc/databook-probes/inspect_financials_structure.py
 4690e0dac87fb38e  ad-hoc/databook-probes/inspect_mapping_patterns.py
 15c38a60779e0b41  ad-hoc/databook-probes/inspect_stage_labels.py
 a9e22bc530884a93  ad-hoc/databook-probes/probe_adjustment_bridge.py
-c7feab26cab42d8f  ad-hoc/databook-probes/probe_bridges.py
+dbcfbe9a420a82ae  ad-hoc/databook-probes/probe_bridges.py
 023a14cc47cc1e6d  ad-hoc/databook-probes/probe_financials_extraction.py
 e09659e0dc041bac  ad-hoc/databook-probes/probe_house_style_delta.py
 0b1224da44abb240  ad-hoc/databook-probes/probe_nil_period_rewrite.py
@@ -97,7 +97,7 @@ f75bbcb16a629c8e  ad-hoc/workbench/test_app_book.py
 93c8a12adde24845  ad-hoc/workbench/test_baseline_pack.py
 cda039ee17153432  ad-hoc/workbench/test_baseline_snapshot.py
 42d47c6bdd072329  ad-hoc/workbench/test_book.py
-307686036abbd6e3  ad-hoc/workbench/test_bridge_contract.py
+4ba817197c9aa5d0  ad-hoc/workbench/test_bridge_contract.py
 8f7e81f56a91c35a  ad-hoc/workbench/test_bridges.py
 334b4912513b2b78  ad-hoc/workbench/test_buyside.py
 4fb3c7a8f756b2d8  ad-hoc/workbench/test_chat_lookup.py
@@ -149,7 +149,7 @@ af9a68824ad21a54  ad-hoc/workbench/test_tab_context.py
 e019b0fefebc400e  ad-hoc/workbench/test_text_transfer.py
 aeb8855218ccbc60  ad-hoc/workbench/test_ui_jobs.py
 1445790a8b9870df  ad-hoc/workbench/test_variants_build.py
-a8e978cda5815d09  ad-hoc/workbench/test_verifier_corpus.py
+1ca494fd4e2de74d  ad-hoc/workbench/test_verifier_corpus.py
 c4f388463da35639  ad-hoc/workbench/test_verify_update.py
 34ce76f9c6fb357a  ad-hoc/workbench/test_workbench_connectivity.py
 a4f16cef3853d792  ad-hoc/workbench/test_workspace.py
@@ -190,7 +190,7 @@ a84abc305c47f663  fdd_utils/agent/issues.py
 5304d9a04a1576cb  fdd_utils/agent/layout.py
 f2d44aa664d79241  fdd_utils/agent/layout_pass.py
 4430d127323d844d  fdd_utils/agent/lengths.py
-7da415a8cc83d820  fdd_utils/agent/nav_qoe.py
+7c7aa526de78466c  fdd_utils/agent/nav_qoe.py
 5daf4cdc4fa1e8c2  fdd_utils/agent/overview.py
 6338bc8c012670c8  fdd_utils/agent/overview_fit.py
 e88d25966e8f568e  fdd_utils/agent/playbooks.py
@@ -204,8 +204,8 @@ b18d9e9dae448643  fdd_utils/agent/summary.py
 7df31f64b2e31af9  fdd_utils/agent/updates.py
 fe479054420414aa  fdd_utils/agent/workspace.py
 08382465795c3f7e  fdd_utils/ai/__init__.py
-8b57c7312b647931  fdd_utils/ai/bridge_contract.py
-e635465eeb1aebaf  fdd_utils/ai/claims.py
+e7b019e980b795b7  fdd_utils/ai/bridge_contract.py
+e0619b0dfed25715  fdd_utils/ai/claims.py
 38d7f7c636d93cea  fdd_utils/ai/client.py
 4a3d10c245f82315  fdd_utils/ai/config.py
 0e3a673b077436f2  fdd_utils/ai/evidence_contract.py

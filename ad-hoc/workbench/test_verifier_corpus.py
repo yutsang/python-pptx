@@ -35,6 +35,8 @@ sys.path.insert(0, str(HERE))
 
 from fdd_utils.ai import claims as cl  # noqa: E402
 from test_claims import P1, P2, build, ref  # noqa: E402  (the fixture helpers only: no test class is taken over)
+from fdd_utils.ai import bridge_contract as BC  # noqa: E402
+from test_bridge_contract import bridge, interleaved_rows  # noqa: E402  (the QoE table of agent.nav_qoe, made by hand)
 
 Case = namedtuple("Case", "id source fixture text cites periods want kind extra")
 
@@ -122,10 +124,18 @@ def _revenue_three_years():
     return _with_moves(build(rows, statement="IS", periods=P3, account="营业收入", sheet="Rev", notes=None))
 
 
+def _qoe_with_a_wrong_ratio():
+    rows = interleaved_rows()
+    next(r for r in rows if r.label == "Normalised EBITDA margin").values = {"D": 0.2, "E": 0.129, "F": 0.118}     # the cell says 20.0%, the two rows it divides give 10.2%
+    return rows
+
+
 CASH_CN = (("银行存款", {P1: 4_000_000, P2: 4_570_000}), ("其他货币资金", {P1: 3_000_000, P2: 3_331_000}))
 CASH_THREE = (("银行存款", {P1: 4_000_000, P2: 4_570_000}), ("其他货币资金", {P1: 3_000_000, P2: 3_000_000}), ("库存现金", {P1: 0, P2: 331_000}))
 
 FIXTURES = {
+    "qoe_ratios": lambda: BC.build_bridge_contract(bridge(rows=interleaved_rows()), "QoE"),
+    "qoe_ratio_that_is_not_its_inputs": lambda: BC.build_bridge_contract(bridge(rows=_qoe_with_a_wrong_ratio()), "QoE"),
     "tax": _tax,
     "ar_policy_notes": lambda: build(notes=["房屋建筑物按直线法20年折旧，预计净残值率10%；土地使用权按直线法20年摊销，预计净残值率5.75%。", "本公司按预期信用损失模型计提坏账准备"]),
     "ar_plain": lambda: build(notes=[]),
@@ -168,6 +178,8 @@ def cites_of(c, spec):
             out += [d["ref"] for d in c.derived if d.get("kind") == cl.KIND_MOVEMENT and not d.get("line")]
         elif isinstance(item, tuple) and item[0] == "note":
             out.append(c.notes[item[1]]["ref"])
+        elif isinstance(item, tuple) and item[0] == "ratio":                # ("ratio", period, the row's label): a ratio the table states
+            out.append(next(d["ref"] for d in c.derived if d.get("kind") == cl.KIND_RATIO and d["period"] == item[1] and d["line"] == item[2]))
         elif isinstance(item, tuple):
             out.append(ref(c, item[0], item[1]))
         else:
@@ -194,7 +206,27 @@ DEF = "截至2025年12月31日，未分配利润为累计亏损{bal}万元，较
 GA = "2025年度管理费用为233.4万元，较上年增加264.3万元"
 REV_CITES = (*P3, "moves_total")
 
+QP23, QP24 = "2023-12-31", "2024-12-31"
+MARGIN = "Normalised EBITDA margin"
+R_RATIO = "review of 42dae4e (neon, 2026-12-14): the QoE page's EBITDA% rows"
+M23, M24 = ("ratio", QP23, MARGIN), ("ratio", QP24, MARGIN)
 CASES = [
+    # a ratio the table states (agent.nav_qoe): its figure is the cell's, bound by its period; a wrong figure, a wrong period, a wrong direction and a ratio that is not its own inputs are refused
+    case("ratio_stated_flat", R_RATIO, "qoe_ratios", "In FY2024 the normalised EBITDA margin was 12.9%.", (M24,), [QP24], verified()),
+    case("ratio_two_periods_each_before_its_figure", R_RATIO, "qoe_ratios", "In FY2023 the normalised EBITDA margin was 10.2% and in FY2024 it was 12.9%.", (M23, M24), [QP23, QP24], verified()),
+    case("ratio_in_chinese", R_RATIO, "qoe_ratios", "2024年度正常化EBITDA率为12.9%。", (M24,), [QP24], verified()),
+    case("ratio_written_as_a_share_of_revenue", R_RATIO, "qoe_ratios", "In FY2024 normalised EBITDA was 12.9% of normalised revenue.", (M24,), [QP24], verified()),
+    case("ratio_that_rose_with_the_two_periods_cited", R_RATIO, "qoe_ratios", "In FY2023 the normalised EBITDA margin was 10.2% and in FY2024 it rose to 12.9%.", (M23, M24), [QP23, QP24], verified()),
+    case("ratio_up_in_points_english", R_RATIO, "qoe_ratios", "In FY2024 the normalised EBITDA margin was 12.9%, up 2.7 percentage points on FY2023.", (M23, M24), [QP23, QP24], verified()),
+    case("ratio_up_in_points_chinese", R_RATIO, "qoe_ratios", "2024年度正常化EBITDA率为12.9%，较2023年度上升2.7个百分点。", (M23, M24), [QP23, QP24], verified()),
+    case("ratio_a_wrong_figure", R_RATIO, "qoe_ratios", "In FY2024 the normalised EBITDA margin was 13.9%.", (M24,), [QP24], refused("PERCENT_UNMATCHED")),
+    case("ratio_of_the_other_period", R_RATIO, "qoe_ratios", "In FY2023 the normalised EBITDA margin was 12.9%.", (M23, M24), [QP23, QP24], refused("WRONG_PERIOD")),
+    case("ratio_that_rose_called_a_fall", R_RATIO, "qoe_ratios", "In FY2023 the normalised EBITDA margin was 10.2% and in FY2024 it fell to 12.9%.", (M23, M24), [QP23, QP24], refused("SIGN_ERROR")),
+    case("ratio_up_in_points_that_is_not_the_difference", R_RATIO, "qoe_ratios", "In FY2024 the normalised EBITDA margin was 12.9%, up 3.7 percentage points on FY2023.", (M23, M24), [QP23, QP24], refused("PERCENT_UNMATCHED")),
+    case("ratio_down_in_points_chinese_when_it_rose", R_RATIO, "qoe_ratios", "2024年度正常化EBITDA率为12.9%，较2023年度下降2.7个百分点。", (M23, M24), [QP23, QP24], refused("SIGN_ERROR")),
+    case("ratio_a_rate_of_growth_is_not_a_ratio", R_RATIO, "qoe_ratios", "In FY2024 the normalised EBITDA margin grew 12.9%.", (M24,), [QP24], refused("DIRECTION_UNSUPPORTED")),
+    case("ratio_cited_by_no_one", R_RATIO, "qoe_ratios", "In FY2024 the normalised EBITDA margin was 12.9%.", (QP24,), [QP24], refused("PERCENT_UNMATCHED")),
+    case("ratio_the_table_does_not_make_from_its_rows", R_RATIO, "qoe_ratio_that_is_not_its_inputs", "In FY2023 the normalised EBITDA margin was 20.0%.", (M23,), [QP23], refused("DERIVED_NOT_VALID")),
     # a reason beyond the lines is a cause; the lines that make a balance up are not
     case("tax_lines_are_not_a_cause", R1207, "tax", "主要系应付房产税106.6万元及土地使用税36.8万元。", ((T, "房产税"), (T, "应付土地使用税")), [T], verified()),
     case("tax_a_reason_beyond_the_lines_is_a_cause", R1207, "tax", "主要系房产税106.6万元及土地使用税36.8万元未及时缴纳所致。", ((T, "房产税"), (T, "应付土地使用税")), [T], refused("CAUSE_UNSUPPORTED")),

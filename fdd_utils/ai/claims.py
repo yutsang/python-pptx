@@ -54,6 +54,9 @@ KIND_SHARE = "share"
 KIND_SUM = "sum"
 KIND_DIFFERENCE = "difference"
 KIND_ANNUALIZED = "annualized"
+#: a ratio a table states itself (an EBITDA margin on the QoE page): its figure is the table's cell, and when the sheet divides two rows Python divides the same two facts
+#: and the ratio is valid only if they agree. A sentence quotes it flatly or as a change between periods; it is no share of the account's total (agent.nav_qoe)
+KIND_RATIO = "ratio"
 
 LINEAR_ANNUALIZATION_NOTE = "linear annualisation of a part-year figure; not a forecast"
 
@@ -132,6 +135,30 @@ def derive_share(contract: EvidenceContract, line: str, period: str) -> Dict[str
         d.update(valid=False, invalid_reason="the tab's detail does not add up to the total in this period")
     elif basis == "ambiguous":
         d["conditions"].append("the detail's nesting is unknown; this is a ratio of one line to the total, not a claim that the lines add up")
+    return _register(contract, d)
+
+
+def derive_stated_ratio(contract: EvidenceContract, line: str, period: str, stated: float, *, numerator: Optional[Dict[str, Any]] = None,
+                        denominator: Optional[Dict[str, Any]] = None, where: str = "") -> Dict[str, Any]:
+    """A ratio the table states in a cell (`stated`, a fraction: 0.102 is 10.2%), as a derived figure a sentence may cite. When the sheet works it out from two
+    rows that are facts here (`numerator`, `denominator`), the two are divided again and the ratio is valid only when they give what the cell says (to 0.05 of a
+    point): a ratio typed over figures that do not make it is the table's, and no sentence is held to it."""
+    d = _base(contract, KIND_RATIO, f"{period}:{line}", period, [period])
+    d["line"] = line
+    d["pct"] = float(stated)
+    d["value"] = None
+    d["where"] = where
+    d["formula"] = f"{line}({period}) as the table states it"
+    if numerator is not None and denominator is not None:
+        names = [str(f.get("name") or f.get("line") or "total") for f in (numerator, denominator)]
+        d["formula"] += f": {names[0]} / {names[1]}"
+        d["inputs"] = [numerator["id"], denominator["id"]]
+        if abs(denominator["value"]) < 1e-9:
+            d.update(valid=False, invalid_reason="the table divides by a zero")
+        else:
+            worked = numerator["value"] / denominator["value"]
+            if abs(worked - float(stated)) > 0.0005:
+                d.update(valid=False, invalid_reason=f"the table states {float(stated) * 100:.1f}% but the two rows it divides give {worked * 100:.1f}%")
     return _register(contract, d)
 
 
@@ -446,7 +473,7 @@ def mention_matches(mention: Dict[str, Any], period: str) -> bool:
 
 
 _QIAN = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*千元")
-_PERCENT = re.compile(r"([-+−－]?)(\d[\d,]*(?:\.\d+)?)\s*(?:%|％|个百分点|百分点)")
+_PERCENT = re.compile(r"([-+−－]?)(\d[\d,]*(?:\.\d+)?)\s*(?:%|％|个百分点|百分点|percentage\s+points?\b|ppts?\b)", re.I)
 
 
 def text_amounts(text: str) -> List[Dict[str, Any]]:
@@ -526,7 +553,7 @@ def text_percents(text: str) -> List[Dict[str, Any]]:
         value = float(written) * (-1.0 if sign == "-" else 1.0)
         start = m.start() if sign else m.start(2)
         out.append({"value": value, "sign": sign, "written": work[start:m.end()], "start": start, "end": m.end(),
-                    "tolerance": 0.5 * (10 ** -decimals), "points": "百分点" in m.group(0)})
+                    "tolerance": 0.5 * (10 ** -decimals), "points": "百分点" in m.group(0) or bool(re.search(r"percentage|ppt", m.group(0), re.I))})
     return out
 
 
@@ -1045,7 +1072,7 @@ def _consecutive_pairs(facts: List[Dict[str, Any]]) -> List[Tuple[Dict[str, Any]
 
 
 def names_of(candidate: Dict[str, Any]) -> str:
-    return {"share": "share", "points": "difference of the two shares"}.get(candidate["kind"], "change")
+    return {"share": "share", "points": "difference of the two shares", "ratio": "ratio the table states"}.get(candidate["kind"], "change")
 
 
 def share_movements(derived: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -1053,7 +1080,7 @@ def share_movements(derived: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     {line, value (fraction of the total, signed), periods, ref}."""
     by_line: Dict[str, List[Dict[str, Any]]] = {}
     for d in derived:
-        if d.get("kind") == KIND_SHARE and d.get("pct") is not None and d.get("line"):
+        if d.get("kind") in (KIND_SHARE, KIND_RATIO) and d.get("pct") is not None and d.get("line"):
             by_line.setdefault(d["line"], []).append(d)
     out = []
     for line, group in by_line.items():
@@ -1152,13 +1179,13 @@ def _subject_of(text: str, word: Dict[str, Any], lead_from: int, c_end: int,
     if best[1]:
         return best[1]
     tail = low[word["end"]:c_end][:16]
-    if re.match(_FIGURE_TAIL + r"个?百分点", tail):
+    if re.match(_FIGURE_TAIL + r"(?:个?百分点|\s*(?:percentage\s+points?|ppts?)\b)", tail):
         return "share"
     if re.match(_FIGURE_TAIL + r"(?:亿|百万|千万|万|千)?元", tail):
         return "amount"
     if re.match(_FIGURE_TAIL + r"[%％]", tail):
         figure = next((kind for start, kind in sorted(percent_kinds) if start >= word["end"]), "change")
-        return "share" if figure in ("share", "points") else "amount"
+        return "share" if figure in ("share", "points", "ratio") else "amount"
     return None
 
 
@@ -2084,7 +2111,8 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
     for d in cited_derived:
         if d.get("pct") is not None:
             signed = d["pct"] * 100
-            pct_candidates.append({"pct": abs(signed), "signed": signed, "kind": "share" if d.get("kind") == KIND_SHARE else "change",
+            pct_candidates.append({"pct": abs(signed), "signed": signed,
+                                   "kind": "share" if d.get("kind") == KIND_SHARE else ("ratio" if d.get("kind") == KIND_RATIO else "change"),
                                    "periods": list(d.get("periods") or [d.get("period")]), "line": d.get("line", ""), "ref": d.get("ref"), "item": d,
                                    "base": d.get("base"), "end": d.get("end")})
     for a_fact, b_fact in pairs:
@@ -2140,9 +2168,11 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
         def fits(c: Dict[str, Any]) -> Tuple[bool, bool, bool]:
             period_ok = (mention is None or any(mention_matches(mention, p) for p in c["periods"])
                          or (reach_latest and latest_declared is not None and c["periods"][-1] == latest_declared))
-            line_ok = named is None or c["kind"] == "change" or _bare(c["line"]) == named
-            # percentage points are the difference of two shares; a percent is a ratio. Neither stands in for the other.
-            kind_ok = span["points"] == (c["kind"] == "points") and (span["points"] or cue is None or cue == c["kind"])
+            # a ratio the table states is bound by its period and its ref, not by a line the sentence names (its label is no line of the account)
+            line_ok = named is None or c["kind"] in ("change", "ratio") or _bare(c["line"]) == named
+            # percentage points are the difference of two shares; a percent is a ratio. Neither stands in for the other. A stated ratio may be written as a share of
+            # something ("EBITDA占收入的10.2%") and as itself, and is not a change.
+            kind_ok = span["points"] == (c["kind"] == "points") and (span["points"] or cue is None or cue == c["kind"] or (c["kind"] == "ratio" and cue == "share"))
             return (period_ok, line_ok, kind_ok)
         best = max(hits, key=fits)
         percent_kinds.append((span["start"], best["kind"]))
@@ -2156,7 +2186,8 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
         if not line_ok:
             fail("WRONG_LINE", "binding", f"the sentence attaches '{span['written']}' to '{named}', but that ratio is {best['line'] or 'the total'}'s")
         if not kind_ok:
-            names = {"share": "share of the total", "change": "change between periods", "points": "difference of two shares in percentage points"}
+            names = {"share": "share of the total", "change": "change between periods", "points": "difference of two shares in percentage points",
+                     "ratio": "ratio the table states"}
             written_as = "percentage points" if span["points"] else ("a percentage" if cue is None else f"a {names[cue]}")
             fail("WRONG_OPERATION", "arithmetic",
                  f"'{span['written']}' is written as {written_as}, but the cited ratio is the {names[best['kind']]}")
@@ -2177,13 +2208,13 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
                 fail("SIGN_ERROR", "arithmetic", f"'{span['written']}' is written as positive, but the cited {names_of(best)} is {signed:.1f}%")
             # An unsigned share of a deduction line (a provision against the receivable) is its magnitude:
             # "坏账准备占比27.3%" is how it is written, and "-27.3%" is also right. Only an explicit sign is held to account.
-            elif (not span["sign"] and best["kind"] in ("change", "points") and signed < -slack
+            elif (not span["sign"] and best["kind"] in ("change", "points", "ratio") and signed < -slack
                   and not sentence_direction and not sentence_neutral):
                 review("PERCENT_SIGN_UNSTATED", "arithmetic",
-                       f"'{span['written']}' fell ({signed:.1f}%) but the sentence states neither a minus sign nor a direction")
+                       f"'{span['written']}' " + ("is negative" if best["kind"] == "ratio" else "fell") + f" ({signed:.1f}%) but the sentence states neither a minus sign nor a direction")
             if best["kind"] == "share" and named is None:
                 review("LINE_UNBOUND", "binding", f"'{span['written']}' is a share but the sentence does not say of which line")
-            if best["kind"] == "share" and mention is None and not step and len(claim_periods) > 1:
+            if best["kind"] in ("share", "ratio") and mention is None and not step and len(claim_periods) > 1:
                 review("PERIOD_UNBOUND", "binding",
                        f"'{span['written']}' is not written under any period and the claim declares {len(claim_periods)}")
         previous_end, previous_bound = span["end"], {"line": named, "cue": cue}
@@ -2503,7 +2534,7 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
     for d in cited_derived:
         if d.get("kind") == KIND_MOVEMENT and not d.get("valid", True) and not any(f.code == "MOVEMENT_NOT_PERMITTED" for f in findings):
             fail("MOVEMENT_NOT_PERMITTED", "binding", f"{d['ref']}: {d.get('invalid_reason')}{_movement_remedy(contract, d)}")
-        if d.get("kind") in (KIND_SHARE, KIND_SUM, KIND_DIFFERENCE, KIND_ANNUALIZED) and not d.get("valid", True):
+        if d.get("kind") in (KIND_SHARE, KIND_SUM, KIND_DIFFERENCE, KIND_ANNUALIZED, KIND_RATIO) and not d.get("valid", True):
             fail("DERIVED_NOT_VALID", "binding", f"{d['ref']}: {d.get('invalid_reason')}")
 
     # -- annualisation ---------------------------------------------------------------------------
@@ -3159,7 +3190,7 @@ def _derived_view(d: Dict[str, Any]) -> Dict[str, Any]:
     # No percentage over 1,000%: the base is a few hundred yuan and "增幅3326.2%" tells the reader nothing the two amounts do not (a client deck,
     # 2026-12-10). The writer is not offered one; the movement itself stays in the evidence.
     if d.get("pct") is not None and abs(d["pct"]) < 10:
-        out["pct_text"] = f"{d['pct'] * 100:+.1f}%"
+        out["pct_text"] = f"{d['pct'] * 100:.1f}%" if d.get("kind") == KIND_RATIO and d["pct"] >= 0 else f"{d['pct'] * 100:+.1f}%"
     return out
 
 

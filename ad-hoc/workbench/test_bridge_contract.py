@@ -156,12 +156,13 @@ class Contract(unittest.TestCase):
         nav = BC.build_bridge_contract(bridge("NAV", rows=rows, periods={"D": "Dec-23", "E": "Dec-24", "F": "Oct-25"}), "NAV")
         self.assertTrue(all(p["compute_movement"] for k, p in nav.permissions.items() if k != "2023-12-31"))
 
-    def test_the_lines_under_the_total_are_notes_with_their_figures_and_the_ratio_row_is_said_not_to_be_citable(self):
+    def test_the_lines_under_the_total_are_notes_with_their_figures_and_the_ratio_row_is_a_derived_figure(self):
         self.assertEqual([n["kind"] for n in self.c.notes], ["other_consideration"])
         self.assertIn("Tax exposure not provided", self.c.notes[0]["text"])
         self.assertIn("300,000 yuan", self.c.notes[0]["text"])
-        self.assertEqual([i["code"] for i in self.c.issues], ["BRIDGE_RATIO_ROWS_NOT_CITABLE"])
-        self.assertFalse([d for d in self.c.derived if d["kind"] == "share"], "a ratio the table states has no line name a share can bind to")
+        self.assertEqual(self.c.issues, [], "the ratio row is citable now and no longer an issue")
+        self.assertFalse([d for d in self.c.derived if d["kind"] == "share"], "a ratio the table states is no share of the total")
+        self.assertEqual([(d["period"], d["pct"], d["valid"]) for d in self.c.derived if d["kind"] == "ratio"], [(P23, 0.2, True), (P24, 0.25, True), (P25, 0.24, True)])
 
     def test_the_people_remarks_are_notes_one_a_line(self):
         c = BC.build_bridge_contract(bridge(), "QoE", remarks="The impairment relates to a customer that went insolvent in 2024.\n\n  \nThe Tax DD found no exposure above 300k.")
@@ -320,6 +321,50 @@ class TheRealQoEShape(unittest.TestCase):
         c = self.contract(rows)
         self.assertEqual({k["period"]: k["status"] for k in c.checks if k["kind"] == "detail_vs_total"}[P23], "mismatch")
         self.assertIn(11, self.rows_of(c, "component", P23), "by position every line above the total is one: the old reading, and a mismatch is what it says")
+
+
+class TheStatedRatios(unittest.TestCase):
+    """A margin the table states (the EBITDA% rows of the real QoE) is a derived figure of the contract: the cell's figure, worked again from the two rows the sheet divides
+    when they are facts, and valid only when they agree. What a sentence may do with it is in test_verifier_corpus.py (the rows named for the review of 42dae4e)."""
+
+    def ratios(self, rows=None):
+        c = BC.build_bridge_contract(bridge(rows=rows or interleaved_rows()), "QoE")
+        return c, [d for d in c.derived if d["kind"] == "ratio"]
+
+    def test_each_per_cent_row_gives_one_figure_a_period_and_the_movements_keep_their_numbers(self):
+        c, ratios = self.ratios()
+        self.assertEqual(len(ratios), 9)
+        self.assertEqual([d["ref"] for d in c.derived if d["kind"] == "movement"], ["D1", "D2"])
+        self.assertEqual(ratios[0]["ref"], "D3")
+
+    def test_a_ratio_the_sheet_divides_two_rows_for_is_worked_again_from_them(self):
+        c, ratios = self.ratios()
+        d = next(d for d in ratios if d["line"] == "Normalised EBITDA margin" and d["period"] == P24)
+        by_id = {f["id"]: f for f in c.facts}
+        self.assertEqual([(by_id[i]["row"], by_id[i]["period"]) for i in d["inputs"]], [(15, P24), (16, P24)])
+        self.assertTrue(d["valid"])
+        self.assertIn("Normalised adjusted EBITDA / Normalised adjusted revenue", d["formula"])
+
+    def test_a_ratio_typed_into_the_sheet_is_the_cells_and_has_no_inputs(self):
+        _c, ratios = self.ratios()
+        d = next(d for d in ratios if d["line"] == "Reported EBITDA margin" and d["period"] == P24)
+        self.assertEqual((d["inputs"], d["valid"], d["pct"]), ([], True, 0.12))
+
+    def test_a_ratio_that_is_not_what_its_rows_give_is_not_valid_and_says_by_how_much(self):
+        rows = interleaved_rows()
+        next(r for r in rows if r.label == "Normalised EBITDA margin").values = {"D": 0.2, "E": 0.129, "F": 0.118}
+        _c, ratios = self.ratios(rows)
+        d = next(d for d in ratios if d["line"] == "Normalised EBITDA margin" and d["period"] == P23)
+        self.assertFalse(d["valid"])
+        self.assertIn("20.0%", d["invalid_reason"])
+        self.assertIn("10.2%", d["invalid_reason"])
+        self.assertTrue(next(d for d in ratios if d["line"] == "Normalised EBITDA margin" and d["period"] == P24)["valid"], "the other periods are their own")
+
+    def test_the_writer_sees_the_ratio_written_as_the_table_has_it_without_a_sign(self):
+        c, _ratios = self.ratios()
+        view = CL.evidence_view(c)
+        d = next(x for x in view["derived"] if x["kind"] == "ratio" and "Normalised EBITDA margin(2024-12-31)" in x["formula"])
+        self.assertEqual(d["pct_text"], "12.9%")
 
 
 class TheReviewersCommand(unittest.TestCase):

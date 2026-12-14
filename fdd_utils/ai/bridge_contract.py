@@ -11,7 +11,8 @@ The accounts are `__QoE__` and `__NAV__` (the double underscore is the repo's na
   * a subtotal in the middle and the lines under the last total ("other considerations", which the table does not add, and a total of their own) are SUPPORT:
     citable, never part of the detail. The last total is the last one above the "other considerations" heading when the table has one.
   * the CHECK row that read 0 against the Financials is the total's tie (it is why the table was accepted at all).
-  * a ratio the table itself states (a margin, a per cent row) is on the page and not a fact: it is listed as BRIDGE_RATIO_ROWS_NOT_CITABLE.
+  * a ratio the table itself states (a margin, a per cent row) is a derived figure of KIND_RATIO, per period, with the table's own figure: worked again from the two rows its
+    formula divides when both are facts here (valid only if they give the cell's figure), otherwise the cell's own figure with no inputs.
 
 Not here: any sentence, any word about why. A period is read from the column's header (a date, FY2024, 10M24, YTD Oct-24, 2024年1-10月...); where no header can
 be read as a period, or two read as the same one, or the table has no unit, the contract is blocked with the reason, and nothing is written for the page.
@@ -287,15 +288,20 @@ def build_bridge_contract(bridge: Any, kind: str, *, binding: Optional[Dict[str,
                 perm.reasons.append("the two columns cover periods of different length, or the table does not say how long they are; no movement is computed")
         contract.permissions[iso] = perm.to_dict()
         previous = iso
-    # -- what the table states as a ratio itself: not citable yet. A margin or a per cent row needs a line name the verifier can bind a share to (it takes them from
-    #    the account's component labels, and a ratio row is no component); the experiment of 2026-12-14 gave LINE_UNBOUND on every sentence that quoted one. They
-    #    are listed, so the page's commentary is not thought to have missed them.
     from . import claims as CL
-    ratio_rows = sorted({row.label for row in rows for col, _iso, _m in columns if "%" in (row.formats or {}).get(col, "") and row.label})
-    if ratio_rows:
-        contract.issues.append({"code": "BRIDGE_RATIO_ROWS_NOT_CITABLE", "severity": "info",
-                                "message": "rows stated as a ratio in the table (" + "; ".join(ratio_rows[:6]) + ") are on the page but cannot be quoted in its commentary"})
     CL.standard_derived(contract)
+    # -- what the table states as a ratio itself (a margin, a per cent row): a derived figure with the table's own figure, registered after the movements so their D numbers do not
+    #    move. When the sheet divides two rows of the table (=D19/D20) and both are facts here, they are divided again and the ratio is valid only if they give the cell's figure
+    #    (CL.derive_stated_ratio); a ratio with no such formula is the cell's, said so in `where`. A sentence quotes it per period and cites its D (claims.KIND_RATIO).
+    for row in rows:
+        for col, iso, _m in columns:
+            value = row.values.get(col)
+            if value is None or not row.label or "%" not in (row.formats or {}).get(col, ""):
+                continue
+            operands = re.search(r"\$?[A-Z]{1,3}\$?(\d+)\s*/\s*\$?[A-Z]{1,3}\$?(\d+)", re.sub(r"(?:'[^']+'|[A-Za-z0-9_.一-鿿]+)!\$?[A-Z]{1,3}\$?\d+", "", (row.formulas or {}).get(col, "")))
+            at = {f["row"]: f for f in contract.facts if f["period"] == iso}
+            top, bottom = (at.get(int(operands.group(1))), at.get(int(operands.group(2)))) if operands else (None, None)
+            CL.derive_stated_ratio(contract, row.label, iso, float(value), numerator=top, denominator=bottom, where=f"{bridge.sheet}!{col}{row.row}")
     # -- the lines the table does not add: what a sentence may name as a consideration, with its figure ------------------------
     seen = set()
     #    (a line between the total and the heading, such as the revenue the margin is of, is a supporting fact above and not a consideration)
