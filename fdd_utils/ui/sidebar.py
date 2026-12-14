@@ -152,6 +152,22 @@ def _render_admin_panel(session_state: Any) -> None:
             st.rerun()
 
 
+NAV_QOE_KEY = "include_nav_qoe"
+
+
+def render_nav_qoe_toggle(session_state: Any) -> bool:
+    """The "inc NAV&QoE" tick box (2026-12-14): whether the deck should also carry the net-asset-value and quality-of-earnings sections. Preparation only: the
+    choice is kept in session_state["include_nav_qoe"] (a widget key, so it survives reruns and the reset of a processing session) and nothing reads it yet,
+    so a run with it ticked equals a run with it unticked until the NAV and QoE pages are built."""
+    ticked = st.checkbox(
+        "inc NAV&QoE",
+        value=False,
+        key=NAV_QOE_KEY,
+        help="Also produce the net-asset (NAV) and quality-of-earnings (QoE) sections. Not built yet: for now the choice is only recorded.",
+    )
+    return bool(ticked)
+
+
 def render_sidebar_upload(session_state: Any, get_model_display_name: Callable[[str], str]) -> str | None:
     with st.sidebar:
         model_choices, default_key = _build_model_choices()
@@ -200,6 +216,7 @@ def render_sidebar_upload(session_state: Any, get_model_display_name: Callable[[
         )
         uploaded_files = _screen_uploads(uploaded_files or [], session_state)
         _render_admin_panel(session_state)
+        render_nav_qoe_toggle(session_state)
 
         if len(uploaded_files) > 1:
             # Batch mode is now purely a function of "how many files did you

@@ -1,0 +1,82 @@
+"""The "inc NAV&QoE" tick box in the left panel (2026-12-14). Preparation only: it records the choice, nothing reads it yet.
+
+    python ad-hoc/workbench/test_nav_qoe_toggle.py
+
+Free, no model, no workbook. The box exists, is unticked by default, keeps its value across reruns and across the reset of a processing session, and the
+whole sidebar still renders with it there.
+"""
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parents[1]))
+
+try:
+    from streamlit.testing.v1 import AppTest
+except Exception:                                                       # noqa: BLE001 -- no streamlit testing in this environment
+    AppTest = None
+
+
+def toggle_only():
+    import streamlit as st
+    from fdd_utils.ui.sidebar import render_nav_qoe_toggle
+    with st.sidebar:
+        st.session_state["seen"] = render_nav_qoe_toggle(st.session_state)
+
+
+def whole_sidebar():
+    import streamlit as st
+    from fdd_utils.ui.sidebar import render_sidebar_upload
+    render_sidebar_upload(st.session_state, lambda k: str(k))
+
+
+def box(at):
+    found = [c for c in at.sidebar.checkbox if c.key == "include_nav_qoe"]
+    assert len(found) == 1, [c.key for c in at.sidebar.checkbox]
+    return found[0]
+
+
+@unittest.skipIf(AppTest is None, "streamlit.testing is not available")
+class TheTickBox(unittest.TestCase):
+    def test_it_is_there_with_the_name_the_team_asked_for_and_is_unticked(self):
+        at = AppTest.from_function(toggle_only, default_timeout=30).run()
+        self.assertFalse(at.exception)
+        self.assertEqual(box(at).label, "inc NAV&QoE")
+        self.assertFalse(box(at).value)
+        self.assertIs(at.session_state["seen"], False)
+
+    def test_ticking_it_is_recorded_and_survives_the_next_rerun(self):
+        at = AppTest.from_function(toggle_only, default_timeout=30).run()
+        box(at).check().run()
+        self.assertIs(at.session_state["include_nav_qoe"], True)
+        self.assertIs(at.session_state["seen"], True)
+        at.run()
+        self.assertTrue(box(at).value, "a rerun that touches nothing keeps it")
+
+    def test_the_reset_of_a_processing_session_does_not_untick_it(self):
+        from fdd_utils.ui.state import DEFAULT_SESSION_STATE, DELETE_SESSION_KEYS, RESET_SESSION_KEYS
+        self.assertNotIn("include_nav_qoe", RESET_SESSION_KEYS)
+        self.assertNotIn("include_nav_qoe", DELETE_SESSION_KEYS)
+        self.assertNotIn("include_nav_qoe", DEFAULT_SESSION_STATE)
+
+    def test_the_sidebar_as_a_whole_still_renders_with_it_and_without_a_file(self):
+        at = AppTest.from_function(whole_sidebar, default_timeout=60).run()
+        self.assertFalse(at.exception, [e.value for e in at.exception])
+        self.assertFalse(box(at).value)
+        names = [c.label for c in at.sidebar.checkbox]
+        self.assertEqual(names.count("inc NAV&QoE"), 1, names)
+
+    def test_nothing_reads_it_yet(self):
+        """Preparation: ticked or not, no code path acts on it. When the NAV and QoE pages are built this test is replaced by the ones that say what ticking does."""
+        import subprocess
+        out = subprocess.run(["git", "grep", "-n", "include_nav_qoe", "--", "fdd_utils", "fdd_app.py"], capture_output=True, text=True, cwd=str(HERE.parents[1])).stdout
+        readers = [line for line in out.splitlines() if "ui/sidebar.py" not in line]
+        self.assertEqual(readers, [], readers)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)

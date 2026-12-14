@@ -111,6 +111,7 @@ SUITES = [
     "test_verifier_corpus",      # the verifier's two-sided table: sentences it must refuse and sentences it must keep, one row each; a row per review counterexample
     "test_codebase_index",       # CODEBASE.md names only paths and names that exist (the index is hand-written and carries no line numbers)
     "test_summary_budget",       # agent.overview_fit: the summary is written to the size the template's band holds; the measurement taken out of the generator gives its old numbers
+    "test_nav_qoe_toggle",       # the "inc NAV&QoE" tick box in the left panel: there, unticked, kept across reruns, read by nothing yet (preparation)
     "test_workspace_flows",      # real workbook + archived run named by FDD_FLOW_WORKBOOK / FDD_FLOW_BASE_RUN; skipped without them
 ]
 

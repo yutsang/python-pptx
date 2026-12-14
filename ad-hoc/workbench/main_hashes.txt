@@ -68,7 +68,7 @@ d20edb2c1780b325  ad-hoc/workbench/import_audit.py
 b7fde54d09cefd40  ad-hoc/workbench/inventory_sources.py
 8f7cf3ef9c7ed1f4  ad-hoc/workbench/issue_cases.py
 0203ba2118b73dae  ad-hoc/workbench/list_archived_runs.py
-08ec650d6d55138f  ad-hoc/workbench/migration_checks.py
+7c98132589d217ce  ad-hoc/workbench/migration_checks.py
 766dc1581f9b8411  ad-hoc/workbench/period_audit.py
 4f64e963f0f16d4d  ad-hoc/workbench/ping_model.py
 d549e3d09860d9cc  ad-hoc/workbench/portfolio_trial.py
@@ -123,6 +123,7 @@ d34e1d085fb1f4f0  ad-hoc/workbench/test_import_audit.py
 1d7fff9d9c216fb7  ad-hoc/workbench/test_issue_cases.py
 af78c5a2d4947a16  ad-hoc/workbench/test_label_normalization.py
 95ae11f5df47ba68  ad-hoc/workbench/test_layout.py
+67f97b567a21c181  ad-hoc/workbench/test_nav_qoe_toggle.py
 4e2494cfea341188  ad-hoc/workbench/test_overview_unit.py
 1bedbbdb28031d4e  ad-hoc/workbench/test_privacy_check.py
 2fce742d84a57e7f  ad-hoc/workbench/test_prove_red.py
@@ -236,7 +237,7 @@ d2c0c482cf955f20  fdd_utils/ui/ai_panel.py
 ac334b7b9f9acd67  fdd_utils/ui/pptx_export.py
 db03b72f649c4f25  fdd_utils/ui/processed.py
 5005fd7c529a2ec5  fdd_utils/ui/review_flow.py
-e4e7141ad266680a  fdd_utils/ui/sidebar.py
+398b62f717a85af1  fdd_utils/ui/sidebar.py
 88840a64f2d9883e  fdd_utils/ui/state.py
 34ba070ccd213c27  fdd_utils/ui/views.py
 a380cad8f6129707  fdd_utils/usage_ledger.py
