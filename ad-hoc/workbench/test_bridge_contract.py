@@ -244,6 +244,39 @@ class TheTotalAndTheConsiderations(unittest.TestCase):
         self.assertEqual(next(f["name"] for f in c.facts if f["period"] == P24 and f["role"] == "total"), "Adjusted EBITDA")
 
 
+class TheReviewersCommand(unittest.TestCase):
+    """`probe_bridges.py <book> --review` (2026-12-14): the one command a reviewer on the machine that has the real databook runs. Its verdict is what neon was asked to
+    look for by eye in 1c1ffe9..ab8a8d1: the total is the adjusted figure, the lines above it add up to it, the CHECK row ties it."""
+
+    def verdicts(self, rows, **kw):
+        sys.path.insert(0, str(HERE.parent / "databook-probes"))
+        import probe_bridges as P
+        return P.verdicts(B.Located(bridges={"QoE": bridge(rows=rows, **kw)}))
+
+    def test_a_table_whose_total_is_the_adjusted_figure_and_adds_up_has_nothing_to_report(self):
+        self.assertEqual(self.verdicts(exposure_rows()), [("QoE", [], [])])
+
+    def test_the_failure_of_the_real_example_is_a_problem_in_every_period(self):
+        """With no heading found the last total of the table is the exposure's, which is what the real example did before 42dae4e: the verdict says the lines do not add up."""
+        (_kind, problems, notes), = self.verdicts(exposure_rows(heading=False))
+        self.assertEqual(sorted({p.split(" at ")[1].split(":")[0] for p in problems if "do not add up" in p}), [P23, P24, P25])
+        self.assertTrue(any("no 'other considerations' heading" in n for n in notes))
+
+    def test_a_blocked_table_and_a_table_with_no_check_row_are_problems_and_a_hidden_figure_is_a_note(self):
+        (_k, blocked, _n), = self.verdicts(exposure_rows(), unit="")
+        self.assertEqual(blocked, ["blocked BRIDGE_UNIT_UNKNOWN"])
+        (_k, untied, _n), = self.verdicts(exposure_rows(), check_ok=False)
+        self.assertEqual(len([p for p in untied if "CHECK row does not tie" in p]), 3)
+        (_k, problems, notes), = self.verdicts(exposure_rows() + [row(20, "Kept out of sight", (5, 5, 5), hidden=True)])
+        self.assertEqual(problems, [])
+        self.assertTrue(any("hidden row" in n for n in notes))
+
+    def test_the_reviewer_is_told_where_it_ran(self):
+        sys.path.insert(0, str(HERE.parent / "databook-probes"))
+        import probe_bridges as P
+        self.assertRegex(P.code_line(), r"^code: commit \w+.*, fingerprint \w+")
+
+
 class Blocked(unittest.TestCase):
     def reason(self, **kw):
         c = BC.build_bridge_contract(bridge(**kw), "QoE")

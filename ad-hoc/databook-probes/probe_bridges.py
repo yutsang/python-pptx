@@ -4,6 +4,7 @@
     python ad-hoc/databook-probes/probe_bridges.py <folder> --names     # also print sheet names (they may carry a client's name: do not paste them)
     python ad-hoc/databook-probes/probe_bridges.py <book.xlsx> --why <tab name>   # for one tab: which label matched which class, which had none (labels, no figures)
     python ad-hoc/databook-probes/probe_bridges.py <book.xlsx> --contract         # what the evidence contract makes of each table found (2026-12-14): headers, unit, checks, issues; no row label, no figure
+    python ad-hoc/databook-probes/probe_bridges.py <folder or book.xlsx> --review # the one command for a reviewer: the code version, --contract, and a verdict per table (exit 0 = nothing to report)
 
 Free and quick (no model): shortlists by labels over the frames of each workbook, reads only the shortlisted tabs, and holds each to its CHECK row
 (workbook/bridges.py, agent.nav_qoe phase 1). Prints one line per book, the book by its number and never its file name, and no row label and no figure:
@@ -85,6 +86,85 @@ def contract_lines(found):
     return out
 
 
+def verdicts(found):
+    """[(kind, [problem], [note])] for each table found: what a reviewer would otherwise check by eye against the sheet. A problem is something the page's commentary would
+    suffer from (blocked, no total, the lines do not add up to it, the CHECK row's tie missing); a note is something to read against the tab and not wrong in itself."""
+    from fdd_utils.ai import bridge_contract as BC
+    out = []
+    for kind, br in found.bridges.items():
+        contract = BC.build_bridge_contract(br, kind)
+        problems, notes = [], []
+        for issue in contract.issues:
+            if issue["severity"] == "blocked":
+                problems.append(f"blocked {issue['code']}" + (" (see the column lines above)" if "PERIOD" in issue["code"] else ""))
+        if not problems:
+            if not any(f["role"] == "total" for f in contract.facts):
+                problems.append("no row became the total")
+            if not any(f["role"] == "component" for f in contract.facts):
+                problems.append("no row is a component of the total")
+            for check in contract.checks:
+                if check["kind"] == "detail_vs_total" and check["status"] != "pass":
+                    problems.append(f"the lines above the total do not add up to it at {check['period']}: {check['status']}")
+                if check["kind"] == "total_vs_financials" and check["status"] != "pass":
+                    problems.append(f"the CHECK row does not tie the total at {check['period']}: {check['status']}")
+            if br.consideration_heading() is None:
+                notes.append("no 'other considerations' heading found: the last total of the table is taken as the total, read it against the tab")
+            above = [r.row for r in br.visible_rows() if r.kind == "subtotal" and any(f["role"] == "total" and f["row"] > r.row for f in contract.facts)]
+            if above:
+                notes.append(f"subtotal rows above the total: {above} (they are supporting lines; the lines they add are components)")
+        hidden = len(br.hidden_with_values())
+        if hidden:
+            notes.append(f"{hidden} hidden row(s) hold a figure (not on the page; the detail check says whether the drawn lines still tie)")
+        out.append((kind, problems, notes))
+    return out
+
+
+def code_line():
+    """Which code this ran on: the commit, whether the tree is clean, and the code fingerprint the repo's own tools use."""
+    import subprocess
+    root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+    try:
+        commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True, cwd=root, timeout=20).stdout.strip() or "unknown"
+        dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], capture_output=True, text=True, cwd=root, timeout=20).stdout.strip()
+    except Exception:                                                                  # noqa: BLE001
+        commit, dirty = "unknown", ""
+    try:
+        sys.path.insert(0, os.path.join(root, "ad-hoc", "workbench"))
+        import entity_trial
+        fingerprint = entity_trial.code_fingerprint()["short"]
+    except Exception:                                                                  # noqa: BLE001
+        fingerprint = "unknown"
+    return f"code: commit {commit}{' (files changed in the working tree)' if dirty else ''}, fingerprint {fingerprint}"
+
+
+def review(paths):
+    """The reviewer's one command: where it ran, what the contract made of each table, and a verdict. Returns 0 when no table has a problem."""
+    print(code_line())
+    bad = 0
+    for i, path in enumerate(paths, 1):
+        try:
+            found = B.locate(path)
+            block = contract_lines(found)
+            results = verdicts(found)
+        except Exception as exc:                                                       # noqa: BLE001
+            print(f"\nbook {i}: UNREADABLE {type(exc).__name__}: {str(exc)[:160]}")
+            bad += 1
+            continue
+        print(f"\nbook {i}:")
+        print("\n".join(block) if block else "  no table found")
+        for kind in ("QoE", "NAV"):
+            if kind not in found.bridges:
+                print(f"VERDICT {kind}: NOT FOUND" + (f" (AMBIGUOUS: {len(found.ambiguous[kind])} tabs passed)" if kind in found.ambiguous else ""))
+                bad += 1
+        for kind, problems, notes in results:
+            print(f"VERDICT {kind}: " + ("OK" if not problems else "PROBLEMS: " + "; ".join(problems)))
+            for note in notes:
+                print(f"   note: {note}")
+            bad += 1 if problems else 0
+    print("\nREVIEW " + ("OK: nothing to report" if not bad else f"PROBLEMS: {bad} (paste this whole output back)"))
+    return 1 if bad else 0
+
+
 def main(argv):
     if "--why" in argv:
         i = argv.index("--why")
@@ -94,6 +174,8 @@ def main(argv):
     if not paths:
         print(__doc__)
         return 1
+    if "--review" in argv:
+        return review(paths)
     try:
         from tqdm import tqdm
         walk = tqdm(list(enumerate(paths, 1)), desc="books", unit="book")
