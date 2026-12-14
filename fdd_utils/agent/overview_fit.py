@@ -46,7 +46,7 @@ def band(language: str, template: Optional[Any] = None) -> Optional[Dict[str, An
     except Exception:                                                        # noqa: BLE001 -- no template, no settings: nothing to measure, the caller keeps 140
         return None
     if key in _CACHE:
-        return _CACHE[key]
+        return dict(_CACHE[key]) if _CACHE[key] else None
     answer: Optional[Dict[str, Any]] = None
     try:
         from pptx import Presentation
@@ -59,6 +59,6 @@ def band(language: str, template: Optional[Any] = None) -> Optional[Dict[str, An
                 answer = {"chars": int(chars), "target": int(target_chi if chinese else target_eng), "unit": "chars" if chinese else "words",
                           "lines": round(float(info["lines"]), 2), "chars_per_line": round(float(info["chars_per_line"]), 1)}
     except Exception:                                                        # noqa: BLE001 -- the same
-        answer = None
+        return None             # not kept: a template that is open or being copied (a sharing violation on Windows) may be readable on the next call
     _CACHE[key] = answer
-    return answer
+    return dict(answer) if answer else None

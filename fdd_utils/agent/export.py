@@ -69,7 +69,8 @@ def _fit_changed(session: SourceSession) -> bool:
     try:
         from . import flag as F
         from . import overview_fit as OF
-        if not F.overview_fit(None):
+        # the flag as the session was run with (WorkSession.config, e.g. a trial that overrides config.yml); config.yml only for a session with no workspace
+        if not F.overview_fit(getattr(getattr(session, "workspace", None), "config", None)):
             return False
         now = OF.band(session.language)
         return bool(now) and now["chars"] != written
@@ -243,6 +244,8 @@ def session_delivery(session: SourceSession, results: Dict[str, Any], edited: It
         if overview_state(session) in ("none", "stale"):
             extra.append(Finding("SUMMARY_SPLICED", "review", "the executive summary band is the exporter's splice of each account's first "
                                  "sentence; no summary was written for this first generation" if overview_state(session) == "none" else
+                                 "the executive summary band is the exporter's splice of each account's first sentence; the summary was written for "
+                                 "a band of another size than the template's holds now" if _fit_changed(session) else
                                  "the executive summary band is the exporter's splice of each account's first sentence; the summary that was "
                                  "written no longer matches the paragraphs after an edit"))
         short = short_overview_sections(session) if overview_state(session) not in ("none", "stale") else []

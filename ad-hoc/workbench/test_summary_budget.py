@@ -165,6 +165,38 @@ class TheBandOfATemplate(unittest.TestCase):
             self.assertEqual(spy.call_count, 3, "another language is another measurement")
 
 
+class TheCacheOfBands(unittest.TestCase):
+    """A review of ee0903e (2026-12-14): the cache handed out its own dict, and kept a template that could not be opened for as long as the file did not change."""
+
+    def setUp(self):
+        OF._CACHE.clear()
+        self.addCleanup(OF._CACHE.clear)
+        self.tmp = tempfile.mkdtemp(prefix="cache_")
+        self.path = os.path.join(self.tmp, "t.pptx")
+        band(9.0, 0.9).save(self.path)
+        patcher = mock.patch("fdd_utils.pptx.payloads._load_pptx_settings", return_value=SETTINGS)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_a_caller_that_changes_the_answer_does_not_change_the_next_one(self):
+        first = OF.band("Chi", self.path)
+        first["chars"] = 1
+        first.clear()
+        self.assertEqual(OF.band("Chi", self.path)["chars"], 294)
+
+    def test_a_template_that_could_not_be_opened_is_asked_again_not_remembered_as_unmeasurable(self):
+        with mock.patch("pptx.Presentation", side_effect=PermissionError("sharing violation")):
+            self.assertIsNone(OF.band("Chi", self.path))
+        self.assertEqual(OF.band("Chi", self.path)["chars"], 294, "the file could be read the next time")
+
+    def test_a_template_that_has_no_band_is_remembered_as_that(self):
+        noshape = os.path.join(self.tmp, "noshape.pptx")
+        band(9.0, 0.9, shape=False).save(noshape)
+        self.assertIsNone(OF.band("Chi", noshape))
+        with mock.patch("pptx.Presentation", side_effect=AssertionError("asked again")):
+            self.assertIsNone(OF.band("Chi", noshape))
+
+
 class WriteOverview(unittest.TestCase):
     """WorkSession.write_overview with the flag off, on, on and unmeasurable, and with a size given."""
 
@@ -266,7 +298,7 @@ class Freshness(unittest.TestCase):
         self.assertIsNone(work.source.overview_chars)
         self.assertEqual(self.state(work, flag=True, now=200), "current")
 
-    def test_the_size_survives_a_save_and_a_reload_and_a_new_reading_of_the_workbook_forgets_it(self):
+    def test_the_size_survives_a_save_and_a_reload_and_nothing_recorded_nothing_saved(self):
         work = self.written_at(300)
         data = work.to_dict()
         self.assertEqual(data["overview_chars"], 300)
@@ -275,6 +307,44 @@ class Freshness(unittest.TestCase):
         self.assertEqual(work.source.overview_chars, 300)
         work.source.overview_chars = None
         self.assertNotIn("overview_chars", work.to_dict(), "nothing recorded, nothing saved: a session without the flag is saved as it was")
+
+    def test_the_flag_is_read_from_the_config_the_session_was_run_with_not_from_config_yml(self):
+        """A review of ee0903e: the check read config.yml, so a trial that ran with its own config and a config.yml that said otherwise disagreed."""
+        work = self.written_at(300)
+        self.assertIs(work.source.workspace, work)
+        def config(given):
+            if given is None:
+                raise AssertionError("config.yml was read")
+            return given
+        with mock.patch("fdd_utils.agent.overview_fit.band", return_value={"chars": 200}), mock.patch("fdd_utils.agent.flag._config", side_effect=config):
+            work.config = {"agent": {"overview_fit": True}}
+            self.assertEqual(EX.overview_state(work.source), "stale")
+            work.config = {"agent": {"overview_fit": False}}
+            self.assertEqual(EX.overview_state(work.source), "current", "the session's own config says off")
+
+    def test_a_new_reading_of_the_workbook_forgets_the_size(self):
+        work = self.written_at(300)
+        self.assertEqual(work.source.overview_chars, 300)
+        from fdd_utils.agent.session import SourceSession
+        fresh = session_on(work.source.load_params["workbook"])
+        fresh.load_params = dict(work.source.load_params)
+        with mock.patch.object(SourceSession, "load", classmethod(lambda cls, **_k: fresh)):
+            work.source.refresh()
+        self.assertIsNone(work.source.overview_chars)
+        self.assertEqual(work.source.overview, {}, "what was written from the old reading goes with it")
+
+    def test_the_delivery_says_which_of_the_two_made_the_summary_stale(self):
+        from fdd_utils.agent.export import session_delivery
+        work = self.written_at(300)
+
+        def why():
+            findings = session_delivery(work.source, {}, first_generation=True)[0] if isinstance(session_delivery(work.source, {}, first_generation=True), tuple) \
+                else session_delivery(work.source, {}, first_generation=True)
+            return " ".join(str(getattr(f, "message", f)) for f in getattr(findings, "findings", findings))
+        with mock.patch("fdd_utils.agent.overview_fit.band", return_value={"chars": 200}):
+            text = why()
+        self.assertIn("another size than the template's holds now", text)
+        self.assertNotIn("after an edit", text)
 
     def test_the_flag_exists_and_is_off_by_default_in_both_configs(self):
         import yaml

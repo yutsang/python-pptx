@@ -139,7 +139,7 @@ bc182f36fa8b8fe1  ad-hoc/workbench/test_slim_compare.py
 4dbb81a32e51828e  ad-hoc/workbench/test_state.py
 a185a105d420b1a7  ad-hoc/workbench/test_static_names.py
 528901b2d094da1f  ad-hoc/workbench/test_subtable_selection.py
-288a4a6950c590ca  ad-hoc/workbench/test_summary_budget.py
+523a98c301c5d170  ad-hoc/workbench/test_summary_budget.py
 af9a68824ad21a54  ad-hoc/workbench/test_tab_context.py
 e019b0fefebc400e  ad-hoc/workbench/test_text_transfer.py
 aeb8855218ccbc60  ad-hoc/workbench/test_ui_jobs.py
@@ -171,7 +171,7 @@ f3ca1dfbc0703956  fdd_utils/agent/codemap.py
 9285f0f6fc2f779f  fdd_utils/agent/dispatch.py
 05d376acdc66a8ed  fdd_utils/agent/editorial.py
 07e89b790b16242e  fdd_utils/agent/explore.py
-9ef42d32d8a4d496  fdd_utils/agent/export.py
+9e947c37a6a7932e  fdd_utils/agent/export.py
 0b6075236faea609  fdd_utils/agent/findings.py
 a3d9a0d40e7344bd  fdd_utils/agent/findings_metrics.py
 d208036ef0399490  fdd_utils/agent/flag.py
@@ -186,7 +186,7 @@ a84abc305c47f663  fdd_utils/agent/issues.py
 f2d44aa664d79241  fdd_utils/agent/layout_pass.py
 4430d127323d844d  fdd_utils/agent/lengths.py
 e2feb97310c66ec0  fdd_utils/agent/overview.py
-5d4067a37da33af1  fdd_utils/agent/overview_fit.py
+6338bc8c012670c8  fdd_utils/agent/overview_fit.py
 e88d25966e8f568e  fdd_utils/agent/playbooks.py
 ac2e2ad1af7b3a8f  fdd_utils/agent/probe.py
 d607be8ac819b1d2  fdd_utils/agent/routing.py
