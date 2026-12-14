@@ -123,9 +123,13 @@ def summary_source(session: SourceSession, first_generation: bool) -> Optional[D
 
 
 def short_overview_sections(session: SourceSession) -> List[str]:
-    """The statements whose written overview is under half the length the model was asked for (overview.too_short): their band is the splice."""
-    from .overview import too_short
-    return [s for s, text in sorted((getattr(session, "overview", None) or {}).items()) if text and too_short(text, getattr(session, "language", ""))]
+    """The statements whose written overview is under half the length the model was asked for (overview.too_short): their band is the splice.
+    "Asked for" is the size agent.overview_fit recorded (session.overview_chars) when there is one, else DEFAULT_CHARS: judged against 140 a summary of 80
+    characters written for a band that holds 300 was kept, and the splice the floor exists for never came."""
+    from .overview import DEFAULT_CHARS, too_short
+    asked = getattr(session, "overview_chars", None)
+    chars = int(asked) if isinstance(asked, int) and not isinstance(asked, bool) and asked > 0 else DEFAULT_CHARS
+    return [s for s, text in sorted((getattr(session, "overview", None) or {}).items()) if text and too_short(text, getattr(session, "language", ""), chars)]
 
 
 def usable_overview(session: SourceSession) -> Dict[str, str]:

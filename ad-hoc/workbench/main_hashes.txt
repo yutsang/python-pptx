@@ -138,7 +138,7 @@ bc182f36fa8b8fe1  ad-hoc/workbench/test_slim_compare.py
 4dbb81a32e51828e  ad-hoc/workbench/test_state.py
 a185a105d420b1a7  ad-hoc/workbench/test_static_names.py
 528901b2d094da1f  ad-hoc/workbench/test_subtable_selection.py
-c9c04a89201c3df9  ad-hoc/workbench/test_summary_budget.py
+288a4a6950c590ca  ad-hoc/workbench/test_summary_budget.py
 af9a68824ad21a54  ad-hoc/workbench/test_tab_context.py
 e019b0fefebc400e  ad-hoc/workbench/test_text_transfer.py
 aeb8855218ccbc60  ad-hoc/workbench/test_ui_jobs.py
@@ -170,7 +170,7 @@ f3ca1dfbc0703956  fdd_utils/agent/codemap.py
 9285f0f6fc2f779f  fdd_utils/agent/dispatch.py
 05d376acdc66a8ed  fdd_utils/agent/editorial.py
 07e89b790b16242e  fdd_utils/agent/explore.py
-7b2fd9a70b9e8232  fdd_utils/agent/export.py
+9ef42d32d8a4d496  fdd_utils/agent/export.py
 0b6075236faea609  fdd_utils/agent/findings.py
 a3d9a0d40e7344bd  fdd_utils/agent/findings_metrics.py
 d208036ef0399490  fdd_utils/agent/flag.py

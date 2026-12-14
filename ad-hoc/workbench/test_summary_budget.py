@@ -285,5 +285,36 @@ class Freshness(unittest.TestCase):
         self.assertIs(yaml.safe_load(example.read_text(encoding="utf-8"))["agent"]["overview_fit"], False)
 
 
+
+class TooShortIsJudgedAgainstTheSizeAsked(unittest.TestCase):
+    """overview.too_short takes the size asked for, but its only caller (export.short_overview_sections) never passed it: with the flag on, 80 characters
+    written for a band that holds 300 were measured against 140 and kept, so the splice the floor exists for never came."""
+
+    def sections(self, language, overview, chars):
+        from types import SimpleNamespace
+        from fdd_utils.agent.export import short_overview_sections
+        return short_overview_sections(SimpleNamespace(language=language, overview=overview, overview_chars=chars))
+
+    def test_a_summary_under_half_of_the_recorded_size_is_left_to_the_splice(self):
+        self.assertEqual(self.sections("Chi", {"BS": "甲" * 100}, 300), ["BS"], "100 < 150")
+        self.assertEqual(self.sections("Chi", {"BS": "甲" * 150}, 300), [], "the floor is half, and half is kept")
+
+    def test_without_a_recorded_size_the_floor_is_the_old_one(self):
+        self.assertEqual(self.sections("Chi", {"BS": "甲" * 100}, None), [], "100 >= 70: as before the flag existed")
+        self.assertEqual(self.sections("Chi", {"BS": "甲" * 60}, None), ["BS"])
+
+    def test_a_size_that_is_not_a_positive_number_is_not_a_size(self):
+        for junk in (0, -5, True, "300", 2.5):
+            with self.subTest(junk=junk):
+                self.assertEqual(self.sections("Chi", {"BS": "甲" * 100}, junk), [], "falls back to 140")
+
+    def test_in_english_the_recorded_size_is_the_chars_of_the_words_the_prompt_asked_for(self):
+        chars = OF.chars_for_words(300)                                   # 400: the prompt asked 300 words, so the floor is 150 words
+        self.assertEqual(self.sections("Eng", {"BS": "word " * 100}, chars), ["BS"])
+        self.assertEqual(self.sections("Eng", {"BS": "word " * 150}, chars), [])
+        self.assertEqual(self.sections("Eng", {"BS": "word " * 100}, None), [], "100 words >= 52.5, the floor of 140 characters' worth: as before")
+        self.assertEqual(self.sections("Eng", {"BS": "word " * 50}, None), ["BS"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)
