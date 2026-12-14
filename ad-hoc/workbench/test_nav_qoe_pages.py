@@ -224,7 +224,7 @@ class Switches(unittest.TestCase):
     def session(self, *, tick=True, flag=True, book=None):
         config = {"agent": {"nav_qoe": True}} if flag else {"agent": {}}
         return SimpleNamespace(include_bridges=tick, workspace=SimpleNamespace(config=config), workbook_path=book or self.book, financials_sheet="Financials",
-                               bridges={}, bridge_located=None)
+                               bridges={}, bridge_located=None, contracts={}, candidates={}, source_version="v1")
 
     def run_it(self, session, template=None):
         decision = D.DeliveryDecision()

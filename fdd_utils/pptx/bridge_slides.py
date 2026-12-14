@@ -42,8 +42,7 @@ def _chinese(language: str) -> bool:
 
 def display_rows(bridge: Any) -> List[Any]:
     """The rows that are drawn: not hidden, not a CHECK row, not blank, and none before the first row that says something."""
-    rows = [r for r in bridge.rows if not r.hidden and r.kind not in ("blank", "check")]
-    return rows
+    return bridge.visible_rows()
 
 
 def format_value(row: Any, col: str) -> str:

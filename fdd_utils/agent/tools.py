@@ -237,6 +237,8 @@ def drafts_to_mark(session: SourceSession) -> List[str]:
     such paragraphs, all their sentences right, were left out of a deck (client file, 2026-11-10 review)."""
     out = []
     for account, c in session.candidates.items():
+        if str(account).startswith("__"):                # the QoE and NAV pages' drafts (agent.nav_qoe) are not a statement's accounts
+            continue
         verdicts = (c.outcome or {}).get("verdicts") or []
         if ((not c.validated or not c.accepted) and c.claims and c.source_version == session.source_version
                 and not getattr(c, "invalid_reason", "")

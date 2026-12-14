@@ -164,8 +164,22 @@ def render_nav_qoe_toggle(session_state: Any) -> bool:
         value=False,
         key=NAV_QOE_KEY,
         help="Also add the quality-of-earnings (QoE) and net-asset (NAV) tables of the databook as two pages at the end of the deck. "
-             "Needs agent.nav_qoe: true in config.yml. The tables are read from the workbook; their commentary is not written yet.",
+             "Needs agent.nav_qoe: true in config.yml. The tables are read from the workbook; the agent writes their commentary, and only sentences the "
+             "databook supports reach the page.",
     )
+    if ticked:
+        # the page's remark box (T3): what the databook does not have (management's reason for an adjustment, a Tax DD result, a price), a line each. It goes to the book as
+        # session_state["account_comments"]["__QoE__"] like the remarks of an account, and becomes notes of the page's evidence that a sentence may cite
+        comments = session_state.get("account_comments")
+        if isinstance(comments, dict):
+            for kind in ("QoE", "NAV"):
+                comments[f"__{kind}__"] = st.text_area(
+                    f"{kind} page: facts the databook does not have",
+                    value=comments.get(f"__{kind}__", ""),
+                    key=f"nav_qoe_remark_{kind}",
+                    height=80,
+                    placeholder="One fact per line, e.g. why an adjustment was made. The page's sentences may cite these; anything not here and not in the databook is left out.",
+                )
     return bool(ticked)
 
 

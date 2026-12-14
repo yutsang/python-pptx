@@ -54,6 +54,8 @@ def eligible(session: Any, key: str, cand: Any) -> bool:
     its words from the sentences that did verify, so it stands on nothing the paragraph's orange sentences say. Until 2026-12-11 only an account
     with every sentence verified was an input, and the accounts of a real balance sheet that carried one orange sentence each (the largest ones)
     were left out of it, so that its band was one small account's sentence of 36 characters (review of 1e0f2ca)."""
+    if str(key).startswith("__"):
+        return False                    # the draft of a QoE or NAV page (agent.nav_qoe) is no account of the statements, whatever its sentences say
     if cand is None or getattr(cand, "invalid_reason", ""):
         return False                    # a paragraph the sources moved away from: its sentences are about figures that are no longer there
     if getattr(cand, "validated", False):

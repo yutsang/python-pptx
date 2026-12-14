@@ -101,6 +101,7 @@ ad-hoc/workbench/test_app_flows.py
 ad-hoc/workbench/test_baseline_pack.py
 ad-hoc/workbench/test_baseline_snapshot.py
 ad-hoc/workbench/test_book.py
+ad-hoc/workbench/test_bridge_contract.py
 ad-hoc/workbench/test_bridges.py
 ad-hoc/workbench/test_buyside.py
 ad-hoc/workbench/test_chat_lookup.py
@@ -131,6 +132,7 @@ ad-hoc/workbench/test_label_normalization.py
 ad-hoc/workbench/test_layout.py
 ad-hoc/workbench/test_nav_qoe_pages.py
 ad-hoc/workbench/test_nav_qoe_toggle.py
+ad-hoc/workbench/test_nav_qoe_write.py
 ad-hoc/workbench/test_overview_unit.py
 ad-hoc/workbench/test_privacy_check.py
 ad-hoc/workbench/test_prove_red.py
@@ -217,6 +219,7 @@ fdd_utils/agent/tools.py
 fdd_utils/agent/updates.py
 fdd_utils/agent/workspace.py
 fdd_utils/ai/__init__.py
+fdd_utils/ai/bridge_contract.py
 fdd_utils/ai/claims.py
 fdd_utils/ai/client.py
 fdd_utils/ai/config.py

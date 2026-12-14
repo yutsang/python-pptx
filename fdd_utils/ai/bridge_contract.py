@@ -1,0 +1,264 @@
+"""The QoE and NAV tables as evidence contracts (2026-12-14, agent.nav_qoe), so that what is written about them is held to their cells like any account.
+
+The accounts are `__QoE__` and `__NAV__` (the double underscore is the repo's name for what is not a tab). A contract is built from a located bridge
+(workbook/bridges.py) and from nothing else: pure and deterministic, same table, same contract. What it makes of the table:
+
+  * every figure the READER SEES is a fact (the rows the sheet hides are not: a sentence cannot rest on a figure the page does not draw). A figure is
+    in yuan (the table's own unit times its multiplier), with its sheet, row and column, so the verifier's wan/yuan reading applies as it does to a tab.
+  * the line the table starts from and the adjustments down to the last total are COMPONENTS of that total (BASIS_RAW), and the last total is the
+    account's TOTAL (BASIS_ADJUSTED): the detail check then says whether the visible lines add up to it. A table whose hidden rows hold figures does not
+    add up as drawn, and the contract says so (detail_basis "untied") instead of letting a sentence call the lines its make-up.
+  * a subtotal in the middle and the lines under the last total ("other considerations", which the table does not add) are SUPPORT: citable, never part
+    of the detail.
+  * the CHECK row that read 0 against the Financials is the total's tie (it is why the table was accepted at all).
+  * a ratio the table itself states (a margin, a per cent row) is a derived share with its figure as the table has it.
+
+Not here: any sentence, any word about why. A period is read from the column's header (a date, FY2024, 10M24, YTD Oct-24, 2024年1-10月...); where no header can
+be read as a period, or two read as the same one, or the table has no unit, the contract is blocked with the reason, and nothing is written for the page.
+"""
+from __future__ import annotations
+
+import calendar
+import re
+from typing import Any, Dict, List, Optional, Tuple
+
+from .evidence_contract import (BASIS_ADJUSTED, BASIS_RAW, BASIS_SUPPORT, CHECK_DETAIL_VS_TOTAL, CHECK_TOTAL_VS_FINANCIALS, MISMATCH, NOTE_CHARS, PARSER_VERSION,
+                                PASS, ROLE_COMPONENT, ROLE_SUPPORT, ROLE_TOTAL, CheckResult, EvidenceContract, Permissions, SourceBinding, _fact_id,
+                                tie_tolerance)
+
+ACCOUNT_OF = {"QoE": "__QoE__", "NAV": "__NAV__"}
+KIND_OF = {account: kind for kind, account in ACCOUNT_OF.items()}
+#: the writer and the verifier read a statement type by its first two letters (a flow is IS, a balance is BS): a QoE is a flow, a NAV is a point in time
+STATEMENT_TYPE = {"QoE": "IS_BRIDGE", "NAV": "BS_BRIDGE"}
+
+_ISO = re.compile(r"^(\d{4})-(\d{2})-(\d{2})")
+_YEAR = re.compile(r"^(?:FY\s*)?'?(\d{4}|\d{2})\s*(?:FY|A|E|年度|年)?$", re.I)
+_N_MONTHS = re.compile(r"^(\d{1,2})\s*M\s*'?(\d{4}|\d{2})\s*[AE]?$", re.I)
+_MONTH_YEAR = re.compile(r"(?:^|\b)(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[\s\-'.]*(\d{4}|\d{2})\b", re.I)
+_CN_RANGE = re.compile(r"^(\d{4})\s*年\s*(\d{1,2})\s*[-–—~至到]\s*(\d{1,2})\s*月(?:份)?$")
+_CN_MONTH = re.compile(r"^(\d{4})\s*年\s*(\d{1,2})\s*月(?:末|底|份)?$")
+_MONTHS = {m: i for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
+_YTD = re.compile(r"\bYTD\b|累计|累計|年初至", re.I)
+_LTM = re.compile(r"\bLTM\b|\bTTM\b|近十二个月|滚动12", re.I)
+
+
+def _year(text: str) -> int:
+    number = int(text)
+    return number if number >= 100 else 2000 + number
+
+
+def _month_end(year: int, month: int) -> str:
+    return f"{year:04d}-{month:02d}-{calendar.monthrange(year, month)[1]:02d}"
+
+
+def period_of(label: Any, fy_end_month: int = 12) -> Optional[Tuple[str, Optional[float]]]:
+    """(the date the column ends, the months it covers or None when the header does not say) for a column header, or None when it is not readable as a period."""
+    text = re.sub(r"\s+", " ", str(label or "")).strip()
+    if not text:
+        return None
+    m = _ISO.match(text)
+    if m:
+        y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if 1 <= mo <= 12 and 1 <= d <= 31:
+            return f"{y:04d}-{mo:02d}-{d:02d}", None
+    m = _CN_RANGE.match(text)
+    if m:
+        first, last = int(m.group(2)), int(m.group(3))
+        if 1 <= last <= 12 and first <= last:
+            return _month_end(int(m.group(1)), last), float(last - first + 1)
+    m = _CN_MONTH.match(text)
+    if m and 1 <= int(m.group(2)) <= 12:
+        return _month_end(int(m.group(1)), int(m.group(2))), None
+    m = _N_MONTHS.match(text)
+    if m and 1 <= int(m.group(1)) <= 12:
+        return _month_end(_year(m.group(2)), int(m.group(1))), float(m.group(1))
+    m = _YEAR.match(text)
+    if m:
+        return _month_end(_year(m.group(1)), fy_end_month), 12.0
+    m = _MONTH_YEAR.search(text)
+    if m:
+        month = _MONTHS[m.group(1)[:3].lower()]
+        months: Optional[float] = None
+        if _LTM.search(text):
+            months = 12.0
+        elif _YTD.search(text):
+            months = float(month if fy_end_month == 12 else ((month - fy_end_month - 1) % 12) + 1)
+        return _month_end(_year(m.group(2)), month), months
+    return None
+
+
+def unit_multiplier(unit: Any) -> Optional[float]:
+    """How many yuan one unit of the table is, from the unit it is headed with (RMB'000, 千元, 万元, in millions); None when it says none."""
+    text = str(unit or "").lower()
+    if not text.strip():
+        return None
+    if re.search(r"百万|百萬|million|\bmn\b|'m\b|\brmb ?m\b", text):
+        return 1_000_000.0
+    if re.search(r"万元|萬元", text):
+        return 10_000.0
+    if re.search(r"'000|千元|thousand|\bk\b|\b000\b", text):
+        return 1_000.0
+    if re.search(r"cny|rmb|人民币|人民幣|元", text):
+        return 1.0
+    return None
+
+
+def _figure(row: Any, col: str) -> Optional[float]:
+    value = row.values.get(col)
+    if value is None or "%" in (row.formats or {}).get(col, ""):
+        return None
+    return float(value)
+
+
+def build_bridge_contract(bridge: Any, kind: str, *, binding: Optional[Dict[str, Any]] = None, fy_end_month: int = 12, remarks: str = "") -> EvidenceContract:
+    """The contract of one located bridge (`kind` is "QoE" or "NAV"). `remarks` is what a person wrote for the page, a line each: facts the databook does not
+    have (management's reason for an adjustment, a Tax DD result, a price). Each is a NOTE of kind person_remark, so a sentence may rest on it by citing it,
+    as it may on a note of the databook, and the delivery can say which sentences rest on a person's word."""
+    account = ACCOUNT_OF[kind]
+    contract = EvidenceContract(account=account, statement_type=STATEMENT_TYPE[kind], binding=dict(binding or SourceBinding().to_dict()))
+    rows = bridge.visible_rows()
+    multiplier = unit_multiplier(getattr(bridge, "unit", ""))
+    # -- the periods: each value column's header, read as the date it ends -------------------------------------------------
+    columns: List[Tuple[str, str, Optional[float]]] = []           # (column letter, iso date, months)
+    unreadable = []
+    for col in bridge.value_cols:
+        found = period_of(bridge.periods.get(col, ""), fy_end_month)
+        if found is None:
+            unreadable.append(f"{col}: '{bridge.periods.get(col, '')}'")
+        else:
+            columns.append((col, found[0], found[1]))
+    isos = [iso for _col, iso, _m in columns]
+    if unreadable or not columns:
+        contract.issues.append({"code": "BRIDGE_PERIOD_UNREADABLE", "severity": "blocked",
+                                "message": "the column header(s) of the table cannot be read as a period (" + ("; ".join(unreadable) or "none found") +
+                                           "): nothing is written for the page, because a sentence could not say which period a figure is of"})
+        return contract
+    if len(set(isos)) != len(isos):
+        contract.issues.append({"code": "BRIDGE_PERIOD_DUPLICATE", "severity": "blocked",
+                                "message": "two columns of the table read as the same period (" + ", ".join(isos) + "): nothing is written for the page"})
+        return contract
+    if re.search(r"usd|us\$|hkd|eur|gbp|jpy|美元|港元|港币|港幣|欧元|歐元|英镑|日元", str(getattr(bridge, "unit", "") or ""), re.I):
+        contract.issues.append({"code": "BRIDGE_CURRENCY_NOT_SUPPORTED", "severity": "blocked",
+                                "message": f"the table is headed '{getattr(bridge, 'unit', '')}', which is not yuan: the writer states amounts in CNY, so nothing is written for the page"})
+        return contract
+    if multiplier is None:
+        contract.issues.append({"code": "BRIDGE_UNIT_UNKNOWN", "severity": "blocked",
+                                "message": f"the table does not say its unit ('{getattr(bridge, 'unit', '') or ''}'): a figure could be a thousand times what a sentence says, "
+                                           "so nothing is written for the page"})
+        return contract
+    contract.periods = list(isos)
+    # the writer names the latest period by the months it covers when the table says (2025年1-10月): it reads them from here, as for an income statement
+    latest_months = columns[-1][2]
+    contract.annualization = {"annualized": False, "months": latest_months, "factor": None, "raw_effective_date": None, "formula": ""}
+    for _col, iso, months in columns:
+        contract.period_meta[iso] = {"months": months, "full_period": months in (None, 12.0)}
+    # -- which row is what ------------------------------------------------------------------------------------------------------
+    subtotals = [i for i, r in enumerate(rows) if r.kind == "subtotal" and any(_figure(r, c) is not None for c, _i, _m in columns)]
+    if not subtotals:
+        contract.issues.append({"code": "BRIDGE_NO_TOTAL", "severity": "blocked",
+                                "message": "the table has no total row (a row summed from the rows above it): nothing is written for the page"})
+        return contract
+    last_total = subtotals[-1]
+    first_line: Optional[int] = next((i for i, r in enumerate(rows) if r.kind == "line" and any(_figure(r, c) is not None for c, _i, _m in columns)), None)
+    taken: set = set()
+    section = ""
+
+    def add(iso: str, basis: str, role: str, line: str, value: float, row: Any, col: str, **extra: Any) -> str:
+        fid = _fact_id(account, iso, basis, line, taken)
+        fact = {"id": fid, "account": account, "period": iso, "basis": basis, "role": role, "line": line, "value": float(value) * multiplier,
+                "unit": "yuan", "sheet": bridge.sheet, "visible": True, "parser_version": PARSER_VERSION, "row": row.row, "column": col,
+                "section": section, "address": f"{col}{row.row}", **extra}
+        if role == ROLE_SUPPORT:
+            # the writer's evidence lists a supporting fact under a table (claims._supporting_view): one for the subtotals in the middle, one for the lines
+            # under the last total, headed by the section they sit in
+            heading = "Subtotals of the table" if extra.get("stage") == "subtotal" else (section or "Lines the table does not add")
+            fact.update(table="T1" if extra.get("stage") == "subtotal" else "T2", table_title=heading, where=f"{bridge.sheet}!{col}{row.row}",
+                        column=bridge.periods.get(col, ""), subtotal=extra.get("stage") == "subtotal")
+        contract.facts.append(fact)
+        return fid
+
+    for i, row in enumerate(rows):
+        if row.kind == "header":
+            section = row.label
+            continue
+        for col, iso, _months in columns:
+            value = _figure(row, col)
+            if value is None or not row.label:
+                continue
+            if i == last_total and row.kind == "subtotal":
+                add(iso, BASIS_ADJUSTED, ROLE_TOTAL, "", value, row, col, stage="total", name=row.label)
+            elif row.kind == "subtotal":
+                add(iso, BASIS_SUPPORT, ROLE_SUPPORT, row.label, value, row, col, stage="subtotal")
+            elif i < last_total:
+                add(iso, BASIS_RAW, ROLE_COMPONENT, row.label, value, row, col, stage="starting point" if i == first_line else "adjustment")
+            else:
+                add(iso, BASIS_SUPPORT, ROLE_SUPPORT, row.label, value, row, col, stage="not summed")
+    # -- checks and permissions ---------------------------------------------------------------------------------------------------
+    ok_check = bridge.check_ok is True
+    previous: Optional[str] = None
+    for _col, iso, months in columns:
+        total = contract.total(iso, BASIS_ADJUSTED)
+        total_fact = next((f for f in contract.facts if f["period"] == iso and f["role"] == ROLE_TOTAL), None)
+        contract.checks.append(CheckResult(
+            f"chk|{account}|{iso}|{CHECK_TOTAL_VS_FINANCIALS}", account, iso, CHECK_TOTAL_VS_FINANCIALS, PASS if ok_check and total is not None else "missing",
+            inputs=[total_fact["id"]] if total_fact else [], left=total, right=total, diff=0.0,
+            note="the table's CHECK row reads 0 against the Financials" if ok_check else "the table has no CHECK row that reads 0").to_dict())
+        parts = [f for f in contract.facts if f["period"] == iso and f["role"] == ROLE_COMPONENT]
+        if total is None:
+            detail_status, flat, diff, note = "missing", None, None, "no total in this period"
+        else:
+            flat = sum(f["value"] for f in parts)
+            diff = flat - total
+            detail_status = PASS if abs(diff) <= tie_tolerance(flat, total) else MISMATCH
+            note = "" if detail_status == PASS else "the lines drawn do not add up to the total (a row the sheet hides, or a total that is not the sum of the lines above it)"
+        contract.checks.append(CheckResult(
+            f"chk|{account}|{iso}|{CHECK_DETAIL_VS_TOTAL}", account, iso, CHECK_DETAIL_VS_TOTAL, detail_status,
+            inputs=[f["id"] for f in parts] + ([total_fact["id"]] if total_fact else []), left=flat, right=total, diff=diff,
+            tolerance=tie_tolerance(flat, total) if flat is not None and total is not None else None, note=note).to_dict())
+        perm = Permissions()
+        perm.describe_total = total is not None and ok_check
+        perm.explain_with_detail = detail_status == PASS
+        perm.detail_basis = "tied" if detail_status == PASS else ("untied" if detail_status == MISMATCH else "none")
+        if detail_status != PASS:
+            perm.reasons.append(f"detail check {detail_status}: the lines may not be written as the make-up of the total")
+        perm.state_nil_or_first_arose = False
+        perm.reasons.append("a figure the table shows as nil is nil in the table; it is not said to be nil in the company")
+        if previous is not None and perm.describe_total and contract.permissions[previous]["describe_total"]:
+            before, after = contract.period_meta[previous].get("months"), contract.period_meta[iso].get("months")
+            comparable = before is None or after is None or abs(before - after) < 0.5
+            perm.compute_movement = comparable
+            if not comparable:
+                perm.movement_block = "the two columns cover periods of different length"
+                perm.reasons.append("the two columns cover periods of different length; no movement is computed")
+        contract.permissions[iso] = perm.to_dict()
+        previous = iso
+    # -- what the table states as a ratio itself: not citable yet. A margin or a per cent row needs a line name the verifier can bind a share to (it takes them from
+    #    the account's component labels, and a ratio row is no component); the experiment of 2026-12-14 gave LINE_UNBOUND on every sentence that quoted one. They
+    #    are listed, so the page's commentary is not thought to have missed them.
+    from . import claims as CL
+    ratio_rows = sorted({row.label for row in rows for col, _iso, _m in columns if "%" in (row.formats or {}).get(col, "") and row.label})
+    if ratio_rows:
+        contract.issues.append({"code": "BRIDGE_RATIO_ROWS_NOT_CITABLE", "severity": "info",
+                                "message": "rows stated as a ratio in the table (" + "; ".join(ratio_rows[:6]) + ") are on the page but cannot be quoted in its commentary"})
+    CL.standard_derived(contract)
+    # -- the lines the table does not add: what a sentence may name as a consideration, with its figure ------------------------
+    seen = set()
+    for i, row in enumerate(rows):
+        if i <= last_total or row.kind != "line" or not row.label or row.label in seen or not any(_figure(row, col) is not None for col, _i, _m in columns):
+            continue
+        figures = [f"{iso}: {_figure(row, col) * multiplier:,.0f} yuan" for col, iso, _m in columns if _figure(row, col)]
+        text = f"{row.label}" + (f" ({'; '.join(figures)})" if figures else "")
+        if len(re.findall(r"[一-鿿A-Za-z]", text)) >= 8:
+            seen.add(row.label)
+            contract.notes.append({"id": f"{account}|note|{len(contract.notes) + 1}", "kind": "other_consideration", "text": text[:NOTE_CHARS], "period": None,
+                                   "sheet": bridge.sheet, "row": row.row})
+    # -- what a person said about the page ------------------------------------------------------------------------------------
+    for line in [x.strip() for x in re.split(r"\n+", str(remarks or "")) if x.strip()]:
+        contract.notes.append({"id": f"{account}|note|{len(contract.notes) + 1}", "kind": "person_remark", "text": line[:NOTE_CHARS], "period": None,
+                               "sheet": None, "origin": "person"})
+    # -- short references --------------------------------------------------------------------------------------------------------
+    for n, item in enumerate(sorted(contract.facts, key=lambda f: f["id"]), 1):
+        item["ref"] = f"F{n}"
+    for n, item in enumerate(contract.notes, 1):
+        item["ref"] = f"N{n}"
+    return contract

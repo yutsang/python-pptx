@@ -114,6 +114,8 @@ SUITES = [
     "test_nav_qoe_toggle",       # the "inc NAV&QoE" tick box in the left panel: there, unticked, kept across reruns, read in one place, run_for_state, which hands it to the book
     "test_bridges",              # agent.nav_qoe phase 1: the QoE and NAV bridge tables found from their labels, read with formulas and hidden rows, held to their CHECK row
     "test_nav_qoe_pages",        # agent.nav_qoe first slice: the QoE and NAV pages drawn from the bridge tables, appended to the deck, findings, both switches; with the real template a scripted export
+    "test_bridge_contract",      # agent.nav_qoe phase 2: the QoE and NAV tables as evidence contracts (period headers, unit, roles, hidden rows, blocked cases, remarks as notes) and what the real verifier makes of sentences about them
+    "test_nav_qoe_write",        # agent.nav_qoe phases 2b-4: a scripted writer through run_book; only verified sentences reach the pages, refusals are listed, a person's remark is a citable note, the bridge accounts are no statement account, both switches off = the deck as before
     "test_workspace_flows",      # real workbook + archived run named by FDD_FLOW_WORKBOOK / FDD_FLOW_BASE_RUN; skipped without them
 ]
 

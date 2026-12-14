@@ -1,0 +1,269 @@
+"""The QoE and NAV tables as evidence contracts, and what the verifier makes of sentences written about them (2026-12-14, agent.nav_qoe). Free, no model.
+
+    python ad-hoc/workbench/test_bridge_contract.py
+
+The tables are built by hand here (every label and figure is made up, and consistent: the lines add up to the total, the way a bridge does). What this holds: a
+column header is read as the period it ends; the unit makes the figures yuan; only the rows a reader sees are facts; the starting line and the adjustments are the
+components of the last total and the lines under it are support, not detail; a hidden row that holds a figure makes the drawn lines not add up and the contract says
+so; a table that cannot be read as periods, has no unit, is not in yuan or has no total is blocked with the reason; the person's remarks are notes; and the
+verifier, which is the repo's own, passes a right sentence about such a table and refuses a wrong figure, a reason nothing supports and a movement across periods of
+different length. The last group is the measurement of 2026-12-14 that found the English amounts must be written the house way (CNY1.23 million, CNY40k) and the
+period before its amount; it pins what the verifier does with these tables so that a change to it that breaks the pages is seen.
+"""
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parents[1]))
+
+from fdd_utils.ai import bridge_contract as BC  # noqa: E402
+from fdd_utils.ai import claims as CL  # noqa: E402
+from fdd_utils.workbook import bridges as B  # noqa: E402
+
+COLS = list("DEF")
+
+
+def row(n, label, values, kind="line", fmt=None, note="", hidden=False):
+    return B.BridgeRow(n, label, note, dict(zip(COLS, values)), {}, fmt or {}, {}, [], kind, hidden)
+
+
+def qoe_rows(hidden_extra=False):
+    rows = [
+        row(4, "Reported EBITDA", (1000, 1200, 700)),
+        row(5, "Illustrative accounting adjustments", (None, None, None), "header"),
+        row(6, "Impairment of receivables", (-40, 10, 5), note="1"),
+        row(7, "Cut-off accruals", (-50, 20, 5), note="2"),
+        row(8, "Illustratively adjusted EBITDA", (910, 1230, 710), "subtotal"),
+        row(9, "Normalisation adjustments", (None, None, None), "header"),
+        row(10, "Non-recurring revenue", (-25, 0, 10), note="3"),
+        row(11, "Normalised EBITDA", (885, 1230, 720), "subtotal"),
+        row(12, "Other considerations", (None, None, None), "header"),
+        row(13, "Tax exposure not provided", (300, 300, 300)),
+        row(14, "Normalised EBITDA margin", (0.2, 0.25, 0.24), fmt={c: "0.0%" for c in COLS}),
+    ]
+    if hidden_extra:
+        rows.insert(4, row(7, "Detail kept out of the table", (-9, -9, -9), hidden=True))
+    return rows
+
+
+def bridge(kind="QoE", rows=None, periods=None, unit="RMB'000", check_ok=True):
+    periods = periods or {"D": "FY2023", "E": "FY2024", "F": "10M2025"}
+    return B.Bridge(kind, kind, "B", "C", [c for c in COLS if c in periods], periods, rows if rows is not None else qoe_rows(), [], check_ok,
+                    ["Financials"], [], unit)
+
+
+P23, P24, P25 = "2023-12-31", "2024-12-31", "2025-10-31"
+
+
+def ref_of(contract, period, line):
+    return next(f["ref"] for f in contract.facts if f["period"] == period and (f["line"] == line or (line == "TOTAL" and f["role"] == "total")))
+
+
+def derived_ref(contract, kind, period):
+    return next(d["ref"] for d in contract.derived if d["kind"] == kind and d["period"] == period)
+
+
+class Periods(unittest.TestCase):
+    def test_a_header_is_read_as_the_date_the_column_ends_and_the_months_it_covers(self):
+        cases = {
+            "2024-12-31 00:00:00": ("2024-12-31", None), "FY2024": ("2024-12-31", 12.0), "FY24": ("2024-12-31", 12.0), "2024": ("2024-12-31", 12.0),
+            "2024年度": ("2024-12-31", 12.0), "FY2024A": ("2024-12-31", 12.0), "10M2025": ("2025-10-31", 10.0), "10M25": ("2025-10-31", 10.0),
+            "YTD Oct-24": ("2024-10-31", 10.0), "Oct-24": ("2024-10-31", None), "Oct 2024": ("2024-10-31", None), "LTM Sep-24": ("2024-09-30", 12.0),
+            "2024年1-10月": ("2024-10-31", 10.0), "2024年10月": ("2024-10-31", None), "2025年1至3月": ("2025-03-31", 3.0),
+        }
+        for label, expected in cases.items():
+            with self.subTest(label=label):
+                self.assertEqual(BC.period_of(label), expected)
+
+    def test_a_header_that_is_no_period_is_none(self):
+        for label in ("Latest balance sheet date", "Note", "", None, "Total", "Q1"):
+            with self.subTest(label=label):
+                self.assertIsNone(BC.period_of(label))
+
+    def test_the_unit_makes_a_figure_yuan(self):
+        for unit, expected in (("RMB'000", 1000.0), ("CNY'000", 1000.0), ("人民币千元", 1000.0), ("RMB in thousands", 1000.0), ("人民币万元", 10000.0),
+                               ("RMB million", 1_000_000.0), ("百万元", 1_000_000.0), ("CNY", 1.0), ("元", 1.0), ("", None), (None, None), ("Amount", None)):
+            with self.subTest(unit=unit):
+                self.assertEqual(BC.unit_multiplier(unit), expected)
+
+
+class Contract(unittest.TestCase):
+    def setUp(self):
+        self.c = BC.build_bridge_contract(bridge(), "QoE")
+
+    def test_the_figures_are_yuan_with_their_period_sheet_and_cell(self):
+        self.assertEqual(self.c.periods, [P23, P24, P25])
+        fact = next(f for f in self.c.facts if f["period"] == P24 and f["line"] == "Reported EBITDA")
+        self.assertEqual((fact["value"], fact["unit"], fact["sheet"], fact["address"]), (1_200_000.0, "yuan", "QoE", "E4"))
+        self.assertEqual(self.c.period_meta[P25], {"months": 10.0, "full_period": False})
+
+    def test_the_starting_line_and_the_adjustments_are_the_components_of_the_last_total(self):
+        by_role = {}
+        for f in self.c.facts:
+            if f["period"] == P24:
+                by_role.setdefault(f["role"], []).append(f["line"] or "(total)")
+        self.assertEqual(sorted(by_role["component"]), ["Cut-off accruals", "Impairment of receivables", "Non-recurring revenue", "Reported EBITDA"])
+        self.assertEqual(by_role["total"], ["(total)"])
+        self.assertEqual(sorted(by_role["supporting"]), ["Illustratively adjusted EBITDA", "Tax exposure not provided"])
+        self.assertEqual(self.c.total(P24), 1_230_000.0)
+        starting = [f["line"] for f in self.c.facts if f.get("stage") == "starting point" and f["period"] == P24]
+        self.assertEqual(starting, ["Reported EBITDA"])
+
+    def test_the_lines_that_add_up_make_the_detail_check_pass(self):
+        self.assertEqual({k["period"]: k["status"] for k in self.c.checks if k["kind"] == "detail_vs_total"}, {P23: "pass", P24: "pass", P25: "pass"})
+        self.assertTrue(all(p["explain_with_detail"] and p["detail_basis"] == "tied" for p in self.c.permissions.values()))
+        self.assertTrue(all(k["status"] == "pass" for k in self.c.checks if k["kind"] == "total_vs_financials"))
+
+    def test_a_hidden_row_is_not_a_fact_and_makes_the_drawn_lines_not_add_up(self):
+        hidden = BC.build_bridge_contract(bridge(rows=qoe_rows(hidden_extra=True)), "QoE")
+        self.assertFalse([f for f in hidden.facts if "Detail kept out" in f["line"]])
+        same = BC.build_bridge_contract(bridge(rows=[r for r in qoe_rows(hidden_extra=True) if not r.hidden]), "QoE")
+        self.assertEqual(len(hidden.facts), len(same.facts))
+        # the sheet's own total has the hidden -9 in it (so the drawn lines, which leave it out, miss it by 9); the made-up totals above do not
+        rows = qoe_rows(hidden_extra=True)
+        for r in rows:
+            if r.label == "Normalised EBITDA":
+                r.values = {"D": 876, "E": 1221, "F": 711}
+        untied = BC.build_bridge_contract(bridge(rows=rows), "QoE")
+        self.assertEqual({k["period"]: k["status"] for k in untied.checks if k["kind"] == "detail_vs_total"}, {P23: "mismatch", P24: "mismatch", P25: "mismatch"})
+        self.assertTrue(all(not p["explain_with_detail"] and p["detail_basis"] == "untied" for p in untied.permissions.values()))
+
+    def test_a_movement_is_computed_only_between_columns_of_the_same_length(self):
+        self.assertEqual([(d["periods"], d["valid"]) for d in self.c.derived if d["kind"] == "movement"], [([P23, P24], True), ([P24, P25], False)])
+        self.assertIn("different length", self.c.permissions[P25]["movement_block"])
+        self.assertTrue(self.c.permissions[P24]["compute_movement"])
+
+    def test_the_lines_under_the_total_are_notes_with_their_figures_and_the_ratio_row_is_said_not_to_be_citable(self):
+        self.assertEqual([n["kind"] for n in self.c.notes], ["other_consideration"])
+        self.assertIn("Tax exposure not provided", self.c.notes[0]["text"])
+        self.assertIn("300,000 yuan", self.c.notes[0]["text"])
+        self.assertEqual([i["code"] for i in self.c.issues], ["BRIDGE_RATIO_ROWS_NOT_CITABLE"])
+        self.assertFalse([d for d in self.c.derived if d["kind"] == "share"], "a ratio the table states has no line name a share can bind to")
+
+    def test_the_people_remarks_are_notes_one_a_line(self):
+        c = BC.build_bridge_contract(bridge(), "QoE", remarks="The impairment relates to a customer that went insolvent in 2024.\n\n  \nThe Tax DD found no exposure above 300k.")
+        person = [n for n in c.notes if n["kind"] == "person_remark"]
+        self.assertEqual(len(person), 2)
+        self.assertTrue(all(n["origin"] == "person" and n["ref"].startswith("N") for n in person))
+
+    def test_a_flow_is_written_as_a_flow_and_a_balance_as_a_balance(self):
+        self.assertEqual(self.c.statement_type, "IS_BRIDGE")
+        nav = BC.build_bridge_contract(bridge("NAV", rows=[row(4, "Management net assets", (8000, None, None)), row(5, "Adjustments", (None,) * 3, "header"),
+                                                           row(6, "Write-down of equipment", (-300, None, None)),
+                                                           row(8, "Adjusted net assets", (7700, None, None), "subtotal")],
+                                         periods={"D": "2025-10-31"}), "NAV")
+        self.assertEqual(nav.statement_type, "BS_BRIDGE")
+        self.assertEqual(nav.periods, [P25])
+
+    def test_the_facts_are_the_same_whatever_the_order_they_are_built_in(self):
+        again = BC.build_bridge_contract(bridge(), "QoE")
+        self.assertEqual([(f["ref"], f["id"], f["value"]) for f in self.c.facts], [(f["ref"], f["id"], f["value"]) for f in again.facts])
+
+
+class Blocked(unittest.TestCase):
+    def reason(self, **kw):
+        c = BC.build_bridge_contract(bridge(**kw), "QoE")
+        return [i["code"] for i in c.issues if i["severity"] == "blocked"], c
+
+    def test_a_header_that_is_no_period_blocks_the_page_and_says_which(self):
+        codes, c = self.reason(periods={"D": "FY2023", "E": "Latest date", "F": "10M2025"})
+        self.assertEqual(codes, ["BRIDGE_PERIOD_UNREADABLE"])
+        self.assertIn("Latest date", c.issues[0]["message"])
+        self.assertEqual(c.facts, [])
+
+    def test_two_columns_that_read_as_the_same_period_block_it(self):
+        self.assertEqual(self.reason(periods={"D": "FY2024", "E": "FY24", "F": "10M2025"})[0], ["BRIDGE_PERIOD_DUPLICATE"])
+
+    def test_a_table_with_no_unit_blocks_it_because_a_figure_could_be_a_thousand_times_what_is_said(self):
+        self.assertEqual(self.reason(unit="")[0], ["BRIDGE_UNIT_UNKNOWN"])
+        self.assertEqual(self.reason(unit=None)[0], ["BRIDGE_UNIT_UNKNOWN"])
+
+    def test_a_table_in_another_currency_blocks_it(self):
+        self.assertEqual(self.reason(unit="USD'000")[0], ["BRIDGE_CURRENCY_NOT_SUPPORTED"])
+        self.assertEqual(self.reason(unit="港币千元")[0], ["BRIDGE_CURRENCY_NOT_SUPPORTED"])
+
+    def test_a_table_with_no_total_row_blocks_it(self):
+        rows = [r for r in qoe_rows() if r.kind != "subtotal"]
+        self.assertEqual(self.reason(rows=rows)[0], ["BRIDGE_NO_TOTAL"])
+
+
+class WhatTheVerifierMakesOfIt(unittest.TestCase):
+    """Sentences about the table, through claims.verify_claim as the agent's own are. Chinese amounts are written 万元, English the house way (CNY1.23 million, CNY40k)
+    with the period BEFORE the figure it names; both are what the writer's brief and the verifier's own messages teach it."""
+
+    def setUp(self):
+        self.c = BC.build_bridge_contract(bridge(), "QoE")
+
+    def verdict(self, text, periods, cites, kind="amount", contract=None, cause_cites=()):
+        c = contract or self.c
+        result = CL.verify_claim({"kind": kind, "text": text, "periods": periods, "cites": cites, "cause_cites": list(cause_cites), "account": c.account,
+                                  "source_version": c.source_version}, {c.account: c})
+        return result["verdict"], sorted({f["code"] for f in result["findings"] if f["severity"] != "info"})
+
+    def test_a_right_total_in_chinese_and_in_english_is_verified(self):
+        total = ref_of(self.c, P24, "TOTAL")
+        self.assertEqual(self.verdict("2024年度正常化EBITDA为123.0万元", [P24], [total]), ("verified", []))
+        self.assertEqual(self.verdict("Normalised EBITDA for FY2024 was CNY1.23 million.", [P24], [total]), ("verified", []))
+
+    def test_a_right_adjustment_with_its_sign_in_words_is_verified(self):
+        ref = ref_of(self.c, P23, "Impairment of receivables")
+        self.assertEqual(self.verdict("In FY2023 the impairment of receivables adjustment reduced EBITDA by CNY40k.", [P23], [ref]), ("verified", []))
+
+    def test_a_wrong_figure_is_refused(self):
+        ref = ref_of(self.c, P24, "Reported EBITDA")
+        verdict, codes = self.verdict("Reported EBITDA for FY2024 was CNY1.30 million.", [P24], [ref])
+        self.assertEqual((verdict, codes), ("failed", ["AMOUNT_UNMATCHED"]))
+
+    def test_a_movement_between_periods_of_the_same_length_is_verified_in_chinese(self):
+        cites = [ref_of(self.c, P23, "TOTAL"), ref_of(self.c, P24, "TOTAL"), derived_ref(self.c, "movement", P24)]
+        self.assertEqual(self.verdict("正常化EBITDA由2023年度的88.5万元增至2024年度的123.0万元", [P23, P24], cites, "movement"), ("verified", []))
+
+    def test_an_english_movement_is_verified_when_each_period_comes_before_its_amount(self):
+        cites = [ref_of(self.c, P23, "TOTAL"), ref_of(self.c, P24, "TOTAL"), derived_ref(self.c, "movement", P24)]
+        text = "In FY2023 normalised EBITDA was CNY0.89 million and in FY2024 it was CNY1.23 million, an increase of CNY345k."
+        self.assertEqual(self.verdict(text, [P23, P24], cites, "movement"), ("verified", []))
+
+    def test_a_movement_across_a_ten_month_column_and_a_year_is_not_permitted(self):
+        d = next(d for d in self.c.derived if d["period"] == P25)
+        verdict, codes = self.verdict("正常化EBITDA由2024年度的123.0万元降至2025年1-10月的72.0万元", [P24, P25],
+                                      [ref_of(self.c, P24, "TOTAL"), ref_of(self.c, P25, "TOTAL"), d["ref"]], "movement")
+        self.assertEqual(verdict, "failed")
+        self.assertIn("MOVEMENT_NOT_PERMITTED", codes)
+
+    def test_a_line_under_the_total_may_be_quoted_with_its_figure(self):
+        ref = ref_of(self.c, P24, "Tax exposure not provided")
+        self.assertEqual(self.verdict("Tax exposure not provided of CNY300k is an other consideration and is not included in normalised EBITDA.", [P24], [ref]), ("verified", []))
+
+    def test_the_lines_may_be_called_the_make_up_of_the_total_when_they_add_up(self):
+        cites = [ref_of(self.c, P24, "TOTAL"), ref_of(self.c, P24, "Reported EBITDA"), ref_of(self.c, P24, "Impairment of receivables"),
+                 ref_of(self.c, P24, "Cut-off accruals")]
+        text = "Normalised EBITDA of CNY1.23 million for FY2024 comprises reported EBITDA of CNY1.20 million and adjustments of CNY30k."
+        self.assertEqual(self.verdict(text, [P24], cites, "composition"), ("verified", []))
+
+    def test_a_reason_nothing_supports_is_refused_and_the_same_reason_cites_the_persons_remark_passes(self):
+        ref = ref_of(self.c, P24, "Impairment of receivables")
+        text = "该调整系管理层预计相关应收款无法收回所致"
+        self.assertEqual(self.verdict(text, [P24], [ref], "cause"), ("failed", ["CAUSE_UNSUPPORTED"]))
+        with_remark = BC.build_bridge_contract(bridge(), "QoE", remarks="管理层预计相关应收款无法收回，因客户在2024年进入破产程序。")
+        note = next(n for n in with_remark.notes if n["kind"] == "person_remark")
+        ref2 = ref_of(with_remark, P24, "Impairment of receivables")
+        verdict, codes = self.verdict(text, [P24], [ref2], "cause", contract=with_remark, cause_cites=[note["ref"]])
+        self.assertEqual((verdict, codes), ("verified", []), "a person's remark is a note the sentence cites as its cause")
+
+    def test_a_ratio_the_table_states_cannot_be_quoted(self):
+        ref = ref_of(self.c, P24, "TOTAL")
+        verdict, codes = self.verdict("The normalised EBITDA margin was 25.0% in FY2024.", [P24], [ref])
+        self.assertNotEqual(verdict, "verified", "a sentence with a per cent that no cited figure gives is not passed")
+
+    def test_a_figure_of_another_period_under_this_one_is_refused(self):
+        ref = ref_of(self.c, P24, "TOTAL")
+        verdict, codes = self.verdict("2023年度正常化EBITDA为123.0万元", [P23], [ref])
+        self.assertEqual(verdict, "failed")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

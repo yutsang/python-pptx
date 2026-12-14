@@ -885,7 +885,9 @@ class WorkSession:
         their rejected sentences marked (red where the databook contradicts a figure, orange otherwise) and the account named in the
         delivery decision, which blocks. Left out, such an account's slot was empty: on the client file (2026-11-09) 5 to 11 accounts per
         arm, most with one to three rejected sentences among five to ten verified ones, and the person had nothing to correct."""
-        chosen = [a for a, c in self.source.candidates.items() if c.accepted and c.validated and c.source_version == self.source.source_version]
+        # a "__" account is not a tab of the deck's statements (the QoE and NAV pages are added after the deck is saved, nav_qoe.append_to_deck)
+        chosen = [a for a, c in self.source.candidates.items() if c.accepted and c.validated and c.source_version == self.source.source_version
+                  and not str(a).startswith("__")]
         return chosen + [a for a in T.drafts_to_mark(self.source) if a not in chosen]
 
     def export(self, out_path: str = "", accounts: Optional[List[str]] = None, first_generation: bool = False) -> Dict[str, Any]:
@@ -921,7 +923,7 @@ class WorkSession:
                     "message": "the base run does not describe this workbook: " + "; ".join(check.get("reasons") or [])[:400],
                     "first_generation": self.first_generation_plan()}}
         chosen = accounts or [a for a, c in self.source.candidates.items() if c.accepted and c.validated
-                              and c.source_version == self.source.source_version]
+                              and c.source_version == self.source.source_version and not str(a).startswith("__")]
         if not chosen:
             return {"ok": False, "error": {"code": "NO_ACCEPTED_CANDIDATE",
                     "message": "no accepted draft to export: accept one first (accept <account>)"}}

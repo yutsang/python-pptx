@@ -1,0 +1,222 @@
+"""The agent writes the QoE and NAV pages (2026-12-14, agent.nav_qoe, phases 2b to 4): a scripted writer, no model, the real verifier, the real exporter.
+
+    python ad-hoc/workbench/test_nav_qoe_write.py
+
+What this holds, through run_book on a two-account book with the tick box on and the flag on:
+  * the two bridge tables are accounts of their own (`__QoE__`, `__NAV__`) the writer is asked about with the table as evidence, and nothing else is asked of it;
+  * only a sentence the verifier passed reaches the page; a wrong figure, a movement across columns of different length and a reason nothing supports are
+    left out and the delivery says so, the last of them as what a person has to supply (BRIDGE_CONTEXT_NEEDED);
+  * a line the person pasted into the page's remark box is a note a sentence may cite, and with it the same reason passes and the delivery says it rests on
+    the person's word;
+  * a table that is blocked (no unit, a header that is no period) is drawn and not written about, and the reason is in the delivery;
+  * the bridge accounts are no account of the statements: not in the finished list, not marked, not in the overview, not in the deck's own export, not in
+    the entity's accounts; the ceilings count them;
+  * with the tick off or the flag off the writer is never asked, no contract is added and the deck is the file it always was.
+
+What it cannot show: what a model writes against these tables, or how the pages look in real PowerPoint.
+"""
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(ROOT))
+
+from pptx import Presentation  # noqa: E402
+
+from fdd_utils.agent import book as BK  # noqa: E402
+from fdd_utils.agent import nav_qoe as NQ  # noqa: E402
+from fdd_utils.workbook import bridges as B  # noqa: E402
+from test_agent_workflow import writer_view  # noqa: E402
+from test_book import finishes_one_account, two_account_work  # noqa: E402
+from test_bridge_contract import bridge, derived_ref, qoe_rows, ref_of, row  # noqa: E402
+from test_nav_qoe_pages import texts_of  # noqa: E402
+
+P23, P24, P25 = "2023-12-31", "2024-12-31", "2025-10-31"
+CAUSE = "该调整系管理层预计相关应收款无法收回所致"
+REMARK = "管理层预计相关应收款无法收回，因客户在2024年进入破产程序。"
+
+
+def nav_bridge():
+    rows = [row(4, "Management net assets", (8000,)), row(5, "Adjustments", (None,), "header"), row(6, "Write-down of equipment", (-300,)),
+            row(8, "Adjusted net assets", (7700,), "subtotal")]
+    return bridge("NAV", rows=rows, periods={"D": "2025-10-31"})
+
+
+class Script:
+    """The writer: ordinary accounts as test_book writes them; the bridge accounts as `plan` says. Records every account it was asked about."""
+
+    def __init__(self, qoe_plan, nav_plan=None):
+        self.qoe_plan, self.nav_plan, self.asked, self.views = qoe_plan, nav_plan, [], {}
+        self.work = None
+
+    def __call__(self, system, user, n):
+        view = writer_view(user)
+        account = view["account"]
+        self.asked.append(account)
+        self.views[account] = view
+        if account not in ("__QoE__", "__NAV__"):
+            return finishes_one_account(system, user, n)
+        contract = self.work.source.contracts[account]
+        plan = self.qoe_plan if account == "__QoE__" else self.nav_plan
+        claims = plan(contract) if plan else []
+        if "REJECTED" in user:                          # the repair round: the same sentences again (what the verifier refused stays refused)
+            return {"fix": [], "add": [], "draft": {"claims": claims, "unresolved": []}}
+        return {"draft": {"claims": claims, "unresolved": []}}
+
+
+def qoe_claims(contract, with_cause=False, remark_ref=""):
+    total24 = ref_of(contract, P24, "TOTAL")
+    claims = [
+        {"kind": "amount", "periods": [P24], "cites": [total24], "text": "2024年度正常化EBITDA为123.0万元"},
+        {"kind": "movement", "periods": [P23, P24], "cites": [ref_of(contract, P23, "TOTAL"), total24, derived_ref(contract, "movement", P24)],
+         "text": "正常化EBITDA由2023年度的88.5万元增至2024年度的123.0万元"},
+        {"kind": "amount", "periods": [P24], "cites": [ref_of(contract, P24, "Reported EBITDA")], "text": "2024年度报告EBITDA为130.0万元"},           # a wrong figure
+    ]
+    if with_cause:
+        cause = {"kind": "cause", "periods": [P24], "cites": [ref_of(contract, P24, "Impairment of receivables")], "text": CAUSE}
+        if remark_ref:
+            cause["cause_cites"] = [remark_ref]
+        claims.append(cause)
+    return claims
+
+
+def nav_claims(contract):
+    return [{"kind": "amount", "periods": [P25], "cites": [ref_of(contract, P25, "TOTAL")], "text": "2025年10月31日调整后的净资产为770.0万元"}]
+
+
+class Run(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="nqw_")
+
+    def run_book(self, script, *, tick=True, flag=True, bridges=None, guidance=None):
+        config = {"agent": {"nav_qoe": True} if flag else {}}
+        work = two_account_work(script, config=config)
+        script.work = work
+        work.source.include_bridges = tick
+        work.source.bridge_located = B.Located(bridges={"QoE": bridge(), "NAV": nav_bridge()} if bridges is None else bridges)
+        out = os.path.join(self.dir, f"deck_{len(os.listdir(self.dir))}.pptx")
+        result = BK.run_book(work, work.entity_accounts(), overview=False, deck=True, issues_dir=None, out_path=out, guidance=guidance)
+        return result, work
+
+    def pages(self, result):
+        slides = list(Presentation(result.deck_path).slides)
+        return [texts_of(s) for s in slides]
+
+    def codes(self, result):
+        return sorted(f["code"] for f in result.delivery["findings"] if f["code"].startswith("BRIDGE_"))
+
+
+@unittest.skipUnless((ROOT / "fdd_utils" / "template.pptx").exists(), "the real template is not in the repo; the deck is exported with it")
+class Written(Run):
+    def test_only_the_sentences_the_verifier_passed_are_on_the_pages_and_the_rest_is_listed(self):
+        script = Script(lambda c: qoe_claims(c, with_cause=True), nav_claims)
+        result, work = self.run_book(script)
+        self.assertEqual(sorted(set(script.asked)), sorted(["__NAV__", "__QoE__"] + work.entity_accounts()))
+        pages = self.pages(result)
+        qoe, nav = pages[-2], pages[-1]
+        self.assertIn("123.0万元", qoe["textMainBullets"])
+        self.assertIn("88.5万元", qoe["textMainBullets"])
+        self.assertNotIn("130.0", qoe["textMainBullets"], "the wrong figure never reaches the page")
+        self.assertNotIn("破产", qoe["textMainBullets"])
+        self.assertNotIn(CAUSE[:6], qoe["textMainBullets"], "a reason nothing supports is not on the page")
+        self.assertIn("770.0万元", nav["textMainBullets"])
+        codes = set(self.codes(result))
+        self.assertIn("BRIDGE_CONTEXT_NEEDED", codes)
+        self.assertIn("BRIDGE_SENTENCES_LEFT_OUT", codes)
+        self.assertNotIn("BRIDGE_COMMENTARY_PENDING", codes, "both pages have sentences")
+        left = next(f for f in result.delivery["findings"] if f["code"] == "BRIDGE_SENTENCES_LEFT_OUT")
+        self.assertIn("AMOUNT_UNMATCHED", left["message"])
+        needed = next(f for f in result.delivery["findings"] if f["code"] == "BRIDGE_CONTEXT_NEEDED")
+        self.assertIn("remark box", needed["message"])
+
+    def test_a_remark_the_person_pasted_is_a_note_the_reason_can_cite(self):
+        def plan(contract):
+            note = next(n for n in contract.notes if n["kind"] == "person_remark")
+            return qoe_claims(contract, with_cause=True, remark_ref=note["ref"])
+        script = Script(plan, nav_claims)
+        result, work = self.run_book(script, guidance={"__QoE__": REMARK})
+        qoe = self.pages(result)[-2]["textMainBullets"]
+        self.assertIn("无法收回", qoe, "the reason is on the page once a person's note stands behind it")
+        codes = set(self.codes(result))
+        self.assertNotIn("BRIDGE_CONTEXT_NEEDED", codes)
+        self.assertIn("BRIDGE_PERSON_REMARK", codes)
+        self.assertTrue(any(n["kind"] == "person_remark" for n in script.views["__QoE__"]["notes"]), "the writer sees it as a note of the evidence")
+
+    def test_the_pages_say_what_they_could_not_say_when_the_writer_gave_nothing(self):
+        script = Script(lambda c: [], None)
+        result, _ = self.run_book(script)
+        codes = set(self.codes(result))
+        self.assertIn("BRIDGE_NOT_WRITTEN", codes)
+        self.assertIn("BRIDGE_COMMENTARY_PENDING", codes)
+        self.assertEqual(len(self.pages(result)), len(self.pages(self.run_book(Script(lambda c: [], None), tick=False)[0])) + 2, "the tables are on the pages")
+
+    def test_a_blocked_table_is_drawn_and_not_written_about_and_the_reason_is_given(self):
+        script = Script(lambda c: qoe_claims(c), nav_claims)
+        result, work = self.run_book(script, bridges={"QoE": bridge(unit=""), "NAV": nav_bridge()})
+        self.assertNotIn("__QoE__", script.asked, "no writer call for a table whose figures could be a thousand times what is said")
+        self.assertIn("__NAV__", script.asked)
+        blocked = next(f for f in result.delivery["findings"] if f["code"] == "BRIDGE_NOT_WRITTEN")
+        self.assertIn("QoE", blocked["message"])
+        self.assertEqual(len(self.pages(result)), len(self.pages(self.run_book(Script(lambda c: [], None), tick=False)[0])) + 2)
+
+    def test_the_bridge_accounts_are_no_account_of_the_statements(self):
+        script = Script(lambda c: qoe_claims(c), nav_claims)
+        result, work = self.run_book(script)
+        self.assertFalse([a for a in work.entity_accounts() if a.startswith("__")])
+        self.assertFalse([a for a in result.finished if a.startswith("__")])
+        self.assertFalse([a for a in result.marked if a.startswith("__")])
+        self.assertIn("__QoE__", work.source.candidates)
+        from fdd_utils.agent.overview import eligible
+        nav = work.source.candidates["__NAV__"]
+        self.assertTrue(nav.validated, "every sentence of the NAV page verified, so only the account's name keeps it out of the overview")
+        self.assertFalse(eligible(work.source, "__NAV__", nav))
+        self.assertFalse([a for a in work.first_generation_accounts() if a.startswith("__")])
+        self.assertEqual({k for k in work.deck["bridges"]}, {"__QoE__", "__NAV__"})
+        plain = self.run_book(Script(lambda c: [], None), tick=False)[0]
+        self.assertEqual([p.get("projTitle") for p in self.pages(result)[:-2]], [p.get("projTitle") for p in self.pages(plain)],
+                         "the statements' pages are the ones of the run without the pages")
+
+    def test_the_ceilings_count_the_pages_accounts(self):
+        ticked = self.run_book(Script(lambda c: [], None))[1]
+        unticked = self.run_book(Script(lambda c: [], None), tick=False)[1]
+        self.assertEqual(ticked.max_model_calls, BK.book_cap(ticked.config, 4))
+        self.assertEqual(unticked.max_model_calls, BK.book_cap(unticked.config, 2))
+
+    def test_unticked_or_flag_off_the_writer_is_never_asked_and_the_deck_is_the_same(self):
+        base_script = Script(lambda c: qoe_claims(c), nav_claims)
+        base, base_work = self.run_book(base_script, tick=False)
+        off_script = Script(lambda c: qoe_claims(c), nav_claims)
+        off, off_work = self.run_book(off_script, flag=False)
+        for script, work, result in ((base_script, base_work, base), (off_script, off_work, off)):
+            self.assertFalse([a for a in script.asked if a.startswith("__")])
+            self.assertFalse([k for k in work.source.contracts if k.startswith("__")])
+            self.assertFalse([f for f in result.delivery["findings"] if f["code"].startswith("BRIDGE_")])
+            self.assertNotIn("bridges", work.deck)
+        self.assertEqual([p.get("projTitle") for p in self.pages(base)], [p.get("projTitle") for p in self.pages(off)])
+
+
+class Asked(unittest.TestCase):
+    """What the writer is told (no deck, no template needed)."""
+
+    def test_the_request_names_the_structure_and_the_rule_and_holds_no_figure_and_no_client_word(self):
+        for language in ("Chi", "Eng"):
+            for kind in ("QoE", "NAV"):
+                text = NQ.request_for(kind, language)
+                self.assertIn("EBITDA" if kind == "QoE" else "NAV", text)
+                self.assertRegex(text, r"person_remark")
+                self.assertFalse([c for c in text if c.isdigit()], "no figure in a brief: the figures are the table's")
+
+    def test_the_language_picks_the_brief(self):
+        self.assertIn("盈利质量", NQ.request_for("QoE", "Chn"))
+        self.assertIn("quality of earnings", NQ.request_for("QoE", "Eng").lower())
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

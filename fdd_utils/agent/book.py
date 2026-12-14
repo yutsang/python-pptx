@@ -126,7 +126,7 @@ class BookResult:
 
     @property
     def finished(self) -> List[str]:
-        return [a for a, c in self.work.source.candidates.items() if c.accepted and c.validated]
+        return [a for a, c in self.work.source.candidates.items() if c.accepted and c.validated and not str(a).startswith("__")]
 
     def books(self) -> Dict[str, Any]:
         return self.work.shared.summary()
@@ -301,10 +301,13 @@ def run_book(work: Any, accounts: Optional[List[str]] = None, *, on_account: Opt
     from . import routing as R
     started = time.perf_counter()
     keys = list(accounts or work.entity_accounts())
-    cap = max_calls if max_calls is not None else book_cap(work.config, len(keys))
+    # the QoE and NAV pages (agent.nav_qoe and the tick box): their contracts, so the ceilings count the accounts they add; [] and nothing read when either is off
+    from . import nav_qoe
+    bridge_keys = nav_qoe.prepare(work, guidance)
+    cap = max_calls if max_calls is not None else book_cap(work.config, len(keys) + len(bridge_keys))
     if cap is not None:
         work.max_model_calls = cap
-    tokens = max_tokens if max_tokens is not None else book_token_cap(work.config, len(keys))
+    tokens = max_tokens if max_tokens is not None else book_token_cap(work.config, len(keys) + len(bridge_keys))
     work.shared.limits.max_tokens = tokens          # a book's guard replaces the session cap of an ask or edit (None: no cap)
     result = BookResult(work=work, accounts=keys)
     phases: Dict[str, float] = {}
@@ -336,6 +339,12 @@ def run_book(work: Any, accounts: Optional[List[str]] = None, *, on_account: Opt
     result.rows = done["rows"]
     result.stopped = next((r.get("error") or "the model-call budget of this run was reached" for r in done["rows"]
                            if r.get("stop_reason") == "budget_session"), "")
+    if bridge_keys and not result.stopped:
+        # no on_account: the page's progress counts the accounts it was told about, and these are not among them
+        phase = time.perf_counter()
+        written = nav_qoe.write(work, guidance)
+        work.deck["bridges"] = {r["account"]: {"ok": r.get("ok"), "stop_reason": r.get("stop_reason")} for r in written.get("rows", []) if r.get("account")}
+        phases["bridges"] = time.perf_counter() - phase
     phase = time.perf_counter()
     if overview and not result.stopped:
         try:

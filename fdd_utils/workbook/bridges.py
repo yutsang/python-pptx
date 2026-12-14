@@ -112,6 +112,11 @@ class Bridge:
     def hidden_with_values(self) -> List[BridgeRow]:
         return [r for r in self.rows if r.hidden and any(v not in (None, 0, 0.0) for v in r.values.values())]
 
+    def visible_rows(self) -> List[BridgeRow]:
+        """The rows a reader of the workbook sees: not hidden, not blank, not the CHECK row. The page draws these and the contract's figures come from these,
+        so a sentence cannot rest on a figure the page does not show."""
+        return [r for r in self.rows if not r.hidden and r.kind not in ("blank", "check")]
+
 
 @dataclass
 class Located:

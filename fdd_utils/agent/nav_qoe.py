@@ -1,21 +1,58 @@
-"""The NAV and QoE pages of a book's deck (2026-12-14, agent.nav_qoe): when to make them, finding the tables, and what the delivery says about them.
+"""The NAV and QoE pages of a book's deck (2026-12-14, agent.nav_qoe): when to make them, finding the tables, writing about them, and what the delivery says.
 
-The first end-to-end slice, so that a ticked box produces pages: the tables come off the databook (workbook/bridges.py), the pages are drawn from them
-(pptx/bridge_slides.py) and added to the deck the generator saved. What is not here yet is the commentary: a page says so on its face, and the delivery
-lists it, until the evidence contract, the verifier's bridge rules and the writer are in (PLAN_nav_qoe.md, phases 2 to 4).
+A ticked book gets two pages after the others (pptx/bridge_slides.py): the QoE table and the NAV table, drawn from the cells of the databook (workbook/bridges.py).
+Each table is also an evidence contract (ai/bridge_contract.py, the accounts `__QoE__` and `__NAV__`), so the agent writes the page's commentary the way it writes an
+account's, and every sentence is held to the cells it cites. Only the sentences the verifier passed reach the page; the others are left out and the delivery lists
+them, and the ones that say WHY or what lies beyond the table (nothing in the databook supports them) are listed as what a person has to supply (BRIDGE_CONTEXT_NEEDED):
+the page's remark box (T3) becomes notes of kind person_remark that a sentence may cite.
 
 Two switches, both needed. agent.nav_qoe (config, off) is the kill switch; the tick box "inc NAV&QoE" of the left panel (session.include_bridges) is the
-person's choice for this book. With either off nothing here runs: no search, no page, no finding, and the deck is the one it always was.
+person's choice for this book. With either off nothing here runs: no search, no contract, no page, no finding, and the deck is the one it always was.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 KINDS = ("QoE", "NAV")
+ACCOUNT_OF = {"QoE": "__QoE__", "NAV": "__NAV__"}
+#: what the writer is told about a page, by language: the table's structure and the order of the paragraph. No figure and no client's word (the figures are the
+#: table's, and what lies beyond it is the person's, through the page's remark box).
+_BRIEF = {
+    "Chi": {
+        "QoE": ("这是盈利质量分析（QoE）页的评论，表格已在页面上，数字全部来自databook里的那张表。表的结构：从报告的EBITDA出发，加上管理层判断的各项调整，得到调整后的EBITDA，"
+                "表末的“其他考虑事项”只列出、不计入合计。写法：先写最近一期调整后的EBITDA，并说明它由报告数加调整而来；再写金额较大的几项调整（名称、金额、方向）；"
+                "再写各期之间的变化（只用证据里已有的D引用）；最后写“其他考虑事项”里的项目（名称、金额）并说明它们不计入合计。"),
+        "NAV": ("这是净资产（NAV）页的评论，表格已在页面上，数字全部来自databook里的那张表。表的结构：从管理层账面净资产出发，加上各项调整，得到调整后的净资产，"
+                "表末的“其他考虑事项”只列出、不计入合计。写法：先写最新日期调整后的净资产，并说明它由账面净资产加调整而来；再写金额较大的几项调整（名称、金额、方向）；"
+                "最后写“其他考虑事项”里的项目（名称、金额）并说明它们不计入合计。"),
+        "rule": ("调整的原因、背景和管理层的看法，只在证据的notes里有（包括kind为person_remark的使用者说明）时才写，并引用该note；没有就写进unresolved，不要推测。"
+                 "一句只写一件事，所有数字来自证据，不要引用表里没有的数字。"),
+    },
+    "Eng": {
+        "QoE": ("This is the commentary of the quality of earnings (QoE) page; the table is already on the page and every figure comes from that table of the databook. "
+                "The table starts from reported EBITDA, adds the adjustments management judged, and reaches adjusted EBITDA; 'other considerations' under it are listed and "
+                "not summed. Write: first the latest adjusted EBITDA and that it is reported EBITDA plus adjustments; then the larger adjustments (name, amount, direction); "
+                "then the change between periods (only the D references the evidence already has); last the items under 'other considerations' (name, amount), saying they are "
+                "not included in the total."),
+        "NAV": ("This is the commentary of the net assets (NAV) page; the table is already on the page and every figure comes from that table of the databook. "
+                "The table starts from management's net assets, adds the adjustments, and reaches adjusted net assets; 'other considerations' under it are listed and not "
+                "summed. Write: first the adjusted net assets at the latest date and that they are management's net assets plus adjustments; then the larger adjustments "
+                "(name, amount, direction); last the items under 'other considerations' (name, amount), saying they are not included in the total."),
+        "rule": ("The reason for an adjustment, its background and management's view are written only when a note of the evidence says them (a note of kind person_remark is "
+                 "what a person told you), and the sentence cites that note; otherwise put it in 'unresolved' and do not guess. One fact to a sentence, every figure from the "
+                 "evidence, no figure the table does not have."),
+    },
+}
+
+
+def session_of(work: Any) -> Any:
+    """The SourceSession of a WorkSession, or the session itself."""
+    return getattr(work, "source", work)
 
 
 def enabled(session: Any) -> bool:
     """The flag as the session was run with (WorkSession.config; config.yml for a session with no workspace) and the person's tick."""
+    session = session_of(session)
     if not getattr(session, "include_bridges", False):
         return False
     from . import flag as F
@@ -24,6 +61,7 @@ def enabled(session: Any) -> bool:
 
 def ensure_bridges(session: Any) -> Any:
     """Search the workbook once per reading of it; the answer is kept on the session (bridges.Located). Where the workbook cannot be read there is none."""
+    session = session_of(session)
     located = getattr(session, "bridge_located", None)
     if located is not None:
         return located
@@ -36,8 +74,108 @@ def ensure_bridges(session: Any) -> Any:
     return located
 
 
+def blocked_reason(contract: Any) -> str:
+    """Why nothing can be written for a contract (its first blocking issue), or ""."""
+    return next((str(i.get("message") or i.get("code")) for i in getattr(contract, "issues", []) or [] if i.get("severity") == "blocked"), "")
+
+
+def prepare(work: Any, guidance: Optional[Dict[str, str]] = None) -> List[str]:
+    """Put the contracts of the bridges found into the session (with the page's remarks as notes) and return the accounts that can be written. [] when either
+    switch is off. Built again at each call: the remark may have changed, and a reading of the book again forgets them."""
+    session = session_of(work)
+    if not enabled(session):
+        return []
+    from ..ai import bridge_contract as BC
+    located = ensure_bridges(session)
+    binding = getattr(session, "binding", None)
+    keys: List[str] = []
+    for kind in KINDS:
+        bridge = located.bridges.get(kind)
+        if bridge is None:
+            continue
+        contract = BC.build_bridge_contract(bridge, kind, binding=binding.to_dict() if hasattr(binding, "to_dict") else binding,
+                                            remarks=str((guidance or {}).get(ACCOUNT_OF[kind]) or ""))
+        session.contracts[ACCOUNT_OF[kind]] = contract
+        if not blocked_reason(contract):
+            keys.append(ACCOUNT_OF[kind])
+    return keys
+
+
+def request_for(kind: str, language: str) -> str:
+    """What a page is asked: the brief of its structure and the rule about causes. Nothing from the databook and nothing from the person (their words are notes)."""
+    lang = "Chi" if str(language or "").strip() in ("Chi", "Chn", "chinese", "Chinese", "zh") else "Eng"
+    text = _BRIEF[lang]
+    return f"{text[kind]}{text['rule']}"
+
+
+def write(work: Any, guidance: Optional[Dict[str, str]] = None, on_account: Any = None) -> Dict[str, Any]:
+    """Write the pages' commentary: each bridge account once, by the agent, like any account. Nothing when either switch is off. A fault is a result, not raised."""
+    keys = prepare(work, guidance)
+    if not keys:
+        return {"accounts": [], "rows": [], "ok": [], "not_finished": []}
+    language = getattr(session_of(work), "language", "")
+    try:
+        return work.draft_entity(keys, on_account=on_account, instructions={key: request_for(key.strip("_"), language) for key in keys})
+    except Exception as exc:                                           # noqa: BLE001 -- the pages are an addition: the book is made without their commentary
+        return {"accounts": keys, "rows": [], "ok": [], "not_finished": keys, "error": f"{type(exc).__name__}: {exc}"[:200]}
+
+
+def commentary_from(session: Any) -> Tuple[Dict[str, List[str]], List[tuple]]:
+    """({kind: the sentences the verifier passed}, findings) from the drafts the session holds. A sentence that did not pass is not on the page; the findings say how
+    many, why, and (BRIDGE_CONTEXT_NEEDED) which of them were causes or outside facts that nothing in the databook supports."""
+    session = session_of(session)
+    commentary: Dict[str, List[str]] = {}
+    findings: List[tuple] = []
+    for kind in KINDS:
+        account = ACCOUNT_OF[kind]
+        contract, candidate = session.contracts.get(account), session.candidates.get(account)
+        if contract is None:
+            continue
+        reason = blocked_reason(contract)
+        if reason:
+            findings.append(("BRIDGE_NOT_WRITTEN", "review", f"nothing was written for the {kind} page: {reason}"))
+            continue
+        if candidate is None or not candidate.claims:
+            findings.append(("BRIDGE_NOT_WRITTEN", "review", f"the agent produced no sentence for the {kind} page"))
+            continue
+        if candidate.source_version != session.source_version:
+            findings.append(("BRIDGE_DRAFT_STALE", "review", f"the {kind} draft was written against another reading of the workbook and is not used"))
+            continue
+        verdicts = (candidate.outcome or {}).get("verdicts") or []
+        passed: List[str] = []
+        left_out: List[Tuple[str, List[str]]] = []
+        needs: List[str] = []
+        for claim, verdict in zip(candidate.claims, verdicts):
+            text = str(claim.get("text") or "").strip()
+            if not text:
+                continue
+            if verdict.get("verdict") == "verified":
+                passed.append(text)
+                continue
+            codes = [f.get("code") for f in verdict.get("findings") or [] if f.get("severity") in ("failed", "review")]
+            left_out.append((text, codes))
+            if "CAUSE_UNSUPPORTED" in codes:
+                needs.append(text)
+        if passed:
+            commentary[kind] = passed
+        if needs:
+            findings.append(("BRIDGE_CONTEXT_NEEDED", "review", f"the {kind} page: {len(needs)} sentence(s) give a reason or a fact beyond the table that nothing in the databook "
+                             "supports, so they are left out. Put the fact in the page's remark box (one line each) and write the page again: "
+                             + " | ".join(t[:90] for t in needs[:4])))
+        others = [(t, c) for t, c in left_out if "CAUSE_UNSUPPORTED" not in c]
+        if others:
+            findings.append(("BRIDGE_SENTENCES_LEFT_OUT", "review", f"the {kind} page: {len(others)} sentence(s) the verifier did not pass are left out ("
+                             + "; ".join(sorted({str(code) for _t, codes in others for code in codes}))[:160] + "): " + " | ".join(t[:80] for t, _c in others[:3])))
+        if not passed:
+            findings.append(("BRIDGE_NOT_WRITTEN", "review", f"no sentence for the {kind} page passed the verifier"))
+        if passed and any(n.get("origin") == "person" for n in contract.notes):
+            findings.append(("BRIDGE_PERSON_REMARK", "info", f"the {kind} page's remark box is in its evidence: a sentence that cites it rests on the person's word, not on the databook"))
+    return commentary, findings
+
+
 def findings_for(located: Any, added: List[Dict[str, Any]], failed: str = "") -> List[tuple]:
-    """(code, severity, message) for what the person should know. Nothing is said about a table that was not asked for, because the box was ticked."""
+    """(code, severity, message) for what the person should know about the tables and the pages. Nothing is said about a table that was not asked for, because the box
+    was ticked."""
     out: List[tuple] = []
     for kind in KINDS:
         if kind in located.ambiguous:
@@ -54,7 +192,7 @@ def findings_for(located: Any, added: List[Dict[str, Any]], failed: str = "") ->
             out.append(("BRIDGE_HIDDEN_ROWS", "info", f"the {page['kind']} table hides {len(page['hidden_with_figures'])} row(s) that hold figures and are not on the page: "
                         + "; ".join(page["hidden_with_figures"][:6])))
         if page["commentary_pending"]:
-            out.append(("BRIDGE_COMMENTARY_PENDING", "info", f"the {page['kind']} page has its table and no commentary yet"))
+            out.append(("BRIDGE_COMMENTARY_PENDING", "info", f"the {page['kind']} page has its table and no commentary"))
         if page["too_many_rows"]:
             out.append(("BRIDGE_TABLE_LONG", "review", f"the {page['kind']} table has {page['rows']} rows; check that it fits the page"))
     return out
@@ -63,10 +201,17 @@ def findings_for(located: Any, added: List[Dict[str, Any]], failed: str = "") ->
 def append_to_deck(session: Any, deck_path: str, template_path: str, delivery: Any, language: str, project_name: Optional[str] = None,
                    commentary: Optional[Dict[str, List[str]]] = None) -> List[Dict[str, Any]]:
     """Add the pages to the deck at `deck_path` and put what the person should know into `delivery`. Does nothing, and says nothing, when the box is not ticked
-    or the flag is off. Never raises: a failure is a finding."""
+    or the flag is off. Never raises: a failure is a finding. The commentary is what the session's drafts passed (commentary_from) unless it is given."""
+    session = session_of(session)
     if not enabled(session):
         return []
     located = ensure_bridges(session)
+    extra: List[tuple] = []
+    if commentary is None:
+        try:
+            commentary, extra = commentary_from(session)
+        except Exception as exc:                                       # noqa: BLE001 -- the tables are drawn without their commentary
+            commentary, extra = {}, [("BRIDGE_NOT_WRITTEN", "review", f"the commentary of the NAV and QoE pages could not be read: {type(exc).__name__}: {exc}"[:240])]
     added: List[Dict[str, Any]] = []
     failed = ""
     if located.bridges:
@@ -75,6 +220,6 @@ def append_to_deck(session: Any, deck_path: str, template_path: str, delivery: A
             added = append_bridge_slides(deck_path, template_path, located.bridges, language=language, project_name=project_name, commentary=commentary)
         except Exception as exc:                                       # noqa: BLE001
             failed = f"{type(exc).__name__}: {exc}"[:200]
-    for code, severity, message in findings_for(located, added, failed):
+    for code, severity, message in findings_for(located, added, failed) + extra:
         delivery.add(code, severity, message)
     return added
