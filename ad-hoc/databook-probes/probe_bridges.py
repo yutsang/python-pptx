@@ -75,6 +75,15 @@ def contract_lines(found):
         out.append(f"   total row: {total['row'] if total else None}; 'other considerations' heading row: {heading if heading else 'none found'}; "
                    f"subtotal rows: {[r.row for r in shown if r.kind == 'subtotal']}; per cent rows: {[r.row for r in shown if any('%' in f for f in (r.formats or {}).values())]}; "
                    f"notes: {sorted({n['kind'] for n in contract.notes})}")
+        components = sorted({f["row"] for f in contract.facts if f["role"] == "component"})
+        out.append(f"   component rows: {components}; supporting rows: {sorted({f['row'] for f in contract.facts if f['role'] == 'supporting'})}")
+        # what each formula of the table reads on its own sheet (row numbers only: no label, no figure, no other sheet's name): the structure the contract's components follow
+        reads = []
+        for r in shown:
+            rows_read = sorted({n for f in (r.formulas or {}).values() for n in B.local_rows(f) if n != r.row})
+            if rows_read:
+                reads.append(f"{r.row}({r.kind}, {len(r.formulas)} of {len(br.value_cols)} columns) reads {rows_read}")
+        out.append("   formulas: " + ("; ".join(reads) if reads else "none that read this sheet"))
         out.append("   checks: " + ", ".join(f"{k['kind']}@{k['period']}={k['status']}" for k in contract.checks))
         out.append("   permissions: " + ", ".join(f"{p}: detail={v.get('detail_basis')} movement={v.get('compute_movement')}" for p, v in contract.permissions.items()))
         for issue in contract.issues:

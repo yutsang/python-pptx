@@ -69,6 +69,23 @@ _FORMULA_SUM = re.compile(r"^=\s*sum\(", re.I)
 _FORMULA_LOCAL = re.compile(r"^=[^!]*(?<![A-Za-z$])\$?[A-Z]{1,3}\$?\d+(?![\d(])[^!]*$")
 
 
+_OTHER_SHEET_REF = re.compile(r"(?:'(?:[^']|'')+'|[A-Za-z0-9_.一-鿿]+)!\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?")
+_CELL_RANGE = re.compile(r"\$?([A-Z]{1,3})\$?(\d+)(?::\$?([A-Z]{1,3})\$?(\d+))?")
+
+
+def local_rows(formula: str) -> List[int]:
+    """The rows of the table's own sheet a formula reads (=D14+D18 -> [14, 18]; =SUM(D7:D9) -> [7, 8, 9]); a cell of another sheet is not one of them."""
+    text = _OTHER_SHEET_REF.sub("", formula or "")
+    rows: List[int] = []
+    for m in _CELL_RANGE.finditer(text):
+        first = int(m.group(2))
+        last = int(m.group(4)) if m.group(4) else first
+        for n in range(min(first, last), max(first, last) + 1):
+            if n not in rows:
+                rows.append(n)
+    return rows
+
+
 @dataclass
 class Candidate:
     kind: str
@@ -115,6 +132,47 @@ class Bridge:
 
     def hidden_with_values(self) -> List[BridgeRow]:
         return [r for r in self.rows if r.hidden and any(v not in (None, 0, 0.0) for v in r.values.values())]
+
+    def names_the_measure(self, label: str) -> bool:
+        """Whether a label names what the table is about (EBITDA for a QoE, net assets for a NAV): the table's adjusted figure is a total of that, and a total of
+        something else that sits beside it (the revenue the margin is of) is not it."""
+        pattern = _CLASSES[self.kind][_KEY_CLASS[self.kind]]
+        return bool(label and pattern.search(label))
+
+    def rows_adding_up_to(self, total_row: int) -> Optional[List[int]]:
+        """The sheet rows of the lines a total is worked out from, by its own formulas: what it reads, and what the subtotals it reads read, down to the lines (a row with
+        no formula, or one that only restates another cell, =-F7). None when the total reads no row of this sheet (its figures were typed): the caller then has only the
+        position of the rows to go by. Hidden rows are followed too, so a figure the page does not draw is among them and the check against the total says so."""
+        by_row = {r.row: r for r in self.rows}
+
+        def reads(row: BridgeRow) -> List[int]:
+            out: List[int] = []
+            for f in row.formulas.values():
+                out += [n for n in local_rows(f) if n != row.row and n not in out]
+            return out
+
+        def restates(row: BridgeRow) -> bool:
+            return bool(row.formulas) and not any(_FORMULA_SUM.match(f) for f in row.formulas.values()) and all(len(local_rows(f)) <= 1 for f in row.formulas.values())
+
+        total = by_row.get(total_row)
+        if total is None or not reads(total):
+            return None
+        leaves: List[int] = []
+        seen = {total_row}
+        stack = list(reads(total))
+        while stack:
+            n = stack.pop(0)
+            row = by_row.get(n)
+            if n in seen or row is None:
+                continue
+            seen.add(n)
+            if row.kind in ("header", "blank", "check"):
+                continue
+            if row.kind == "subtotal" and reads(row) and not restates(row):
+                stack += reads(row)
+            else:
+                leaves.append(n)
+        return sorted(leaves)
 
     def consideration_heading(self) -> Optional[int]:
         """The sheet row of the heading of the lines the table lists without adding them ("Other considerations"), among the rows a reader sees; None when it has none.

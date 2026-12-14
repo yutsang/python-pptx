@@ -249,6 +249,16 @@ class Written(Run):
         self.assertEqual([k for k in asked if k.startswith("__")], [])
         self.assertTrue(asked, "and the statements' drafts are still read")
 
+    def test_reading_the_sources_again_does_not_list_the_pages_drafts_as_accounts_to_write_again(self):
+        """neon on 42dae4e: `candidates_to_redo` listed `__QoE__` and `__NAV__` (the pages' drafts are not validated after a re-read, as the statements' are not)."""
+        import types
+
+        from fdd_utils.agent import tools as T
+        made = lambda ok: types.SimpleNamespace(validated=ok)       # noqa: E731
+        session = types.SimpleNamespace(refresh=lambda: {}, contracts={}, workspace=None, source_version="v",
+                                        candidates={"应收账款": made(False), "__QoE__": made(False), "__NAV__": made(False), "其他应收款": made(True)})
+        self.assertEqual(T.refresh_sources(session)["candidates_to_redo"], ["应收账款"])
+
     def test_an_export_of_every_candidate_is_the_statements_deck_and_the_pages_are_added_after_it_is_saved(self):
         from unittest import mock
 

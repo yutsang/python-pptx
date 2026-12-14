@@ -233,15 +233,93 @@ class TheTotalAndTheConsiderations(unittest.TestCase):
         self.assertEqual(sorted(t.split(" (")[0] for t in texts), ["Total tax exposure", "企业所得税", "增值税"])
         self.assertFalse([t for t in texts if "revenue" in t])
 
-    def test_a_table_with_no_heading_takes_its_last_total_as_before(self):
-        c = BC.build_bridge_contract(bridge(rows=exposure_rows(heading=False)), "QoE")
-        self.assertEqual(next(f["name"] for f in c.facts if f["period"] == P24 and f["role"] == "total"), "Total tax exposure")
+    def total_of(self, rows):
+        c = BC.build_bridge_contract(bridge(rows=rows), "QoE")
+        return next(f["name"] for f in c.facts if f["period"] == P24 and f["role"] == "total")
+
+    def test_a_table_with_no_heading_takes_the_last_total_that_names_the_measure(self):
+        """No heading to divide the table at: the exposure's total is passed over because its label does not say EBITDA; with no label that does, the last total is the one."""
+        self.assertEqual(self.total_of(exposure_rows(heading=False)), "Adjusted EBITDA")
+        rows = exposure_rows(heading=False)
+        for r in rows:
+            r.label = {"Adjusted EBITDA": "Adjusted result"}.get(r.label, r.label)
+        self.assertEqual(self.total_of(rows), "Total tax exposure")
+
+    def test_a_total_of_something_else_between_the_adjusted_figure_and_the_heading_is_not_the_total(self):
+        """neon on 42dae4e, the real QoE: the revenue is worked out by a formula of its own sheet too, so it is a subtotal to the reader, and "normalised revenue" stood between
+        the adjusted EBITDA and the heading and was taken for the total."""
+        rows = exposure_rows()
+        rows.insert(5, row(9, "Normalised adjusted revenue", (8990, 9500, 5995), "subtotal"))
+        self.assertEqual(self.total_of(rows), "Adjusted EBITDA")
 
     def test_a_heading_with_no_total_above_it_leaves_the_last_total_of_the_table_the_total(self):
         rows = [row(4, "Other considerations", (None, None, None), "header"), row(5, "Reported EBITDA", (100, 110, 60)), row(6, "Adjustment", (-10, -10, -5)),
                 row(7, "Adjusted EBITDA", (90, 100, 55), "subtotal")]
         c = BC.build_bridge_contract(bridge(rows=rows), "QoE")
         self.assertEqual(next(f["name"] for f in c.facts if f["period"] == P24 and f["role"] == "total"), "Adjusted EBITDA")
+
+
+def frow(n, label, values, kind="line", formula=None, fmt=None, only=None):
+    """A row with the formula its cells have ("=D10+D14" is written for the column D as given, and for E and F with the letter changed); `only` lists the columns that have one."""
+    formulas = {c: formula.replace("D", c) for c in (only or COLS)} if formula else {}
+    return B.BridgeRow(n, label, "", dict(zip(COLS, values)), formulas, fmt or {}, {}, [], kind, False)
+
+
+def interleaved_rows():
+    """The shape of the real QoE as neon read it on 42dae4e (2026-12-14): the revenue the margin is of sits among the lines above the adjusted EBITDA and is worked out by a
+    formula of its own after it ("normalised revenue", a subtotal to the reader and the last one above the heading), and a normalisation line is a formula (=-F7) in one column."""
+    pct = {c: "0.0%" for c in COLS}
+    return [
+        frow(4, "Reported EBITDA", (1000, 1200, 700)),
+        frow(5, "Reported EBITDA margin", (0.1, 0.12, 0.11), fmt=pct),
+        frow(6, "Illustrative accounting adjustments", (None, None, None), "header"),
+        frow(7, "Impairment of receivables", (-40, 10, 5)),
+        frow(8, "Cut-off accruals", (-50, 20, 5)),
+        frow(9, "Other accounting adjustment", (20, -5, 0)),
+        frow(10, "Illustratively adjusted EBITDA", (930, 1225, 710), "subtotal", "=D4+SUM(D7:D9)"),
+        frow(11, "Adjusted revenue", (9000, 9500, 6000), formula="=Financials!D9"),
+        frow(12, "Illustratively adjusted EBITDA margin", (0.103, 0.129, 0.118), "subtotal", "=D10/D11", fmt=pct),
+        frow(13, "Normalisation adjustments", (None, None, None), "header"),
+        frow(14, "Reversal of a one-off item", (-10, 0, -5), "subtotal", "=-D7", only=["F"]),
+        frow(15, "Normalised adjusted EBITDA", (920, 1225, 705), "subtotal", "=D10+D14"),
+        frow(16, "Normalised adjusted revenue", (8990, 9500, 5995), "subtotal", "=D11+D14"),
+        frow(17, "Normalised EBITDA margin", (0.102, 0.129, 0.118), "subtotal", "=D15/D16", fmt=pct),
+        frow(18, "Other considerations", (None, None, None), "header"),
+        frow(19, "增值税", (50, 60, 70)),
+        frow(20, "企业所得税", (20, 25, 30)),
+        frow(21, "Total tax exposure", (70, 85, 100), "subtotal", "=SUM(D19:D20)"),
+    ]
+
+
+class TheRealQoEShape(unittest.TestCase):
+    def contract(self, rows=None):
+        return BC.build_bridge_contract(bridge(rows=rows or interleaved_rows()), "QoE")
+
+    def rows_of(self, c, role, period=P24):
+        return sorted(f["row"] for f in c.facts if f["period"] == period and f["role"] == role)
+
+    def test_the_total_is_the_normalised_ebitda_and_not_the_revenue_after_it(self):
+        self.assertEqual(self.rows_of(self.contract(), "total"), [15])
+
+    def test_the_components_are_what_the_totals_formulas_read_down_to_the_lines_and_the_revenue_is_not_one(self):
+        c = self.contract()
+        self.assertEqual(self.rows_of(c, "component"), [4, 7, 8, 9, 14], "the typed line, the three adjustments and the normalisation line that is a formula of its own")
+        self.assertIn(11, self.rows_of(c, "supporting"), "the revenue is a fact a sentence may cite, and is not part of the sum")
+        self.assertEqual({k["period"]: k["status"] for k in c.checks if k["kind"] == "detail_vs_total"}, {P23: "pass", P24: "pass", P25: "pass"})
+        self.assertEqual(next(f["line"] for f in c.facts if f.get("stage") == "starting point" and f["period"] == P24), "Reported EBITDA")
+
+    def test_the_subtotal_in_the_middle_is_a_supporting_line_and_the_exposures_total_is_not_summed(self):
+        c = self.contract()
+        self.assertEqual(next(f["stage"] for f in c.facts if f["period"] == P24 and f["row"] == 10), "subtotal")
+        self.assertEqual(next(f["stage"] for f in c.facts if f["period"] == P24 and f["row"] == 21), "not summed")
+
+    def test_lines_that_do_not_add_up_to_the_total_fall_back_to_the_position_and_the_detail_check_says_so(self):
+        """The formulas name lines whose figures do not add up (a typed total that is not their sum): they are not taken for the make-up, and the check is not made true."""
+        rows = interleaved_rows()
+        rows[0].values = {"D": 1100, "E": 1200, "F": 700}
+        c = self.contract(rows)
+        self.assertEqual({k["period"]: k["status"] for k in c.checks if k["kind"] == "detail_vs_total"}[P23], "mismatch")
+        self.assertIn(11, self.rows_of(c, "component", P23), "by position every line above the total is one: the old reading, and a mismatch is what it says")
 
 
 class TheReviewersCommand(unittest.TestCase):
@@ -258,7 +336,9 @@ class TheReviewersCommand(unittest.TestCase):
 
     def test_the_failure_of_the_real_example_is_a_problem_in_every_period(self):
         """With no heading found the last total of the table is the exposure's, which is what the real example did before 42dae4e: the verdict says the lines do not add up."""
-        (_kind, problems, notes), = self.verdicts(exposure_rows(heading=False))
+        rows = exposure_rows(heading=False)
+        rows[-1].label = "Total EBITDA exposure"                      # a label that names the measure, so the only thing left to go by is the heading, and there is none
+        (_kind, problems, notes), = self.verdicts(rows)
         self.assertEqual(sorted({p.split(" at ")[1].split(":")[0] for p in problems if "do not add up" in p}), [P23, P24, P25])
         self.assertTrue(any("no 'other considerations' heading" in n for n in notes))
 

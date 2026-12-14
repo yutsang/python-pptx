@@ -318,6 +318,24 @@ class WhenATableIsNotFound(unittest.TestCase):
         self.assertEqual(B.read_bridge(path, "Tab D", "NAV").check_rows, [])
 
 
+class WhatAFormulaReads(unittest.TestCase):
+    """B.local_rows: the rows of the table's own sheet a formula reads (the structure of a total: which lines it is worked out from)."""
+
+    def test_the_rows_of_this_sheet_are_read_and_those_of_another_sheet_are_not(self):
+        cases = {"=D14+D18": [14, 18], "=SUM(D7:D9)": [7, 8, 9], "=D4+SUM(D7:D9)": [4, 7, 8, 9], "=-F7": [7], "=$D$4*2": [4], "=Financials!D9+D4": [4],
+                 "='Tab 1'!D9": [], "=SUM(Financials!D4:D9)": [], "=SUM('Tab 1'!D4:D9)+D3": [3], "=D5:D3": [3, 4, 5], "": [], "=1+2": []}
+        for formula, expected in cases.items():
+            with self.subTest(formula=formula):
+                self.assertEqual(B.local_rows(formula), expected)
+
+    def test_a_total_that_reads_no_row_of_its_sheet_has_no_lines_by_formula(self):
+        rows = [B.BridgeRow(4, "Reported EBITDA", "", {"D": 5.0}, {}, {}, {}, [], "line", False),
+                B.BridgeRow(5, "Adjusted EBITDA", "", {"D": 5.0}, {"D": "=Financials!D9"}, {}, {}, [], "line", False)]
+        bridge = B.Bridge("QoE", "QoE", "B", "C", ["D"], {"D": "2024"}, rows, [], True, ["Financials"])
+        self.assertIsNone(bridge.rows_adding_up_to(5))
+        self.assertIsNone(bridge.rows_adding_up_to(99))
+
+
 class TheFlag(unittest.TestCase):
     def test_it_is_off_by_default_in_the_code_and_in_the_example_config(self):
         import yaml

@@ -182,8 +182,27 @@ def build_bridge_contract(bridge: Any, kind: str, *, binding: Optional[Dict[str,
     # real example: detail_vs_total mismatch in every period). With no such heading, or no total above it, the last total of the table is the one, as before.
     heading_row = bridge.consideration_heading()
     heading = next((i for i, r in enumerate(rows) if r.row == heading_row), None) if heading_row is not None else None
-    last_total = ([i for i in subtotals if heading is None or i < heading] or subtotals)[-1]
-    first_line: Optional[int] = next((i for i, r in enumerate(rows) if r.kind == "line" and any(_figure(r, c) is not None for c, _i, _m in columns)), None)
+    above = [i for i in subtotals if heading is None or i < heading] or subtotals
+    # and of those, the last that names what the table is about (EBITDA, net assets): the real QoE works out a revenue from a formula of its own sheet too, "normalised
+    # revenue", which is a subtotal to the reader and stood between the adjusted EBITDA and the heading (neon, 2026-12-14, on 42dae4e). No label names it: the last one.
+    last_total = ([i for i in above if bridge.names_the_measure(rows[i].label)] or above)[-1]
+    # the lines the total is worked out from, by its own formulas, when it has any: the real QoE has the revenue it is a margin of among the lines above its adjusted
+    # EBITDA, and a normalisation line that is a formula of its own (=-F7), so neither "every line above" nor "every line that is no formula" is the make-up. Taken only when
+    # those lines add up to the total in every period (the detail check is then true by what the sheet says AND by the figures); otherwise the position is what is left to go by.
+    from_formula: Optional[set] = None
+    leaves = bridge.rows_adding_up_to(rows[last_total].row)
+    if leaves:
+        picked = [r for r in rows if r.row in leaves and r.kind != "header" and any(_figure(r, c) is not None for c, _i, _m in columns)]
+
+        def adds_up(col: str) -> bool:
+            flat = sum(_figure(r, col) or 0.0 for r in picked) * multiplier
+            total = (_figure(rows[last_total], col) or 0.0) * multiplier
+            return abs(flat - total) <= tie_tolerance(flat, total)
+        if picked and all(adds_up(c) for c, _i, _m in columns):
+            from_formula = {r.row for r in picked}
+    # the line the table starts from: the first of the lines that are components of the total
+    first_component: Optional[int] = next((r.row for i, r in enumerate(rows) if i < last_total and (from_formula is None or r.row in from_formula) and r.kind != "header"
+                                           and (from_formula is not None or r.kind == "line") and any(_figure(r, c) is not None for c, _i, _m in columns)), None)
     taken: set = set()
     section = ""
 
@@ -211,10 +230,12 @@ def build_bridge_contract(bridge: Any, kind: str, *, binding: Optional[Dict[str,
                 continue
             if i == last_total and row.kind == "subtotal":
                 add(iso, BASIS_ADJUSTED, ROLE_TOTAL, "", value, row, col, stage="total", name=row.label)
+            elif i < last_total and from_formula is not None and row.row in from_formula:
+                add(iso, BASIS_RAW, ROLE_COMPONENT, row.label, value, row, col, stage="starting point" if row.row == first_component else "adjustment")
             elif row.kind == "subtotal" and i < last_total:
                 add(iso, BASIS_SUPPORT, ROLE_SUPPORT, row.label, value, row, col, stage="subtotal")
-            elif i < last_total:
-                add(iso, BASIS_RAW, ROLE_COMPONENT, row.label, value, row, col, stage="starting point" if i == first_line else "adjustment")
+            elif i < last_total and from_formula is None:
+                add(iso, BASIS_RAW, ROLE_COMPONENT, row.label, value, row, col, stage="starting point" if row.row == first_component else "adjustment")
             else:
                 add(iso, BASIS_SUPPORT, ROLE_SUPPORT, row.label, value, row, col, stage="not summed")
     # -- checks and permissions ---------------------------------------------------------------------------------------------------

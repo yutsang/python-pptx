@@ -275,7 +275,7 @@ def refresh_sources(session: SourceSession) -> Dict[str, Any]:
     diff = U.diff_sources(before, session.contracts)
     effects = session.workspace.after_refresh(before, diff) if session.workspace is not None else None
     return {"source_version": session.source_version, "diff": diff, "candidate_effects": effects,
-            "candidates_to_redo": sorted(a for a, c in session.candidates.items() if not c.validated)}
+            "candidates_to_redo": sorted(a for a, c in session.candidates.items() if not c.validated and not str(a).startswith("__"))}
 
 
 def diff_sources(session: SourceSession, baseline_deck: str = "") -> Dict[str, Any]:
