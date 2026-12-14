@@ -1,0 +1,370 @@
+"""The QoE and NAV pages of the deck (2026-12-14, agent.nav_qoe, the first end-to-end slice): drawn from the bridge tables, added to the saved deck, reported
+to the delivery, and absent unless both switches are on. Free, no model. The template is built here (the real one is not in the repo), the workbooks too.
+
+    python ad-hoc/workbench/test_nav_qoe_pages.py
+
+What this holds: every cell of a page is a cell of the databook (the figures as Excel shows them: 1,234 / (1,234) / - / 32.5%); rows the sheet hides are not drawn
+and are listed; the order of the pages is data; a template that lacks a shape leaves the deck as it was; with the flag off or the box unticked nothing runs, nothing
+is said and the deck is the same file; a table that is not found, found twice or not drawable is a finding and never an exception; the box is kept with the
+session; and, where the real template is present, a scripted run of a book with the box ticked ends with the two pages after the others.
+
+What it cannot show: how the pages look in real PowerPoint (a pass here is python-pptx reading its own file), or that the company's template has the
+same five shapes on its first slide (the delivery says so in a finding when it has not).
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(ROOT))
+
+from pptx import Presentation  # noqa: E402
+from pptx.util import Inches, Pt  # noqa: E402
+
+from fdd_utils import delivery as D  # noqa: E402
+from fdd_utils.agent import flag as F  # noqa: E402
+from fdd_utils.agent import nav_qoe as NQ  # noqa: E402
+from fdd_utils.pptx import bridge_slides as BS  # noqa: E402
+from fdd_utils.workbook import bridges as B  # noqa: E402
+from test_bridges import build  # noqa: E402
+
+TEMPLATE = ROOT / "fdd_utils" / "template.pptx"
+
+
+def make_template(path: str, drop: str = "") -> str:
+    """A first slide with the five shapes the pages are cloned from, named as the real template names them, on a layout that has placeholders of its own."""
+    prs = Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[0])
+    for placeholder in list(slide.shapes):
+        placeholder._element.getparent().remove(placeholder._element)
+    boxes = (("projTitle", 0.54, 0.48, 9.76, 0.78), ("coSummaryShape", 0.54, 0.92, 9.76, 0.55), ("Text-commentary", 5.52, 1.71, 4.78, 0.28),
+             ("textMainBullets", 5.52, 1.99, 4.78, 4.6))
+    for name, left, top, width, height in boxes:
+        if name == drop:
+            continue
+        box = slide.shapes.add_textbox(Inches(left), Inches(top), Inches(width), Inches(height))
+        box.name = name
+        run = box.text_frame.paragraphs[0].add_run()
+        run.text = f"template {name}"
+        run.font.size = Pt(2) if name == "coSummaryShape" else Pt(10)
+    if drop != "Table Placeholder":
+        table = slide.shapes.add_table(3, 2, Inches(0.54), Inches(1.71), Inches(4.78), Inches(4.88))
+        table.name = "Table Placeholder"
+    prs.save(path)
+    return path
+
+
+def tmp() -> str:
+    return tempfile.mkdtemp(prefix="nqp_")
+
+
+def table_of(slide):
+    return next(s.table for s in slide.shapes if getattr(s, "has_table", False))
+
+
+def rows_of(table):
+    return [[table.cell(r, c).text for c in range(len(table.columns))] for r in range(len(table.rows))]
+
+
+def texts_of(slide):
+    return {s.name: s.text_frame.text for s in slide.shapes if getattr(s, "has_text_frame", False)}
+
+
+class Cells(unittest.TestCase):
+    def row(self, values, formats=None, texts=None, kind="line"):
+        return B.BridgeRow(5, "label", "", values, {}, formats or {}, texts or {}, [], kind, False)
+
+    def test_a_figure_is_shown_as_the_sheet_shows_it(self):
+        row = self.row({"D": 1234.4, "E": -1234.6, "F": 0.0, "G": 0.4, "H": None})
+        self.assertEqual([BS.format_value(row, c) for c in "DEFGH"], ["1,234", "(1,235)", "-", "-", ""])
+
+    def test_a_percent_format_is_shown_as_a_percent_and_not_a_figure(self):
+        row = self.row({"D": 0.325}, formats={"D": "0.0%"})
+        self.assertEqual(BS.format_value(row, "D"), "32.5%")
+
+    def test_a_cell_that_holds_text_shows_the_text(self):
+        row = self.row({"D": None}, texts={"D": "[ - ]"})
+        self.assertEqual(BS.format_value(row, "D"), "[ - ]")
+
+    def test_hidden_blank_and_check_rows_are_not_drawn(self):
+        bridge = B.read_bridge(build(os.path.join(tmp(), "b.xlsx")), "Tab C", "QoE")
+        labels = [r.label for r in BS.display_rows(bridge)]
+        self.assertNotIn("Detail kept out of the table", labels)
+        self.assertNotIn("CHECK", labels)
+        self.assertIn("Reported EBITDA", labels)
+
+    def test_a_row_worked_out_from_the_rows_above_is_a_total_like_a_sum(self):
+        bridge = B.read_bridge(build(os.path.join(tmp(), "b.xlsx")), "Tab C", "QoE")
+        kinds = {r.label: r.kind for r in bridge.rows}
+        self.assertEqual(kinds["Normalised EBITDA"], "subtotal", "=D9+D11 is made of its own sheet's cells only")
+        self.assertEqual(kinds["Reported EBITDA"], "line", "=Financials!F100 is a link, not a total")
+        self.assertEqual(kinds["Non-recurring revenue"], "line", "a typed-in figure")
+
+
+class Drawing(unittest.TestCase):
+    def setUp(self):
+        self.dir = tmp()
+        self.template = make_template(os.path.join(self.dir, "template.pptx"))
+        self.deck = os.path.join(self.dir, "deck.pptx")
+        shutil.copy(self.template, self.deck)
+        self.located = B.locate(build(os.path.join(self.dir, "book.xlsx")))
+
+    def add(self, **kw):
+        return BS.append_bridge_slides(self.deck, self.template, self.located.bridges, **kw)
+
+    def test_two_pages_follow_the_deck_in_order_and_every_cell_is_the_databooks(self):
+        added = self.add(language="english", project_name="Demo")
+        self.assertEqual([(a["kind"], a["slide"]) for a in added], [("QoE", 2), ("NAV", 3)])
+        prs = Presentation(self.deck)
+        self.assertEqual(len(prs.slides), 3)
+        qoe = rows_of(table_of(prs.slides[1]))
+        self.assertEqual(qoe[0], ["Quality of Earnings", "Note", "FY1", "FY2", "YTD"])
+        by_label = {r[0].strip(): r for r in qoe[1:]}
+        self.assertEqual(by_label["Reported EBITDA"][2:], ["1,000", "1,200", "700"])
+        self.assertEqual(by_label["Impairment of receivables"][1:], ["1", "(40)", "10", "5"])
+        self.assertEqual(by_label["Normalised EBITDA"][2:], ["950", "1,175", "685"])
+        nav = rows_of(table_of(prs.slides[2]))
+        self.assertEqual(nav[0][1:], ["Note", "Latest balance sheet date"])
+        self.assertEqual({r[0].strip(): r[2] for r in nav[1:]}["Illustratively adjusted net assets"], "7,600")
+
+    def test_the_hidden_row_is_not_drawn_and_is_reported_with_its_label(self):
+        added = self.add(language="english")
+        self.assertEqual(added[0]["hidden_with_figures"], ["Detail kept out of the table"])
+        self.assertEqual(added[1]["hidden_with_figures"], [])
+        flat = [cell for row in rows_of(table_of(Presentation(self.deck).slides[1])) for cell in row]
+        self.assertFalse(any("Detail kept out" in cell for cell in flat))
+
+    def test_the_title_the_band_and_the_commentary_say_what_the_page_is_and_that_there_is_no_commentary_yet(self):
+        added = self.add(language="english", project_name="Demo")
+        slide = Presentation(self.deck).slides[1]
+        shapes = texts_of(slide)
+        self.assertEqual(shapes["projTitle"], "Financial Overview - Quality of Earnings")
+        self.assertEqual(shapes["Text-commentary"], "Quality of earnings overview")
+        self.assertIn("not been generated", shapes["textMainBullets"])
+        self.assertTrue(added[0]["commentary_pending"])
+        self.assertIn("Reported EBITDA 700", shapes["coSummaryShape"], "the last period, the first figure row, as the cells have it")
+        names = [s.name for s in slide.shapes]
+        self.assertEqual(names.count("BridgeTable"), 1)
+        self.assertNotIn("Table Placeholder", names)
+
+    def test_the_band_is_sized_and_not_left_at_the_templates_two_points(self):
+        self.add(language="english")
+        band = next(s for s in Presentation(self.deck).slides[1].shapes if s.name == "coSummaryShape")
+        sizes = [r.font.size.pt for p in band.text_frame.paragraphs for r in p.runs]
+        self.assertTrue(sizes and min(sizes) >= 6, sizes)
+
+    def test_a_chinese_deck_is_titled_as_the_other_statements_are(self):
+        self.add(language="chinese", project_name="Demo")
+        shapes = texts_of(Presentation(self.deck).slides[1])
+        self.assertEqual(shapes["projTitle"], "财务概览 - 盈利质量分析（Demo）")
+        self.assertEqual(shapes["Text-commentary"], "盈利质量分析概览")
+        self.assertIn("尚未生成", shapes["textMainBullets"])
+
+    def test_the_order_is_data(self):
+        added = self.add(language="english", order=("NAV", "QoE"))
+        self.assertEqual([a["kind"] for a in added], ["NAV", "QoE"])
+        self.assertEqual(texts_of(Presentation(self.deck).slides[1])["projTitle"], "Financial Overview - Net Assets")
+
+    def test_a_kind_that_was_not_found_is_skipped_and_one_found_is_still_drawn(self):
+        only = {"NAV": self.located.bridges["NAV"]}
+        added = BS.append_bridge_slides(self.deck, self.template, only, language="english")
+        self.assertEqual([a["kind"] for a in added], ["NAV"])
+        self.assertEqual(len(Presentation(self.deck).slides), 2)
+
+    def test_commentary_that_is_given_replaces_the_placeholder_line(self):
+        added = self.add(language="english", commentary={"QoE": ["First sentence.", "Second sentence."]})
+        shapes = texts_of(Presentation(self.deck).slides[1])
+        self.assertEqual(shapes["textMainBullets"], "First sentence.\nSecond sentence.")
+        self.assertFalse(added[0]["commentary_pending"])
+        self.assertTrue(added[1]["commentary_pending"])
+
+    def test_no_bridge_no_page_and_the_deck_is_not_saved(self):
+        before = Path(self.deck).read_bytes()
+        self.assertEqual(BS.append_bridge_slides(self.deck, self.template, {}, language="english"), [])
+        self.assertEqual(Path(self.deck).read_bytes(), before)
+
+    def test_a_template_without_one_of_the_five_shapes_raises_and_leaves_the_deck_as_it_was(self):
+        for missing in BS.SOURCE_SHAPES:
+            with self.subTest(missing=missing):
+                template = make_template(os.path.join(self.dir, f"no_{missing.replace(' ', '_')}.pptx"), drop=missing)
+                before = Path(self.deck).read_bytes()
+                with self.assertRaises(ValueError) as caught:
+                    BS.append_bridge_slides(self.deck, template, self.located.bridges, language="english")
+                self.assertIn(missing, str(caught.exception))
+                self.assertEqual(Path(self.deck).read_bytes(), before)
+
+    def test_a_long_table_is_drawn_and_said_to_be_long(self):
+        bridge = self.located.bridges["QoE"]
+        extra = [B.BridgeRow(100 + i, f"Extra {i}", "", {"D": float(i)}, {}, {}, {}, [], "line", False) for i in range(40)]
+        long_bridge = B.Bridge(**{**bridge.__dict__, "rows": list(bridge.rows) + extra})
+        added = BS.append_bridge_slides(self.deck, self.template, {"QoE": long_bridge}, language="english")
+        self.assertTrue(added[0]["too_many_rows"])
+        self.assertGreater(added[0]["rows"], BS.MAX_ROWS_ON_A_PAGE)
+
+
+class Switches(unittest.TestCase):
+    """nav_qoe.append_to_deck: both the flag and the tick, or nothing at all."""
+
+    def setUp(self):
+        self.dir = tmp()
+        self.template = make_template(os.path.join(self.dir, "template.pptx"))
+        self.deck = os.path.join(self.dir, "deck.pptx")
+        shutil.copy(self.template, self.deck)
+        self.book = build(os.path.join(self.dir, "book.xlsx"))
+
+    def session(self, *, tick=True, flag=True, book=None):
+        config = {"agent": {"nav_qoe": True}} if flag else {"agent": {}}
+        return SimpleNamespace(include_bridges=tick, workspace=SimpleNamespace(config=config), workbook_path=book or self.book, financials_sheet="Financials",
+                               bridges={}, bridge_located=None)
+
+    def run_it(self, session, template=None):
+        decision = D.DeliveryDecision()
+        added = NQ.append_to_deck(session, self.deck, template or self.template, decision, "english", project_name="Demo")
+        return added, decision
+
+    def codes(self, decision):
+        return sorted(f.code for f in decision.findings)
+
+    def test_the_flag_is_off_by_default_and_on_when_the_config_says_so(self):
+        self.assertFalse(F.nav_qoe({"agent": {}}))
+        self.assertTrue(F.nav_qoe({"agent": {"nav_qoe": True}}))
+        self.assertRegex((ROOT / "fdd_utils" / "config.example.yml").read_text(encoding="utf-8"), r"(?m)^\s*nav_qoe:\s*false")
+
+    def test_both_switches_on_gives_two_pages_and_their_findings(self):
+        added, decision = self.run_it(self.session())
+        self.assertEqual([a["kind"] for a in added], ["QoE", "NAV"])
+        self.assertEqual(self.codes(decision), ["BRIDGE_COMMENTARY_PENDING", "BRIDGE_COMMENTARY_PENDING", "BRIDGE_HIDDEN_ROWS"])
+        self.assertEqual(decision.status, D.STATUS_READY, "what the person should know, not a reason to call the deck a draft")
+        hidden = next(f for f in decision.findings if f.code == "BRIDGE_HIDDEN_ROWS")
+        self.assertIn("Detail kept out of the table", hidden.message)
+
+    def test_the_box_unticked_leaves_the_deck_the_same_file_and_says_nothing(self):
+        before = Path(self.deck).read_bytes()
+        session = self.session(tick=False)
+        with mock.patch.object(B, "locate", side_effect=AssertionError("a book nobody asked about is not searched")):
+            added, decision = self.run_it(session)
+        self.assertEqual((added, decision.findings), ([], []))
+        self.assertEqual(Path(self.deck).read_bytes(), before)
+        self.assertIsNone(session.bridge_located)
+
+    def test_the_flag_off_with_the_box_ticked_leaves_the_deck_the_same_file_and_says_nothing(self):
+        before = Path(self.deck).read_bytes()
+        with mock.patch.object(B, "locate", side_effect=AssertionError("the flag is the kill switch")):
+            added, decision = self.run_it(self.session(flag=False))
+        self.assertEqual((added, decision.findings), ([], []))
+        self.assertEqual(Path(self.deck).read_bytes(), before)
+
+    def test_a_book_without_the_tables_says_so_for_each_and_the_deck_is_not_touched(self):
+        plain = build(os.path.join(self.dir, "plain.xlsx"), with_tables=False)
+        before = Path(self.deck).read_bytes()
+        added, decision = self.run_it(self.session(book=plain))
+        self.assertEqual(added, [])
+        self.assertEqual(self.codes(decision), ["BRIDGE_NOT_FOUND", "BRIDGE_NOT_FOUND"])
+        self.assertEqual(decision.status, D.STATUS_REVIEW, "the person asked for the pages and they are not there")
+        self.assertEqual(Path(self.deck).read_bytes(), before)
+
+    def test_two_tabs_that_both_tie_are_said_and_neither_is_drawn_for_that_kind(self):
+        two = build(os.path.join(self.dir, "two.xlsx"), second_qoe=True)
+        added, decision = self.run_it(self.session(book=two))
+        self.assertEqual([a["kind"] for a in added], ["NAV"])
+        self.assertIn("BRIDGE_AMBIGUOUS", self.codes(decision))
+        self.assertNotIn("BRIDGE_NOT_FOUND", self.codes(decision))
+
+    def test_a_template_that_cannot_make_the_pages_is_a_finding_and_not_an_exception(self):
+        broken = make_template(os.path.join(self.dir, "broken.pptx"), drop="textMainBullets")
+        before = Path(self.deck).read_bytes()
+        added, decision = self.run_it(self.session(), template=broken)
+        self.assertEqual(added, [])
+        failed = [f for f in decision.findings if f.code == "BRIDGE_PAGES_FAILED"]
+        self.assertEqual(len(failed), 1)
+        self.assertIn("textMainBullets", failed[0].message)
+        self.assertEqual(decision.status, D.STATUS_REVIEW)
+        self.assertEqual(Path(self.deck).read_bytes(), before)
+
+    def test_a_workbook_that_cannot_be_read_has_no_tables_and_does_not_raise(self):
+        added, decision = self.run_it(self.session(book=os.path.join(self.dir, "missing.xlsx")))
+        self.assertEqual(added, [])
+        self.assertEqual(self.codes(decision), ["BRIDGE_NOT_FOUND", "BRIDGE_NOT_FOUND"])
+
+    def test_the_search_is_made_once_per_reading_of_the_book(self):
+        session = self.session()
+        with mock.patch.object(B, "locate", wraps=B.locate) as locate:
+            self.run_it(session)
+            shutil.copy(self.template, self.deck)
+            self.run_it(session)
+        self.assertEqual(locate.call_count, 1)
+
+
+class Kept(unittest.TestCase):
+    """The tick belongs to the book: it is saved with the session and restored, and a session nobody ticked is saved as it always was."""
+
+    def test_the_tick_survives_a_save_and_a_reload_and_unticked_saves_nothing(self):
+        from test_book import finishes_one_account, two_account_work
+        work = two_account_work(finishes_one_account)
+        self.assertFalse(work.source.include_bridges)
+        self.assertNotIn("include_bridges", work.to_dict())
+        work.source.include_bridges = True
+        data = work.to_dict()
+        self.assertTrue(data["include_bridges"])
+        work.source.include_bridges = False
+        work._restore(data)
+        self.assertTrue(work.source.include_bridges)
+
+    def test_the_run_the_page_starts_hands_the_box_to_the_book(self):
+        from fdd_utils.ui import agent_run
+        opened = SimpleNamespace(source=SimpleNamespace(include_bridges=False), entity_accounts=lambda: [])
+        with mock.patch("fdd_utils.agent.book.open_book", return_value=opened), mock.patch.object(agent_run, "_run", return_value="ran") as run:
+            self.assertEqual(agent_run.run_for_state({"temp_path": "wb.xlsx", "include_nav_qoe": True}), "ran")
+            self.assertTrue(opened.source.include_bridges)
+            agent_run.run_for_state({"temp_path": "wb.xlsx"})
+            self.assertFalse(opened.source.include_bridges, "a box that is not ticked is not a leftover of the last book")
+        self.assertEqual(run.call_count, 2)
+
+
+@unittest.skipUnless(TEMPLATE.exists(), "needs fdd_utils/template.pptx (not in the repo)")
+class InTheDeck(unittest.TestCase):
+    """A scripted run (no model) of a two-account book, exported with the real template: the pages come after the others and the delivery says what is missing."""
+
+    def export(self, *, tick, flag, located=None):
+        from fdd_utils.agent import book as B2
+        from test_book import finishes_one_account, two_account_work
+        work = two_account_work(finishes_one_account, config={"agent": {"nav_qoe": True} if flag else {}})
+        work.source.include_bridges = tick
+        if located is not None:
+            work.source.bridge_located = located
+        out = os.path.join(tmp(), "deck.pptx")
+        result = B2.run_book(work, work.entity_accounts(), overview=False, deck=True, issues_dir=None, out_path=out)
+        return result, work
+
+    def titles(self, path):
+        return [texts_of(slide).get("projTitle", "") for slide in Presentation(path).slides]
+
+    def test_ticked_and_on_the_deck_ends_with_the_two_pages_and_nothing_else_changes(self):
+        located = B.locate(build(os.path.join(tmp(), "book.xlsx")))
+        with_pages, work = self.export(tick=True, flag=True, located=located)
+        without, _ = self.export(tick=False, flag=True, located=located)
+        flag_off, _ = self.export(tick=True, flag=False, located=located)
+        self.assertTrue(with_pages.deck_path and without.deck_path and flag_off.deck_path)
+        base, extended = self.titles(without.deck_path), self.titles(with_pages.deck_path)
+        self.assertEqual(extended[:len(base)], base, "no slide above the new pages moved or changed its title")
+        self.assertEqual(len(extended), len(base) + 2)
+        self.assertTrue(extended[-2].endswith("Quality of Earnings") or "盈利质量" in extended[-2], extended[-2:])
+        self.assertTrue(extended[-1].endswith("Net Assets") or "净资产" in extended[-1], extended[-2:])
+        self.assertEqual(self.titles(flag_off.deck_path), base, "the flag is the kill switch: ticked with it off is the deck without the pages")
+        self.assertIn("BRIDGE_COMMENTARY_PENDING", {f["code"] for f in with_pages.delivery["findings"]})
+        for plain in (without, flag_off):
+            self.assertFalse([f for f in plain.delivery["findings"] if f["code"].startswith("BRIDGE_")])
+        self.assertEqual(work.source.exports[-1]["bridge_pages"][0]["kind"], "QoE")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

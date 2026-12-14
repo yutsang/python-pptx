@@ -57,9 +57,12 @@ _NAME = {"QoE": re.compile(r"^\s*(?:qoe|quality\s+of\s+earnings|盈利质量(?:�
          "NAV": re.compile(r"^\s*(?:nav|net\s+assets?|净资产(?:分析)?|淨資產)\s*$", re.I)}
 _FINANCIALS_NAME = re.compile(r"^\s*(?:financials?|财务报表|財務報表|财务数据)\s*$", re.I)
 _CHECK = re.compile(r"\bcheck\b|核对|核對|检查|檢查|校验|校驗", re.I)       # not 差异: any variance table has a row of that name
+_UNIT = re.compile(r"(?:cny|rmb|人民币|人民幣)[^\n]{0,12}|'000|千元|万元|萬元|百万元|百萬元|in\s+(?:thousands|millions)", re.I)
 _NOTE_HEADER = re.compile(r"^\s*(?:notes?|注释|注釋|附注|附註|备注)\s*$", re.I)
 _SHEET_REF = re.compile(r"(?:'((?:[^']|'')+)'|([A-Za-z0-9_.一-鿿]+))!")
 _FORMULA_SUM = re.compile(r"^=\s*sum\(", re.I)
+#: a formula that is made of cells of its own sheet only (=D9+D11): the row is worked out from the rows above it, so it is a total of them like a SUM
+_FORMULA_LOCAL = re.compile(r"^=[^!]*(?<![A-Za-z$])\$?[A-Z]{1,3}\$?\d+(?![\d(])[^!]*$")
 
 
 @dataclass
@@ -78,6 +81,8 @@ class BridgeRow:
     note: str = ""
     values: Dict[str, Optional[float]] = field(default_factory=dict)
     formulas: Dict[str, str] = field(default_factory=dict)
+    formats: Dict[str, str] = field(default_factory=dict)          # the cell's number format where it says per cent ("0.0%"); a figure kept as 0.325 is shown 32.5%
+    texts: Dict[str, str] = field(default_factory=dict)            # a text in a value column ("[ - ]", "n/a"): shown as it is
     refs: List[str] = field(default_factory=list)
     kind: str = "line"                     # header | line | subtotal | check | blank
     hidden: bool = False
@@ -96,6 +101,7 @@ class Bridge:
     check_ok: Optional[bool]               # None: there is no CHECK row; False: one reads other than 0
     ties_to: List[str]                     # the sheets the formulas of the table read from
     evidence: List[str] = field(default_factory=list)
+    unit: str = ""                         # the unit the table says it is in ("CNY'000", "人民币千元"), from the cells above its first figure; "" when it does not say
 
     @property
     def ok(self) -> bool:
@@ -250,28 +256,29 @@ def _column_letter(index: int) -> str:
     return get_column_letter(index)
 
 
-def _read_grid(path: str, sheet: str, max_row: int, max_col: int) -> Tuple[List[List[Any]], List[List[Any]]]:
-    """(formulas, values) of the top-left block, both as lists of rows; formulas are the cell text ("=Financials!F100"), values the stored result."""
+def _read_grid(path: str, sheet: str, max_row: int, max_col: int) -> Tuple[List[List[Any]], List[List[Any]], List[List[str]]]:
+    """(formulas, values, number formats) of the top-left block, as lists of rows; formulas are the cell text ("=Financials!F100"), values the stored
+    result, the formats the cell's number format ("General", "0.0%")."""
     from openpyxl import load_workbook
 
-    def block(data_only: bool) -> List[List[Any]]:
+    def block(data_only: bool, attr: str = "value") -> List[List[Any]]:
         wb = load_workbook(path, read_only=True, data_only=data_only)
         try:
             ws = wb[sheet]
-            return [[c.value for c in row] for row in ws.iter_rows(min_row=1, max_row=max_row, max_col=max_col)]
+            return [[getattr(c, attr, None) for c in row] for row in ws.iter_rows(min_row=1, max_row=max_row, max_col=max_col)]
         finally:
             wb.close()
-    return block(False), block(True)
+    return block(False), block(True), block(True, "number_format")
 
 
 def read_bridge(path: str, sheet: str, kind: str, top: Optional[int] = None, bottom: Optional[int] = None) -> Optional[Bridge]:
     """Read one tab as a bridge of `kind`; None when it has no label column with numbers beside it. `top`/`bottom` limit it to a block (an agent bound a range)."""
     try:
-        formulas, values = _read_grid(path, sheet, bottom or MAX_ROWS, MAX_COLS)
+        formulas, values, formats = _read_grid(path, sheet, bottom or MAX_ROWS, MAX_COLS)
     except Exception:                        # noqa: BLE001 -- unreadable: not a bridge
         return None
     first = max(0, (top or 1) - 1)
-    rows_f, rows_v = formulas[first:], values[first:]
+    rows_f, rows_v, rows_n = formulas[first:], values[first:], formats[first:]
     if not rows_v:
         return None
     width = max(len(r) for r in rows_v)
@@ -302,7 +309,7 @@ def read_bridge(path: str, sheet: str, kind: str, top: Optional[int] = None, bot
                 periods[_column_letter(c + 1)] = label
                 break
     out: List[BridgeRow] = []
-    for i, (rf, rv) in enumerate(zip(rows_f, rows_v)):
+    for i, (rf, rv, rn) in enumerate(zip(rows_f, rows_v, rows_n)):
         number = first + i + 1
         label = _text(rv[label_idx]) if label_idx < len(rv) else ""
         vals = {_column_letter(c + 1): _number(rv[c]) if c < len(rv) else None for c in value_idx}
@@ -310,19 +317,21 @@ def read_bridge(path: str, sheet: str, kind: str, top: Optional[int] = None, bot
         refs: List[str] = []
         for f in fms.values():
             refs += [n for n in _refs(f) if n not in refs]
+        fmts = {_column_letter(c + 1): str(rn[c]) for c in value_idx if c < len(rn) and "%" in str(rn[c] or "")}
+        words = {_column_letter(c + 1): _text(rv[c]) for c in value_idx if c < len(rv) and isinstance(rv[c], str) and _text(rv[c])}
         has_numbers = any(v is not None for v in vals.values())
         if not label and not has_numbers:
             kind_of = "blank"
         elif _CHECK.search(label) and has_numbers:
             kind_of = "check"
-        elif not has_numbers:
+        elif not has_numbers and not words:
             kind_of = "header"
-        elif any(_FORMULA_SUM.match(f) for f in fms.values()):
+        elif any(_FORMULA_SUM.match(f) or _FORMULA_LOCAL.match(f) for f in fms.values()):
             kind_of = "subtotal"
         else:
             kind_of = "line"
         note = _text(rv[note_idx]) if 0 <= note_idx < len(rv) else ""
-        out.append(BridgeRow(number, label, note, vals, fms, refs, kind_of, number in hidden))
+        out.append(BridgeRow(number, label, note, vals, fms, fmts, words, refs, kind_of, number in hidden))
     while out and out[-1].kind == "blank":
         out.pop()
     while out and out[0].kind == "blank":
@@ -336,8 +345,18 @@ def read_bridge(path: str, sheet: str, kind: str, top: Optional[int] = None, bot
         ties += [n for n in r.refs if n != sheet and n not in ties]
     evidence = [f"label column {_column_letter(label_idx + 1)}, value columns {', '.join(_column_letter(c + 1) for c in value_idx)}",
                 f"{len(out)} rows, {sum(1 for r in out if r.hidden)} hidden", f"reads from: {', '.join(ties) or 'nothing (values only)'}"]
+    unit = ""
+    for rv in rows_v[:max(first_numeric, 1)]:
+        for cell in rv:
+            if isinstance(cell, str):
+                found = _UNIT.search(_text(cell))
+                if found and len(_text(cell)) <= 40:
+                    unit = _text(cell)
+                    break
+        if unit:
+            break
     return Bridge(kind, sheet, _column_letter(label_idx + 1), _column_letter(note_idx + 1) if note_idx >= 0 else "", [_column_letter(c + 1) for c in value_idx],
-                  periods, out, [r.row for r in checks], check_ok, ties, evidence)
+                  periods, out, [r.row for r in checks], check_ok, ties, evidence, unit)
 
 
 def read_range(path: str, sheet: str, kind: str, first_row: int, last_row: int) -> Optional[Bridge]:

@@ -70,11 +70,12 @@ class TheTickBox(unittest.TestCase):
         names = [c.label for c in at.sidebar.checkbox]
         self.assertEqual(names.count("inc NAV&QoE"), 1, names)
 
-    def test_nothing_reads_it_yet(self):
-        """Preparation: ticked or not, no code path acts on it. When the NAV and QoE pages are built this test is replaced by the ones that say what ticking does."""
+    def test_only_the_run_the_page_starts_reads_it(self):
+        """The box is read in one place: ui/agent_run.run_for_state hands it to the book it opens (what ticking does is test_nav_qoe_pages.py's). The sidebar
+        only defines the key; nothing else looks at session_state["include_nav_qoe"], so a batch run or a script is never changed by a box nobody ticked."""
         import subprocess
         out = subprocess.run(["git", "grep", "-n", "include_nav_qoe", "--", "fdd_utils", "fdd_app.py"], capture_output=True, text=True, cwd=str(HERE.parents[1])).stdout
-        readers = [line for line in out.splitlines() if "ui/sidebar.py" not in line]
+        readers = [line for line in out.splitlines() if "ui/sidebar.py" not in line and "ui/agent_run.py" not in line]
         self.assertEqual(readers, [], readers)
 
 

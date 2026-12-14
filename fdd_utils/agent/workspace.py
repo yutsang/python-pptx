@@ -1180,6 +1180,7 @@ class WorkSession:
             "budget": self.shared.to_dict(), "routing": self.policy.mode, "deck": self.deck,
             "plan": self.plan, "overview": self.source.overview, "overview_basis": self.source.overview_basis,
             **({"overview_chars": self.source.overview_chars} if getattr(self.source, "overview_chars", None) is not None else {}),
+            **({"include_bridges": True} if getattr(self.source, "include_bridges", False) else {}),
             **({"editorial": self.source.editorial} if getattr(self.source, "editorial", None) else {}),
             **({"dismissed_issues": self.source.dismissed_issues} if getattr(self.source, "dismissed_issues", None) else {}),
             **({"book_state": self.source.book_state.to_dict()} if F.explore(self.config) and getattr(self.source, "book_state", None) is not None else {}),
@@ -1248,6 +1249,7 @@ class WorkSession:
             self.source.overview = dict(data.get("overview") or {})
             self.source.overview_basis = dict(data.get("overview_basis") or {})
             self.source.overview_chars = data.get("overview_chars")
+            self.source.include_bridges = bool(data.get("include_bridges"))
             self.source.editorial = dict(data.get("editorial") or {})
             self.source.dismissed_issues = {str(k): dict(v) for k, v in (data.get("dismissed_issues") or {}).items() if isinstance(v, dict)}
         mem = data.get("memory") or {}

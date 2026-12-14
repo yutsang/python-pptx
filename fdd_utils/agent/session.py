@@ -477,6 +477,11 @@ class SourceSession:
         #: agent.overview_fit: the `chars` the overview was written to, kept only when it was measured from the template's band (None otherwise: the 140 of
         #: before, which nothing compares); overview_state calls an overview stale when the band holds another size now
         self.overview_chars: Optional[int] = None
+        #: agent.nav_qoe: the person ticked "inc NAV&QoE" for this book (kept with the session); the bridge tables found in the workbook for it (found again after a new
+        #: reading, never saved: they are read off the file); None until the first search
+        self.include_bridges: bool = False
+        self.bridges: Dict[str, Any] = {}
+        self.bridge_located: Any = None
         self.editorial: Dict[str, List[Dict[str, Any]]] = {}         # agent.harness "editor": the editor's notes by account (editorial.py)
         #: findings of the delivery decision a person dismissed, {delivery.dismissal_key: {"reason", "at", ...}} (WorkSession.dismiss_issue). Kept across
         #: a refresh: the key carries the finding's wording, so a finding that changed is another one and is not covered.
@@ -627,6 +632,7 @@ class SourceSession:
         self.overview = {}                                  # written from the old reading; the next export splices until it is rewritten
         self.overview_basis = {}
         self.overview_chars = None
+        self.bridges, self.bridge_located = {}, None                  # read off the file again at the next export
         self.editorial = {}                                 # and so are the notes read beside those paragraphs
         self.baseline = before
         return before

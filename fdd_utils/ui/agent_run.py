@@ -78,6 +78,8 @@ def run_for_state(session_state: Any, *, progress_callback: Optional[Callable[..
         layout_overrides=dict(session_state.get("layout_overrides") or {}) or None,
         model_type=session_state.get("model_type", "local"), model_name=session_state.get("model_name"),
         language=session_state.get("language") or "", extraction=extraction)
+    # the left panel's "inc NAV&QoE" box (2026-12-14): the choice of this book; agent.nav_qoe in config must be on as well, or nothing is added
+    work.source.include_bridges = bool(session_state.get("include_nav_qoe"))
     remarks = {key: text for key, text in (session_state.get("account_comments") or {}).items() if str(text or "").strip()}
     return _run(work, progress_callback, deck_out_path(session_state.get("entity_name") or session_state.get("project_name")), remarks,
                 event_callback=event_callback)

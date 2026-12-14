@@ -129,6 +129,7 @@ ad-hoc/workbench/test_import_audit.py
 ad-hoc/workbench/test_issue_cases.py
 ad-hoc/workbench/test_label_normalization.py
 ad-hoc/workbench/test_layout.py
+ad-hoc/workbench/test_nav_qoe_pages.py
 ad-hoc/workbench/test_nav_qoe_toggle.py
 ad-hoc/workbench/test_overview_unit.py
 ad-hoc/workbench/test_privacy_check.py
@@ -191,6 +192,7 @@ fdd_utils/agent/knowledge.py
 fdd_utils/agent/layout.py
 fdd_utils/agent/layout_pass.py
 fdd_utils/agent/lengths.py
+fdd_utils/agent/nav_qoe.py
 fdd_utils/agent/overview.py
 fdd_utils/agent/overview_fit.py
 fdd_utils/agent/playbooks.py
@@ -232,6 +234,7 @@ fdd_utils/font_metrics/msyh_chi.json
 fdd_utils/keyword_registry.py
 fdd_utils/mappings.yml
 fdd_utils/pptx/__init__.py
+fdd_utils/pptx/bridge_slides.py
 fdd_utils/pptx/exporters.py
 fdd_utils/pptx/gen_measurement.py
 fdd_utils/pptx/gen_packing.py

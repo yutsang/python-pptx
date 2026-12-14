@@ -351,6 +351,12 @@ def export_session_deck(session: SourceSession, accounts: List[str], out_path: s
         skip_summary_ai=True, pre_generated_summaries=summary_source(session, first_generation),
         mappings=session.mappings,
         financials_from=session.financials_from, delivery=delivery)
+    # The QoE and NAV pages (agent.nav_qoe and the tick box), added to the saved deck before it is read back, so the manifest lists their tables and
+    # their findings reach the delivery. Appended after the others: no slide number above changes. Nothing happens, and nothing is said, when either
+    # switch is off (nav_qoe.enabled), so a deck made without them is the deck it always was.
+    from . import nav_qoe
+    bridge_pages = nav_qoe.append_to_deck(session, target, str(template), delivery, "chinese" if is_chinese else "english",
+                                          project_name=session.entity_name or Path(session.workbook_path).stem or None)
 
     touched: Dict[str, List[int]] = {}
     for account in accounts:
@@ -380,6 +386,8 @@ def export_session_deck(session: SourceSession, accounts: List[str], out_path: s
                          "problems_on_touched_slides": problems, "warnings_elsewhere": layout["warnings_elsewhere"]},
               "manifest": {"elements": len(public["elements"]), "deck_id": public["deck_id"]},
               "source_version": session.source_version}
+    if bridge_pages:
+        record["bridge_pages"] = bridge_pages
     # "ok" is what a later gate may rely on: the deck was made, nothing blocks it, no touched slide has a
     # layout problem. The digests bind the record to the exact candidates it exported.
     record["ok"] = not problems and delivery.status != "blocked"

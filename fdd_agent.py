@@ -441,16 +441,21 @@ def cmd_book(args) -> int:
     overrides = dict(x.split("=", 1) for x in (args.mapping_override or []) if "=" in x) or None
     model_type, model_name = (args.model or "", args.model_name) if model is not None else _default_choice(args)
     config = None
-    if args.buyside:                                # 2026-12-07: the owner tries the adviser's writer on a few accounts without editing config.yml
+    if args.buyside or args.nav_qoe:                # 2026-12-07: the owner tries the adviser's writer on a few accounts without editing config.yml
         import copy
         from fdd_utils.agent import flag as F
         config = copy.deepcopy(F._config(None))
-        config.setdefault("agent", {})["buyside"] = True
+        if args.buyside:
+            config.setdefault("agent", {})["buyside"] = True
+        if args.nav_qoe:                            # 2026-12-14: the QoE and NAV pages of the deck, as the app's "inc NAV&QoE" box with agent.nav_qoe on
+            config.setdefault("agent", {})["nav_qoe"] = True
     work = B.open_book(args.databook, entity=args.entity or "", sheet=args.sheet, financials_from=args.financials_from,
                        financials_sheet=args.financials_sheet, mapping_overrides=overrides, model_type=model_type,
                        model_name=model_name, model=model,
                        escalation=parse_role(args.escalation_model) if args.escalation_model else None,
                        policy=agent_policy(mode=args.routing), thinking=args.thinking or "", session_path=args.session, config=config)
+    if args.nav_qoe:
+        work.source.include_bridges = True
     accounts = work.entity_accounts()
     if args.limit:
         accounts = accounts[:args.limit]
@@ -921,6 +926,7 @@ def main(argv=None) -> int:
     b.add_argument("--dry-run", action="store_true", help="say which model would write, the ceilings and what they allow at its price, then stop: no model call")
     b.add_argument("--ping", action="store_true", help="like --dry-run, plus one tiny call to the model (a few tokens) to see that the key and gateway answer; writes nothing")
     b.add_argument("--out", default=None, metavar="DECK")
+    b.add_argument("--nav-qoe", action="store_true", help="also add the QoE and NAV tables of the databook as two pages at the end of the deck (agent.nav_qoe and the app's \"inc NAV&QoE\" box, for this run)")
     b.add_argument("--buyside", action="store_true", help="the writer as the buyer's adviser for this run (agent.buyside), whatever config.yml says")
     b.add_argument("--paragraphs", default=None, metavar="FILE", help="also write each account's paragraph, with how its sentences were judged, to FILE")
     b.add_argument("--mapping-override", action="append", default=None, metavar="ACCOUNT=SHEET", help="read ACCOUNT from SHEET (yours to set; repeatable)")

@@ -276,7 +276,10 @@ agent:
   #   stale and is written again. The number of the template on the machine that exports is the one that counts: a template without the band falls back to 140.
   overview_fit: false
   # nav_qoe: kill switch of the net-asset (NAV) and quality-of-earnings (QoE) sections. false: the tick box "inc NAV&QoE" in the left panel does nothing and the
-  #   deck is what it was. true: the tick box decides per run. Preparation: for now it only enables the search for the two bridge tables (workbook/bridges.py).
+  #   deck is what it was. true: the tick box decides per run; a ticked book gets two pages at the end of the deck, the QoE and the NAV table read off the databook
+  #   (workbook/bridges.py), with no commentary yet (the page says so, and so does the delivery). Also `fdd_agent.py book --nav-qoe` for one run. The pages are drawn
+  #   from the first slide of the template, so the company's template must have the same five shapes there (projTitle, coSummaryShape, Text-commentary,
+  #   textMainBullets, Table Placeholder); a template that does not gives a BRIDGE_PAGES_FAILED finding, not a broken deck.
   nav_qoe: false
   # repair_inference: a draft that passes only as an inference (a reason such as "主要因X所致" with no note behind it) goes back to the
   # writer ONCE, before the deck colours the sentence orange, to cite the note or leave the reason out; what comes back is taken as

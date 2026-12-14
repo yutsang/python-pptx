@@ -328,12 +328,14 @@ class TheFlag(unittest.TestCase):
         example = HERE.parents[1] / "fdd_utils" / "config.example.yml"
         self.assertIs(yaml.safe_load(example.read_text(encoding="utf-8"))["agent"]["nav_qoe"], False)
 
-    def test_nothing_outside_the_new_module_and_the_flag_reads_it_yet(self):
-        """Phase 1 is the reader. When a later phase wires it into the session, this test is replaced by the ones that say what it changes."""
+    def test_only_the_pages_module_the_flag_and_the_config_example_read_it(self):
+        """The reader is called from one place: agent/nav_qoe.py (when to search, what the delivery says). The generator, the verifier and the session do not
+        import it, so a book with the box unticked never meets it (test_nav_qoe_pages.py shows nothing is searched then)."""
         import subprocess
-        out = subprocess.run(["git", "grep", "-lE", "workbook.bridges|nav_qoe\\(", "--", "fdd_utils", "fdd_app.py"], capture_output=True, text=True,
+        out = subprocess.run(["git", "grep", "-lE", "workbook import bridges|workbook\\.bridges import|nav_qoe\\(", "--", "fdd_utils", "fdd_app.py"], capture_output=True, text=True,
                              cwd=str(HERE.parents[1])).stdout.split()
-        self.assertEqual([p for p in out if p not in ("fdd_utils/agent/flag.py", "fdd_utils/workbook/bridges.py", "fdd_utils/config.example.yml")], [])
+        allowed = ("fdd_utils/agent/flag.py", "fdd_utils/workbook/bridges.py", "fdd_utils/config.example.yml", "fdd_utils/agent/nav_qoe.py")
+        self.assertEqual([p for p in out if p not in allowed], [])
 
 
 if __name__ == "__main__":
