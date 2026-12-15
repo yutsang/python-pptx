@@ -221,6 +221,28 @@ def report_lines(work: Any) -> List[str]:
     return lines
 
 
+def deck_pages_text(deck_path: str, count: int) -> Tuple[List[str], int]:
+    """(lines, pages that still say the commentary has not been generated) for the last `count` slides of a saved deck, which are the pages (append_to_deck adds them
+    after the others): every text shape in full and the size of every table. Read from the file, so it is what a reader opens."""
+    from pptx import Presentation
+    from ..pptx.bridge_slides import _PENDING
+    slides = list(Presentation(deck_path).slides)
+    lines: List[str] = []
+    pending = 0
+    for index in range(max(len(slides) - count, 0), len(slides)):
+        lines.append(f"slide {index + 1}:")
+        texts: List[str] = []
+        for shape in slides[index].shapes:
+            if getattr(shape, "has_table", False) and shape.has_table:
+                lines.append(f"  [table {len(shape.table.rows)} rows x {len(shape.table.columns)} columns]")
+            elif getattr(shape, "has_text_frame", False) and shape.text_frame.text.strip():
+                texts.append(shape.text_frame.text.strip())
+                lines.extend(f"  {part}" for part in shape.text_frame.text.strip().splitlines() if part.strip())
+        if any(text in _PENDING.values() for text in (t for block in texts for t in block.splitlines())):
+            pending += 1
+    return lines, pending
+
+
 def findings_for(located: Any, added: List[Dict[str, Any]], failed: str = "") -> List[tuple]:
     """(code, severity, message) for what the person should know about the tables and the pages. Nothing is said about a table that was not asked for, because the box
     was ticked."""

@@ -402,6 +402,80 @@ class ThePagesAlone(unittest.TestCase):
         self.assertEqual(code, 0)
 
 
+class ThePagesCommandsAreShort(unittest.TestCase):
+    """2026-12-15: `book DATABOOK --pages-only --model dashscope --model-name ... --routing single` was too long to hand over. The model is written into the command
+    (Flash), the routing is single, and `pages DATABOOK` is `book DATABOOK --pages-only`."""
+
+    def call(self, *argv):
+        import contextlib
+        import io
+        from unittest import mock
+        import fdd_agent
+        work = ThePagesAlone.work_with(self, Script(lambda c: qoe_claims(c), nav_claims))
+        out = io.StringIO()
+        with mock.patch.object(BK, "open_book", return_value=work) as opened, contextlib.redirect_stdout(out):
+            code = fdd_agent.main(list(argv))
+        return opened, out.getvalue(), code
+
+    def test_pages_alone_writes_with_flash_and_one_model(self):
+        import fdd_agent
+        opened, text, code = self.call("pages", "wb.xlsx")
+        self.assertEqual((opened.call_args.kwargs["model_type"], opened.call_args.kwargs["model_name"]), fdd_agent.PAGES_MODEL)
+        self.assertEqual(opened.call_args.kwargs["policy"].mode, "single")
+        self.assertEqual(code, 0, text)
+
+    def test_the_book_flag_does_the_same_and_a_model_named_wins(self):
+        import fdd_agent
+        opened, _text, _code = self.call("book", "wb.xlsx", "--pages-only")
+        self.assertEqual((opened.call_args.kwargs["model_type"], opened.call_args.kwargs["model_name"]), fdd_agent.PAGES_MODEL)
+        opened, _text, _code = self.call("pages", "wb.xlsx", "--model", "deepseek", "--model-name", "other")
+        self.assertEqual((opened.call_args.kwargs["model_type"], opened.call_args.kwargs["model_name"]), ("deepseek", "other"))
+        opened, _text, _code = self.call("pages", "wb.xlsx", "--model-name", "dashscope_deepseek-v4-pro-0813")
+        self.assertEqual((opened.call_args.kwargs["model_type"], opened.call_args.kwargs["model_name"]), ("dashscope", "dashscope_deepseek-v4-pro-0813"))
+
+    def test_the_book_without_the_flag_still_writes_with_the_model_of_the_app(self):
+        from unittest import mock
+        with mock.patch("fdd_agent._default_choice", return_value=("deepseek", "the-apps-model")):
+            opened, _text, _code = self.call("book", "wb.xlsx", "--dry-run")
+        self.assertEqual((opened.call_args.kwargs["model_type"], opened.call_args.kwargs["model_name"]), ("deepseek", "the-apps-model"), "only the pages' command has Flash written into it")
+
+
+@unittest.skipUnless((ROOT / "fdd_utils" / "template.pptx").exists(), "the real template is not in the repo; the deck is exported with it")
+class ThePagesInADeck(unittest.TestCase):
+    """`pages DATABOOK --deck`: the first account and the pages, the deck saved, and the pages' text read back from the saved file."""
+
+    work_with = ThePagesAlone.work_with
+
+    def call(self, script):
+        import contextlib
+        import io
+        from unittest import mock
+        import fdd_agent
+        work = self.work_with(script)
+        folder = tempfile.mkdtemp(prefix="pdk_")
+        out = io.StringIO()
+        with mock.patch.object(BK, "open_book", return_value=work), contextlib.redirect_stdout(out):
+            code = fdd_agent.main(["pages", "wb.xlsx", "--deck", "--out", os.path.join(folder, "check.pptx")])
+        return folder, out.getvalue(), code
+
+    def test_the_text_of_the_pages_is_read_back_from_the_deck_and_written_to_a_file(self):
+        folder, text, code = self.call(Script(lambda c: qoe_claims(c), nav_claims))
+        self.assertEqual(code, 0, text)
+        self.assertIn("123.0万元", text)
+        self.assertIn("770.0万元", text)
+        self.assertIn("0 of 2 page(s) still read 'not generated yet'", text)
+        files = [f for f in os.listdir(folder) if f.endswith("_pages.txt")]
+        self.assertEqual(len(files), 1, os.listdir(folder))
+        with open(os.path.join(folder, files[0]), encoding="utf-8") as fh:
+            self.assertIn("123.0万元", fh.read())
+
+    def test_a_page_without_commentary_is_said_to_be_blank_and_the_exit_is_not_ok(self):
+        _folder, text, code = self.call(Script(lambda c: [], None))
+        self.assertEqual(code, 2)
+        self.assertIn("2 of 2 page(s) still read 'not generated yet'", text)
+        self.assertIn("BRIDGE_COMMENTARY_PENDING", text)
+
+
 class ThePage(unittest.TestCase):
     """The commentary section of the app, after a run with the pages: what passed and what will be said, and a button that writes only the pages again."""
 

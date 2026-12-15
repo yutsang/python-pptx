@@ -54,6 +54,9 @@ from typing import Dict, List
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 RULE = "=" * 78
+#: the model `book --pages-only` writes with unless --model says another: Flash, which the example config starts the app on (2026-12-15: two pages cost 0.02 yuan on it).
+#: The provider must be configured here; if it is not, --dry-run says so before anything is spent.
+PAGES_MODEL = ("dashscope", "dashscope_deepseek-v4-flash-0731")
 
 
 class ScriptedModel:
@@ -440,6 +443,10 @@ def cmd_book(args) -> int:
         with open(args.scripted, encoding="utf-8") as fh:
             model = ScriptedModel(json.load(fh))
     overrides = dict(x.split("=", 1) for x in (args.mapping_override or []) if "=" in x) or None
+    if args.pages_only and model is None:
+        if not args.model:
+            args.model, args.model_name = PAGES_MODEL if not args.model_name else (PAGES_MODEL[0], args.model_name)
+        args.routing = args.routing or "single"                    # one model for the two pages, whatever config.yml says about escalation
     model_type, model_name = (args.model or "", args.model_name) if model is not None else _default_choice(args)
     config = None
     if args.buyside or args.nav_qoe:                # 2026-12-07: the owner tries the adviser's writer on a few accounts without editing config.yml
@@ -458,7 +465,7 @@ def cmd_book(args) -> int:
     if args.nav_qoe:
         work.source.include_bridges = True
     if args.pages_only:
-        return _pages_only(args, work)
+        return _pages_deck(args, work) if args.deck and not (args.dry_run or args.ping) else _pages_only(args, work)
     accounts = work.entity_accounts()
     if args.limit:
         accounts = accounts[:args.limit]
@@ -499,6 +506,34 @@ def _databook_in(folder: str):
     if not found:
         return "", f"ERROR: {folder} is a folder and holds no .xlsx or .xlsm workbook"
     return "", f"ERROR: {folder} is a folder with {len(found)} workbooks; name one of them:\n" + "\n".join(f"  {path}" for path in found[:20])
+
+
+def _pages_deck(args, work) -> int:
+    """`book --pages-only --deck`: the first account and the two pages written, the deck saved, and the text of the pages read back from the file. The deck is a
+    one-account deck (its delivery says so); what it is for is whether the commentary reaches the page."""
+    from fdd_utils.agent import book as B, nav_qoe as NQ
+    accounts = work.entity_accounts()[:1]
+    NQ.prepare(work)
+    print("\n".join(NQ.plan_lines(work)))
+    out = args.out or "nav_qoe_check.pptx"
+    result = B.run_book(work, accounts, overview=False, deck=True, out_path=out, max_calls=args.max_calls, max_tokens=args.max_tokens)
+    print(RULE)
+    if not result.deck_path:
+        print("NO DECK: " + "; ".join(result.summary_lines(os.path.basename(args.databook))[-3:]))
+        return 2
+    pages = len(NQ.ensure_bridges(work.source).bridges)
+    lines, pending = NQ.deck_pages_text(result.deck_path, pages)
+    lines = [f"deck: {result.deck_path}"] + lines
+    lines += [f"[{f['severity']}] {f['code']}: {f['message']}" for f in result.delivery.get("findings") or [] if str(f.get("code") or "").startswith("BRIDGE_")]
+    books = result.books()
+    lines.append(f"{pending} of {pages} page(s) still read 'not generated yet'   model calls {books['calls']}   charged tokens {books['charged_tokens']:,}"
+                 + (f"   cost {books['cost']:.2f} yuan" if books.get("cost") is not None else ""))
+    text_file = os.path.splitext(result.deck_path)[0] + "_pages.txt"
+    with open(text_file, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
+    print("\n".join(lines))
+    print(f"(the same, as UTF-8, in {text_file}: a Windows console shows Chinese with stray spaces)")
+    return 0 if pages and not pending else 2
 
 
 def _pages_only(args, work) -> int:
@@ -972,6 +1007,8 @@ def main(argv=None) -> int:
     b.add_argument("--out", default=None, metavar="DECK")
     b.add_argument("--pages-only", action="store_true", help="write only the QoE and NAV pages' commentary (two accounts, so a few minutes and the tokens of two): no statement account, no deck; "
                    "prints the sentences that passed and, for a page with none, why. Implies --nav-qoe. With --dry-run or --ping: free")
+    b.add_argument("--deck", action="store_true", help="with --pages-only: also write the first account and make the deck (to --out, default nav_qoe_check.pptx), then print the text "
+                   "of the two pages as they stand in the saved deck, and say if one still reads 'not generated yet'")
     b.add_argument("--nav-qoe", action="store_true", help="also add the QoE and NAV tables of the databook as two pages at the end of the deck (agent.nav_qoe and the app's \"inc NAV&QoE\" box, for this run)")
     b.add_argument("--buyside", action="store_true", help="the writer as the buyer's adviser for this run (agent.buyside), whatever config.yml says")
     b.add_argument("--paragraphs", default=None, metavar="FILE", help="also write each account's paragraph, with how its sentences were judged, to FILE")
@@ -1013,7 +1050,8 @@ def main(argv=None) -> int:
     k = sub.add_parser("deck"); common(k); k.add_argument("--deck", required=True)
     k.add_argument("--update", action="store_true"); k.add_argument("--out", default=None); k.set_defaults(fn=cmd_deck)
     t = sub.add_parser("strip"); t.add_argument("deck"); t.add_argument("--out", default=None); t.set_defaults(fn=cmd_strip)
-    args = ap.parse_args(argv)
+    argv = list(sys.argv[1:] if argv is None else argv)
+    args = ap.parse_args(["book", "--pages-only"] + argv[1:] if argv and argv[0] == "pages" else argv)      # `pages DATABOOK` is `book DATABOOK --pages-only`
     started = time.perf_counter()
     if getattr(args, "databook", None) and os.path.isdir(args.databook):
         args.databook, said = _databook_in(args.databook)
