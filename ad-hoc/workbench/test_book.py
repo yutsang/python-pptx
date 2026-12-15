@@ -430,6 +430,46 @@ class CommandLine(unittest.TestCase):
         self.assertEqual((work.max_model_calls, work.shared.limits.max_tokens), (50, 90000))
 
 
+class TheDatabookIsAFolder(unittest.TestCase):
+    """The probe takes a folder and the command did not: `fdd_agent.py book nav_qoe` opened the folder as a file ('PermissionError: [Errno 13]' on Windows)."""
+
+    def run_with(self, names):
+        import contextlib
+        import io
+        import fdd_agent
+        folder = tempfile.mkdtemp(prefix="dbf_")
+        for name in names:
+            os.makedirs(os.path.dirname(os.path.join(folder, name)), exist_ok=True)
+            Path(folder, name).write_bytes(b"x")
+        work = two_account_work(finishes_one_account)
+        out = io.StringIO()
+        with mock.patch.object(B, "open_book", return_value=work) as opened, contextlib.redirect_stdout(out):
+            code = fdd_agent.main(["book", folder, "--model", "dashscope", "--model-name", "m", "--no-deck", "--dry-run"])
+        return folder, opened, out.getvalue(), code
+
+    def test_a_folder_with_one_workbook_is_that_workbook(self):
+        folder, opened, text, _code = self.run_with(["only.xlsx", "~$only.xlsx", "notes.txt"])
+        self.assertEqual(opened.call_args.args[0], os.path.join(folder, "only.xlsx"))
+        self.assertIn("the one workbook in", text)
+
+    def test_the_workbook_is_looked_for_under_the_folder_too(self):
+        folder, opened, _text, _code = self.run_with([os.path.join("sub", "deep.xlsx")])
+        self.assertEqual(opened.call_args.args[0], os.path.join(folder, "sub", "deep.xlsx"))
+
+    def test_a_folder_with_several_workbooks_lists_them_and_opens_none(self):
+        folder, opened, text, code = self.run_with(["a.xlsx", "b.xlsm"])
+        opened.assert_not_called()
+        self.assertEqual(code, 2)
+        self.assertIn("2 workbooks", text)
+        self.assertIn(os.path.join(folder, "b.xlsm"), text)
+
+    def test_a_folder_with_none_says_so(self):
+        _folder, opened, text, code = self.run_with(["notes.txt"])
+        opened.assert_not_called()
+        self.assertEqual(code, 2)
+        self.assertIn("holds no .xlsx", text)
+
+
 class AppState(unittest.TestCase):
     def test_what_the_app_files_from_a_run_and_that_a_blocked_deck_is_still_offered(self):
         from fdd_utils.ui import agent_run

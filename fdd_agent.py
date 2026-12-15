@@ -489,6 +489,18 @@ def cmd_book(args) -> int:
     return _print_book(result, args)
 
 
+def _databook_in(folder: str):
+    """(path, what to say) for a folder given where a databook is expected: the one workbook in it (looked for under it too), or ("", why not). Opening a folder as a
+    file is 'PermissionError: [Errno 13]' on Windows, which says nothing of the kind (2026-12-15, the first real try of --pages-only, with the folder the probe takes)."""
+    found = sorted(os.path.join(root, name) for root, _dirs, names in os.walk(folder) for name in names
+                   if name.lower().endswith((".xlsx", ".xlsm")) and not name.startswith("~$"))
+    if len(found) == 1:
+        return found[0], f"databook: {found[0]}  (the one workbook in {folder})"
+    if not found:
+        return "", f"ERROR: {folder} is a folder and holds no .xlsx or .xlsm workbook"
+    return "", f"ERROR: {folder} is a folder with {len(found)} workbooks; name one of them:\n" + "\n".join(f"  {path}" for path in found[:20])
+
+
 def _pages_only(args, work) -> int:
     """`book --pages-only`: the QoE and NAV pages' commentary on their own. Prints what there is to write, then (unless --dry-run/--ping) what each page came to."""
     from fdd_utils.agent import book as B, nav_qoe as NQ
@@ -1003,6 +1015,11 @@ def main(argv=None) -> int:
     t = sub.add_parser("strip"); t.add_argument("deck"); t.add_argument("--out", default=None); t.set_defaults(fn=cmd_strip)
     args = ap.parse_args(argv)
     started = time.perf_counter()
+    if getattr(args, "databook", None) and os.path.isdir(args.databook):
+        args.databook, said = _databook_in(args.databook)
+        print(said)
+        if not args.databook:
+            return 2
     try:
         code = args.fn(args)
     except Exception as exc:                                        # noqa: BLE001

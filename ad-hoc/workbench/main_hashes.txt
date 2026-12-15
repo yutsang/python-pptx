@@ -96,7 +96,7 @@ f75bbcb16a629c8e  ad-hoc/workbench/test_app_book.py
 80b5f07bf8cdc613  ad-hoc/workbench/test_app_flows.py
 93c8a12adde24845  ad-hoc/workbench/test_baseline_pack.py
 cda039ee17153432  ad-hoc/workbench/test_baseline_snapshot.py
-42d47c6bdd072329  ad-hoc/workbench/test_book.py
+3d022659b17e6e0b  ad-hoc/workbench/test_book.py
 4ba817197c9aa5d0  ad-hoc/workbench/test_bridge_contract.py
 8f7e81f56a91c35a  ad-hoc/workbench/test_bridges.py
 334b4912513b2b78  ad-hoc/workbench/test_buyside.py
@@ -164,7 +164,7 @@ c631f436b6f4c19d  apply_private_settings.py
 727817ba1e46cdb2  deploy_check.py
 c9ce4e3cff2da97c  diagnose_capacity_gap.py
 9eb5d768f194fd76  diagnose_summary.py
-9a44bc84c3792caf  fdd_agent.py
+770a131cfc09e14b  fdd_agent.py
 57d4530adf1caec3  fdd_app.py
 5768771098a63e93  fdd_utils/__init__.py
 0b8891bce3cd7fc9  fdd_utils/agent/__init__.py
