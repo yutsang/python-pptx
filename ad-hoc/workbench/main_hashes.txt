@@ -98,7 +98,7 @@ f75bbcb16a629c8e  ad-hoc/workbench/test_app_book.py
 cda039ee17153432  ad-hoc/workbench/test_baseline_snapshot.py
 3d022659b17e6e0b  ad-hoc/workbench/test_book.py
 933c4b7fe1f0d753  ad-hoc/workbench/test_bridge_contract.py
-8f7e81f56a91c35a  ad-hoc/workbench/test_bridges.py
+e8d6277663dcb20c  ad-hoc/workbench/test_bridges.py
 334b4912513b2b78  ad-hoc/workbench/test_buyside.py
 4fb3c7a8f756b2d8  ad-hoc/workbench/test_chat_lookup.py
 f3eddf98d7298f01  ad-hoc/workbench/test_claims.py
@@ -126,7 +126,7 @@ d34e1d085fb1f4f0  ad-hoc/workbench/test_import_audit.py
 1d7fff9d9c216fb7  ad-hoc/workbench/test_issue_cases.py
 af78c5a2d4947a16  ad-hoc/workbench/test_label_normalization.py
 95ae11f5df47ba68  ad-hoc/workbench/test_layout.py
-988e9b714a09d071  ad-hoc/workbench/test_nav_qoe_pages.py
+4c3aa34d3130d9cf  ad-hoc/workbench/test_nav_qoe_pages.py
 37d41039a1cd3ca0  ad-hoc/workbench/test_nav_qoe_toggle.py
 84b2fe5aaf690e48  ad-hoc/workbench/test_nav_qoe_write.py
 4e2494cfea341188  ad-hoc/workbench/test_overview_unit.py
@@ -221,7 +221,7 @@ d27c5fb6bc59717b  fdd_utils/ai/response_cache.py
 6d2f95bd7120fdcf  fdd_utils/keyword_registry.py
 fde28f980532695e  fdd_utils/mappings.yml
 317649501c10ada5  fdd_utils/pptx/__init__.py
-28e7e9408603696c  fdd_utils/pptx/bridge_slides.py
+e9b5cab93df930cd  fdd_utils/pptx/bridge_slides.py
 b71afb9526021d8e  fdd_utils/pptx/exporters.py
 cc2fcd0decbee43b  fdd_utils/pptx/gen_measurement.py
 9d88dd2ca18ec915  fdd_utils/pptx/gen_packing.py
@@ -254,7 +254,7 @@ a380cad8f6129707  fdd_utils/usage_ledger.py
 85bde60bd3ef73df  fdd_utils/workbook/__init__.py
 3bdea9e88314c151  fdd_utils/workbook/analysis.py
 295763451eee1259  fdd_utils/workbook/authority.py
-dbc2ba7465fd5486  fdd_utils/workbook/bridges.py
+19aaa9f016242436  fdd_utils/workbook/bridges.py
 3e31102939cf0ce8  fdd_utils/workbook/databook.py
 c2af722b1e599803  fdd_utils/workbook/digest.py
 e9bb5da0eb5a5ab6  fdd_utils/workbook/entity.py

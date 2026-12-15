@@ -90,8 +90,9 @@ class Cells(unittest.TestCase):
         return B.BridgeRow(5, "label", "", values, {}, formats or {}, texts or {}, [], kind, False)
 
     def test_a_figure_is_shown_as_the_sheet_shows_it(self):
-        row = self.row({"D": 1234.4, "E": -1234.6, "F": 0.0, "G": 0.4, "H": None})
-        self.assertEqual([BS.format_value(row, c) for c in "DEFGH"], ["1,234", "(1,235)", "-", "-", ""])
+        row = self.row({"D": 1234.4, "E": -1234.6, "F": 0.0, "G": 0.4, "H": None, "I": -0.116})
+        self.assertEqual([BS.format_value(row, c) for c in "DEFGHI"], ["1,234", "(1,235)", "-", "0", "", "(0)"],
+                         "a zero is a dash, a figure that rounds to zero is what the sheet's format shows: the team's page has (0) for -0.116")
 
     def test_a_percent_format_is_shown_as_a_percent_and_not_a_figure(self):
         row = self.row({"D": 0.325}, formats={"D": "0.0%"})
@@ -154,14 +155,57 @@ class Drawing(unittest.TestCase):
         prs = Presentation(self.deck)
         self.assertEqual(len(prs.slides), 3)
         qoe = rows_of(table_of(prs.slides[1]))
-        self.assertEqual(qoe[0], ["Quality of Earnings", "Note", "FY1", "FY2", "YTD"])
-        by_label = {r[0].strip(): r for r in qoe[1:]}
+        self.assertEqual(qoe[0][0], "Quality of earnings", "the navy band is the databook's own title row")
+        self.assertEqual(qoe[1][1:], ["Note", "FY1", "FY2", "YTD"], "the header row under it")
+        by_label = {r[0].strip(): r for r in qoe[2:]}
         self.assertEqual(by_label["Reported EBITDA"][2:], ["1,000", "1,200", "700"])
         self.assertEqual(by_label["Impairment of receivables"][1:], ["1", "(40)", "10", "5"])
         self.assertEqual(by_label["Normalised EBITDA"][2:], ["950", "1,175", "685"])
         nav = rows_of(table_of(prs.slides[2]))
-        self.assertEqual(nav[0][1:], ["Note", "Latest balance sheet date"])
-        self.assertEqual({r[0].strip(): r[2] for r in nav[1:]}["Illustratively adjusted net assets"], "7,600")
+        self.assertEqual(nav[1][1:], ["Note", "Latest balance sheet date"])
+        self.assertEqual({r[0].strip(): r[2] for r in nav[2:]}["Illustratively adjusted net assets"], "7,600")
+
+    def cell_of(self, slide, label):
+        table = table_of(slide)
+        r = next(r for r in range(len(table.rows)) if table.cell(r, 0).text.strip() == label)
+        return table, r
+
+    def test_the_table_is_drawn_as_the_teams_pages_draw_it(self):
+        """A navy band with the table's own title merged across the columns, one blue header row (the note column named as the databook names it), a total in bold on grey, a
+        line indented, a note number white on a blue square, a per cent row blue and italic (a deck of the team's, 2026-12-15)."""
+        from pptx.dml.color import RGBColor
+        self.add(language="english")
+        table = table_of(Presentation(self.deck).slides[1])
+        self.assertTrue(table.cell(0, 0).is_merge_origin)
+        self.assertEqual(table.cell(0, 0).text, "Quality of earnings")
+        self.assertEqual(table.cell(0, 0).fill.fore_color.rgb, RGBColor(*BS.DARK_BLUE))
+        self.assertEqual({table.cell(1, c).fill.fore_color.rgb for c in range(len(table.columns))}, {RGBColor(*BS.HEADER_BLUE)}, "one blue header row")
+        _t, total = self.cell_of(Presentation(self.deck).slides[1], "Illustratively adjusted EBITDA")
+        for c in range(len(table.columns)):
+            self.assertEqual(table.cell(total, c).fill.fore_color.rgb, RGBColor(*BS.GREY_TOTAL), "the databook fills the whole row")
+        self.assertTrue(table.cell(total, 0).text_frame.paragraphs[0].runs[0].font.bold)
+        _t, line = self.cell_of(Presentation(self.deck).slides[1], "Impairment of receivables")
+        self.assertGreater(table.cell(line, 0).margin_left, table.cell(total, 0).margin_left, "indent is the cell's margin")
+        note = table.cell(line, 1)
+        self.assertEqual((note.text, note.fill.fore_color.rgb, note.text_frame.paragraphs[0].runs[0].font.color.rgb), ("1", RGBColor(*BS.NOTE_BLUE), RGBColor(255, 255, 255)))
+        _t, italic = self.cell_of(Presentation(self.deck).slides[1], "Non-recurring revenue")
+        run = table.cell(italic, 0).text_frame.paragraphs[0].runs[0]
+        self.assertEqual((run.font.italic, run.font.color.rgb), (True, RGBColor(*BS.PERCENT_BLUE)), "the databook's italic blue font")
+
+    def test_a_databook_with_no_formatting_is_drawn_by_what_its_rows_are(self):
+        """No bold, italic, indent or fill anywhere: a heading is bold with no fill (the team's headings have none), a total of lines is bold on grey, a line under a heading is
+        indented."""
+        from pptx.dml.color import RGBColor
+        for bridge in self.located.bridges.values():
+            for row in bridge.rows:
+                row.style = {}
+        self.add(language="english")
+        table = table_of(Presentation(self.deck).slides[1])
+        _t, heading = self.cell_of(Presentation(self.deck).slides[1], "Illustrative accounting adjustments")
+        self.assertTrue(table.cell(heading, 0).text_frame.paragraphs[0].runs[0].font.bold)
+        self.assertEqual(table.cell(heading, 0).fill.fore_color.rgb, RGBColor(255, 255, 255), "a heading has no fill")
+        _t, total = self.cell_of(Presentation(self.deck).slides[1], "Normalised EBITDA")
+        self.assertEqual(table.cell(total, 0).fill.fore_color.rgb, RGBColor(*BS.GREY_TOTAL))
 
     def test_the_hidden_row_a_total_adds_is_drawn_and_said_and_one_no_total_adds_is_only_said(self):
         added = self.add(language="english")
@@ -182,7 +226,7 @@ class Drawing(unittest.TestCase):
         added = self.add(language="english", project_name="Demo")
         slide = Presentation(self.deck).slides[1]
         shapes = texts_of(slide)
-        self.assertEqual(shapes["projTitle"], "Financial Overview - Quality of Earnings")
+        self.assertEqual(shapes["projTitle"], "Quality of Earnings")
         self.assertEqual(shapes["Text-commentary"], "Quality of earnings overview")
         self.assertIn("not been generated", shapes["textMainBullets"])
         self.assertTrue(added[0]["commentary_pending"])
@@ -197,24 +241,22 @@ class Drawing(unittest.TestCase):
         sizes = [r.font.size.pt for p in band.text_frame.paragraphs for r in p.runs]
         self.assertTrue(sizes and min(sizes) >= 6, sizes)
 
-    def test_a_chinese_deck_is_titled_as_the_other_statements_are(self):
+    def test_a_chinese_deck_is_titled_as_the_teams_pages_are(self):
         self.add(language="chinese", project_name="Demo")
         shapes = texts_of(Presentation(self.deck).slides[1])
-        self.assertEqual(shapes["projTitle"], "财务概览 - 盈利质量分析（Demo）")
-        self.assertEqual(shapes["Text-commentary"], "盈利质量分析概览")
+        self.assertEqual(shapes["projTitle"], "盈利质量分析", "as the team's own page is titled: the name, no 财务概览 - and no entity")
+        self.assertEqual(shapes["Text-commentary"], "盈利质量分析")
         self.assertIn("尚未生成", shapes["textMainBullets"])
 
-    def test_a_title_that_would_wrap_loses_the_entity_and_one_that_fits_keeps_it(self):
-        """The title is one line at 32 pt in a box that grows downward; a databook's file name as the entity wrapped it to two lines over the summary band (photos of a
-        deck with the pages, 2026-12-15). The fixture's title run is 10 pt in a 9.76 in box: 80 CJK characters are 800 pt, 12 are 120."""
-        long_entity = "甲" * 80
-        self.add(language="chinese", project_name=long_entity)
-        slides = Presentation(self.deck).slides
-        self.assertEqual(texts_of(slides[1])["projTitle"], "财务概览 - 盈利质量分析")
-        self.assertEqual(texts_of(slides[2])["projTitle"], "财务概览 - 净资产")
-        shutil.copy(self.template, self.deck)
-        self.add(language="chinese", project_name="甲" * 12)
-        self.assertEqual(texts_of(Presentation(self.deck).slides[1])["projTitle"], "财务概览 - 盈利质量分析（" + "甲" * 12 + "）")
+    def test_the_title_is_the_name_whatever_the_project_name_is(self):
+        """The title was `财务概览 - 净资产（甲项目）`; a databook's file name as the entity wrapped the 32 pt title to two lines over the summary band (photos of a deck with the
+        pages, 2026-12-15). The team's own pages are titled with the name alone, and so is this one: it cannot wrap."""
+        for entity in ("甲" * 80, "甲" * 12, None):
+            shutil.copy(self.template, self.deck)
+            self.add(language="chinese", project_name=entity)
+            slides = Presentation(self.deck).slides
+            self.assertEqual(texts_of(slides[1])["projTitle"], "盈利质量分析")
+            self.assertEqual(texts_of(slides[2])["projTitle"], "净资产")
 
     def test_the_commentary_is_black_and_not_bold_whatever_the_templates_default_text_is(self):
         """The template's commentary box has no run, so a run put into it takes the theme's default text colour, and on the company's template that is white: the
@@ -239,13 +281,15 @@ class Drawing(unittest.TestCase):
             table = table_of(slide)
             for r in range(len(table.rows)):
                 for c in range(len(table.columns)):
+                    if table.cell(r, c).is_spanned:                  # the cells the title band is merged over
+                        continue
                     runs = [run for p in table.cell(r, c).text_frame.paragraphs for run in p.runs]
                     self.assertTrue(runs and all(run.text for run in runs), (r, c))
 
     def test_the_order_is_data(self):
         added = self.add(language="english", order=("NAV", "QoE"))
         self.assertEqual([a["kind"] for a in added], ["NAV", "QoE"])
-        self.assertEqual(texts_of(Presentation(self.deck).slides[1])["projTitle"], "Financial Overview - Net Assets")
+        self.assertEqual(texts_of(Presentation(self.deck).slides[1])["projTitle"], "Net Assets")
 
     def test_a_kind_that_was_not_found_is_skipped_and_one_found_is_still_drawn(self):
         only = {"NAV": self.located.bridges["NAV"]}

@@ -28,6 +28,7 @@ sys.path.insert(0, str(HERE.parents[1]))
 
 import pandas as pd  # noqa: E402
 from openpyxl import Workbook  # noqa: E402
+from openpyxl.styles import Alignment, Font, PatternFill  # noqa: E402
 
 from fdd_utils.workbook import bridges as B  # noqa: E402
 
@@ -98,6 +99,13 @@ def fill_qoe(ws, store, check_value):
     ws["B9"] = "Illustratively adjusted EBITDA"
     for col, value in zip("DEF", (975, 1175, 675)):
         put(ws, store, f"{col}9", f"=SUM({col}4:{col}8)", value)
+    # how the databook draws it, which the team's page keeps: a total in bold on grey, a line indented, a note number on a blue cell, a per cent row in blue italics
+    ws["B9"].font = Font(bold=True)
+    for col in "BCDEF":
+        ws[f"{col}9"].fill = PatternFill("solid", fgColor="D9D9D9")
+    ws["B6"].alignment = Alignment(indent=1)
+    ws["C6"].fill = PatternFill("solid", fgColor="2E86C1")
+    ws["B11"].font = Font(italic=True, color="1F4E9A")
     ws["B10"] = "Normalisation adjustments"
     ws["B11"], ws["C11"] = "Non-recurring revenue", 3
     for col, value in zip("DEF", (-25, 0, 10)):
@@ -209,6 +217,16 @@ class ReadingATable(unittest.TestCase):
         bridge = B.read_bridge(path, "Tab C", "QoE")
         self.assertEqual((bridge.check_ok, bridge.ok), (False, False))
         self.assertNotIn("QoE", B.locate(path).bridges)
+
+    def test_how_the_databook_draws_a_row_is_read_with_the_row(self):
+        """The team's page is the databook's table with its own bold, indent, fill and blue italics, so the reader keeps them with the row (they decide no figure and no check)."""
+        bridge = B.read_bridge(self.path, "Tab C", "QoE")
+        style = {r.label: r.style for r in bridge.rows}
+        self.assertEqual(style["Illustratively adjusted EBITDA"], {"bold": True, "filled": True})
+        self.assertEqual(style["Impairment of receivables"], {"indent": 1})
+        self.assertEqual(style["Non-recurring revenue"], {"italic": True, "blue": True})
+        self.assertEqual(style["Reported EBITDA"], {}, "a plain row has no style")
+        self.assertEqual(bridge.note_header, "Note", "the note column is called what the databook calls it")
 
     def test_hidden_rows_are_read_from_the_sheets_xml_and_listed_when_they_hold_figures(self):
         self.assertEqual(B.hidden_rows(self.path, "Tab C"), {8})

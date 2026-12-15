@@ -27,12 +27,14 @@ SLIDE_ORDER = ("QoE", "NAV")
 SOURCE_SHAPES = ("projTitle", "coSummaryShape", "Text-commentary", "textMainBullets", "Table Placeholder")
 #: statement name, commentary header, per language (generation.py words the other pages the same way: "财务概览 - 资产负债表（项目）", "Financial Overview - Balance Sheet")
 _NAMES = {
-    "QoE": {"zh": ("盈利质量分析", "盈利质量分析概览"), "en": ("Quality of Earnings", "Quality of earnings overview")},
-    "NAV": {"zh": ("净资产", "净资产概览"), "en": ("Net Assets", "Net assets overview")},
+    "QoE": {"zh": ("盈利质量分析", "盈利质量分析"), "en": ("Quality of Earnings", "Quality of earnings overview")},
+    "NAV": {"zh": ("净资产", "净资产分析"), "en": ("Net Assets", "Net assets overview")},
 }
 _PENDING = {"zh": "本部分的评论尚未生成。", "en": "The commentary for this section has not been generated yet."}
 _FONT = "Arial"
-DARK_BLUE, HEADER_BLUE, GREY_TOTAL, SECTION_FILL = (0x00, 0x33, 0x8D), (0x1E, 0x4C, 0xE2), (0xD9, 0xD9, 0xD9), (0xF2, 0xF2, 0xF2)
+DARK_BLUE, HEADER_BLUE, GREY_TOTAL = (0x00, 0x33, 0x8D), (0x1E, 0x4C, 0xE2), (0xD9, 0xD9, 0xD9)
+#: the team's pages: a note number is white on a blue square, a per cent row is blue italic (a deck of the team's own, 2026-12-15)
+NOTE_BLUE, PERCENT_BLUE = (0x2E, 0x86, 0xC1), (0x2F, 0x5C, 0xB5)
 MAX_ROWS_ON_A_PAGE = 34
 
 
@@ -51,7 +53,7 @@ def _repeats_the_header(row: Any, bridge: Any) -> bool:
 
 
 def hidden_rows_the_totals_add(bridge: Any) -> set:
-    """The sheet rows the sheet hides, that hold a figure, and that a total above the "other considerations" heading is worked out from (by its own formulas, down to the
+    """The sheet rows the sheet hides, that hold a figure (a zero is one: the team's NAV draws 补计提总包工程质保金 as a dash), and that a total above the "other considerations" heading is worked out from (by its own formulas, down to the
     lines). A table that leaves them out does not foot: the NAV of the team's report has a hidden row of (5) between 313,468 less 4,339 and 309,129, and the page drew
     313,468, (4,118), (216) and 309,129, five off (a deck with the pages, 2026-12-15). The team's own page draws that row. A hidden row that no total adds (the tax
     items under the exposure, which the team's page leaves out) stays out. Ratio rows are not totals of lines. The contract is not touched: it reads bridge.visible_rows(),
@@ -65,7 +67,7 @@ def hidden_rows_the_totals_add(bridge: Any) -> set:
             continue
         leaves.update(bridge.rows_adding_up_to(row.row) or [])
     return {r.row for r in bridge.rows if r.hidden and r.row in leaves and r.kind not in ("blank", "check", "header")
-            and any(v not in (None, 0, 0.0) for v in r.values.values())}
+            and any(v is not None for v in r.values.values())}
 
 
 def display_rows(bridge: Any) -> List[Any]:
@@ -84,8 +86,12 @@ def format_value(row: Any, col: str) -> str:
     if "%" in (getattr(row, "formats", None) or {}).get(col, ""):
         return f"{value * 100:.1f}%"
     rounded = int(round(value))
-    if rounded == 0:
+    if value == 0:
         return "-"
+    if rounded == 0:
+        # a figure that is not zero and rounds to it is what the sheet's own format shows: (0) for -0.116 ("调减固定资产账面价值 (0)" on the team's page), 0 for 0.4;
+        # a dash is for a zero only
+        return "(0)" if value < 0 else "0"
     return f"({abs(rounded):,})" if rounded < 0 else f"{rounded:,}"
 
 
@@ -158,40 +164,11 @@ def _size_commentary(shape: Any, chinese: bool) -> None:
             run.font.bold = False
 
 
-def _title(name: str, entity: Optional[str], chinese: bool) -> str:
-    """`财务概览 - 净资产（甲项目）`, or `Financial Overview - Net Assets`; the other pages' form (PowerPointGenerator._statement_title) except that an English title
-    never carried the entity here."""
-    head = f"财务概览 - {name}" if chinese else f"Financial Overview - {name}"
-    return f"{head}（{entity}）" if chinese and entity else head
-
-
-def _title_fits(shape: Any, text: str, chinese: bool) -> bool:
-    """Does `text` fit on one line of the title box? The measure of PowerPointGenerator._titles_fit_with_entity (the run's own size, the box's own margins, the
-    shipped font metrics), for one box. True when the size or the metrics are not known: nothing is removed on a guess. The measurer does not know the weight, and
-    the title is bold, so only real PowerPoint says where the line breaks."""
-    try:
-        from fdd_utils.text_metrics import get_measurer
-        from . import helpers as _helpers
-        from .generation import PowerPointGenerator
-        path = _helpers._resolve_font_metrics_path(chinese, {})
-        size = PowerPointGenerator._title_font_pt(shape)
-        if not path or not size:
-            return True
-        measurer = get_measurer(_helpers._measurer_family(chinese, {}), size, is_cjk=chinese, metrics_path=path)
-        frame = shape.text_frame
-        inset = sum(int(m if m is not None else 91440) for m in (frame.margin_left, frame.margin_right)) / 12700.0
-        return measurer.text_width_pt(text) <= shape.width / 12700.0 - inset
-    except Exception:                                       # noqa: BLE001 -- the title is cosmetic; the full text stands when it cannot be measured
-        return True
-
-
-def _drop_entity_that_does_not_fit(shape: Any, name: str, chinese: bool) -> None:
-    """The title is one line at 32 pt in a box that spAutoFit grows downward, so a long entity (the databook's file name, when no project name is set) wrapped to a
-    second line that drew over the summary band under it (photos of a deck with the pages, 2026-12-15). The other pages drop the entity from every title when one
-    is too long (label_statement_slides); a page added after the generator has saved does the same for its own title."""
-    if _title_fits(shape, shape.text_frame.text, chinese):
-        return
-    _set_runs(shape, [_title(name, None, chinese)])
+def _title(name: str) -> str:
+    """The title of a page is what the team's own pages say: `盈利质量分析`, `净资产` (a deck of the team's, 2026-12-15), with no "财务概览 -" and no entity. It used to be
+    `财务概览 - 净资产（甲项目）` as the balance sheet page is, and the entity was a databook's file name when no project name was set: at 32 pt it wrapped to a second line
+    and drew over the summary band under it (photos of a deck with the pages, 2026-12-15). With the name alone it cannot wrap."""
+    return name
 
 
 def _size_summary(shape: Any, text: str, chinese: bool) -> None:
@@ -204,43 +181,73 @@ def _size_summary(shape: Any, text: str, chinese: bool) -> None:
             run.font.name = get_font_name_for_text(text)
 
 
-def _style_cell(cell: Any, text: str, *, bold: bool = False, color=(0, 0, 0), fill=None, align_right: bool = False, size_pt: float = 8.0, indent: int = 0) -> None:
+def _style_cell(cell: Any, text: str, *, bold: bool = False, italic: bool = False, color=(0, 0, 0), fill=None, align: str = "left", size_pt: float = 8.0,
+                indent: int = 0) -> None:
     from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
     from pptx.util import Inches, Pt
-    cell.margin_left = cell.margin_right = Inches(0.04)
+    cell.margin_left = Inches(0.04 + 0.12 * indent)
+    cell.margin_right = Inches(0.04)
     cell.margin_top = cell.margin_bottom = Inches(0.01)
     cell.vertical_anchor = MSO_ANCHOR.MIDDLE
     frame = cell.text_frame
     frame.word_wrap = True
     paragraph = frame.paragraphs[0]
-    paragraph.alignment = PP_ALIGN.RIGHT if align_right else PP_ALIGN.LEFT
+    paragraph.alignment = {"right": PP_ALIGN.RIGHT, "center": PP_ALIGN.CENTER}.get(align, PP_ALIGN.LEFT)
     run = paragraph.add_run()
     # " ", never "": PowerPoint does not measure a run with an empty <a:t/> for line height and falls back to the theme default, which grows the row (the generator's
     # _set_cell has the same rule, and the 2026-08-11 blank-space page was this). A third of this table's cells are empty (the note column, the figures of a heading row), and the
-    # 23-row QoE table came out 5.3 in tall in a deck with the pages, 0.4 in more than the 4.88 in it was given, over the footer (2026-12-15).
-    run.text = ("  " * indent) + text or " "
-    run.font.name, run.font.size, run.font.bold = _FONT, Pt(size_pt), bold
+    # 23-row QoE table came out 5.3 in tall in a deck with the pages, 0.4 in more than the 4.88 in it was given, over the footer (2026-12-15). The indent is the cell's margin and
+    # not spaces in the text, so a label that wraps keeps its indent.
+    run.text = text or " "
+    run.font.name, run.font.size, run.font.bold, run.font.italic = _FONT, Pt(size_pt), bold, italic
     run.font.color.rgb = _rgb(color)
     cell.fill.solid()
     cell.fill.fore_color.rgb = _rgb(fill or (255, 255, 255))
 
 
+def _has_styles(rows: Sequence[Any]) -> bool:
+    return any(r.style.get(k) for r in rows for k in ("bold", "italic", "filled", "indent"))
+
+
+def _look(row: Any, has_styles: bool, in_section: bool) -> Dict[str, Any]:
+    """How a row is drawn: bold, italic, grey, indented, blue. The databook's own bold, italic, indent and fill when it has any (the team's page is that table, pasted);
+    otherwise from what the row is: a heading is bold, a total of lines is bold on grey, a per cent row is italic and blue, a line under a heading is indented. A heading has no
+    fill on either page; only a total does."""
+    style = getattr(row, "style", None) or {}
+    percent = any("%" in str(v) for v in (row.formats or {}).values())
+    if has_styles:
+        look = {"bold": bool(style.get("bold")) or row.kind == "header", "italic": bool(style.get("italic")) or percent, "grey": bool(style.get("filled")),
+                "indent": int(style.get("indent", 0))}
+    else:
+        look = {"bold": row.kind in ("header", "subtotal") and not percent, "italic": percent, "grey": row.kind == "subtotal" and not percent,
+                "indent": 1 if in_section and row.kind == "line" else 0}
+    look["blue"] = percent or bool(style.get("blue"))
+    return look
+
+
 def _table(slide: Any, bridge: Any, frame: Any, title: str, language: str) -> Dict[str, Any]:
-    """A native table where the template's placeholder is: header row (the unit, the periods), then every displayed row."""
-    from pptx.util import Inches, Pt
-    rows = display_rows(bridge)
-    note = bool(bridge.note_col) and any(r.note for r in rows)
+    """A native table where the template's placeholder is, as the team's pages draw it: a navy band with the table's own title (the databook's first row when it is a heading,
+    else `title`), a blue header row (the unit, the note column's own name, the periods), then every displayed row in the databook's own bold, italic, indent and fill, note numbers
+    on blue squares."""
+    from pptx.util import Inches
+    shown = display_rows(bridge)
+    body = list(shown)
+    band = title
+    if body and body[0].kind == "header" and not any(v is not None for v in body[0].values.values()) and not body[0].texts and body[0].label:
+        band, body = body[0].label, body[1:]
+    note = bool(bridge.note_col) and any(r.note for r in body)
     cols = bridge.value_cols
     n_cols = 1 + (1 if note else 0) + len(cols)
     left, top, width, height = int(frame.left), int(frame.top), int(frame.width), int(frame.height)
-    n_rows = 1 + len(rows)
+    n_rows = 2 + len(body)
     size = 8.0 if n_rows <= 24 else 7.0
     row_height = min(Inches(0.24), int(height / max(n_rows, 1)))
     shape = slide.shapes.add_table(n_rows, n_cols, left, top, width, row_height * n_rows)
     shape.name = "BridgeTable"
     table = shape.table
     table.first_row, table.horz_banding = True, False
-    value_w = Inches(0.78) if len(cols) <= 3 else Inches(0.62)
+    # one period is a date ("2025年7月31日") and wrapped in 0.78 in; the figure column of a one-period table is wider
+    value_w = Inches(1.0) if len(cols) == 1 else Inches(0.78) if len(cols) <= 3 else Inches(0.62)
     note_w = Inches(0.45) if note else 0
     label_w = max(int(width) - note_w - value_w * len(cols), Inches(1.2))
     widths = [label_w] + ([note_w] if note else []) + [value_w] * len(cols)
@@ -249,24 +256,32 @@ def _table(slide: Any, bridge: Any, frame: Any, title: str, language: str) -> Di
     for r in range(n_rows):
         table.rows[r].height = int(row_height)
     first = 2 if note else 1
-    _style_cell(table.cell(0, 0), bridge.unit or title, bold=True, color=(255, 255, 255), fill=DARK_BLUE, size_pt=size)
+    # row 0: the navy band, merged across every column (the generator's tables do the same)
+    table.cell(0, 0).merge(table.cell(0, n_cols - 1))
+    _style_cell(table.cell(0, 0), band, bold=True, color=(255, 255, 255), fill=DARK_BLUE, size_pt=size)
+    # row 1: the header, one blue
+    _style_cell(table.cell(1, 0), bridge.unit, bold=True, color=(255, 255, 255), fill=HEADER_BLUE, size_pt=size)
     if note:
-        _style_cell(table.cell(0, 1), "Note" if not _chinese(language) else "附注", bold=True, color=(255, 255, 255), fill=HEADER_BLUE, size_pt=size)
+        _style_cell(table.cell(1, 1), getattr(bridge, "note_header", "") or ("附注" if _chinese(language) else "Note"), bold=True, color=(255, 255, 255), fill=HEADER_BLUE,
+                    align="center", size_pt=size)
     for j, col in enumerate(cols):
-        _style_cell(table.cell(0, first + j), bridge.periods.get(col, ""), bold=True, color=(255, 255, 255), fill=HEADER_BLUE, align_right=True, size_pt=size)
+        _style_cell(table.cell(1, first + j), bridge.periods.get(col, ""), bold=True, color=(255, 255, 255), fill=HEADER_BLUE, align="right", size_pt=size)
+    has_styles = _has_styles(body)
     in_section = False
-    for i, row in enumerate(rows, start=1):
-        header = row.kind == "header"
-        total = row.kind == "subtotal"
-        in_section = True if header else in_section
-        fill = SECTION_FILL if header else GREY_TOTAL if total else None
-        color = DARK_BLUE if header else (0, 0, 0)
-        _style_cell(table.cell(i, 0), row.label, bold=header or total, color=color, fill=fill, size_pt=size, indent=1 if (in_section and row.kind == "line") else 0)
+    for i, row in enumerate(body, start=2):
+        in_section = True if row.kind == "header" else in_section
+        look = _look(row, has_styles, in_section)
+        fill = GREY_TOTAL if look["grey"] else None
+        color = PERCENT_BLUE if look["blue"] else (0, 0, 0)
+        _style_cell(table.cell(i, 0), row.label, bold=look["bold"], italic=look["italic"], color=color, fill=fill, size_pt=size, indent=look["indent"])
         if note:
-            _style_cell(table.cell(i, 1), row.note, color=color, fill=fill, size_pt=size)
+            if row.note:
+                _style_cell(table.cell(i, 1), row.note, bold=True, color=(255, 255, 255), fill=NOTE_BLUE, align="center", size_pt=size)
+            else:
+                _style_cell(table.cell(i, 1), "", fill=fill, size_pt=size)
         for j, col in enumerate(cols):
-            _style_cell(table.cell(i, first + j), format_value(row, col), bold=total, fill=fill, align_right=True, size_pt=size)
-    return {"rows": len(rows), "columns": n_cols, "note_column": note}
+            _style_cell(table.cell(i, first + j), format_value(row, col), bold=look["bold"], italic=look["italic"], color=color, fill=fill, align="right", size_pt=size)
+    return {"rows": len(shown), "columns": n_cols, "note_column": note}
 
 
 def append_bridge_slides(deck_path: str, template_path: str, bridges: Dict[str, Any], *, language: str = "english", project_name: Optional[str] = None,
@@ -295,8 +310,7 @@ def append_bridge_slides(deck_path: str, template_path: str, bridges: Dict[str, 
         for source in SOURCE_SHAPES:
             slide.shapes._spTree.append(copy.deepcopy(sources[source]._element))
         shapes = {shape.name: shape for shape in slide.shapes}
-        _set_runs(shapes["projTitle"], [_title(name, project_name, chinese)])
-        _drop_entity_that_does_not_fit(shapes["projTitle"], name, chinese)
+        _set_runs(shapes["projTitle"], [_title(name)])
         lines = list((commentary or {}).get(kind) or [])
         # The band under the title is the page's headline. The team's pages put a sentence there; a strip of the first figures ("EBITDA 11,117; 成本费用截止性调整 442;
         # ...", in the table's thousands) read as nothing and picked lines by position (a deck with the pages, 2026-12-15). The first verified sentence is the headline

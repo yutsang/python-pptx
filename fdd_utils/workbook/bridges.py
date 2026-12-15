@@ -107,6 +107,10 @@ class BridgeRow:
     refs: List[str] = field(default_factory=list)
     kind: str = "line"                     # header | line | subtotal | check | blank
     hidden: bool = False
+    # how the databook itself draws the row, read off its label cell (2026-12-15: the team's page is the databook's table with the databook's own bold, italic,
+    # indent and fill). Keys: bold, italic, indent (levels), filled (a fill that is not white), blue (an explicit blue font). {} when the cell carries none of it.
+    # Only the page's drawing reads it; no fact or check does.
+    style: Dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -123,6 +127,7 @@ class Bridge:
     ties_to: List[str]                     # the sheets the formulas of the table read from
     evidence: List[str] = field(default_factory=list)
     unit: str = ""                         # the unit the table says it is in ("CNY'000", "人民币千元"), from the cells above its first figure; "" when it does not say
+    note_header: str = ""                  # what the databook calls the note column ("注释", "Note"); "" when it has none
 
     @property
     def ok(self) -> bool:
@@ -343,6 +348,64 @@ def _read_grid(path: str, sheet: str, max_row: int, max_col: int) -> Tuple[List[
     return block(False), block(True), block(True, "number_format")
 
 
+def _color_kind(color: Any) -> str:
+    """"white", "blue", "other" or "" for an openpyxl colour: an explicit RGB is read, a theme colour is only told apart as white when it is theme 0 untinted (the
+    window colour) and as blue when it is accent 1; anything else is "other" and a missing colour is ""."""
+    try:
+        if color is None:
+            return ""
+        kind = getattr(color, "type", None)
+        if kind == "rgb":
+            rgb = str(color.rgb or "")[-6:].upper()
+            if len(rgb) != 6:
+                return ""
+            r, g, b = (int(rgb[i:i + 2], 16) for i in (0, 2, 4))
+            if r > 245 and g > 245 and b > 245:
+                return "white"
+            return "blue" if b > r + 40 and b > g else "other"
+        if kind == "theme":
+            theme, tint = int(color.theme or 0), float(getattr(color, "tint", 0) or 0)
+            if theme == 0 and tint == 0:
+                return "white"
+            return "blue" if theme == 4 else "other"
+        return "other" if kind == "indexed" and int(color.indexed or 64) not in (64, 65) else ""
+    except Exception:                        # noqa: BLE001
+        return ""
+
+
+def _cell_style(cell: Any) -> Dict[str, Any]:
+    out: Dict[str, Any] = {}
+    try:
+        font, fill, align = cell.font, cell.fill, cell.alignment
+        if font is not None and font.b:
+            out["bold"] = True
+        if font is not None and font.i:
+            out["italic"] = True
+        if font is not None and _color_kind(font.color) == "blue":
+            out["blue"] = True
+        if fill is not None and fill.fill_type == "solid" and _color_kind(fill.fgColor) not in ("white", ""):
+            out["filled"] = True
+        if align is not None and int(align.indent or 0) > 0:
+            out["indent"] = int(align.indent)
+    except Exception:                        # noqa: BLE001 -- a cell whose style cannot be read is drawn as a plain one
+        return {}
+    return out
+
+
+def _read_styles(path: str, sheet: str, max_row: int, max_col: int) -> List[List[Dict[str, Any]]]:
+    """Per cell of the top-left block, how the databook draws it (_cell_style); [] when the sheet cannot be read this way."""
+    from openpyxl import load_workbook
+    try:
+        wb = load_workbook(path, read_only=True, data_only=True)
+        try:
+            ws = wb[sheet]
+            return [[_cell_style(c) for c in row] for row in ws.iter_rows(min_row=1, max_row=max_row, max_col=max_col)]
+        finally:
+            wb.close()
+    except Exception:                        # noqa: BLE001
+        return []
+
+
 def read_bridge(path: str, sheet: str, kind: str, top: Optional[int] = None, bottom: Optional[int] = None) -> Optional[Bridge]:
     """Read one tab as a bridge of `kind`; None when it has no label column with numbers beside it. `top`/`bottom` limit it to a block (an agent bound a range)."""
     try:
@@ -371,6 +434,8 @@ def read_bridge(path: str, sheet: str, kind: str, top: Optional[int] = None, bot
     if not value_idx:
         return None
     hidden = hidden_rows(path, sheet) or set()
+    note_header = next((_text(r[note_idx]) for r in rows_v if 0 <= note_idx < len(r) and isinstance(r[note_idx], str) and _NOTE_HEADER.match(_text(r[note_idx]))), "")
+    styles = _read_styles(path, sheet, bottom or MAX_ROWS, MAX_COLS)[first:]
     # the period labels: the nearest text above the first numeric row, per value column
     first_numeric = next((i for i, r in enumerate(rows_v) if any(_number(r[c]) is not None for c in value_idx if c < len(r))), 0)
     periods: Dict[str, str] = {}
@@ -403,7 +468,9 @@ def read_bridge(path: str, sheet: str, kind: str, top: Optional[int] = None, bot
         else:
             kind_of = "line"
         note = _text(rv[note_idx]) if 0 <= note_idx < len(rv) else ""
-        out.append(BridgeRow(number, label, note, vals, fms, fmts, words, refs, kind_of, number in hidden))
+        row_styles = styles[i] if i < len(styles) else []
+        style = dict(row_styles[label_idx]) if label_idx < len(row_styles) else {}
+        out.append(BridgeRow(number, label, note, vals, fms, fmts, words, refs, kind_of, number in hidden, style))
     while out and out[-1].kind == "blank":
         out.pop()
     while out and out[0].kind == "blank":
@@ -428,7 +495,7 @@ def read_bridge(path: str, sheet: str, kind: str, top: Optional[int] = None, bot
         if unit:
             break
     return Bridge(kind, sheet, _column_letter(label_idx + 1), _column_letter(note_idx + 1) if note_idx >= 0 else "", [_column_letter(c + 1) for c in value_idx],
-                  periods, out, [r.row for r in checks], check_ok, ties, evidence, unit)
+                  periods, out, [r.row for r in checks], check_ok, ties, evidence, unit, note_header)
 
 
 def read_range(path: str, sheet: str, kind: str, first_row: int, last_row: int) -> Optional[Bridge]:
