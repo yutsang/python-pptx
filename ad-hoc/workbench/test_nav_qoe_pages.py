@@ -270,7 +270,10 @@ class Drawing(unittest.TestCase):
             self.assertTrue(runs)
             for run in runs:
                 self.assertEqual(str(run.font.color.rgb), "000000")
-                self.assertIs(run.font.bold, False)
+                self.assertIn(run.font.bold, (True, False), "a run is bold because the page made it a heading or an item name, never because the template's default is")
+            sentence = next(p for p in box.text_frame.paragraphs if p.text == "第二句。") if index == 1 else None
+            if sentence is not None:
+                self.assertIs(sentence.runs[0].font.bold, False, "a sentence of the model is not bold")
 
     def test_no_cell_of_a_table_holds_an_empty_run(self):
         """PowerPoint does not measure a run with an empty <a:t/> and grows the row to the theme's size. A third of the cells are empty (the note column, the figures of a
@@ -301,10 +304,10 @@ class Drawing(unittest.TestCase):
         """The real template's commentary box has no run, so the text of a page had no size and came out at the default 18 pt (seen in a render, 2026-12-15)."""
         self.add(language="chinese", commentary={"QoE": ["第一句。", "第二句。", "第三句。"]})
         slides = Presentation(self.deck).slides
-        for index, expected in ((1, 2), (2, 1)):                     # QoE with its sentences (the first is the band's), NAV with the placeholder line
+        for index in (1, 2):                                         # QoE with its sentences (the first is the band's), NAV with the placeholder line; both with the schedule under it
             box = next(s for s in slides[index].shapes if s.name == "textMainBullets")
             paragraphs = [p for p in box.text_frame.paragraphs if p.runs]
-            self.assertEqual(len(paragraphs), expected)
+            self.assertGreater(len(paragraphs), 2 if index == 1 else 1)
             for paragraph in paragraphs:
                 for run in paragraph.runs:
                     self.assertEqual((run.font.size.pt if run.font.size else None, run.font.name), (9.0, "Arial"))
@@ -317,9 +320,10 @@ class Drawing(unittest.TestCase):
         slides = Presentation(self.deck).slides
         qoe, nav = texts_of(slides[1]), texts_of(slides[2])
         self.assertEqual(qoe["coSummaryShape"], "First sentence.")
-        self.assertEqual(qoe["textMainBullets"], "Second sentence.\nThird sentence.")
+        self.assertTrue(qoe["textMainBullets"].startswith("Second sentence.\nThird sentence.\n"), "the model's sentences first, the schedule under them")
+        self.assertNotIn("First sentence.", qoe["textMainBullets"])
         self.assertIn("Adjusted net assets", nav["coSummaryShape"].replace("Illustratively a", "A"), "one sentence: the band keeps the figures")
-        self.assertEqual(nav["textMainBullets"], "Only sentence.")
+        self.assertTrue(nav["textMainBullets"].startswith("Only sentence.\n"))
         self.assertFalse(added[0]["commentary_pending"])
         self.assertFalse(added[1]["commentary_pending"])
         shutil.copy(self.template, self.deck)
@@ -348,6 +352,90 @@ class Drawing(unittest.TestCase):
         added = BS.append_bridge_slides(self.deck, self.template, {"QoE": long_bridge}, language="english")
         self.assertTrue(added[0]["too_many_rows"])
         self.assertGreater(added[0]["rows"], BS.MAX_ROWS_ON_A_PAGE)
+
+    def paragraphs(self, index=1):
+        box = next(s for s in Presentation(self.deck).slides[index].shapes if s.name == "textMainBullets")
+        return box.text_frame.paragraphs
+
+    def test_the_schedule_lists_every_item_under_its_heading_with_the_databooks_own_figures(self):
+        """2026-12-15, "内文也远远不够": the team's right panel is a heading, then 1. name: figures..., 2. ...; the page had only the model's two or three sentences. The schedule is
+        written from the cells (no sentence of a model in it), so every figure of it is a figure of the table as the table shows it."""
+        schedule = BS.item_schedule(self.located.bridges["QoE"], "english")
+        self.assertEqual([(p["type"], p["lead"]) for p in schedule],
+                         [("heading", "Illustrative accounting adjustments"), ("item", "Impairment of receivables"),
+                          ("item", "Cut-off accruals"), ("heading", "Normalisation adjustments"), ("item", "Non-recurring revenue")])
+        self.assertEqual([p["no"] for p in schedule if p["type"] == "item"], ["1", "2", "3"])
+        self.assertEqual([p["text"] for p in schedule if p["type"] == "item"], ["FY1: (40); FY2: 10; YTD: 5", "FY1: (50); FY2: 20; YTD: 5", "FY1: (25); YTD: 10"],
+                         "a zero period is left out; a figure is shown as the cell shows it")
+
+    def test_the_schedule_is_written_into_the_box_bold_lead_in_hanging_indent_and_the_sentences_above_it(self):
+        self.add(language="english", commentary={"QoE": ["Headline.", "A sentence of the model."]})
+        paragraphs = self.paragraphs(1)
+        self.assertEqual(paragraphs[0].text, "A sentence of the model.")
+        heading = next(p for p in paragraphs if p.text == "Illustrative accounting adjustments")
+        self.assertTrue(heading.runs[0].font.bold)
+        item = next(p for p in paragraphs if p.text.startswith("1. Impairment of receivables"))
+        self.assertEqual(item.text, "1. Impairment of receivables: FY1: (40); FY2: 10; YTD: 5")
+        self.assertTrue(item.runs[0].font.bold, "the number and the name are bold")
+        self.assertFalse(item.runs[1].font.bold, "the figures are not")
+        pPr = item._p.pPr
+        self.assertEqual((pPr.get("marL"), pPr.get("indent")), (str(int(Inches(0.2))), str(int(-Inches(0.2)))), "a wrapped line hangs under the name")
+        for paragraph in paragraphs:
+            for run in paragraph.runs:
+                self.assertEqual((run.font.size.pt, run.font.name, str(run.font.color.rgb)), (9.0, "Arial", "000000"))
+
+    def test_the_lines_under_other_considerations_are_listed_with_or_without_a_note_number_and_said_not_to_be_in_the_total(self):
+        schedule = BS.item_schedule(self.located.bridges["NAV"], "english")
+        types = [p["type"] for p in schedule]
+        self.assertEqual(types[-3:], ["heading", "note", "item"])
+        self.assertEqual((schedule[-1]["lead"], schedule[-1]["no"], schedule[-1]["text"]), ("Property valuation premium", "", "500"), "one period: the header says which")
+        self.assertIn("not included", schedule[-2]["text"])
+        chinese = BS.item_schedule(self.located.bridges["NAV"], "chinese")
+        self.assertEqual(chinese[-2]["text"], "以下项目仅列示，不计入上述合计。")
+
+    def test_a_chinese_amount_is_in_wan_yuan_from_the_tables_unit_and_a_text_cell_is_quoted(self):
+        bridge = self.located.bridges["QoE"]
+        bridge.unit = "人民币千元"
+        by_label = {r.label: r for r in bridge.rows}
+        self.assertEqual(BS._item_text(by_label["Impairment of receivables"], bridge, "chinese"), "FY1为-4.0万元，FY2为1.0万元，YTD为5,000元", "-40千元 = -4.0万元; 5千元 is below ten thousand yuan")
+        by_label["Cut-off accruals"].values = {c: None for c in bridge.value_cols}
+        by_label["Cut-off accruals"].texts = {"D": "[ - ]"}
+        self.assertEqual(BS._item_text(by_label["Cut-off accruals"], bridge, "chinese"), "表中为“[ - ]”")
+        self.assertEqual(BS._item_text(by_label["Cut-off accruals"], bridge, "english"), "the table has '[ - ]'")
+
+    def test_a_line_the_item_adds_up_from_follows_it_as_a_child(self):
+        """Taxes were listed twice in 5 of 5 runs when the writer did the list (690b9f4): the sheet's own formulas say which line is a part of which."""
+        bridge = self.located.bridges["QoE"]
+        by_label = {r.label: r for r in bridge.rows}
+        item, child = by_label["Illustratively adjusted EBITDA"], by_label["Cut-off accruals"]
+        item.note, child.note = "9", ""
+        item.kind = "subtotal"
+        schedule = BS.item_schedule(bridge, "english")
+        names = [(p["type"], p["lead"]) for p in schedule]
+        self.assertIn(("item", "Illustratively adjusted EBITDA"), names)
+        at = names.index(("item", "Illustratively adjusted EBITDA"))
+        self.assertEqual(names[at + 1][0], "child")
+
+    def test_what_does_not_fit_is_cut_from_the_end_and_said(self):
+        """The box was measured, never rendered: when the schedule and the sentences are more than the box holds, the model's last sentences go first, then the children,
+        then the items from the end, and the page says what it left out (a heading with nothing under it goes too)."""
+        sentences = ["Headline."] + [f"Sentence {n} of the model, long enough to take a line or two of the box when it is set in nine point type." for n in range(60)]
+        added = self.add(language="english", commentary={"QoE": sentences})
+        self.assertTrue(added[0]["left_out"], "sixty sentences cannot be in the box")
+        self.assertTrue(added[0]["left_out"][0].startswith("Sentence 59"), "the last sentence of the model goes first")
+        text = "\n".join(p.text for p in self.paragraphs(1))
+        self.assertIn("1. Impairment of receivables", text, "the schedule stays while a sentence of the model can go instead")
+        self.assertNotIn("Sentence 59", text)
+        self.assertEqual(self.add_again_findings(added), ["BRIDGE_COMMENTARY_TRIMMED"])
+
+    def add_again_findings(self, added):
+        codes = [code for code, _sev, _msg in NQ.findings_for(self.located, added) if code == "BRIDGE_COMMENTARY_TRIMMED"]
+        return sorted(set(codes))
+
+    def test_a_page_whose_box_has_room_leaves_nothing_out(self):
+        added = self.add(language="english", commentary={"QoE": ["Headline.", "One sentence."]})
+        self.assertEqual([a["left_out"] for a in added], [[], []])
+        self.assertEqual([a["schedule_items"] for a in added], [3, 3])
 
 
 class Switches(unittest.TestCase):
@@ -381,7 +469,8 @@ class Switches(unittest.TestCase):
     def test_both_switches_on_gives_two_pages_and_their_findings(self):
         added, decision = self.run_it(self.session())
         self.assertEqual([a["kind"] for a in added], ["QoE", "NAV"])
-        self.assertEqual(self.codes(decision), ["BRIDGE_COMMENTARY_PENDING", "BRIDGE_COMMENTARY_PENDING", "BRIDGE_HIDDEN_ROWS_DRAWN"])
+        self.assertEqual(self.codes(decision), ["BRIDGE_COMMENTARY_PENDING", "BRIDGE_COMMENTARY_PENDING", "BRIDGE_HIDDEN_ROWS_DRAWN",
+                                             "BRIDGE_ITEM_CAUSES_NOT_WRITTEN", "BRIDGE_ITEM_CAUSES_NOT_WRITTEN"])
         self.assertEqual(decision.status, D.STATUS_READY, "what the person should know, not a reason to call the deck a draft")
         hidden = next(f for f in decision.findings if f.code == "BRIDGE_HIDDEN_ROWS_DRAWN")
         self.assertIn("Detail kept out of the table", hidden.message)

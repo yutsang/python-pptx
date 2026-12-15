@@ -145,6 +145,221 @@ def _set_runs(shape: Any, lines: Sequence[str]) -> None:
             paragraph.text = line
 
 
+_NOT_SUMMED = {"zh": "以下项目仅列示，不计入上述合计。", "en": "The items below are listed only and are not included in the total above."}
+_NO_AMOUNT = {"zh": "各期均无金额", "en": "no amount in any period"}
+
+
+def _amount_text(yuan: float) -> str:
+    """An amount as the page's sentences write it: 万元 to one decimal from 10,000 yuan up (half up from the exact value, as the evidence view's _wan), yuan below."""
+    from fdd_utils.ai.claims import _wan
+    if abs(yuan) < 10000:
+        return f"{yuan:,.0f}元" if abs(yuan - round(yuan)) < 0.005 else f"{yuan:,.2f}元"
+    return f"{_wan(yuan):,.1f}万元"
+
+
+def _item_text(row: Any, bridge: Any, language: str) -> str:
+    """What the databook's own cells say about one item, period by period: `2023年为-37.8万元，2025年1-7月为411.8万元`. A period with no figure or a zero is left out; a text cell
+    ("[ - ]", "无法匡算") is quoted as it is. Chinese amounts are in 万元 from the table's unit; a table whose unit says none, and English, quote the figures of the table."""
+    from fdd_utils.ai.bridge_contract import unit_multiplier
+    chinese = _chinese(language)
+    multiplier = unit_multiplier(getattr(bridge, "unit", "")) if chinese else None
+    parts, quoted = [], []
+    for col in bridge.value_cols:
+        value, period = row.values.get(col), bridge.periods.get(col, "")
+        text = (getattr(row, "texts", None) or {}).get(col)
+        if value is None and text:
+            if text not in quoted:
+                quoted.append(text)
+            continue
+        if value is None or value == 0 or "%" in (row.formats or {}).get(col, ""):
+            continue
+        shown = _amount_text(value * multiplier) if multiplier else format_value(row, col)
+        if len(bridge.value_cols) == 1:                 # the header already says which date it is
+            parts.append(shown)
+        else:
+            parts.append(f"{period}为{shown}" if chinese else f"{period}: {shown}")
+    if parts:
+        return ("，" if chinese else "; ").join(parts)
+    if quoted:
+        return "表中为“" + "”、“".join(quoted) + "”" if chinese else "the table has " + ", ".join(f"'{q}'" for q in quoted)
+    return ""
+
+
+def item_schedule(bridge: Any, language: str = "english") -> List[Dict[str, str]]:
+    """The commentary of a page that does not need a model: every item of the table that has a note number (and every line with an amount under 'other considerations',
+    numbered or not), under the heading of its section, in the table's order, with the figures of its own cells (the team's pages are written this way: 示意性会计调整 / 1. 计提应收账款坏账减值：... / 其他考虑事项 / 5. ...). Paragraphs, each {"type": "heading" | "note" | "item"
+    | "child", "no", "lead", "text"}. The figures are the databook's cells, so nothing here is verified: there is no sentence of a model in it. An item with a figure under it that
+    is one of the lines it adds (the formulas of the sheet say which, rows_adding_up_to) follows it as a child. Why an item is there, which only management can say, is not in
+    the databook and is not written."""
+    chinese = _chinese(language)
+    body = display_rows(bridge)
+    if body and body[0].kind == "header" and not any(v is not None for v in body[0].values.values()) and not body[0].texts and body[0].label:
+        body = body[1:]
+    out: List[Dict[str, str]] = []
+    from fdd_utils.workbook.bridges import CONSIDERATIONS
+    by_row = {r.row: r for r in body}
+    section, opened, used, unit_said = None, False, set(), False
+    for row in body:
+        if row.row in used:
+            continue
+        if row.kind == "header" and not any(v is not None for v in row.values.values()) and not (row.texts or {}):
+            section, opened = row, False
+            continue
+        if section is None or row.kind in ("blank", "check", "header"):
+            continue
+        under_considerations = bool(CONSIDERATIONS.search(section.label or ""))
+        if not row.note and not under_considerations:       # the old brief asked for every item of that list that has an amount, with or without a number
+            continue
+        text = _item_text(row, bridge, language)
+        if not text:
+            continue
+        if not opened:
+            # English quotes the table's own figures, so the unit is said once, at the first heading; Chinese amounts carry their 万元
+            unit = "" if chinese or unit_said or not getattr(bridge, "unit", "") else f" ({bridge.unit})"
+            unit_said = unit_said or bool(unit)
+            out.append({"type": "heading", "no": "", "lead": section.label + unit, "text": ""})
+            if under_considerations:
+                out.append({"type": "note", "no": "", "lead": "", "text": _NOT_SUMMED["zh" if chinese else "en"]})
+            opened = True
+        out.append({"type": "item", "no": row.note, "lead": row.label, "text": text})
+        if row.kind == "subtotal":
+            for leaf in bridge.rows_adding_up_to(row.row) or []:
+                child = by_row.get(leaf)
+                if child is None or child.note or child.row in used:
+                    continue
+                child_text = _item_text(child, bridge, language)
+                if child_text:
+                    used.add(child.row)
+                    out.append({"type": "child", "no": "", "lead": child.label, "text": child_text})
+    return out
+
+
+#: PowerPoint's own line breaks are not known here (CLAUDE.md: only real PowerPoint knows where lines break), so the room the box has is cut by this much before the
+#: page is judged full. 1.15 is the factor the first sample of the text-height constants passed at (a second, differently shaped text hit 101%); one sample of the box
+#: with the company's fonts decides nothing, so what was left out is said in the delivery (BRIDGE_COMMENTARY_TRIMMED) and not hidden.
+_COMMENTARY_SAFETY = 1.15
+_ITEM_INDENT_IN, _CHILD_INDENT_IN, _CHILD_HANG_IN = 0.2, 0.4, 0.15
+
+
+def _separator(chinese: bool) -> str:
+    return "：" if chinese else ": "
+
+
+def _number_prefix(no: str) -> str:
+    no = str(no).strip()
+    if not no:
+        return ""
+    return f"{no} " if no[-1:] in ".)）" else f"{no}. "
+
+
+def _plan(model_lines: Sequence[str], schedule: Sequence[Dict[str, str]], chinese: bool) -> List[Dict[str, Any]]:
+    """The paragraphs of the commentary box, in order: the model's verified sentences as they are, then the schedule (see item_schedule). Each paragraph is
+    {"kind", "runs": [(text, bold, italic)], "marL", "hang" (inches)}; `name` is what the delivery calls it when it is left out."""
+    sep = _separator(chinese)
+    plan: List[Dict[str, Any]] = [{"kind": "line", "runs": [(t, False, False)], "marL": 0.0, "hang": 0.0, "name": t[:24]} for t in model_lines]
+    for part in schedule:
+        kind = part["type"]
+        if kind == "heading":
+            plan.append({"kind": kind, "runs": [(part["lead"], True, False)], "marL": 0.0, "hang": 0.0, "name": part["lead"]})
+        elif kind == "note":
+            plan.append({"kind": kind, "runs": [(part["text"], False, True)], "marL": 0.0, "hang": 0.0, "name": part["text"][:24]})
+        elif kind == "item":
+            plan.append({"kind": kind, "runs": [(_number_prefix(part["no"]) + part["lead"], True, False), (sep + part["text"], False, False)],
+                         "marL": _ITEM_INDENT_IN, "hang": _ITEM_INDENT_IN, "name": part["lead"]})
+        else:
+            plan.append({"kind": "child", "runs": [("– " + part["lead"] + sep + part["text"], False, False)], "marL": _CHILD_INDENT_IN, "hang": _CHILD_HANG_IN, "name": part["lead"]})
+    return plan
+
+
+def _plan_height_pt(plan: Sequence[Dict[str, Any]], shape: Any, chinese: bool) -> float:
+    """What the paragraphs of `plan` come to in the box, measured as the other pages are (text_metrics.get_measurer: the client font's metrics.json when the deck has
+    one, line pitch 1.2 x the size), with the gap _size_commentary gives each paragraph and the 4 pt before a heading. A measurer that cannot be built falls back to a
+    width in characters, a full em for Chinese and 0.55 em for Latin."""
+    from .helpers import _measurer_family, _resolve_font_metrics_path
+    from .text import get_font_size_for_text, get_space_after_for_text, get_line_spacing_for_text
+    from fdd_utils.text_metrics import get_measurer, text_box_from_shape
+    size = get_font_size_for_text("", force_chinese_mode=chinese).pt
+    gap = get_space_after_for_text("x", force_chinese_mode=chinese).pt
+    spacing = get_line_spacing_for_text("x", chinese)
+    box_width = text_box_from_shape(shape).width_pt
+    try:
+        measurer = get_measurer(_measurer_family(chinese, {}), size, is_cjk=chinese, line_spacing=spacing, metrics_path=_resolve_font_metrics_path(chinese, {}))
+        pitch = measurer.line_height_pt()
+
+        def lines_of(text: str, first: float, rest: float) -> int:
+            return max(1, len(measurer.wrap(text, rest, first_line_width_pt=first)))
+    except Exception:
+        pitch, em = 1.2 * size * spacing, (1.0 if chinese else 0.55) * size
+
+        def lines_of(text: str, first: float, rest: float) -> int:
+            return max(1, -(-int(len(text) * em) // int(max(rest, em))))
+    total = 0.0
+    for paragraph in plan:
+        text = "".join(run[0] for run in paragraph["runs"])
+        left, hang = paragraph["marL"] * 72, paragraph["hang"] * 72
+        total += lines_of(text, box_width - (left - hang), box_width - left) * pitch + gap + (4.0 if paragraph["kind"] == "heading" else 0.0)
+    return total
+
+
+def _room_pt(shape: Any) -> float:
+    from fdd_utils.text_metrics import text_box_from_shape
+    return text_box_from_shape(shape).height_pt / _COMMENTARY_SAFETY
+
+
+def _without_orphans(plan: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """A heading (and the note that follows it) that has no item under it any more is not kept."""
+    out: List[Dict[str, Any]] = []
+    for index, paragraph in enumerate(plan):
+        if paragraph["kind"] in ("heading", "note"):
+            rest = plan[index + 1:]
+            following = next((q["kind"] for q in rest if q["kind"] not in ("note",)), None)
+            if paragraph["kind"] == "heading" and following not in ("item", "child"):
+                continue
+            if paragraph["kind"] == "note" and (not out or out[-1]["kind"] != "heading"):
+                continue
+        out.append(paragraph)
+    return out
+
+
+def _fit(plan: List[Dict[str, Any]], shape: Any, chinese: bool) -> tuple:
+    """Cut `plan` to the room the box has. The model's sentences go first, last one first (the schedule is the page's structure, and the figures in it are the databook's
+    own), then the children of the items, then the items from the end. Returns (plan, names of what was left out)."""
+    left_out: List[str] = []
+    room = _room_pt(shape)
+    for kind in ("line", "child", "item"):
+        while _plan_height_pt(plan, shape, chinese) > room:
+            index = next((i for i in range(len(plan) - 1, -1, -1) if plan[i]["kind"] == kind), None)
+            if index is None:
+                break
+            left_out.append(plan[index]["name"])
+            plan = _without_orphans(plan[:index] + plan[index + 1:])
+    return plan, left_out
+
+
+def _write_commentary(shape: Any, model_lines: Sequence[str], schedule: Sequence[Dict[str, str]], chinese: bool, pending: str = "") -> List[str]:
+    """Write the box: the model's sentences (or `pending`, when there are none), then the schedule, cut to the room the box has. Returns the names of what was left out."""
+    from pptx.util import Inches, Pt
+    from .helpers import _set_paragraph_left_indent
+    plan, left_out = _fit(_plan(list(model_lines) or ([pending] if pending else []), schedule, chinese), shape, chinese)
+    _set_runs(shape, ["".join(run[0] for run in paragraph["runs"]) for paragraph in plan] or [pending])
+    if not plan:
+        return left_out
+    for paragraph, spec in zip(shape.text_frame.paragraphs, plan):
+        first, *more = spec["runs"]
+        paragraph.runs[0].text = first[0]
+        paragraph.runs[0].font.bold, paragraph.runs[0].font.italic = first[1] or None, first[2] or None
+        for text, bold, italic in more:
+            run = paragraph.add_run()
+            run.text = text
+            run.font.bold, run.font.italic = bold or None, italic or None
+        _set_paragraph_left_indent(paragraph, int(Inches(spec["marL"])), int(Inches(-spec["hang"])))
+    _size_commentary(shape, chinese)
+    for paragraph, spec in zip(shape.text_frame.paragraphs, plan):
+        if spec["kind"] == "heading":
+            paragraph.space_before = Pt(4)
+    return left_out
+
+
 def _size_commentary(shape: Any, chinese: bool) -> None:
     """Every commentary run of the deck is one size and one font (text.get_font_size_for_text: 9 pt Arial) with the paragraph's own spacing. The template's commentary box
     has no run at all, only an end mark at 2.17 pt, so the text _set_runs puts in it has no size of its own and comes out at the default 18 pt, twice the other pages'
@@ -161,7 +376,8 @@ def _size_commentary(shape: Any, chinese: bool) -> None:
             # a run put into it inherits the theme's default text colour, and on the company's template that is white: the sentences were there and could not be read
             # (photos of a deck with the pages, 2026-12-15). The local template's default is black, so a render here does not show it; the test reads the colour off the run.
             run.font.color.rgb = _rgb((0, 0, 0))
-            run.font.bold = False
+            if run.font.bold is None:          # a lead-in the page wrote bold (the schedule's headings and item names) keeps it
+                run.font.bold = False
 
 
 def _title(name: str) -> str:
@@ -322,8 +538,8 @@ def append_bridge_slides(deck_path: str, template_path: str, bridges: Dict[str, 
         _set_runs(shapes["coSummaryShape"], [summary])
         _size_summary(shapes["coSummaryShape"], summary, chinese)
         _set_runs(shapes["Text-commentary"], [overview])
-        _set_runs(shapes["textMainBullets"], body or [_PENDING["zh" if chinese else "en"]])
-        _size_commentary(shapes["textMainBullets"], chinese)
+        schedule = item_schedule(bridge, language)
+        left_out = _write_commentary(shapes["textMainBullets"], body, schedule, chinese, pending="" if lines else _PENDING["zh" if chinese else "en"])
         placeholder = shapes["Table Placeholder"]
         drawn = _table(slide, bridge, placeholder, name, language)
         placeholder._element.getparent().remove(placeholder._element)
@@ -331,7 +547,8 @@ def append_bridge_slides(deck_path: str, template_path: str, bridges: Dict[str, 
         hidden = [r for r in bridge.hidden_with_values() if r.row not in also_drawn]
         added.append({"kind": kind, "slide": len(deck.slides), "rows": drawn["rows"], "hidden_with_figures": [r.label for r in hidden],
                       "hidden_drawn": [r.label for r in bridge.rows if r.row in also_drawn],
-                      "commentary_pending": not lines, "too_many_rows": drawn["rows"] > MAX_ROWS_ON_A_PAGE})
+                      "commentary_pending": not lines, "too_many_rows": drawn["rows"] > MAX_ROWS_ON_A_PAGE,
+                      "schedule_items": sum(1 for part in schedule if part["type"] == "item"), "left_out": left_out})
     if added:
         deck.save(str(deck_path))
     return added

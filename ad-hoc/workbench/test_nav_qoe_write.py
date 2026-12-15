@@ -635,20 +635,16 @@ class Asked(unittest.TestCase):
         self.assertTrue(ordinary)
         self.assertFalse([t for t in ordinary if "name" in t], "a statement account's totals are the writer's evidence as before")
 
-    def test_both_briefs_ask_for_every_item_under_other_considerations_that_has_an_amount(self):
-        """NAV page of the same run: the writer named two of the items under 'other considerations' and left two small ones (116 yuan, 10,000 yuan) the team's page has."""
+    def test_both_briefs_leave_every_item_with_a_note_number_to_the_page(self):
+        """History: the NAV page of the run on 36499a9 had the writer name two of the items under 'other considerations' and leave two small ones (116 yuan, 10,000 yuan)
+        the team's page has; 690b9f4 and cfd4a05 then taught it 'nested_in' / 'a part of' so a nested item was not listed twice (taxes were, in 5 of 5 runs). The page now
+        lists every item itself, from the databook's cells (bridge_slides.item_schedule, children from the sheet's own formulas), so the brief no longer asks the writer for
+        the list: a writer that listed them again would say each item twice on the page (2026-12-15, "内文也远远不够")."""
         for kind in ("QoE", "NAV"):
-            self.assertIn("里每个有金额的项目", NQ.request_for(kind, "Chi"))
-            self.assertIn("that has an amount", NQ.request_for(kind, "Eng"))
-
-    def test_both_briefs_tell_the_writer_a_nested_item_is_a_part_of_the_item_it_is_under(self):
-        for kind in ("QoE", "NAV"):
-            self.assertIn("nested_in", NQ.request_for(kind, "Chi"))
-            self.assertIn("其中", NQ.request_for(kind, "Chi"))
-            self.assertIn("nested_in", NQ.request_for(kind, "Eng"))
-            self.assertIn("of which", NQ.request_for(kind, "Eng"))
-            self.assertIn("a part of", NQ.request_for(kind, "Eng"), "the note says it too, for the items the evidence shows only as notes")
-            self.assertIn("“a part of”", NQ.request_for(kind, "Chi"))
+            self.assertIn("页面会另外逐项列出", NQ.request_for(kind, "Chi"))
+            self.assertIn("listed by the page itself", NQ.request_for(kind, "Eng"))
+            for asked, language in (("里每个有金额的项目", "Chi"), ("that has an amount", "Eng"), ("nested_in", "Chi"), ("nested_in", "Eng")):
+                self.assertNotIn(asked, NQ.request_for(kind, language), "the list is the page's now")
 
     def test_only_the_nav_brief_tells_the_writer_lines_that_miss_the_total_are_the_main_adjustments(self):
         """NAV page of the run on 690b9f4: "经A、B后得出" with the two lines 0.5万元 short. The QoE page never wrote it, and the same words in its brief came back as 主要调整包括
