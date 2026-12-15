@@ -128,9 +128,9 @@ af78c5a2d4947a16  ad-hoc/workbench/test_label_normalization.py
 95ae11f5df47ba68  ad-hoc/workbench/test_layout.py
 ca7a45d252e3febb  ad-hoc/workbench/test_nav_qoe_pages.py
 37d41039a1cd3ca0  ad-hoc/workbench/test_nav_qoe_toggle.py
-3c29d43fe7942e9e  ad-hoc/workbench/test_nav_qoe_write.py
+81b04a8ab6cb4cb2  ad-hoc/workbench/test_nav_qoe_write.py
 4e2494cfea341188  ad-hoc/workbench/test_overview_unit.py
-4f7c5d4b065641d3  ad-hoc/workbench/test_pages_compare.py
+ceb42176d41163cf  ad-hoc/workbench/test_pages_compare.py
 1bedbbdb28031d4e  ad-hoc/workbench/test_privacy_check.py
 2fce742d84a57e7f  ad-hoc/workbench/test_prove_red.py
 0e86b830e607f0f6  ad-hoc/workbench/test_public_config.py
@@ -150,7 +150,7 @@ af9a68824ad21a54  ad-hoc/workbench/test_tab_context.py
 e019b0fefebc400e  ad-hoc/workbench/test_text_transfer.py
 aeb8855218ccbc60  ad-hoc/workbench/test_ui_jobs.py
 1445790a8b9870df  ad-hoc/workbench/test_variants_build.py
-1ca494fd4e2de74d  ad-hoc/workbench/test_verifier_corpus.py
+1c3d49fd49f0a8b4  ad-hoc/workbench/test_verifier_corpus.py
 c4f388463da35639  ad-hoc/workbench/test_verify_update.py
 34ce76f9c6fb357a  ad-hoc/workbench/test_workbench_connectivity.py
 a4f16cef3853d792  ad-hoc/workbench/test_workspace.py
@@ -191,10 +191,10 @@ a84abc305c47f663  fdd_utils/agent/issues.py
 5304d9a04a1576cb  fdd_utils/agent/layout.py
 f2d44aa664d79241  fdd_utils/agent/layout_pass.py
 4430d127323d844d  fdd_utils/agent/lengths.py
-9da553c387e936b8  fdd_utils/agent/nav_qoe.py
+65b18213458662cc  fdd_utils/agent/nav_qoe.py
 5daf4cdc4fa1e8c2  fdd_utils/agent/overview.py
 6338bc8c012670c8  fdd_utils/agent/overview_fit.py
-8bbc02138e2051b4  fdd_utils/agent/pages_compare.py
+e16b67a8cee1a6fa  fdd_utils/agent/pages_compare.py
 e88d25966e8f568e  fdd_utils/agent/playbooks.py
 ac2e2ad1af7b3a8f  fdd_utils/agent/probe.py
 d607be8ac819b1d2  fdd_utils/agent/routing.py
@@ -207,7 +207,7 @@ b18d9e9dae448643  fdd_utils/agent/summary.py
 fe479054420414aa  fdd_utils/agent/workspace.py
 08382465795c3f7e  fdd_utils/ai/__init__.py
 e7b019e980b795b7  fdd_utils/ai/bridge_contract.py
-e0619b0dfed25715  fdd_utils/ai/claims.py
+10fcc9cda447eebb  fdd_utils/ai/claims.py
 38d7f7c636d93cea  fdd_utils/ai/client.py
 4a3d10c245f82315  fdd_utils/ai/config.py
 0e3a673b077436f2  fdd_utils/ai/evidence_contract.py

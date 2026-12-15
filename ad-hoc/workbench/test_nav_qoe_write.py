@@ -332,6 +332,30 @@ class ThePagesAlone(unittest.TestCase):
         self.assertTrue(any(line.startswith("QoE: ") and "would be on the page" in line for line in lines), lines)
         self.assertTrue(any("AMOUNT_UNMATCHED" in line for line in lines), "and the report says why it was left out")
 
+    def test_a_sentence_the_verifier_refused_is_printed_in_full_with_its_own_reason(self):
+        """2026-12-15, company machine: three of the pages' core sentences were left out and the paste held 80 characters of each and two codes, so it could not be said
+        whether the verifier or the writer was wrong. The page report now gives the whole sentence and the verifier's message under it."""
+        tail = "这句话特意写得比八十个字符还要长一些，用来确认整句都会被打印出来而不是在八十个字符处被截断，末尾标记ENDMARK"
+
+        def plan(contract):
+            claims = qoe_claims(contract)
+            claims[2] = {**claims[2], "text": claims[2]["text"] + "，" + tail}
+            return claims
+
+        work = self.work_with(Script(plan, nav_claims))
+        BK.run_pages(work)
+        lines = NQ.report_lines(work)
+        at = next(i for i, line in enumerate(lines) if line.startswith("QoE: not on the page:"))
+        self.assertTrue(lines[at].endswith("ENDMARK"), "the sentence is whole, not cut at 80 characters")
+        self.assertGreater(len(lines[at]), 100)
+        self.assertRegex(lines[at + 1], r"^    AMOUNT_UNMATCHED: .*130\.0")
+        self.assertFalse(any("NAV: not on the page" in line for line in lines), "a page whose sentences all passed lists none")
+
+    def test_nothing_is_listed_as_not_on_the_page_when_every_sentence_passed(self):
+        work = self.work_with(Script(lambda c: qoe_claims(c)[:2], nav_claims))
+        BK.run_pages(work)
+        self.assertFalse([line for line in NQ.report_lines(work) if "not on the page" in line])
+
     def test_a_page_with_none_says_why_in_the_report(self):
         def fails(contract):
             raise RuntimeError("gateway timeout")
@@ -580,6 +604,26 @@ class Asked(unittest.TestCase):
         self.assertIn("do not use 'because', 'due to' or 'mainly owing to'", NQ.request_for("QoE", "Eng"))
         self.assertNotIn("比率", NQ.request_for("NAV", "Chi"))
         self.assertNotIn("a ratio", NQ.request_for("NAV", "Eng"))
+
+    def test_the_brief_names_the_total_by_its_full_row_name_puts_each_amount_beside_its_own_period_and_asks_one_direction_to_a_sentence(self):
+        """Company-machine run, 2026-12-15 (neon against the team's report): 'the adjusted EBITDA is 1,155.9' could be either of two total rows; a sentence about 2024
+        against 2023 put an adjustment that belongs to 2023 under 2024 (WRONG_PERIOD); 'all reductions' over two lines was refused DIRECTION_UNSUPPORTED."""
+        zh, en = NQ.request_for("QoE", "Chi"), NQ.request_for("QoE", "Eng")
+        self.assertIn("完整名称", zh)
+        self.assertIn("紧跟在它自己的期间后面", zh)
+        self.assertIn("同一句里各项方向必须一致", zh)
+        self.assertIn("full name in the table", en)
+        self.assertIn("right after its own period", en)
+        self.assertIn("moves the same way", en)
+        self.assertIn("紧跟在它自己的日期后面", NQ.request_for("NAV", "Chi"))
+        self.assertIn("right after its own date", NQ.request_for("NAV", "Eng"))
+        self.assertIn("同一句里各项方向必须一致", NQ.request_for("NAV", "Chi"))
+
+    def test_both_briefs_ask_for_every_item_under_other_considerations_that_has_an_amount(self):
+        """NAV page of the same run: the writer named two of the items under 'other considerations' and left two small ones (116 yuan, 10,000 yuan) the team's page has."""
+        for kind in ("QoE", "NAV"):
+            self.assertIn("里每个有金额的项目", NQ.request_for(kind, "Chi"))
+            self.assertIn("that has an amount", NQ.request_for(kind, "Eng"))
 
     def test_the_language_picks_the_brief(self):
         self.assertIn("盈利质量", NQ.request_for("QoE", "Chn"))

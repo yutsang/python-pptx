@@ -106,6 +106,17 @@ class Reading(unittest.TestCase):
         self.assertIn("QoE: no slide of the report has a title naming it", text)
         self.assertIn("slide 2: Project overview", text)
 
+    def test_the_slide_titles_that_matched_are_said_and_a_slide_naming_both_pages_is_read_for_both(self):
+        """2026-12-15, the team's report: slide 11 came out under QoE and under NAV and the lines gave only its number, so the figures it holds (10%) counted twice and nothing
+        said why. The titles of the slides that matched are in the line now."""
+        path = report(os.path.join(self.dir, "both.pptx"), titles=("财务概览 - 盈利质量分析", "其他考虑事项 - 盈利质量及净资产"))
+        lines = PC.original_lines(path)
+        qoe = next(line for line in lines if line.startswith("QoE: slide(s)"))
+        nav = next(line for line in lines if line.startswith("NAV: slide(s)"))
+        self.assertIn("2: 财务概览 - 盈利质量分析", qoe)
+        self.assertIn("3: 其他考虑事项 - 盈利质量及净资产", qoe, "the slide that names both pages is read for QoE")
+        self.assertIn("3: 其他考虑事项 - 盈利质量及净资产", nav, "and for NAV, which is how its figures come to be counted on both sides")
+
     def test_a_file_that_is_not_there_is_a_line(self):
         self.assertTrue(PC.original_lines(os.path.join(self.dir, "none.pptx"))[0].startswith("ERROR"))
         self.assertTrue(PC.compare_lines(os.path.join(self.dir, "none.pptx"), {})[0].startswith("ERROR"))

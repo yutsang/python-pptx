@@ -124,6 +124,12 @@ def _revenue_three_years():
     return _with_moves(build(rows, statement="IS", periods=P3, account="营业收入", sheet="Rev", notes=None))
 
 
+def _qoe_with_a_named_total():
+    rows = interleaved_rows()
+    next(r for r in rows if r.label == "Total tax exposure").label = "税务风险合计"        # a row whose own name says 合计 (the real table has 成本费用截止性调整合计)
+    return rows
+
+
 def _qoe_with_a_wrong_ratio():
     rows = interleaved_rows()
     next(r for r in rows if r.label == "Normalised EBITDA margin").values = {"D": 0.2, "E": 0.129, "F": 0.118}     # the cell says 20.0%, the two rows it divides give 10.2%
@@ -135,6 +141,7 @@ CASH_THREE = (("银行存款", {P1: 4_000_000, P2: 4_570_000}), ("其他货币�
 
 FIXTURES = {
     "qoe_ratios": lambda: BC.build_bridge_contract(bridge(rows=interleaved_rows()), "QoE"),
+    "qoe_named_total": lambda: BC.build_bridge_contract(bridge(rows=_qoe_with_a_named_total()), "QoE"),
     "qoe_ratio_that_is_not_its_inputs": lambda: BC.build_bridge_contract(bridge(rows=_qoe_with_a_wrong_ratio()), "QoE"),
     "tax": _tax,
     "ar_policy_notes": lambda: build(notes=["房屋建筑物按直线法20年折旧，预计净残值率10%；土地使用权按直线法20年摊销，预计净残值率5.75%。", "本公司按预期信用损失模型计提坏账准备"]),
@@ -164,7 +171,7 @@ FIXTURES = {
     "revenue_three_years": _revenue_three_years,
 }
 
-# how a row names what its sentence cites: a period (the account's total then), (period, line), ("note", i), "moves" (every movement derived) or "moves_total"
+# how a row names what its sentence cites: a period (the account's total then), (period, line), ("fact", period, line), ("note", i), "moves" (every movement derived) or "moves_total"
 CITES_TOTAL = P2
 TWO_TOTALS = (P1, P2, "moves_total")
 
@@ -180,6 +187,8 @@ def cites_of(c, spec):
             out.append(c.notes[item[1]]["ref"])
         elif isinstance(item, tuple) and item[0] == "ratio":                # ("ratio", period, the row's label): a ratio the table states
             out.append(next(d["ref"] for d in c.derived if d.get("kind") == cl.KIND_RATIO and d["period"] == item[1] and d["line"] == item[2]))
+        elif isinstance(item, tuple) and item[0] == "fact":                 # ("fact", period, line): a fact of any role (a row under "other considerations" is no component)
+            out.append(next(f["ref"] for f in c.facts if f["period"] == item[1] and f["line"] == item[2]))
         elif isinstance(item, tuple):
             out.append(ref(c, item[0], item[1]))
         else:
@@ -208,6 +217,7 @@ REV_CITES = (*P3, "moves_total")
 
 QP23, QP24 = "2023-12-31", "2024-12-31"
 MARGIN = "Normalised EBITDA margin"
+R_PAGES = "company-machine run of the QoE and NAV pages held against the team's report, 2026-12-15"
 R_RATIO = "review of 42dae4e (neon, 2026-12-14): the QoE page's EBITDA% rows"
 M23, M24 = ("ratio", QP23, MARGIN), ("ratio", QP24, MARGIN)
 CASES = [
@@ -282,6 +292,29 @@ CASES = [
     case("a_fall_and_a_rise_over_three_years", R1207, "revenue_three_years", "2024年度营业收入2,364.6万元，较2023年度3,692.1万元下降35.96%；2025年度回升至2,779.2万元，增长17.54%。", REV_CITES, list(P3), verified(), "movement"),
     case("a_fall_written_as_a_rise", R1207, "revenue_three_years", "2024年度营业收入2,364.6万元，较2023年度3,692.1万元上升35.96%。", REV_CITES, list(P3), refused("SIGN_ERROR"), "movement"),
     case("a_rise_written_as_a_fall_in_the_next_year", R1207, "revenue_three_years", "2025年度营业收入2,779.2万元，较2024年度下降17.54%。", REV_CITES, list(P3), refused("SIGN_ERROR"), "movement"),
+    # the QoE/NAV pages' adjustment lines (company machine, 2026-12-15, neon read the result against the team's report: three of the sentences the writer wrote for the
+    # core of the page were left out). A 合计 that is part of a row's own name names that row; a bare 合计 is the sum of what is before it.
+    case("a_row_called_total_after_other_amounts", R_PAGES, "qoe_named_total", "2024年度报告EBITDA为120.0万元，增值税6.0万元，税务风险合计8.5万元。",
+         (("fact", QP24, "Reported EBITDA"), ("fact", QP24, "增值税"), ("fact", QP24, "税务风险合计")), [QP24], verified()),
+    case("a_row_called_total_after_its_own_parts", R_PAGES, "qoe_named_total", "2024年度增值税6.0万元，企业所得税2.5万元，税务风险合计8.5万元。",
+         (("fact", QP24, "增值税"), ("fact", QP24, "企业所得税"), ("fact", QP24, "税务风险合计")), [QP24], verified()),
+    case("a_row_called_total_with_another_amount", R_PAGES, "qoe_named_total", "2024年度报告EBITDA为120.0万元，增值税6.0万元，税务风险合计9.0万元。",
+         (("fact", QP24, "Reported EBITDA"), ("fact", QP24, "增值税"), ("fact", QP24, "税务风险合计")), [QP24], refused("SUM_STATED")),
+    case("a_bare_total_of_amounts_that_do_not_make_it", R_PAGES, "qoe_named_total", "2024年度报告EBITDA为120.0万元，增值税6.0万元，合计8.5万元。",
+         (("fact", QP24, "Reported EBITDA"), ("fact", QP24, "增值税"), ("fact", QP24, "税务风险合计")), [QP24], refused("SUM_STATED")),
+    case("a_bare_total_that_is_wrong", R_PAGES, "qoe_named_total", "2024年度增值税6.0万元，企业所得税2.5万元，合计9.5万元。",
+         (("fact", QP24, "增值税"), ("fact", QP24, "企业所得税"), ("fact", QP24, "税务风险合计")), [QP24], refused("SUM_STATED")),
+    # the direction of an adjustment is its sign in the table: lines that all fell are 调减, lines that all rose are 调增, lines of both signs back neither word
+    case("adjustments_that_all_fell_called_a_reduction", R_PAGES, "qoe_ratios", "2023年度Impairment of receivables 4.0万元，Cut-off accruals 5.0万元，均为调减项。",
+         (("fact", QP23, "Impairment of receivables"), ("fact", QP23, "Cut-off accruals")), [QP23], verified()),
+    case("adjustments_that_all_fell_called_an_addition", R_PAGES, "qoe_ratios", "2023年度Impairment of receivables 4.0万元，Cut-off accruals 5.0万元，均为调增项。",
+         (("fact", QP23, "Impairment of receivables"), ("fact", QP23, "Cut-off accruals")), [QP23], refused("SIGN_ERROR")),
+    case("adjustments_that_all_rose_called_an_addition", R_PAGES, "qoe_ratios", "2024年度Impairment of receivables 1.0万元，Cut-off accruals 2.0万元，均为调增项。",
+         (("fact", QP24, "Impairment of receivables"), ("fact", QP24, "Cut-off accruals")), [QP24], verified()),
+    case("adjustments_that_all_rose_called_a_reduction", R_PAGES, "qoe_ratios", "2024年度Impairment of receivables 1.0万元，Cut-off accruals 2.0万元，均为调减项。",
+         (("fact", QP24, "Impairment of receivables"), ("fact", QP24, "Cut-off accruals")), [QP24], refused("SIGN_ERROR")),
+    case("adjustments_of_both_signs_called_a_reduction", R_PAGES, "qoe_ratios", "2024年度Impairment of receivables 1.0万元，Other accounting adjustment 0.5万元，均为调减项。",
+         (("fact", QP24, "Impairment of receivables"), ("fact", QP24, "Other accounting adjustment")), [QP24], refused("DIRECTION_UNSUPPORTED")),
 ]
 
 

@@ -2525,7 +2525,14 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
         written_signed = any(x["sign"] == "-" for x in percents)
         direction_shares = [t if written_signed else {**t, "value": t["magnitude"]} for t in share_truths]
         note_signs = {sg for figs in note_facts.values() for sg in figs["signs"]}
-        counter = {a for n in contract.notes for m in re.finditer(r"对方科目[：:]([^）)；;]+)", str(n.get("text") or ""))
+        if str(contract.statement_type or "") in ("IS_BRIDGE", "BS_BRIDGE"):
+            # A QoE/NAV table states the direction of an adjustment by its sign (-411.8 is a 调减, 43.2 a 调增), and the page's brief asks the writer to say the direction. With
+            # no note and no movement to back "均为调减项" it was refused DIRECTION_UNSUPPORTED, in two real runs (2026-12-14, 2026-12-15). The adjustment lines the sentence
+            # cites back it when they all point the same way; lines of both signs back neither word (the sentence is checked as before: a person says which is which).
+            lines_cited = {_sign(f["value"]) for f in cited_facts if f.get("role") == ROLE_COMPONENT and f.get("value") is not None and _sign(f["value"])}
+            if len(lines_cited) == 1:
+                note_signs = note_signs | lines_cited
+        counter ={a for n in contract.notes for m in re.finditer(r"对方科目[：:]([^）)；;]+)", str(n.get("text") or ""))
                    for a in re.split(r"[、,，]", m.group(1)) if a.strip()}
         counter |= {str(f.get("from_account")) for f in contract.facts if f.get("from_account")}
         counter = sorted((a.strip() for a in counter if a.strip() and a.strip() != account), key=len, reverse=True)
@@ -2643,7 +2650,13 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
         spans = sorted(amounts, key=lambda a: a["start"])
         after = [a for a in spans if a["start"] >= total_word.end()]
         parts = [a for a in spans if a["end"] <= total_word.start()]
-        if after and len(parts) >= 2:
+        # "…，成本费用截止性调整合计44.0万元": 合计 is part of the name of a row of the table the amount after it is the figure of ("成本费用截止性调整合计"), written
+        # glued to it, so it names that row and gives no sum of the amounts before it. Read as their total it was refused SUM_STATED, and the page's right
+        # sentence about the adjustments was left out (QoE page, a book on the company machine, 2026-12-15). A bare "，合计44.0万元" still is the sum of what is before it.
+        own_row = bool(after) and any(
+            sp["start"] == after[0]["start"] and _bare(src.get("line")).endswith(total_word.group(0)) and text[:total_word.end()].rstrip().endswith(_bare(src.get("line")))
+            for sp, src, _h in matched_sources)
+        if after and len(parts) >= 2 and not own_row:
             signed = [-a["value"] if text[max(0, a["start"] - 1):a["start"]] in ("-", "−", "－") or text[max(0, a["start"] - 1):a["start"]] == "负"
                       else a["value"] for a in parts]
             stated, slack = after[0]["value"], sum(a["tolerance"] for a in parts) + after[0]["tolerance"]

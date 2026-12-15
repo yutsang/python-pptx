@@ -92,8 +92,9 @@ def read_pages(path: str) -> Tuple[Dict[str, Dict[str, Any]], List[str]]:
             heads = [f for f in frames if _is_title(f.text_frame.text) and TITLES[kind].search(f.text_frame.text)]
             if not heads:
                 continue
-            page = pages.setdefault(kind, {"slides": [], "text": []})
+            page = pages.setdefault(kind, {"slides": [], "text": [], "heads": []})
             page["slides"].append(number)
+            page["heads"].append(f"{number}: {heads[0].text_frame.text.strip().replace(chr(10), ' ')[:40]}")
             for frame in frames:
                 if frame in heads or "summary" in (frame.name or "").lower():
                     continue
@@ -118,7 +119,8 @@ def original_lines(path: str) -> List[str]:
             lines.append(f"{kind}: no slide of the report has a title naming it; its slides' first short texts are:")
             lines.extend(f"  {t}" for t in titles[:60])
             continue
-        lines.append(f"{kind}: slide(s) {', '.join(str(n) for n in page['slides'])}, {len(page['text'])} paragraph(s), {sum(len(t) for t in page['text'])} characters")
+        # the titles are said, because a slide whose title names both pages (the report's "other considerations" slide, say) is read for both, and its figures count on both sides
+        lines.append(f"{kind}: slide(s) {', '.join(str(n) for n in page['slides'])} ({'; '.join(page['heads'])}), {len(page['text'])} paragraph(s), {sum(len(t) for t in page['text'])} characters")
         lines.extend(f"  | {t}" for t in page["text"])
     return lines
 

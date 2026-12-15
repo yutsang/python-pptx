@@ -22,12 +22,15 @@ _BRIEF = {
     "Chi": {
         "QoE": ("这是盈利质量分析（QoE）页的评论，表格已在页面上，数字全部来自databook里的那张表。表的结构：从报告的EBITDA出发，加上管理层判断的各项调整，得到调整后的EBITDA，"
                 "表末的“其他考虑事项”只列出、不计入合计。写法：先写最近一期调整后的EBITDA，并说明它由报告数加调整而来；再写金额较大的几项调整（名称、金额、方向）；"
+                "称呼合计行时用表里该行的完整名称（表里有两个名称相近的合计行时，如示意性调整后与正常化调整后，不要把其中一个简写成“调整后EBITDA”）；"
+                "一句话涉及两个期间时，每个金额紧跟在它自己的期间后面，只属于某一期的调整项单独写一句并写明期间；调整项的方向用“调增”“调减”，同一句里各项方向必须一致，方向不同的分句写；"
                 "再写各期之间的变化（只用证据里已有的D引用）；表里写有比率（如EBITDA率）时，每一行比率单独写一句，句中写出所有期间和各期的比率，每个比率引用证据里它自己的D，不要把两行比率写在同一句，不要自己算比率，也不要写表里没有的比率；"
                 "解释变动时只描述表内各项的变化（例如“其中某项减少、某项增加”），不要用“由于”“因为”“主要由于”这类原因用语，原因只在证据的notes里有时才写；"
-                "最后写“其他考虑事项”里的项目（名称、金额）并说明它们不计入合计。"),
+                "最后写“其他考虑事项”里每个有金额的项目（名称、金额，不足一万元的用元写）并说明它们不计入合计。"),
         "NAV": ("这是净资产（NAV）页的评论，表格已在页面上，数字全部来自databook里的那张表。表的结构：从管理层账面净资产出发，加上各项调整，得到调整后的净资产，"
                 "表末的“其他考虑事项”只列出、不计入合计。写法：先写最新日期调整后的净资产，并说明它由账面净资产加调整而来；再写金额较大的几项调整（名称、金额、方向）；"
-                "最后写“其他考虑事项”里的项目（名称、金额）并说明它们不计入合计。"),
+                "一句话涉及两个日期时，每个金额紧跟在它自己的日期后面；调整项的方向用“调增”“调减”，同一句里各项方向必须一致，方向不同的分句写；"
+                "最后写“其他考虑事项”里每个有金额的项目（名称、金额，不足一万元的用元写）并说明它们不计入合计。"),
         "rule": ("调整的原因、背景和管理层的看法，只在证据的notes里有（包括kind为person_remark的使用者说明）时才写，并引用该note；没有就写进unresolved，不要推测。"
                  "一句只写一件事，所有数字来自证据，不要引用表里没有的数字。"),
     },
@@ -35,16 +38,22 @@ _BRIEF = {
         "QoE": ("This is the commentary of the quality of earnings (QoE) page; the table is already on the page and every figure comes from that table of the databook. "
                 "The table starts from reported EBITDA, adds the adjustments management judged, and reaches adjusted EBITDA; 'other considerations' under it are listed and "
                 "not summed. Write: first the latest adjusted EBITDA and that it is reported EBITDA plus adjustments; then the larger adjustments (name, amount, direction); "
+                "name a total row by its full name in the table (when two totals have similar names, such as the illustratively adjusted and the normalised EBITDA, never "
+                "shorten either to 'adjusted EBITDA'); in a sentence that names two periods put each amount right after its own period, and write an adjustment that "
+                "belongs to one period as a sentence of its own naming that period; give the direction of adjustments as an increase or a decrease only when every item "
+                "of the sentence moves the same way, and write items that move differently in separate sentences; "
                 "then the change between periods (only the D references the evidence already has); when the table states a ratio (an EBITDA margin), "
                 "write each ratio row in a sentence of its own, naming every period and giving each period's ratio, each citing that ratio's own D of the evidence; never put two ratio "
                 "rows in one sentence, do not work out a ratio yourself and do not write one the table does not have; when explaining a change, only describe the changes of the items "
                 "of the table ('of which one item fell and another rose') and do not use 'because', 'due to' or 'mainly owing to': a reason is written only when a note of the evidence "
-                "gives it; last the items under 'other "
-                "considerations' (name, amount), saying they are not included in the total."),
+                "gives it; last every item under 'other "
+                "considerations' that has an amount (name, amount; an amount below ten thousand written in yuan), saying they are not included in the total."),
         "NAV": ("This is the commentary of the net assets (NAV) page; the table is already on the page and every figure comes from that table of the databook. "
                 "The table starts from management's net assets, adds the adjustments, and reaches adjusted net assets; 'other considerations' under it are listed and not "
                 "summed. Write: first the adjusted net assets at the latest date and that they are management's net assets plus adjustments; then the larger adjustments "
-                "(name, amount, direction); last the items under 'other considerations' (name, amount), saying they are not included in the total."),
+                "(name, amount, direction); in a sentence that names two dates put each amount right after its own date; give the direction of adjustments as an increase or a "
+                "decrease only when every item of the sentence moves the same way, and write items that move differently in separate sentences; last every item under "
+                "'other considerations' that has an amount (name, amount; an amount below ten thousand written in yuan), saying they are not included in the total."),
         "rule": ("The reason for an adjustment, its background and management's view are written only when a note of the evidence says them (a note of kind person_remark is "
                  "what a person told you), and the sentence cites that note; otherwise put it in 'unresolved' and do not guess. One fact to a sentence, every figure from the "
                  "evidence, no figure the table does not have."),
@@ -193,6 +202,29 @@ def commentary_from(session: Any) -> Tuple[Dict[str, List[str]], List[tuple]]:
     return commentary, findings
 
 
+def left_out_lines(session: Any) -> List[str]:
+    """Each sentence a page's draft has that the verifier did not pass, in full, with every failed or review finding it gave (code and its own message). The delivery's
+    finding cuts a sentence at 80 characters and gives only the codes, which is too little to say whether the verifier or the writer was wrong (2026-12-15: three of the
+    pages' core sentences were left out and the paste held their first 80 characters and two codes)."""
+    session = session_of(session)
+    lines: List[str] = []
+    for kind in KINDS:
+        candidate = session.candidates.get(ACCOUNT_OF[kind])
+        contract = session.contracts.get(ACCOUNT_OF[kind])
+        if contract is None or candidate is None or not candidate.claims or candidate.source_version != session.source_version:
+            continue
+        verdicts = (candidate.outcome or {}).get("verdicts") or []
+        for claim, verdict in zip(candidate.claims, verdicts):
+            text = str(claim.get("text") or "").strip()
+            if not text or verdict.get("verdict") == "verified":
+                continue
+            lines.append(f"{kind}: not on the page: {text}")
+            for found in verdict.get("findings") or []:
+                if found.get("severity") in ("failed", "review"):
+                    lines.append(f"    {found.get('code')}: {str(found.get('message') or '')[:400]}")
+    return lines
+
+
 def plan_lines(work: Any) -> List[str]:
     """What there is to write, free: each page's table found or not, and why one is blocked. Searches the workbook once (ensure_bridges) and calls no model."""
     session = session_of(work)
@@ -221,6 +253,7 @@ def report_lines(work: Any) -> List[str]:
             lines.append(f"{kind}: {len(passed)} sentence(s) would be on the page" + ("" if passed else "  <- the page would show 'not generated yet'"))
             lines.extend(f"  - {text}" for text in passed)
     lines.extend(f"[{sev}] {code}: {msg}" for code, sev, msg in findings_for(located, [], "") + findings)
+    lines.extend(left_out_lines(session))
     return lines
 
 
