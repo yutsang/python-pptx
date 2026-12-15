@@ -515,7 +515,7 @@ def _pages_deck(args, work) -> int:
     accounts = work.entity_accounts()[:1]
     NQ.prepare(work)
     print("\n".join(NQ.plan_lines(work)))
-    out = args.out or "nav_qoe_check.pptx"
+    out = args.out or os.path.join(getattr(args, "folder", None) or "", PAGES_PREFIX + "check.pptx")
     result = B.run_book(work, accounts, overview=False, deck=True, out_path=out, max_calls=args.max_calls, max_tokens=args.max_tokens)
     print(RULE)
     if not result.deck_path:
@@ -553,6 +553,44 @@ def _pages_readback(work, result):
         fh.write("\n".join(lines) + "\n")
     lines.append(f"(the same, as UTF-8, in {text_file})")
     return lines, pending, pages
+
+
+#: what a run of the pages leaves in the databook's folder: the deck of `--deck` and the whole printed result (a person, or a reviewer reading by path, opens it there).
+#: The prefix keeps the folder's own report apart from them: the report is the one .pptx in the folder that does not start with it.
+PAGES_PREFIX = "fdd_pages_"
+
+
+def _original_in(folder: str):
+    """(path, what to say) for the team's report in the databook's folder: its one .pptx (looked for under it too), not one this tool wrote (PAGES_PREFIX). ("", why not)
+    when there is none, or several, in which case --original names one."""
+    found = sorted(os.path.join(root, name) for root, _dirs, names in os.walk(folder) for name in names
+                   if name.lower().endswith(".pptx") and not name.startswith("~$") and not name.startswith(PAGES_PREFIX))
+    if len(found) == 1:
+        return found[0], f"original report: {found[0]}  (the one .pptx in {folder})"
+    if not found:
+        return "", f"no .pptx in {folder}, so the pages are not held against a report (put the report there, or name it with --original)"
+    return "", f"{len(found)} .pptx files in {folder}; name the report with --original:\n" + "\n".join(f"  {path}" for path in found[:20])
+
+
+class _Tee:
+    """stdout that also goes to a file as UTF-8 (a Windows console shows Chinese with stray spaces; the file does not, and a reviewer can read it by path)."""
+
+    def __init__(self, stream, path):
+        self.stream, self.file = stream, open(path, "w", encoding="utf-8")
+
+    def write(self, text):
+        self.file.write(text)
+        return self.stream.write(text)
+
+    def flush(self):
+        self.file.flush()
+        self.stream.flush()
+
+    def __getattr__(self, name):
+        return getattr(self.stream, name)
+
+    def close(self):
+        self.file.close()
 
 
 def _pages_only(args, work) -> int:
@@ -1034,10 +1072,11 @@ def main(argv=None) -> int:
     b.add_argument("--out", default=None, metavar="DECK")
     b.add_argument("--pages-only", action="store_true", help="write only the QoE and NAV pages' commentary (two accounts, so a few minutes and the tokens of two): no statement account, no deck; "
                    "prints the sentences that passed and, for a page with none, why. Implies --nav-qoe. With --dry-run or --ping: free")
-    b.add_argument("--deck", action="store_true", help="with --pages-only: also write the first account and make the deck (to --out, default nav_qoe_check.pptx), then print the text "
+    b.add_argument("--deck", action="store_true", help="with --pages-only: also write the first account and make the deck (to --out, default fdd_pages_check.pptx in the databook's folder), then print the text "
                    "of the two pages as they stand in the saved deck, and say if one still reads 'not generated yet'")
     b.add_argument("--original", default=None, metavar="REPORT.pptx", help="with --pages-only or --nav-qoe: hold the two pages against the team's own report (a .pptx): the figures its QoE and NAV "
-                   "pages quote that ours do not, and the other way round; with --dry-run it only prints what is read of the report. Free apart from the run itself")
+                   "pages quote that ours do not, and the other way round; with --dry-run it only prints what is read of the report. Not needed when DATABOOK is a folder "
+                   "with one .pptx in it: that is the report. Free apart from the run itself")
     b.add_argument("--nav-qoe", action="store_true", help="also add the QoE and NAV tables of the databook as two pages at the end of the deck (agent.nav_qoe and the app's \"inc NAV&QoE\" box, for this run)")
     b.add_argument("--buyside", action="store_true", help="the writer as the buyer's adviser for this run (agent.buyside), whatever config.yml says")
     b.add_argument("--paragraphs", default=None, metavar="FILE", help="also write each account's paragraph, with how its sentences were judged, to FILE")
@@ -1082,15 +1121,33 @@ def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     args = ap.parse_args(["book", "--pages-only"] + argv[1:] if argv and argv[0] == "pages" else argv)      # `pages DATABOOK` is `book DATABOOK --pages-only`
     started = time.perf_counter()
+    args.folder = None
     if getattr(args, "databook", None) and os.path.isdir(args.databook):
+        args.folder = args.databook
         args.databook, said = _databook_in(args.databook)
         print(said)
         if not args.databook:
             return 2
+    pages = bool(getattr(args, "pages_only", False) or getattr(args, "nav_qoe", False))
+    if args.folder and pages and not getattr(args, "original", None):         # the team's report is in the folder with the databook: nothing to name
+        args.original, said = _original_in(args.folder)
+        print(said)
+    tee = None
+    if args.folder and pages:
+        tee = _Tee(sys.stdout, os.path.join(args.folder, PAGES_PREFIX + "result.txt"))
+        sys.stdout = tee
+    failed = False
     try:
         code = args.fn(args)
     except Exception as exc:                                        # noqa: BLE001
         print(f"ERROR: {type(exc).__name__}: {exc}")
+        failed, code = True, 1
+    finally:
+        if tee is not None:
+            sys.stdout = tee.stream
+            tee.close()
+            print(f"(all of this is also in {tee.file.name})")
+    if failed:
         return 1
     if args.cmd in ("summary", "diff", "deck", "candidates", "accept", "export", "session"):
         print(f"({time.perf_counter() - started:.1f}s, no model call)")

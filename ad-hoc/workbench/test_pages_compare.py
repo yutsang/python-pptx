@@ -170,5 +170,90 @@ class TheCommand(unittest.TestCase):
         self.assertNotIn("against the report", text)
 
 
+class TheFolder(unittest.TestCase):
+    """2026-12-15: the team's report is in the databook's folder (`nav_qoe/`), so `pages nav_qoe` finds it, holds the pages against it and leaves the whole result in the
+    folder, where a person or a reviewer reading by path opens it. Nothing to name."""
+
+    def folder_with(self, *names):
+        folder = tempfile.mkdtemp(prefix="pcf_")
+        for name in names:
+            path = os.path.join(folder, name)
+            if name.startswith("report") and name.endswith(".pptx"):
+                report(path)
+            else:
+                Path(path).write_bytes(b"x")
+        return folder
+
+    def call(self, folder, *extra):
+        import fdd_agent
+        from test_nav_qoe_write import Script, ThePagesAlone, nav_claims, qoe_claims
+        script = Script(lambda c: qoe_claims(c), nav_claims)
+        work = ThePagesAlone.work_with(self, script)
+        out = io.StringIO()
+        with mock.patch.object(BK, "open_book", return_value=work) as opened, contextlib.redirect_stdout(out):
+            code = fdd_agent.main(["pages", folder, *extra])
+        return opened, script, out.getvalue(), code
+
+    def test_the_report_in_the_folder_is_found_and_the_result_is_left_in_the_folder(self):
+        folder = self.folder_with("Databook.xlsx", "report.pptx")
+        opened, script, text, code = self.call(folder)
+        self.assertEqual(opened.call_args.args[0], os.path.join(folder, "Databook.xlsx"))
+        self.assertIn("original report: ", text)
+        self.assertIn("QoE against the report: ours quotes 2 of its 3 figure(s)", text)
+        self.assertEqual(code, 0, text)
+        result = os.path.join(folder, "fdd_pages_result.txt")
+        with open(result, encoding="utf-8") as fh:
+            written = fh.read()
+        self.assertIn("QoE against the report", written)
+        self.assertIn("123.0万元", written)
+        self.assertIn(result, text, "and the run says where it is")
+
+    def test_a_dry_run_shows_what_was_found_and_read_and_asks_no_model(self):
+        folder = self.folder_with("Databook.xlsx", "report.pptx")
+        _opened, script, text, code = self.call(folder, "--dry-run")
+        self.assertEqual(script.asked, [])
+        self.assertIn("QoE: slide(s) 2", text)
+        self.assertEqual(code, 0, text)
+
+    def test_what_this_tool_wrote_into_the_folder_is_not_taken_for_the_report(self):
+        folder = self.folder_with("Databook.xlsx", "report.pptx", "fdd_pages_check_DRAFT-BLOCKED.pptx")
+        _opened, _script, text, _code = self.call(folder)
+        self.assertIn("original report: " + os.path.join(folder, "report.pptx"), text)
+
+    def test_several_pptx_are_listed_and_none_is_chosen(self):
+        folder = self.folder_with("Databook.xlsx", "report.pptx", "report_old.pptx")
+        _opened, _script, text, code = self.call(folder)
+        self.assertIn("2 .pptx files", text)
+        self.assertNotIn("against the report", text)
+        self.assertEqual(code, 0, "the pages are still written")
+
+    def test_no_pptx_says_so_and_the_pages_are_written_without_a_comparison(self):
+        folder = self.folder_with("Databook.xlsx")
+        _opened, _script, text, code = self.call(folder)
+        self.assertIn("no .pptx in", text)
+        self.assertNotIn("against the report", text)
+        self.assertTrue(os.path.exists(os.path.join(folder, "fdd_pages_result.txt")))
+
+    def test_a_named_report_wins_over_the_folders(self):
+        folder = self.folder_with("Databook.xlsx", "report.pptx", "report_old.pptx")
+        other = report(os.path.join(tempfile.mkdtemp(prefix="pco_"), "named.pptx"))
+        _opened, _script, text, _code = self.call(folder, "--original", other)
+        self.assertIn("QoE against the report", text)
+        self.assertNotIn("2 .pptx files", text)
+
+    def test_a_databook_that_is_a_file_leaves_no_result_file_behind(self):
+        _opened, _script, text, _code = self.call(os.path.join(self.folder_with("Databook.xlsx"), "Databook.xlsx"))
+        self.assertNotIn("all of this is also in", text)
+
+    @unittest.skipUnless((ROOT / "fdd_utils" / "template.pptx").exists(), "the real template is not in the repo; the deck is exported with it")
+    def test_the_deck_of_the_pages_goes_into_the_folder_too(self):
+        folder = self.folder_with("Databook.xlsx", "report.pptx")
+        _opened, _script, text, code = self.call(folder, "--deck")
+        self.assertEqual(code, 0, text)
+        decks = [f for f in os.listdir(folder) if f.startswith("fdd_pages_check") and f.endswith(".pptx")]
+        self.assertEqual(len(decks), 1, os.listdir(folder))
+        self.assertIn("QoE against the report", text)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
