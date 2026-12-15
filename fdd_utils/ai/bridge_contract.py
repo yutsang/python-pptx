@@ -24,8 +24,8 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from .evidence_contract import (BASIS_ADJUSTED, BASIS_RAW, BASIS_SUPPORT, CHECK_DETAIL_VS_TOTAL, CHECK_TOTAL_VS_FINANCIALS, MISMATCH, NOTE_CHARS, PARSER_VERSION,
-                                PASS, ROLE_COMPONENT, ROLE_SUPPORT, ROLE_TOTAL, CheckResult, EvidenceContract, Permissions, SourceBinding, _fact_id,
-                                tie_tolerance)
+                                PASS, ROLE_COMPONENT, ROLE_SUPPORT, ROLE_TOTAL, TIE_ABSOLUTE, CheckResult, EvidenceContract, Permissions, SourceBinding,
+                                _fact_id, tie_tolerance)
 
 ACCOUNT_OF = {"QoE": "__QoE__", "NAV": "__NAV__"}
 KIND_OF = {account: kind for kind, account in ACCOUNT_OF.items()}
@@ -267,6 +267,12 @@ def build_bridge_contract(bridge: Any, kind: str, *, binding: Optional[Dict[str,
         perm.detail_basis = "tied" if detail_status == PASS else ("untied" if detail_status == MISMATCH else "none")
         if detail_status != PASS:
             perm.reasons.append(f"detail check {detail_status}: the lines may not be written as the make-up of the total")
+        elif flat is not None and total is not None and abs(diff) > max(TIE_ABSOLUTE, 0.5 * multiplier * max(1, len(parts))):
+            # The tie above allows 0.5% of the total: 154.6万元 on the real NAV's 31,346.8万元, so a hidden row of 0.5万元 read "tied" and a page said "经A、B后得出" with the two
+            # lines 0.5万元 short of the table's own figure (company-machine runs, 2026-12-15; QoE has three hidden rows with figures). The tie stays (tightening it refuses every
+            # sentence that names the lines); what the lines miss by more than the table's own rounding (half a unit a line) is told to the writer, with no figure in it.
+            perm.reasons.append("the lines drawn do not quite add up to the total in this period (a row the sheet hides, or a total that is not their sum): they are the main "
+                                "adjustments, not the whole make-up; write 'the main adjustments include', never 'after A and B', and never give their sum as all of the adjustments")
         perm.state_nil_or_first_arose = False
         perm.reasons.append("a figure the table shows as nil is nil in the table; it is not said to be nil in the company")
         if previous is not None and perm.describe_total and contract.permissions[previous]["describe_total"]:

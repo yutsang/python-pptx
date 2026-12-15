@@ -559,5 +559,44 @@ class TheListedItemsThatAreParts(unittest.TestCase):
         self.assertFalse([f for f in BC.build_bridge_contract(bridge(), "QoE").facts if f.get("nested_in")])
 
 
+class TheLinesThatMissTheTotalByAHiddenRow(unittest.TestCase):
+    """The detail check allows 0.5% of the total (154.6万元 on the real NAV's 31,346.8万元), so a hidden row of 0.5万元 read 'tied' and the page said "经A、B后得出" with
+    the two lines 0.5万元 short of the table's own figure. The tie stays; what the lines miss by more than the table's rounding is told to the writer."""
+
+    def nav(self, hidden_gap=-5.0, total=309129.0):
+        rows = [row(4, "Net assets per management", (313468, 313468, 313468)), row(5, "Adjustments", (None,) * 3, "header"),
+                row(6, "Impairment of receivables", (-4118, -4118, -4118), note="1"), row(7, "Cut-off of taxes", (-216, -216, -216), note="2"),
+                row(8, "Kept out of the table", (hidden_gap,) * 3, hidden=True), row(9, "Adjusted net assets", (total,) * 3, "subtotal")]
+        return BC.build_bridge_contract(bridge("NAV", rows=rows), "NAV")
+
+    def why(self, c, period=P25):
+        return [w for w in CL.evidence_view(c)["permissions"][period]["why"] if "do not quite add up" in w]
+
+    def test_a_hidden_row_inside_the_tie_is_told_to_the_writer_and_the_tie_stays(self):
+        c = self.nav()
+        self.assertTrue(all(p["detail_basis"] == "tied" and p["explain_with_detail"] for p in c.permissions.values()), "tightening the tie would refuse the sentences")
+        for period in (P23, P24, P25):
+            note = self.why(c, period)
+            self.assertEqual(len(note), 1, period)
+            self.assertIn("never 'after A and B'", note[0])
+            self.assertFalse([ch for ch in c.checks if ch["kind"] == "detail_vs_total" and ch["status"] != "pass"])
+        self.assertFalse(any(ch.isdigit() for ch in "".join(self.why(c)).replace("A and B", "")), "no figure in it: the writer has none to quote")
+
+    def test_lines_that_add_up_say_nothing_of_the_kind(self):
+        self.assertFalse(self.why(BC.build_bridge_contract(bridge(), "QoE"), P24), "the lines of the made-up QoE add up to the yuan")
+        self.assertFalse(self.why(self.nav(hidden_gap=0.0, total=309134.0)))
+
+    def test_a_difference_within_the_rounding_of_the_tables_own_unit_says_nothing(self):
+        """RMB'000: three lines, half a unit each = 1.5 units; 1 unit short is rounding, 5 is a row."""
+        self.assertFalse(self.why(self.nav(hidden_gap=0.0, total=309133.0)), "1 unit")
+        self.assertTrue(self.why(self.nav(hidden_gap=0.0, total=309129.0)), "5 units")
+
+    def test_a_table_whose_lines_miss_by_more_than_the_tie_is_still_untied_as_before(self):
+        c = self.nav(hidden_gap=0.0, total=290000.0)
+        self.assertTrue(all(p["detail_basis"] == "untied" for p in c.permissions.values()))
+        self.assertFalse(self.why(c), "an untied period already says the lines may not be written as the make-up")
+
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
