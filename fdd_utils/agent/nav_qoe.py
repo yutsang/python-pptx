@@ -118,9 +118,21 @@ def write(work: Any, guidance: Optional[Dict[str, str]] = None, on_account: Any 
         return {"accounts": [], "rows": [], "ok": [], "not_finished": []}
     language = getattr(session_of(work), "language", "")
     try:
-        return work.draft_entity(keys, on_account=on_account, instructions={key: request_for(key.strip("_"), language) for key in keys})
+        done = work.draft_entity(keys, on_account=on_account, instructions={key: request_for(key.strip("_"), language) for key in keys})
     except Exception as exc:                                           # noqa: BLE001 -- the pages are an addition: the book is made without their commentary
-        return {"accounts": keys, "rows": [], "ok": [], "not_finished": keys, "error": f"{type(exc).__name__}: {exc}"[:200]}
+        done = {"accounts": keys, "rows": [], "ok": [], "not_finished": keys, "error": f"{type(exc).__name__}: {exc}"[:200]}
+    # why a page has no draft (the model's error, a stop reason): commentary_from says it, so a blank page is not left unexplained
+    turns = {getattr(t, "n", None): t for t in getattr(work, "turns", [])}
+    stops: Dict[str, str] = {}
+    for row in done.get("rows", []):
+        if row.get("account") in keys and not row.get("ok"):
+            report = getattr(turns.get(row.get("turn")), "report", None) or {}
+            stops[row["account"]] = str(row.get("error") or report.get("model_error") or (report.get("budget") or {}).get("message") or row.get("stop_reason") or "")[:120]
+    for key in keys:
+        if done.get("error"):
+            stops.setdefault(key, str(done["error"])[:120])
+    session_of(work).bridge_stops = stops
+    return done
 
 
 def commentary_from(session: Any) -> Tuple[Dict[str, List[str]], List[tuple]]:
@@ -139,7 +151,8 @@ def commentary_from(session: Any) -> Tuple[Dict[str, List[str]], List[tuple]]:
             findings.append(("BRIDGE_NOT_WRITTEN", "review", f"nothing was written for the {kind} page: {reason}"))
             continue
         if candidate is None or not candidate.claims:
-            findings.append(("BRIDGE_NOT_WRITTEN", "review", f"the agent produced no sentence for the {kind} page"))
+            stop = str((getattr(session, "bridge_stops", None) or {}).get(account) or "")
+            findings.append(("BRIDGE_NOT_WRITTEN", "review", f"the agent produced no sentence for the {kind} page" + (f" (it stopped on: {stop})" if stop else "")))
             continue
         if candidate.source_version != session.source_version:
             findings.append(("BRIDGE_DRAFT_STALE", "review", f"the {kind} draft was written against another reading of the workbook and is not used"))

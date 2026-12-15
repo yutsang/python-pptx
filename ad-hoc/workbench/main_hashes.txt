@@ -128,7 +128,7 @@ af78c5a2d4947a16  ad-hoc/workbench/test_label_normalization.py
 95ae11f5df47ba68  ad-hoc/workbench/test_layout.py
 8c816cacb9ffa214  ad-hoc/workbench/test_nav_qoe_pages.py
 37d41039a1cd3ca0  ad-hoc/workbench/test_nav_qoe_toggle.py
-932d47c7044ffbbb  ad-hoc/workbench/test_nav_qoe_write.py
+4097a968216975c6  ad-hoc/workbench/test_nav_qoe_write.py
 4e2494cfea341188  ad-hoc/workbench/test_overview_unit.py
 1bedbbdb28031d4e  ad-hoc/workbench/test_privacy_check.py
 2fce742d84a57e7f  ad-hoc/workbench/test_prove_red.py
@@ -169,7 +169,7 @@ b21a4655ce1378f9  fdd_agent.py
 5768771098a63e93  fdd_utils/__init__.py
 0b8891bce3cd7fc9  fdd_utils/agent/__init__.py
 d5462d50663df4cd  fdd_utils/agent/activity.py
-00f5942585861f87  fdd_utils/agent/book.py
+8d6fee77329a88cb  fdd_utils/agent/book.py
 abab959d72f133c3  fdd_utils/agent/chat_lookup.py
 f3ca1dfbc0703956  fdd_utils/agent/codemap.py
 60fc3d375a7ff68d  fdd_utils/agent/controller.py
@@ -190,7 +190,7 @@ a84abc305c47f663  fdd_utils/agent/issues.py
 5304d9a04a1576cb  fdd_utils/agent/layout.py
 f2d44aa664d79241  fdd_utils/agent/layout_pass.py
 4430d127323d844d  fdd_utils/agent/lengths.py
-7c7aa526de78466c  fdd_utils/agent/nav_qoe.py
+5160ad4dce89c77a  fdd_utils/agent/nav_qoe.py
 5daf4cdc4fa1e8c2  fdd_utils/agent/overview.py
 6338bc8c012670c8  fdd_utils/agent/overview_fit.py
 e88d25966e8f568e  fdd_utils/agent/playbooks.py

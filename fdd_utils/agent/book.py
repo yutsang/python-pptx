@@ -345,6 +345,9 @@ def run_book(work: Any, accounts: Optional[List[str]] = None, *, on_account: Opt
         written = nav_qoe.write(work, guidance)
         work.deck["bridges"] = {r["account"]: {"ok": r.get("ok"), "stop_reason": r.get("stop_reason")} for r in written.get("rows", []) if r.get("account")}
         phases["bridges"] = time.perf_counter() - phase
+    elif bridge_keys:
+        # the pages were never asked about: the run stopped first. Said on the page's finding, so the blank commentary has its reason
+        nav_qoe.session_of(work).bridge_stops = {key: f"the run stopped before the pages were written: {result.stopped}"[:120] for key in bridge_keys}
     phase = time.perf_counter()
     if overview and not result.stopped:
         try:

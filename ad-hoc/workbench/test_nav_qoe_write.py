@@ -95,14 +95,14 @@ class Run(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="nqw_")
 
-    def run_book(self, script, *, tick=True, flag=True, bridges=None, guidance=None):
+    def run_book(self, script, *, tick=True, flag=True, bridges=None, guidance=None, **kwargs):
         config = {"agent": {"nav_qoe": True} if flag else {}}
         work = two_account_work(script, config=config)
         script.work = work
         work.source.include_bridges = tick
         work.source.bridge_located = B.Located(bridges={"QoE": bridge(), "NAV": nav_bridge()} if bridges is None else bridges)
         out = os.path.join(self.dir, f"deck_{len(os.listdir(self.dir))}.pptx")
-        result = BK.run_book(work, work.entity_accounts(), overview=False, deck=True, issues_dir=None, out_path=out, guidance=guidance)
+        result = BK.run_book(work, work.entity_accounts(), overview=False, deck=True, issues_dir=None, out_path=out, guidance=guidance, **kwargs)
         return result, work
 
     def pages(self, result):
@@ -174,6 +174,22 @@ class Written(Run):
         self.assertIn("BRIDGE_NOT_WRITTEN", codes)
         self.assertIn("BRIDGE_COMMENTARY_PENDING", codes)
         self.assertEqual(len(self.pages(result)), len(self.pages(self.run_book(Script(lambda c: [], None), tick=False)[0])) + 2, "the tables are on the pages")
+
+    def test_a_page_the_model_failed_on_says_what_it_stopped_on(self):
+        """The first real run came back with a blank page and nothing to say why: the finding named no reason."""
+        def fails(contract):
+            raise RuntimeError("gateway timeout")
+        result, work = self.run_book(Script(fails, nav_claims))
+        said = [f["message"] for f in result.delivery["findings"] if f["code"] == "BRIDGE_NOT_WRITTEN" and "QoE" in f["message"]]
+        self.assertTrue(said, self.codes(result))
+        self.assertIn("gateway timeout", said[0])
+        self.assertFalse([f for f in result.delivery["findings"] if f["code"] == "BRIDGE_NOT_WRITTEN" and "NAV" in f["message"]], "the other page was written")
+
+    def test_a_run_that_stopped_before_the_pages_says_so_on_them(self):
+        result, work = self.run_book(Script(lambda c: qoe_claims(c), nav_claims), max_calls=1)
+        self.assertTrue(result.stopped)
+        said = [f["message"] for f in result.delivery["findings"] if f["code"] == "BRIDGE_NOT_WRITTEN"]
+        self.assertTrue(any("stopped" in m and "QoE" in m for m in said), said)
 
     def test_a_blocked_table_is_drawn_and_not_written_about_and_the_reason_is_given(self):
         script = Script(lambda c: qoe_claims(c), nav_claims)
