@@ -315,6 +315,9 @@ def findings_for(located: Any, added: List[Dict[str, Any]], failed: str = "") ->
     if failed:
         out.append(("BRIDGE_PAGES_FAILED", "review", f"the NAV and QoE pages could not be added to the deck: {failed}"))
     for page in added:
+        if page.get("hidden_drawn"):
+            out.append(("BRIDGE_HIDDEN_ROWS_DRAWN", "info", f"the {page['kind']} table draws {len(page['hidden_drawn'])} row(s) the sheet hides because a total adds them, so the table adds up: "
+                        + "; ".join(page["hidden_drawn"][:6]) + " (no sentence of the page rests on them)"))
         if page["hidden_with_figures"]:
             out.append(("BRIDGE_HIDDEN_ROWS", "info", f"the {page['kind']} table hides {len(page['hidden_with_figures'])} row(s) that hold figures and are not on the page: "
                         + "; ".join(page["hidden_with_figures"][:6])))

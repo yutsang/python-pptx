@@ -101,12 +101,19 @@ class Cells(unittest.TestCase):
         row = self.row({"D": None}, texts={"D": "[ - ]"})
         self.assertEqual(BS.format_value(row, "D"), "[ - ]")
 
-    def test_hidden_blank_and_check_rows_are_not_drawn(self):
+    def test_blank_and_check_rows_are_not_drawn_and_a_hidden_row_is_drawn_only_when_a_total_adds_it(self):
+        """The fixture's hidden row 8 is in the sum of the adjusted total (=SUM(D4:D8)): a table without it does not foot, so it is drawn (the team's NAV draws its hidden
+        (5) for the same reason, a deck with the pages, 2026-12-15). A hidden row no total reads stays out, and so does one under the "other considerations" heading."""
         bridge = B.read_bridge(build(os.path.join(tmp(), "b.xlsx")), "Tab C", "QoE")
         labels = [r.label for r in BS.display_rows(bridge)]
-        self.assertNotIn("Detail kept out of the table", labels)
+        self.assertIn("Detail kept out of the table", labels)
         self.assertNotIn("CHECK", labels)
         self.assertIn("Reported EBITDA", labels)
+        lone = B.BridgeRow(40, "Hidden and in no total", "", {c: 7.0 for c in bridge.value_cols}, {}, {}, {}, [], "line", True)
+        under = B.BridgeRow(41, "Hidden under the heading", "", {c: 7.0 for c in bridge.value_cols}, {}, {}, {}, [], "line", True)
+        bridge.rows = list(bridge.rows) + [lone, under]
+        self.assertNotIn("Hidden and in no total", [r.label for r in BS.display_rows(bridge)])
+        self.assertEqual(BS.hidden_rows_the_totals_add(bridge), {8})
 
     def test_the_databooks_own_header_row_is_not_drawn_under_the_pages_header(self):
         """A databook that puts its unit and period labels in a row of the table (a label, "注释", the periods as text) had that row drawn as the table's first line, under
@@ -156,12 +163,20 @@ class Drawing(unittest.TestCase):
         self.assertEqual(nav[0][1:], ["Note", "Latest balance sheet date"])
         self.assertEqual({r[0].strip(): r[2] for r in nav[1:]}["Illustratively adjusted net assets"], "7,600")
 
-    def test_the_hidden_row_is_not_drawn_and_is_reported_with_its_label(self):
+    def test_the_hidden_row_a_total_adds_is_drawn_and_said_and_one_no_total_adds_is_only_said(self):
         added = self.add(language="english")
-        self.assertEqual(added[0]["hidden_with_figures"], ["Detail kept out of the table"])
-        self.assertEqual(added[1]["hidden_with_figures"], [])
+        self.assertEqual(added[0]["hidden_drawn"], ["Detail kept out of the table"])
+        self.assertEqual(added[0]["hidden_with_figures"], [])
+        self.assertEqual(added[1]["hidden_drawn"], [])
+        by_label = {r[0].strip(): r for r in rows_of(table_of(Presentation(self.deck).slides[1]))}
+        self.assertEqual(by_label["Detail kept out of the table"][2:], ["(60)", "30", "5"], "the row is on the page with its own figures")
+        lone = B.BridgeRow(40, "Hidden and in no total", "", {c: 7.0 for c in self.located.bridges["QoE"].value_cols}, {}, {}, {}, [], "line", True)
+        self.located.bridges["QoE"].rows.append(lone)
+        shutil.copy(self.template, self.deck)
+        added = self.add(language="english")
+        self.assertEqual(added[0]["hidden_with_figures"], ["Hidden and in no total"])
         flat = [cell for row in rows_of(table_of(Presentation(self.deck).slides[1])) for cell in row]
-        self.assertFalse(any("Detail kept out" in cell for cell in flat))
+        self.assertFalse(any("Hidden and in no total" in cell for cell in flat))
 
     def test_the_title_the_band_and_the_commentary_say_what_the_page_is_and_that_there_is_no_commentary_yet(self):
         added = self.add(language="english", project_name="Demo")
@@ -228,9 +243,9 @@ class Drawing(unittest.TestCase):
 
     def test_the_commentary_is_set_at_the_size_and_font_of_every_other_page(self):
         """The real template's commentary box has no run, so the text of a page had no size and came out at the default 18 pt (seen in a render, 2026-12-15)."""
-        self.add(language="chinese", commentary={"QoE": ["第一句。", "第二句。"]})
+        self.add(language="chinese", commentary={"QoE": ["第一句。", "第二句。", "第三句。"]})
         slides = Presentation(self.deck).slides
-        for index, expected in ((1, 2), (2, 1)):                     # QoE with its sentences, NAV with the placeholder line
+        for index, expected in ((1, 2), (2, 1)):                     # QoE with its sentences (the first is the band's), NAV with the placeholder line
             box = next(s for s in slides[index].shapes if s.name == "textMainBullets")
             paragraphs = [p for p in box.text_frame.paragraphs if p.runs]
             self.assertEqual(len(paragraphs), expected)
@@ -239,12 +254,21 @@ class Drawing(unittest.TestCase):
                     self.assertEqual((run.font.size.pt if run.font.size else None, run.font.name), (9.0, "Arial"))
                 self.assertIsNotNone(paragraph.space_after)
 
-    def test_commentary_that_is_given_replaces_the_placeholder_line(self):
-        added = self.add(language="english", commentary={"QoE": ["First sentence.", "Second sentence."]})
-        shapes = texts_of(Presentation(self.deck).slides[1])
-        self.assertEqual(shapes["textMainBullets"], "First sentence.\nSecond sentence.")
+    def test_commentary_that_is_given_replaces_the_placeholder_line_and_its_first_sentence_is_the_band(self):
+        """The band under the title is the headline: the first verified sentence, and it is not said again in the box. Fewer than two sentences leave the band as the
+        figures of the table (a strip of the first figures read as nothing and picked lines by position, a deck with the pages, 2026-12-15)."""
+        added = self.add(language="english", commentary={"QoE": ["First sentence.", "Second sentence.", "Third sentence."], "NAV": ["Only sentence."]})
+        slides = Presentation(self.deck).slides
+        qoe, nav = texts_of(slides[1]), texts_of(slides[2])
+        self.assertEqual(qoe["coSummaryShape"], "First sentence.")
+        self.assertEqual(qoe["textMainBullets"], "Second sentence.\nThird sentence.")
+        self.assertIn("Adjusted net assets", nav["coSummaryShape"].replace("Illustratively a", "A"), "one sentence: the band keeps the figures")
+        self.assertEqual(nav["textMainBullets"], "Only sentence.")
         self.assertFalse(added[0]["commentary_pending"])
-        self.assertTrue(added[1]["commentary_pending"])
+        self.assertFalse(added[1]["commentary_pending"])
+        shutil.copy(self.template, self.deck)
+        added = self.add(language="english")
+        self.assertTrue(all(a["commentary_pending"] for a in added))
 
     def test_no_bridge_no_page_and_the_deck_is_not_saved(self):
         before = Path(self.deck).read_bytes()
@@ -301,9 +325,9 @@ class Switches(unittest.TestCase):
     def test_both_switches_on_gives_two_pages_and_their_findings(self):
         added, decision = self.run_it(self.session())
         self.assertEqual([a["kind"] for a in added], ["QoE", "NAV"])
-        self.assertEqual(self.codes(decision), ["BRIDGE_COMMENTARY_PENDING", "BRIDGE_COMMENTARY_PENDING", "BRIDGE_HIDDEN_ROWS"])
+        self.assertEqual(self.codes(decision), ["BRIDGE_COMMENTARY_PENDING", "BRIDGE_COMMENTARY_PENDING", "BRIDGE_HIDDEN_ROWS_DRAWN"])
         self.assertEqual(decision.status, D.STATUS_READY, "what the person should know, not a reason to call the deck a draft")
-        hidden = next(f for f in decision.findings if f.code == "BRIDGE_HIDDEN_ROWS")
+        hidden = next(f for f in decision.findings if f.code == "BRIDGE_HIDDEN_ROWS_DRAWN")
         self.assertIn("Detail kept out of the table", hidden.message)
 
     def test_the_box_unticked_leaves_the_deck_the_same_file_and_says_nothing(self):

@@ -282,6 +282,9 @@ agent:
   #   adjustment was made) is not written. Also `fdd_agent.py book --nav-qoe` for one run. The pages are drawn
   #   from the first slide of the template, so the company's template must have the same five shapes there (projTitle, coSummaryShape, Text-commentary,
   #   textMainBullets, Table Placeholder); a template that does not gives a BRIDGE_PAGES_FAILED finding, not a broken deck.
+  #   On a page: the band under the title is the first verified sentence (the figures of the table when fewer than two passed), the box holds the rest, and a row the
+  #   sheet hides is drawn when a total above "other considerations" adds it (so the table adds up; BRIDGE_HIDDEN_ROWS_DRAWN says which), else it is only listed
+  #   (BRIDGE_HIDDEN_ROWS). To go live on a machine, set this to true in that machine's config.yml; the tick box still decides per run.
   nav_qoe: false
   # repair_inference: a draft that passes only as an inference (a reason such as "主要因X所致" with no note behind it) goes back to the
   # writer ONCE, before the deck colours the sentence orange, to cite the note or leave the reason out; what comes back is taken as

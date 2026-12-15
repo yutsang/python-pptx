@@ -660,5 +660,30 @@ class TheSubtotalThatAddsOnlyAdjustments(unittest.TestCase):
             self.assertIn(line, seen)
 
 
+class AmountsBelowTenThousandYuanAreShownInYuan(unittest.TestCase):
+    """2026-12-15: the writer was told to write an amount below 一万元 in yuan and copied the view's 万元 field instead: 调减固定资产账面价值0.0116万元, where the team's page says
+    116元. The view of a QoE/NAV contract shows such an amount in yuan; the others' figures and every other account's view are as they were."""
+
+    def view(self):
+        rows = [row(4, "Net assets per management", (313468,)), row(5, "Adjustments", (None,), "header"), row(6, "Impairment of receivables", (-4118,)),
+                row(10, "Adjusted net assets", (309350,), "subtotal"), row(11, "Other considerations", (None,), "header"), row(12, "Premium of the property", (278278,)),
+                row(13, "Fixed assets write-down", (0.116,)), row(14, "Receivables at risk", (10,))]
+        c = BC.build_bridge_contract(bridge("NAV", rows=rows, periods={"D": "2025-07-31"}), "NAV")
+        return c, CL.evidence_view(c)
+
+    def test_a_small_amount_is_in_yuan_and_a_large_one_is_in_wan(self):
+        _c, view = self.view()
+        lines = {r["line"]: r["wan"] for t in view["supporting_tables"] for r in t["rows"]}
+        self.assertEqual(lines["Fixed assets write-down"], ["116元"])
+        self.assertEqual(lines["Receivables at risk"], [1.0], "10,000 yuan is not below 一万元")
+        self.assertEqual(lines["Premium of the property"], [27827.8])
+
+    def test_the_sentence_in_yuan_is_held_to_the_same_fact(self):
+        c, _view = self.view()
+        fact = next(f for f in c.facts if f["line"] == "Fixed assets write-down")
+        self.assertAlmostEqual(abs(fact["value"]), 116.0, places=6)
+        self.assertEqual(CL._wan(fact["value"]), 0.0116, "_wan itself is every account's and is unchanged")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

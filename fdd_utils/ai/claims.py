@@ -3247,6 +3247,34 @@ def _derived_view(d: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+def _small_amounts_in_yuan(view: Any, contract: EvidenceContract) -> None:
+    """In a QoE/NAV view, an amount below 一万元 is shown in yuan ("116元"), not as 0.0116 in the 万元 field. The brief says to write such an amount in yuan and the writer
+    copied the field instead ("调减固定资产账面价值0.0116万元", where the team's page says 116元, a deck with the pages, 2026-12-15). Done on the view, for bridge contracts only:
+    _wan is every account's and its four decimals under 1万元 are what the other accounts' sentences are verified against. The sentence "116元" is held to the same fact as
+    "0.0116万元" was. A field is changed where the ref it belongs to says the amount."""
+    yuan_of = {f["ref"]: f["value"] for f in contract.facts if f.get("ref") and f.get("value") is not None}
+    yuan_of.update({d["ref"]: d["value"] for d in contract.derived if d.get("ref") and d.get("value") is not None})
+
+    def text(ref: Any) -> Optional[str]:
+        value = yuan_of.get(ref)
+        if value is None or not 0 < abs(value) < 10000:
+            return None
+        return f"{value:,.0f}元" if abs(value - round(value)) < 0.005 else f"{value:,.2f}元"
+
+    def walk(node: Any) -> None:
+        if isinstance(node, dict):
+            if isinstance(node.get("wan"), list) and isinstance(node.get("refs"), list) and len(node["wan"]) == len(node["refs"]):
+                node["wan"] = [text(r) or w for r, w in zip(node["refs"], node["wan"])]
+            elif isinstance(node.get("wan"), (int, float)) and node.get("ref"):
+                node["wan"] = text(node["ref"]) or node["wan"]
+            for child in node.values():
+                walk(child)
+        elif isinstance(node, list):
+            for child in node:
+                walk(child)
+    walk(view)
+
+
 def evidence_view(contract: EvidenceContract, *, max_lines: int = 30, min_lines: int = 8, material_share: float = 0.01,
                   component_periods: int = 3) -> Dict[str, Any]:
     """The compact evidence an author is given. What decides whether a claim may be made
@@ -3356,7 +3384,7 @@ def evidence_view(contract: EvidenceContract, *, max_lines: int = 30, min_lines:
     rest_refs |= {g["ref"] for g in group_totals}
     material_left = sum(1 for k in left if weight(live[k]) >= material_share)    # lines the thirty-line cap kept out
     movers = _line_movers(contract, live, shown_periods)
-    return {
+    view = {
         "account": contract.account, "source_version": contract.source_version, "periods": contract.periods,
         "permissions": {p: {k: v for k, v in perm.items() if k != "reasons"} | {"why": perm.get("reasons")}
                         for p, perm in contract.permissions.items()},
@@ -3376,3 +3404,6 @@ def evidence_view(contract: EvidenceContract, *, max_lines: int = 30, min_lines:
         "components_not_shown": omitted,
         "material_not_shown": material_left,
     }
+    if str(contract.statement_type or "") in ("IS_BRIDGE", "BS_BRIDGE"):
+        _small_amounts_in_yuan(view, contract)
+    return view

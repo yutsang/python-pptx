@@ -83,17 +83,19 @@ class _Hollow(ast.NodeTransformer):
     visit_AsyncFunctionDef = visit_FunctionDef               # noqa: N815
 
 
-_cache: Dict[Tuple[str, float, int], Dict[str, str]] = {}
+# keyed by the file's CONTENT: the key used to be (path, mtime, size), and a file rewritten with a change of the same length inside the filesystem's time step ("x * 2" to
+# "x * 3" on a Windows runner) read as unchanged, so test_impact_map.BlockHashes failed there now and then (seen once on CI)
+_cache: Dict[Tuple[str, str], Dict[str, str]] = {}
 
 
 def block_hashes(path: Path) -> Dict[str, str]:
     """{qualname: hash} for the functions of a file, and `<module>` for its top level (class bodies included, function bodies not)."""
     try:
-        stat = path.stat()
-        key = (str(path), stat.st_mtime, stat.st_size)
+        raw = path.read_bytes()
+        key = (str(path), _sha(raw))
         if key in _cache:
             return _cache[key]
-        tree = ast.parse(path.read_bytes().decode("utf-8", errors="replace"))
+        tree = ast.parse(raw.decode("utf-8", errors="replace"))
     except (OSError, SyntaxError, ValueError):
         return {}
     functions, _ = _qualified(tree)

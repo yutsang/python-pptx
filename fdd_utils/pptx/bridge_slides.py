@@ -50,9 +50,29 @@ def _repeats_the_header(row: Any, bridge: Any) -> bool:
     return all(text == bridge.periods.get(col) for col, text in texts.items())
 
 
+def hidden_rows_the_totals_add(bridge: Any) -> set:
+    """The sheet rows the sheet hides, that hold a figure, and that a total above the "other considerations" heading is worked out from (by its own formulas, down to the
+    lines). A table that leaves them out does not foot: the NAV of the team's report has a hidden row of (5) between 313,468 less 4,339 and 309,129, and the page drew
+    313,468, (4,118), (216) and 309,129, five off (a deck with the pages, 2026-12-15). The team's own page draws that row. A hidden row that no total adds (the tax
+    items under the exposure, which the team's page leaves out) stays out. Ratio rows are not totals of lines. The contract is not touched: it reads bridge.visible_rows(),
+    so no sentence rests on these rows, and the delivery says which were drawn."""
+    heading = bridge.consideration_heading()
+    leaves: set = set()
+    for row in bridge.visible_rows():
+        if row.kind != "subtotal" or (heading is not None and row.row > heading):
+            continue
+        if any("%" in str(v) for v in (row.formats or {}).values()) or any("/" in str(v) for v in (row.formulas or {}).values()):
+            continue
+        leaves.update(bridge.rows_adding_up_to(row.row) or [])
+    return {r.row for r in bridge.rows if r.hidden and r.row in leaves and r.kind not in ("blank", "check", "header")
+            and any(v not in (None, 0, 0.0) for v in r.values.values())}
+
+
 def display_rows(bridge: Any) -> List[Any]:
-    """The rows that are drawn: not hidden, not a CHECK row, not blank, and not the databook's own header repeated under the page's."""
-    return [r for r in bridge.visible_rows() if not _repeats_the_header(r, bridge)]
+    """The rows that are drawn: not hidden (except those a total adds, hidden_rows_the_totals_add), not a CHECK row, not blank, and not the databook's own header
+    repeated under the page's."""
+    shown = {r.row for r in bridge.visible_rows()} | hidden_rows_the_totals_add(bridge)
+    return [r for r in bridge.rows if r.row in shown and not _repeats_the_header(r, bridge)]
 
 
 def format_value(row: Any, col: str) -> str:
@@ -274,18 +294,26 @@ def append_bridge_slides(deck_path: str, template_path: str, bridges: Dict[str, 
         shapes = {shape.name: shape for shape in slide.shapes}
         _set_runs(shapes["projTitle"], [_title(name, project_name, chinese)])
         _drop_entity_that_does_not_fit(shapes["projTitle"], name, chinese)
-        summary = summary_text(bridge, language) or name
+        lines = list((commentary or {}).get(kind) or [])
+        # The band under the title is the page's headline. The team's pages put a sentence there; a strip of the first figures ("EBITDA 11,117; 成本费用截止性调整 442;
+        # ...", in the table's thousands) read as nothing and picked lines by position (a deck with the pages, 2026-12-15). The first verified sentence is the headline
+        # (the brief puts it first) and is not said again in the box; with fewer than two the band keeps the figures and the box keeps its sentence.
+        if len(lines) >= 2:
+            summary, body = lines[0], lines[1:]
+        else:
+            summary, body = summary_text(bridge, language) or name, lines
         _set_runs(shapes["coSummaryShape"], [summary])
         _size_summary(shapes["coSummaryShape"], summary, chinese)
         _set_runs(shapes["Text-commentary"], [overview])
-        lines = list((commentary or {}).get(kind) or [])
-        _set_runs(shapes["textMainBullets"], lines or [_PENDING["zh" if chinese else "en"]])
+        _set_runs(shapes["textMainBullets"], body or [_PENDING["zh" if chinese else "en"]])
         _size_commentary(shapes["textMainBullets"], chinese)
         placeholder = shapes["Table Placeholder"]
         drawn = _table(slide, bridge, placeholder, name, language)
         placeholder._element.getparent().remove(placeholder._element)
-        hidden = [r for r in bridge.hidden_with_values()]
+        also_drawn = hidden_rows_the_totals_add(bridge)
+        hidden = [r for r in bridge.hidden_with_values() if r.row not in also_drawn]
         added.append({"kind": kind, "slide": len(deck.slides), "rows": drawn["rows"], "hidden_with_figures": [r.label for r in hidden],
+                      "hidden_drawn": [r.label for r in bridge.rows if r.row in also_drawn],
                       "commentary_pending": not lines, "too_many_rows": drawn["rows"] > MAX_ROWS_ON_A_PAGE})
     if added:
         deck.save(str(deck_path))

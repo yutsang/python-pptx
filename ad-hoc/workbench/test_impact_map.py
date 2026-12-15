@@ -65,6 +65,17 @@ class BlockHashes(unittest.TestCase):
         self.assertEqual({k: v for k, v in before.items() if k != "unused"}, {k: v for k, v in after.items() if k != "unused"},
                          "the module level and every other function read the same")
 
+    def test_a_change_of_the_same_length_inside_the_same_modification_time_is_still_a_change(self):
+        """The cache was keyed by (path, mtime, size): "x * 2" to "x * 3" is the same size, and on a filesystem with a coarse clock the same mtime, so the second read
+        returned the first's hashes. Forced here by giving the file back its old times."""
+        import os
+        before = self.hashes()
+        stat = self.file.stat()
+        self.file.write_text(SOURCE.replace("x * 2", "x * 3"), encoding="utf-8")
+        os.utime(self.file, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        self.assertEqual(self.file.stat().st_size, stat.st_size)
+        self.assertNotEqual(before["unused"], self.hashes()["unused"])
+
     def test_a_constant_moves_the_module_level_and_not_the_functions(self):
         before = self.hashes()
         self.file.write_text(SOURCE.replace("LIMIT = 3", "LIMIT = 4"), encoding="utf-8")
