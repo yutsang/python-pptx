@@ -535,6 +535,19 @@ class TheListedItemsThatAreParts(unittest.TestCase):
         self.assertEqual([f["line"] for f in c.facts if f.get("nested_in") and f["period"] == P24], [], "one period does not tie: no part in that period")
         self.assertTrue(self.by_label(c, "增值税", P23).get("nested_in"), "the periods that tie are still read")
 
+    def test_the_note_of_each_item_says_which_it_is_a_part_of_and_the_parents_says_what_it_is_made_of(self):
+        """The writer reads the items under 'other considerations' as notes, and as supporting rows only the larger ones: five runs of the real NAV marked the one large part
+        (所得税) as '其中' and listed the three small taxes, which were notes, beside the exposure every time."""
+        c = self.contract(interleaved_rows() + [frow(22, "Unrelated item", (5, 5, 5))])
+        notes = {n["text"].split(" (")[0]: n["text"] for n in c.notes if n["kind"] == "other_consideration"}
+        for part in ("增值税", "企业所得税"):
+            self.assertIn("a part of Total tax exposure", notes[part])
+            self.assertIn("never beside it", notes[part])
+        self.assertIn("made up of", notes["Total tax exposure"])
+        self.assertTrue("增值税" in notes["Total tax exposure"] and "企业所得税" in notes["Total tax exposure"])
+        self.assertNotIn("a part of", notes["Unrelated item"], "an item that is no part of another says nothing of the kind")
+        self.assertNotIn("made up of", notes["Unrelated item"])
+
     def test_the_reviewers_probe_names_them_by_row_number_and_no_label(self):
         sys.path.insert(0, str(HERE.parent / "databook-probes"))
         import probe_bridges as P

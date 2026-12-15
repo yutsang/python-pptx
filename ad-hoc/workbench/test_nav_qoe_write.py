@@ -647,6 +647,8 @@ class Asked(unittest.TestCase):
             self.assertIn("其中", NQ.request_for(kind, "Chi"))
             self.assertIn("nested_in", NQ.request_for(kind, "Eng"))
             self.assertIn("of which", NQ.request_for(kind, "Eng"))
+            self.assertIn("a part of", NQ.request_for(kind, "Eng"), "the note says it too, for the items the evidence shows only as notes")
+            self.assertIn("“a part of”", NQ.request_for(kind, "Chi"))
 
     def test_the_language_picks_the_brief(self):
         self.assertIn("盈利质量", NQ.request_for("QoE", "Chn"))

@@ -302,24 +302,6 @@ def build_bridge_contract(bridge: Any, kind: str, *, binding: Optional[Dict[str,
             at = {f["row"]: f for f in contract.facts if f["period"] == iso}
             top, bottom = (at.get(int(operands.group(1))), at.get(int(operands.group(2)))) if operands else (None, None)
             CL.derive_stated_ratio(contract, row.label, iso, float(value), numerator=top, denominator=bottom, where=f"{bridge.sheet}!{col}{row.row}")
-    # -- the lines the table does not add: what a sentence may name as a consideration, with its figure ------------------------
-    seen = set()
-    #    (a line between the total and the heading, such as the revenue the margin is of, is a supporting fact above and not a consideration)
-    for i, row in enumerate(rows):
-        if (i <= last_total or (heading is not None and i <= heading) or row.kind not in ("line", "subtotal") or not row.label or row.label in seen
-                or not any(_figure(row, col) is not None for col, _i, _m in columns)):
-            continue
-        figures = [f"{iso}: {_figure(row, col) * multiplier:,.0f} yuan" for col, iso, _m in columns if _figure(row, col)]
-        text = f"{row.label}" + (f" ({'; '.join(figures)})" if figures else "")
-        # the label decides, not the figures after it: a tax is three characters ("企业所得税" is five) and the old count of eight letters in the whole text, "yuan" included, lost it
-        if len(re.findall(r"[一-鿿A-Za-z]", row.label)) >= 2:
-            seen.add(row.label)
-            contract.notes.append({"id": f"{account}|note|{len(contract.notes) + 1}", "kind": "other_consideration", "text": text[:NOTE_CHARS], "period": None,
-                                   "sheet": bridge.sheet, "row": row.row})
-    # -- what a person said about the page ------------------------------------------------------------------------------------
-    for line in [x.strip() for x in re.split(r"\n+", str(remarks or "")) if x.strip()]:
-        contract.notes.append({"id": f"{account}|note|{len(contract.notes) + 1}", "kind": "person_remark", "text": line[:NOTE_CHARS], "period": None,
-                               "sheet": None, "origin": "person"})
     # -- a listed item that is the exact sum of the items right under it (or above it) is their total ------------------------------
     # The tax exposure of the real NAV (17,505.9万元) and the four taxes under it (17,095.6 + 299.3 + 106.1 + 4.9) were five items to the writer, and a page said "税务风险敞口…，
     # 另有房产税…、增值税…、印花税…": a reader adding up the list counts the taxes twice (a company-machine run, 2026-12-15, two runs in a row). The tie is found as a statement
@@ -331,6 +313,40 @@ def build_bridge_contract(bridge: Any, kind: str, *, binding: Optional[Dict[str,
         for f in listed:
             if f["id"] in under:
                 f["nested_in"] = under[f["id"]]                      # the parent's id, replaced by its ref below
+    # The writer reads the items under "other considerations" as these notes, and as supporting rows only for the larger ones (1% of the total): the nesting has to be in the
+    # note too. Run on 2026-12-15, five runs of the real NAV: the row marked nested_in was the one large part (所得税), written as "其中"; the three small taxes were notes only
+    # and were listed beside the exposure in all five, once with "重复列示，但此处为单独项目".
+    by_id = {f["id"]: f for f in contract.facts}
+    part_of: Dict[str, str] = {}
+    made_of: Dict[str, List[str]] = {}
+    for f in contract.facts:
+        parent = by_id.get(f.get("nested_in") or "")
+        if parent is not None and f["line"] != parent["line"]:
+            part_of[f["line"]] = parent["line"]
+            if f["line"] not in made_of.setdefault(parent["line"], []):
+                made_of[parent["line"]].append(f["line"])
+    # -- the lines the table does not add: what a sentence may name as a consideration, with its figure ------------------------
+    seen = set()
+    #    (a line between the total and the heading, such as the revenue the margin is of, is a supporting fact above and not a consideration)
+    for i, row in enumerate(rows):
+        if (i <= last_total or (heading is not None and i <= heading) or row.kind not in ("line", "subtotal") or not row.label or row.label in seen
+                or not any(_figure(row, col) is not None for col, _i, _m in columns)):
+            continue
+        figures = [f"{iso}: {_figure(row, col) * multiplier:,.0f} yuan" for col, iso, _m in columns if _figure(row, col)]
+        text = f"{row.label}" + (f" ({'; '.join(figures)})" if figures else "")
+        if row.label in part_of:
+            text += f"; a part of {part_of[row.label]}, not an item of its own: write it under that item, never beside it"
+        elif row.label in made_of:
+            text += f"; made up of {', '.join(made_of[row.label])}"
+        # the label decides, not the figures after it: a tax is three characters ("企业所得税" is five) and the old count of eight letters in the whole text, "yuan" included, lost it
+        if len(re.findall(r"[一-鿿A-Za-z]", row.label)) >= 2:
+            seen.add(row.label)
+            contract.notes.append({"id": f"{account}|note|{len(contract.notes) + 1}", "kind": "other_consideration", "text": text[:NOTE_CHARS], "period": None,
+                                   "sheet": bridge.sheet, "row": row.row})
+    # -- what a person said about the page ------------------------------------------------------------------------------------
+    for line in [x.strip() for x in re.split(r"\n+", str(remarks or "")) if x.strip()]:
+        contract.notes.append({"id": f"{account}|note|{len(contract.notes) + 1}", "kind": "person_remark", "text": line[:NOTE_CHARS], "period": None,
+                               "sheet": None, "origin": "person"})
     # -- short references --------------------------------------------------------------------------------------------------------
     for n, item in enumerate(sorted(contract.facts, key=lambda f: f["id"]), 1):
         item["ref"] = f"F{n}"

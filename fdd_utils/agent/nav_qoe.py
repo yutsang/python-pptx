@@ -26,11 +26,11 @@ _BRIEF = {
                 "一句话涉及两个期间时，每个金额紧跟在它自己的期间后面，只属于某一期的调整项单独写一句并写明期间；调整项的方向用“调增”“调减”，同一句里各项方向必须一致，方向不同的分句写；"
                 "再写各期之间的变化（只用证据里已有的D引用）；表里写有比率（如EBITDA率）时，每一行比率单独写一句，句中写出所有期间和各期的比率，每个比率引用证据里它自己的D，不要把两行比率写在同一句，不要自己算比率，也不要写表里没有的比率；"
                 "解释变动时只描述表内各项的变化（例如“其中某项减少、某项增加”），不要用“由于”“因为”“主要由于”这类原因用语，原因只在证据的notes里有时才写；"
-                "最后写“其他考虑事项”里每个有金额的项目（名称、金额，不足一万元的用元写）并说明它们不计入合计；证据里标有nested_in的项目是那一项的组成部分，写成该项的“其中”，不要当作另一个项目并列。"),
+                "最后写“其他考虑事项”里每个有金额的项目（名称、金额，不足一万元的用元写）并说明它们不计入合计；证据里标有nested_in、或其note写明“a part of”某项的项目，是那一项的组成部分，写成该项的“其中”，不要当作另一个项目并列，也不要再另外列一次。"),
         "NAV": ("这是净资产（NAV）页的评论，表格已在页面上，数字全部来自databook里的那张表。表的结构：从管理层账面净资产出发，加上各项调整，得到调整后的净资产，"
                 "表末的“其他考虑事项”只列出、不计入合计。写法：先写最新日期调整后的净资产，并说明它由账面净资产加调整而来；再写金额较大的几项调整（名称、金额、方向）；"
                 "一句话涉及两个日期时，每个金额紧跟在它自己的日期后面；调整项的方向用“调增”“调减”，同一句里各项方向必须一致，方向不同的分句写；"
-                "最后写“其他考虑事项”里每个有金额的项目（名称、金额，不足一万元的用元写）并说明它们不计入合计；证据里标有nested_in的项目是那一项的组成部分，写成该项的“其中”，不要当作另一个项目并列。"),
+                "最后写“其他考虑事项”里每个有金额的项目（名称、金额，不足一万元的用元写）并说明它们不计入合计；证据里标有nested_in、或其note写明“a part of”某项的项目，是那一项的组成部分，写成该项的“其中”，不要当作另一个项目并列，也不要再另外列一次。"),
         "rule": ("调整的原因、背景和管理层的看法，只在证据的notes里有（包括kind为person_remark的使用者说明）时才写，并引用该note；没有就写进unresolved，不要推测。"
                  "一句只写一件事，所有数字来自证据，不要引用表里没有的数字。"),
     },
@@ -47,13 +47,13 @@ _BRIEF = {
                 "rows in one sentence, do not work out a ratio yourself and do not write one the table does not have; when explaining a change, only describe the changes of the items "
                 "of the table ('of which one item fell and another rose') and do not use 'because', 'due to' or 'mainly owing to': a reason is written only when a note of the evidence "
                 "gives it; last every item under 'other "
-                "considerations' that has an amount (name, amount; an amount below ten thousand written in yuan), saying they are not included in the total; an item the evidence marks nested_in is a part of that item: write it as 'of which' under it, never as another item beside it."),
+                "considerations' that has an amount (name, amount; an amount below ten thousand written in yuan), saying they are not included in the total; an item the evidence marks nested_in, or whose note says 'a part of' another, is a part of that item: write it as 'of which' under it, never as another item beside it and never listed a second time."),
         "NAV": ("This is the commentary of the net assets (NAV) page; the table is already on the page and every figure comes from that table of the databook. "
                 "The table starts from management's net assets, adds the adjustments, and reaches adjusted net assets; 'other considerations' under it are listed and not "
                 "summed. Write: first the adjusted net assets at the latest date and that they are management's net assets plus adjustments; then the larger adjustments "
                 "(name, amount, direction); in a sentence that names two dates put each amount right after its own date; give the direction of adjustments as an increase or a "
                 "decrease only when every item of the sentence moves the same way, and write items that move differently in separate sentences; last every item under "
-                "'other considerations' that has an amount (name, amount; an amount below ten thousand written in yuan), saying they are not included in the total; an item the evidence marks nested_in is a part of that item: write it as 'of which' under it, never as another item beside it."),
+                "'other considerations' that has an amount (name, amount; an amount below ten thousand written in yuan), saying they are not included in the total; an item the evidence marks nested_in, or whose note says 'a part of' another, is a part of that item: write it as 'of which' under it, never as another item beside it and never listed a second time."),
         "rule": ("The reason for an adjustment, its background and management's view are written only when a note of the evidence says them (a note of kind person_remark is "
                  "what a person told you), and the sentence cites that note; otherwise put it in 'unresolved' and do not guess. One fact to a sentence, every figure from the "
                  "evidence, no figure the table does not have."),
