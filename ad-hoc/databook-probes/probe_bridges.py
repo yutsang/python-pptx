@@ -4,6 +4,7 @@
     python ad-hoc/databook-probes/probe_bridges.py <folder> --names     # also print sheet names (they may carry a client's name: do not paste them)
     python ad-hoc/databook-probes/probe_bridges.py <book.xlsx> --why <tab name>   # for one tab: which label matched which class, which had none (labels, no figures)
     python ad-hoc/databook-probes/probe_bridges.py <book.xlsx> --contract         # what the evidence contract makes of each table found (2026-12-14): headers, unit, checks, issues; no row label, no figure
+    python ad-hoc/databook-probes/probe_bridges.py <book.xlsx> --layout [--language english]   # the body of each page without a model (2026-12-15): the schedule of items the page lists from the cells, and how many pages it takes in the template's box. Prints row labels and figures: read it on the machine, do not paste it
     python ad-hoc/databook-probes/probe_bridges.py <folder or book.xlsx> --review # the one command for a reviewer: the code version, --contract, and a verdict per table (exit 0 = nothing to report)
 
 Free and quick (no model): shortlists by labels over the frames of each workbook, reads only the shortlisted tabs, and holds each to its CHECK row
@@ -180,7 +181,42 @@ def review(paths):
     return 1 if bad else 0
 
 
+def layout(paths, language):
+    """What the page's body is from the databook alone: every item the page lists (bold name, figures per period, children) and the pages the template's commentary box
+    holds them in, before a sentence of the model is added. Free. Prints labels and figures."""
+    from pptx import Presentation
+    from fdd_utils.pptx import bridge_slides as BS
+    chinese = BS._chinese(language)
+    template = os.path.join(os.path.dirname(__file__), "..", "..", "fdd_utils", "template.pptx")
+    box = next(shape for shape in Presentation(template).slides[0].shapes if shape.name == "textMainBullets")
+    for i, path in enumerate(paths, 1):
+        try:
+            found = B.locate(path)
+        except Exception as exc:                                                       # noqa: BLE001
+            print(f"book {i}: UNREADABLE {type(exc).__name__}: {str(exc)[:160]}")
+            continue
+        for kind, bridge in found.bridges.items():
+            schedule = BS.item_schedule(bridge, language)
+            print(f"book {i} {kind}: unit {bridge.unit!r}, {sum(1 for part in schedule if part['type'] == 'item')} item(s)")
+            for part in schedule:
+                head = {"heading": "", "note": "  ", "item": "  ", "child": "      "}[part["type"]]
+                print(f"  {head}[{part['type']}] " + (part["no"] + ". " if part["no"] else "") + part["lead"] + ("：" if chinese else ": ") * bool(part["lead"] and part["text"]) + part["text"])
+            plan = BS._plan([], schedule, chinese)
+            pages, left_out = BS._paginate(plan, box, chinese)
+            heights = BS._paragraph_heights_pt(plan, box, chinese)
+            room = BS._room_pt(box)
+            used, at = [], 0
+            for page in pages:
+                used.append(sum(heights[at:at + len(page)]))
+                at += len(page)
+            print(f"  the schedule alone: {len(pages)} page(s), {', '.join(f'{u:.0f} of {room:.0f} pt' for u in used)} (the model's sentences come before it and take room of their own)"
+                  + (f"; left out: {left_out}" if left_out else ""))
+
+
 def main(argv):
+    if "--layout" in argv:
+        language = argv[argv.index("--language") + 1] if "--language" in argv else "chinese"
+        return layout(books([a for a in argv if not a.startswith("--") and a != language]), language) or 0
     if "--why" in argv:
         i = argv.index("--why")
         return explain(argv[0], " ".join(argv[i + 1:]))

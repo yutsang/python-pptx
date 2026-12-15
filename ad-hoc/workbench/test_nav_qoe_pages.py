@@ -471,6 +471,20 @@ class Drawing(unittest.TestCase):
     def add_again_findings(self, added, code="BRIDGE_COMMENTARY_TRIMMED"):
         return sorted({c for c, _sev, _msg in NQ.findings_for(self.located, added) if c == code})
 
+    def test_the_layout_probe_prints_the_schedule_and_the_pages_it_takes_without_a_model(self):
+        """`probe_bridges.py <book> --layout`: the free way to see the body of the pages from the real databook (a reviewer on the machine that has it runs it)."""
+        import contextlib
+        import io
+        sys.path.insert(0, str(HERE.parent / "databook-probes"))
+        import probe_bridges as P
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            P.layout([os.path.join(self.dir, "book.xlsx")], "english")
+        text = out.getvalue()
+        self.assertIn("[item] 1. Impairment of receivables: FY1: (40); FY2: 10; YTD: 5", text)
+        self.assertIn("[note] The items below are listed only", text)
+        self.assertEqual(text.count("the schedule alone: 1 page(s)"), 2, "one line a table, with the points it takes of the box's room")
+
     def test_a_page_whose_box_has_room_leaves_nothing_out(self):
         added = self.add(language="english", commentary={"QoE": ["Headline.", "One sentence."]})
         self.assertEqual([a["left_out"] for a in added], [[], []])
