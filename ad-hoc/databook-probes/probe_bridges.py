@@ -4,7 +4,7 @@
     python ad-hoc/databook-probes/probe_bridges.py <folder> --names     # also print sheet names (they may carry a client's name: do not paste them)
     python ad-hoc/databook-probes/probe_bridges.py <book.xlsx> --why <tab name>   # for one tab: which label matched which class, which had none (labels, no figures)
     python ad-hoc/databook-probes/probe_bridges.py <book.xlsx> --contract         # what the evidence contract makes of each table found (2026-12-14): headers, unit, checks, issues; no row label, no figure
-    python ad-hoc/databook-probes/probe_bridges.py <book.xlsx> --layout [--language english]   # the body of each page without a model (2026-12-15): the schedule of items the page lists from the cells, and how many pages it takes in the template's box. Prints row labels and figures: read it on the machine, do not paste it
+    python ad-hoc/databook-probes/probe_bridges.py <book.xlsx> --layout [--language english] [--template T.pptx]   # the body of each page without a model (2026-12-15): the schedule of items the page lists from the cells, and how many pages it takes in the template's box. Prints row labels and figures: read it on the machine, do not paste it
     python ad-hoc/databook-probes/probe_bridges.py <folder or book.xlsx> --review # the one command for a reviewer: the code version, --contract, and a verdict per table (exit 0 = nothing to report)
 
 Free and quick (no model): shortlists by labels over the frames of each workbook, reads only the shortlisted tabs, and holds each to its CHECK row
@@ -181,13 +181,13 @@ def review(paths):
     return 1 if bad else 0
 
 
-def layout(paths, language):
+def layout(paths, language, template=None):
     """What the page's body is from the databook alone: every item the page lists (bold name, figures per period, children) and the pages the template's commentary box
     holds them in, before a sentence of the model is added. Free. Prints labels and figures."""
     from pptx import Presentation
     from fdd_utils.pptx import bridge_slides as BS
     chinese = BS._chinese(language)
-    template = os.path.join(os.path.dirname(__file__), "..", "..", "fdd_utils", "template.pptx")
+    template = template or os.path.join(os.path.dirname(__file__), "..", "..", "fdd_utils", "template.pptx")          # the machine's own, which is not in the repo
     box = next(shape for shape in Presentation(template).slides[0].shapes if shape.name == "textMainBullets")
     for i, path in enumerate(paths, 1):
         try:
@@ -216,7 +216,8 @@ def layout(paths, language):
 def main(argv):
     if "--layout" in argv:
         language = argv[argv.index("--language") + 1] if "--language" in argv else "chinese"
-        return layout(books([a for a in argv if not a.startswith("--") and a != language]), language) or 0
+        template = argv[argv.index("--template") + 1] if "--template" in argv else None
+        return layout(books([a for a in argv if not a.startswith("--") and a not in (language, template)]), language, template) or 0
     if "--why" in argv:
         i = argv.index("--why")
         return explain(argv[0], " ".join(argv[i + 1:]))

@@ -479,7 +479,7 @@ class Drawing(unittest.TestCase):
         import probe_bridges as P
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            P.layout([os.path.join(self.dir, "book.xlsx")], "english")
+            P.layout([os.path.join(self.dir, "book.xlsx")], "english", self.template)
         text = out.getvalue()
         self.assertIn("[item] 1. Impairment of receivables: FY1: (40); FY2: 10; YTD: 5", text)
         self.assertIn("[note] The items below are listed only", text)
