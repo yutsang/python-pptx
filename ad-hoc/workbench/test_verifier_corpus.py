@@ -36,7 +36,7 @@ sys.path.insert(0, str(HERE))
 from fdd_utils.ai import claims as cl  # noqa: E402
 from test_claims import P1, P2, build, ref  # noqa: E402  (the fixture helpers only: no test class is taken over)
 from fdd_utils.ai import bridge_contract as BC  # noqa: E402
-from test_bridge_contract import bridge, interleaved_rows  # noqa: E402  (the QoE table of agent.nav_qoe, made by hand)
+from test_bridge_contract import bridge, interleaved_rows, row  # noqa: E402  (the QoE table of agent.nav_qoe, made by hand)
 
 Case = namedtuple("Case", "id source fixture text cites periods want kind extra")
 
@@ -130,6 +130,21 @@ def _qoe_with_a_named_total():
     return rows
 
 
+def _nav_with_a_listed_premium_and_small_items():
+    """The NAV's "other considerations" as the real page has them: a premium that adds, and items that take away, two of them far below 1% of the net assets."""
+    rows = [row(4, "Net assets per management", (313468,)), row(5, "Adjustments", (None,), "header"), row(6, "Impairment of receivables", (-4118,)),
+            row(7, "Cut-off of taxes", (-216,)), row(8, "Adjusted net assets", (309134,), "subtotal"), row(9, "Other considerations", (None,), "header"),
+            row(10, "目标物业的溢价", (278278,)), row(11, "固定资产账面价值", (-0.116,)), row(12, "长期待摊费用", (-962,))]
+    return BC.build_bridge_contract(bridge("NAV", rows=rows, periods={"D": "2025-07-31"}), "NAV")
+
+
+def _qoe_with_two_adjustments_of_one_size_and_opposite_signs():
+    """The real QoE's: an impairment of 411.8万元 and the same sum added back, and a cut-off of 43.2万元, so that the amount alone does not say which line a word is on."""
+    rows = [row(4, "报告EBITDA", (11117,)), row(5, "调整", (None,), "header"), row(6, "计提应收账款坏账减值", (-4118,)), row(7, "还原无法收回的租户租金及物管费", (4118,)),
+            row(8, "税金及附加截止性调整及补计提", (432,)), row(9, "正常化调整后EBITDA", (11549,), "subtotal")]
+    return BC.build_bridge_contract(bridge("QoE", rows=rows, periods={"D": "2025-07-31"}), "QoE")
+
+
 def _qoe_with_a_wrong_ratio():
     rows = interleaved_rows()
     next(r for r in rows if r.label == "Normalised EBITDA margin").values = {"D": 0.2, "E": 0.129, "F": 0.118}     # the cell says 20.0%, the two rows it divides give 10.2%
@@ -142,6 +157,8 @@ CASH_THREE = (("银行存款", {P1: 4_000_000, P2: 4_570_000}), ("其他货币�
 FIXTURES = {
     "qoe_ratios": lambda: BC.build_bridge_contract(bridge(rows=interleaved_rows()), "QoE"),
     "qoe_named_total": lambda: BC.build_bridge_contract(bridge(rows=_qoe_with_a_named_total()), "QoE"),
+    "nav_listed": _nav_with_a_listed_premium_and_small_items,
+    "qoe_opposite_twins": _qoe_with_two_adjustments_of_one_size_and_opposite_signs,
     "qoe_ratio_that_is_not_its_inputs": lambda: BC.build_bridge_contract(bridge(rows=_qoe_with_a_wrong_ratio()), "QoE"),
     "tax": _tax,
     "ar_policy_notes": lambda: build(notes=["房屋建筑物按直线法20年折旧，预计净残值率10%；土地使用权按直线法20年摊销，预计净残值率5.75%。", "本公司按预期信用损失模型计提坏账准备"]),
@@ -315,6 +332,32 @@ CASES = [
          (("fact", QP24, "Impairment of receivables"), ("fact", QP24, "Cut-off accruals")), [QP24], refused("SIGN_ERROR")),
     case("adjustments_of_both_signs_called_a_reduction", R_PAGES, "qoe_ratios", "2024年度Impairment of receivables 1.0万元，Other accounting adjustment 0.5万元，均为调减项。",
          (("fact", QP24, "Impairment of receivables"), ("fact", QP24, "Other accounting adjustment")), [QP24], refused("DIRECTION_UNSUPPORTED")),
+    # a sentence of both signs is backed word by word (cfd4a05, 2026-12-15: the page's considerations sentence refused in four of five runs, the QoE adjustments in one, all right):
+    # each 调增/调减 on the line it names, whose own figure has that sign; one word that does not fit and the whole sentence is checked as before
+    case("each_direction_word_on_a_line_of_its_sign_in_the_considerations", R_PAGES, "nav_listed",
+         "截至2025年7月31日，表末“其他考虑事项”列示目标物业的溢价27,827.8万元，调减固定资产账面价值116元、调减长期待摊费用96.2万元，不计入合计。",
+         (("fact", "2025-07-31", "目标物业的溢价"), ("fact", "2025-07-31", "固定资产账面价值"), ("fact", "2025-07-31", "长期待摊费用")), ["2025-07-31"], verified()),
+    case("a_reduction_word_on_a_line_that_adds", R_PAGES, "nav_listed", "截至2025年7月31日，表末“其他考虑事项”列示调减目标物业的溢价27,827.8万元。",
+         (("fact", "2025-07-31", "目标物业的溢价"),), ["2025-07-31"], refused("DIRECTION_UNSUPPORTED")),
+    case("an_addition_word_on_a_line_that_takes_away", R_PAGES, "nav_listed", "截至2025年7月31日，表末“其他考虑事项”列示调增固定资产账面价值116元。",
+         (("fact", "2025-07-31", "固定资产账面价值"),), ["2025-07-31"], refused("DIRECTION_UNSUPPORTED")),
+    case("one_word_right_and_one_wrong_backs_neither", R_PAGES, "nav_listed", "截至2025年7月31日，表末“其他考虑事项”列示调减固定资产账面价值116元、调增长期待摊费用96.2万元。",
+         (("fact", "2025-07-31", "固定资产账面价值"), ("fact", "2025-07-31", "长期待摊费用")), ["2025-07-31"], refused("DIRECTION_UNSUPPORTED")),
+    case("a_reduction_word_with_no_line_named", R_PAGES, "nav_listed", "截至2025年7月31日，表末“其他考虑事项”列示的项目中，调减116元。",
+         (("fact", "2025-07-31", "固定资产账面价值"),), ["2025-07-31"], refused("DIRECTION_UNSUPPORTED")),
+    case("adjustments_of_both_signs_each_word_on_its_line", R_PAGES, "qoe_ratios",
+         "2024年度调增Impairment of receivables 1.0万元，调增Cut-off accruals 2.0万元，调减Other accounting adjustment 0.5万元。",
+         (("fact", QP24, "Impairment of receivables"), ("fact", QP24, "Cut-off accruals"), ("fact", QP24, "Other accounting adjustment")), [QP24], verified()),
+    case("adjustments_of_both_signs_the_words_swapped", R_PAGES, "qoe_ratios", "2024年度调减Impairment of receivables 1.0万元，调增Other accounting adjustment 0.5万元。",
+         (("fact", QP24, "Impairment of receivables"), ("fact", QP24, "Other accounting adjustment")), [QP24], refused("DIRECTION_UNSUPPORTED")),
+    case("an_impairment_and_its_reversal_of_one_size_each_word_on_its_line", R_PAGES, "qoe_opposite_twins",
+         "2025年1-7月，其中调增税金及附加截止性调整及补计提43.2万元，调增还原无法收回的租户租金及物管费411.8万元，调减计提应收账款坏账减值411.8万元。",
+         (("fact", "2025-07-31", "税金及附加截止性调整及补计提"), ("fact", "2025-07-31", "还原无法收回的租户租金及物管费"), ("fact", "2025-07-31", "计提应收账款坏账减值")),
+         ["2025-07-31"], verified()),
+    case("an_impairment_and_its_reversal_with_the_words_swapped", R_PAGES, "qoe_opposite_twins",
+         "2025年1-7月，其中调增税金及附加截止性调整及补计提43.2万元，调减还原无法收回的租户租金及物管费411.8万元，调增计提应收账款坏账减值411.8万元。",
+         (("fact", "2025-07-31", "税金及附加截止性调整及补计提"), ("fact", "2025-07-31", "还原无法收回的租户租金及物管费"), ("fact", "2025-07-31", "计提应收账款坏账减值")),
+         ["2025-07-31"], refused("DIRECTION_UNSUPPORTED")),
 ]
 
 

@@ -1223,6 +1223,31 @@ def _placement_uncertain(text: str, w: Dict[str, Any], c_start: int, c_end: int)
     return False
 
 
+def _adjustment_words_bound(text: str, bound: List[Tuple[Dict[str, Any], Dict[str, Any]]]) -> set:
+    """The signs a sentence's 调增/调减 are backed by when EVERY such word sits on an amount the sentence names by its line and that line's own figure has that sign:
+    "调减固定资产账面价值116元，调减长期待摊费用96.2万元" on two lines of the table that are -116 yuan and -962,000 yuan. Each word is read with the amount after it, up to the next
+    comma, full stop or direction word; the line must be named between the word and the amount or just before the word; one word that sits on nothing, or on a line of
+    the other sign, and the set is empty (the sentence is checked as it was). `bound` is (amount span, the fact it was matched to)."""
+    words = list(re.finditer("|".join(_ADJUST_WORDS), text))
+    if not words:
+        return set()
+    out = set()
+    for k, m in enumerate(words):
+        cut = re.search(r"[，,；;。]", text[m.end():])
+        stop = m.end() + cut.start() if cut else len(text)
+        if k + 1 < len(words):
+            stop = min(stop, words[k + 1].start())
+        hit = next(((sp, src) for sp, src in sorted(bound, key=lambda b: b[0]["start"]) if m.end() <= sp["start"] < stop and src.get("value") is not None), None)
+        want = 1 if m.group(0) == "调增" else -1
+        if hit is None or _sign(hit[1]["value"]) != want:
+            return set()
+        core = re.sub(r"^(?:调增|调减)", "", _bare(hit[1].get("line")))
+        if len(core) < 2 or core not in text[max(0, m.start() - len(core) - 1):hit[0]["end"]]:
+            return set()
+        out.add(want)
+    return out
+
+
 def verify_directions(text: str, line_names: List[str], amount_truths: List[Dict[str, Any]],
                       share_truths: List[Dict[str, Any]],
                       percent_kinds: Optional[List[Tuple[int, str]]] = None,
@@ -2532,6 +2557,9 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
             lines_cited = {_sign(f["value"]) for f in cited_facts if f.get("role") == ROLE_COMPONENT and f.get("value") is not None and _sign(f["value"])}
             if len(lines_cited) == 1:
                 note_signs = note_signs | lines_cited
+            # a sentence of both signs ("调增税金…43.2万元，调减计提…411.8万元", or "溢价…，调减固定资产账面价值-116元") is backed word by word: each 调增/调减 on the line it names,
+            # whose own figure has that sign. Five runs of cfd4a05 (2026-12-15): the page's considerations sentence refused in four, the QoE adjustments in one, all right.
+            note_signs = note_signs | _adjustment_words_bound(text, [(sp, src) for sp, src, _h in matched_sources])
         counter ={a for n in contract.notes for m in re.finditer(r"对方科目[：:]([^）)；;]+)", str(n.get("text") or ""))
                    for a in re.split(r"[、,，]", m.group(1)) if a.strip()}
         counter |= {str(f.get("from_account")) for f in contract.facts if f.get("from_account")}
