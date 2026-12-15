@@ -22,7 +22,7 @@ _BRIEF = {
     "Chi": {
         "QoE": ("这是盈利质量分析（QoE）页的评论，表格已在页面上，数字全部来自databook里的那张表。表的结构：从报告的EBITDA出发，加上管理层判断的各项调整，得到调整后的EBITDA，"
                 "表末的“其他考虑事项”只列出、不计入合计。写法：先写最近一期调整后的EBITDA，并说明它由报告数加调整而来；再写金额较大的几项调整（名称、金额、方向）；"
-                "再写各期之间的变化（只用证据里已有的D引用）；表里写出的比率（如EBITDA率）是证据里的D引用，写各期的数值时引用它，不要自己算比率，也不要写表里没有的比率；"
+                "再写各期之间的变化（只用证据里已有的D引用）；表里写有比率（如EBITDA率）时，用单独一句写出各期的比率，每个比率引用证据里它自己的D，不要自己算比率，也不要写表里没有的比率；"
                 "最后写“其他考虑事项”里的项目（名称、金额）并说明它们不计入合计。"),
         "NAV": ("这是净资产（NAV）页的评论，表格已在页面上，数字全部来自databook里的那张表。表的结构：从管理层账面净资产出发，加上各项调整，得到调整后的净资产，"
                 "表末的“其他考虑事项”只列出、不计入合计。写法：先写最新日期调整后的净资产，并说明它由账面净资产加调整而来；再写金额较大的几项调整（名称、金额、方向）；"
@@ -34,8 +34,9 @@ _BRIEF = {
         "QoE": ("This is the commentary of the quality of earnings (QoE) page; the table is already on the page and every figure comes from that table of the databook. "
                 "The table starts from reported EBITDA, adds the adjustments management judged, and reaches adjusted EBITDA; 'other considerations' under it are listed and "
                 "not summed. Write: first the latest adjusted EBITDA and that it is reported EBITDA plus adjustments; then the larger adjustments (name, amount, direction); "
-                "then the change between periods (only the D references the evidence already has); a ratio the table states (an EBITDA margin) is a D reference of the evidence: "
-                "quote it for each period citing that D, do not work out a ratio yourself and do not write one the table does not have; last the items under 'other "
+                "then the change between periods (only the D references the evidence already has); when the table states a ratio (an EBITDA margin), "
+                "give the ratio of each period in a sentence of its own, each citing that ratio's own D of the evidence; do not work out a ratio yourself and do not write one the table "
+                "does not have; last the items under 'other "
                 "considerations' (name, amount), saying they are not included in the total."),
         "NAV": ("This is the commentary of the net assets (NAV) page; the table is already on the page and every figure comes from that table of the databook. "
                 "The table starts from management's net assets, adds the adjustments, and reaches adjusted net assets; 'other considerations' under it are listed and not "
