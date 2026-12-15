@@ -148,6 +148,8 @@ def _set_runs(shape: Any, lines: Sequence[str]) -> None:
             paragraph.text = line
 
 
+_A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+_BULLET_CHOICE = {_A + name for name in ("buNone", "buAutoNum", "buChar", "buBlip")}
 _NOT_SUMMED = {"zh": "以下项目仅列示，不计入上述合计。", "en": "The items below are listed only and are not included in the total above."}
 _NO_AMOUNT = {"zh": "各期均无金额", "en": "no amount in any period"}
 
@@ -420,9 +422,13 @@ def _write_commentary(shape: Any, plan: Sequence[Dict[str, Any]], chinese: bool)
         if spec["kind"] == "heading":
             paragraph.space_before = Pt(4)
         if spec.get("nobullet"):
+            # The company's commentary box has `<a:buFont Wingdings/><a:buChar §/>` in its own pPr and every paragraph here is a copy of it. buNone put beside the buChar is two of the
+            # schema's one bullet choice (buNone | buAutoNum | buChar | buBlip): PowerPoint asked to repair the deck and the squares stayed (photos of the pages, 2026-12-15, after
+            # 5cbb9ad, which had added buNone to a fixture that had no bullet in it). The template's own choice is taken out first, so the one that is left is ours and in its place.
             pPr = paragraph._p.get_or_add_pPr()
-            if pPr.find("{http://schemas.openxmlformats.org/drawingml/2006/main}buNone") is None:
-                pPr.insert_element_before(parse_xml('<a:buNone xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"/>'), "a:tabLst", "a:defRPr", "a:extLst")
+            for old in [c for c in pPr if c.tag in _BULLET_CHOICE]:
+                pPr.remove(old)
+            pPr.insert_element_before(parse_xml('<a:buNone xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"/>'), "a:tabLst", "a:defRPr", "a:extLst")
 
 
 def _size_commentary(shape: Any, chinese: bool) -> None:

@@ -40,8 +40,9 @@ from test_bridges import build  # noqa: E402
 TEMPLATE = ROOT / "fdd_utils" / "template.pptx"
 
 
-def make_template(path: str, drop: str = "") -> str:
-    """A first slide with the five shapes the pages are cloned from, named as the real template names them, on a layout that has placeholders of its own."""
+def make_template(path: str, drop: str = "", bullets: bool = False) -> str:
+    """A first slide with the five shapes the pages are cloned from, named as the real template names them, on a layout that has placeholders of its own. `bullets`: the
+    commentary box's paragraph carries the square bullet the company's template gives it (Wingdings \"§\" in its own pPr); the local template has none."""
     prs = Presentation()
     slide = prs.slides.add_slide(prs.slide_layouts[0])
     for placeholder in list(slide.shapes):
@@ -58,6 +59,14 @@ def make_template(path: str, drop: str = "") -> str:
             # in it hid that the commentary of a page came out with no size of its own, so at the default 18 pt where every other page's is 9
             end = box.text_frame.paragraphs[0]._p.get_or_add_endParaRPr()
             end.set("sz", "217")
+            if bullets:
+                from pptx.oxml import parse_xml
+                ns = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"'
+                pPr = box.text_frame.paragraphs[0]._p.get_or_add_pPr()
+                pPr.set("marL", "171450")
+                pPr.set("indent", "-171450")
+                pPr.append(parse_xml(f'<a:buFont {ns} typeface="Wingdings" pitchFamily="2" charset="2"/>'))
+                pPr.append(parse_xml(f'<a:buChar {ns} char="&#167;"/>'))
             continue
         run = box.text_frame.paragraphs[0].add_run()
         run.text = f"template {name}"
@@ -520,6 +529,32 @@ class Drawing(unittest.TestCase):
                 self.assertIn("buNone", names, paragraph.text)
                 before = [names.index(n) for n in ("lnSpc", "spcBef", "spcAft") if n in names]
                 self.assertTrue(all(i < names.index("buNone") for i in before), f"schema order: {names}")
+
+    def test_a_template_that_already_gives_the_paragraph_a_bullet_ends_with_one_bullet_choice_and_not_two(self):
+        """2026-12-15, photos IMG_0824-0826: the deck made with buNone asked PowerPoint to repair it, and every line still had its "■". The company's commentary box carries
+        `<a:buFont Wingdings/><a:buChar §/>` in its own pPr, every paragraph is a copy of that one, and buNone was added beside the buChar: two of the schema's bullet choice
+        (buNone | buAutoNum | buChar | buBlip) in one pPr, which PowerPoint refuses and repairs by dropping what it cannot read. The local template has no bullet, so the test above
+        could not see it; this one gives the box the company's."""
+        from lxml import etree
+        self.template = make_template(os.path.join(self.dir, "bulleted.pptx"), bullets=True)
+        shutil.copy(self.template, self.deck)
+        self.add(language="english", commentary={"QoE": ["Headline.", "A sentence of the model."]})
+        local = lambda c: etree.QName(c).localname                      # noqa: E731
+        choice = {"buNone", "buAutoNum", "buChar", "buBlip"}
+        order = ["lnSpc", "spcBef", "spcAft", "buClrTx", "buClr", "buSzTx", "buSzPct", "buSzPts", "buFontTx", "buFont", "buNone", "buAutoNum", "buChar", "buBlip", "tabLst", "defRPr", "extLst"]
+        seen = {"sentence": 0, "schedule": 0}
+        for paragraph in self.paragraphs(1):
+            names = [local(c) for c in paragraph._p.pPr]
+            bullet = [n for n in names if n in choice]
+            self.assertEqual(len(bullet), 1, f"{paragraph.text!r}: {names}")
+            self.assertEqual(names, sorted(names, key=order.index), f"schema order: {names}")
+            if paragraph.text == "A sentence of the model.":
+                self.assertEqual(bullet, ["buChar"], "the sentence keeps the template's square")
+                seen["sentence"] += 1
+            else:
+                self.assertEqual(bullet, ["buNone"], paragraph.text)
+                seen["schedule"] += 1
+        self.assertTrue(seen["sentence"] and seen["schedule"], seen)
 
     def test_a_tax_exposure_item_gets_the_fixed_sentence_with_the_taxes_it_adds_up_from(self):
         """The owner, 2026-12-15: the tax analysis is the same as the project team's, only the taxes differ, so it is written in the code. The taxes are the labels of the lines the
