@@ -201,7 +201,8 @@ def layout(paths, language, template=None):
             print(f"book {i} {kind}: unit {bridge.unit!r}, {sum(1 for part in schedule if part['type'] == 'item')} item(s)")
             for part in schedule:
                 head = {"heading": "", "note": "  ", "item": "  ", "child": "      "}[part["type"]]
-                print(f"  {head}[{part['type']}] " + (part["no"] + ". " if part["no"] else "") + part["lead"] + ("：" if chinese else ": ") * bool(part["lead"] and part["text"]) + part["text"])
+                print(f"  {head}[{part['type']}] " + (part["no"] + ". " if part["no"] else "") + part["lead"] + ("：" if chinese else ": ") * bool(part["lead"] and part["text"]) + part["text"]
+                  + (("。" if chinese else ". ") + part["why"] if part.get("why") else ""))
             plan = BS._plan([], schedule, chinese)
             pages, left_out = BS._paginate(plan, box, chinese)
             heights = BS._paragraph_heights_pt(plan, box, chinese)

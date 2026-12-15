@@ -504,6 +504,61 @@ class Drawing(unittest.TestCase):
         self.assertIn("not been generated", nav)
         self.assertIn("Property valuation premium: 500", nav, "the schedule is on the page without a sentence of a model")
 
+    def test_the_schedules_lines_have_no_bullet_and_the_models_sentences_keep_the_templates_with_a_hanging_indent(self):
+        """The company's template puts a square bullet on every paragraph of the commentary box (photos of the pages in PowerPoint, 2026-12-15: "■ 1. 计提应收账款..."), the local
+        one has none, so the schedule's lines are given `buNone` explicitly, in the place the schema wants it, and a sentence of the model hangs 0.15 in under its bullet."""
+        from lxml import etree
+        self.add(language="english", commentary={"QoE": ["Headline.", "A sentence of the model."]})
+        paragraphs = self.paragraphs(1)
+        local = lambda c: etree.QName(c).localname                      # noqa: E731
+        for paragraph in paragraphs:
+            names = [local(c) for c in paragraph._p.pPr]
+            if paragraph.text == "A sentence of the model.":
+                self.assertNotIn("buNone", names, "the sentence keeps the template's bullet")
+                self.assertEqual((paragraph._p.pPr.get("marL"), paragraph._p.pPr.get("indent")), (str(int(Inches(0.15))), str(int(-Inches(0.15)))))
+            else:
+                self.assertIn("buNone", names, paragraph.text)
+                before = [names.index(n) for n in ("lnSpc", "spcBef", "spcAft") if n in names]
+                self.assertTrue(all(i < names.index("buNone") for i in before), f"schema order: {names}")
+
+    def test_a_tax_exposure_item_gets_the_fixed_sentence_with_the_taxes_it_adds_up_from(self):
+        """The owner, 2026-12-15: the tax analysis is the same as the project team's, only the taxes differ, so it is written in the code. The taxes are the labels of the lines the
+        item adds up from (the hidden ones too, which the QoE's tax lines are), joined as the team joins them."""
+        bridge = self.located.bridges["QoE"]
+        by_label = {r.label: r for r in bridge.rows}
+        by_label["Non-recurring revenue"].label = "Potential tax risk"
+        original = bridge.rows_adding_up_to
+        with mock.patch.object(bridge, "rows_adding_up_to", side_effect=lambda total_row: [6, 7, 8] if total_row == 11 else original(total_row)):
+            english = [p for p in BS.item_schedule(bridge, "english") if p["type"] == "item"]
+            chinese = [p for p in BS.item_schedule(bridge, "chinese") if p["type"] == "item"]
+        self.assertEqual([p["why"] for p in english][:2], ["", ""], "an ordinary item has none")
+        self.assertEqual(english[2]["why"], "During the due diligence period the target company's tax exposure mainly relates to "
+                                            "Impairment of receivables, Cut-off accruals and Detail kept out of the table; see the key tax findings.")
+        self.assertEqual(chinese[2]["why"], "尽调期间，目标公司主要存在Impairment of receivables、Cut-off accruals以及Detail kept out of the table的税务风险敞口，详见税务主要发现。")
+        self.assertEqual(BS._joined(["房产税", "增值税"], True), "房产税以及增值税")
+        self.assertEqual(BS._joined(["房产税"], True), "房产税")
+        with mock.patch.object(bridge, "rows_adding_up_to", side_effect=lambda total_row: [6, 7, 8] if total_row == 11 else original(total_row)):
+            self.add(language="english", commentary={"QoE": ["Headline.", "A sentence."]})
+        item = next(p for p in self.paragraphs(1) if p.text.startswith("3. Potential tax risk"))
+        self.assertIn("FY1: (25); YTD: 10. During the due diligence period", item.text, "in the same paragraph, after the figures")
+
+    def test_an_item_with_no_line_under_it_that_holds_a_figure_gets_no_sentence(self):
+        bridge = self.located.bridges["QoE"]
+        {r.label: r for r in bridge.rows}["Non-recurring revenue"].label = "Tax exposure"
+        original = bridge.rows_adding_up_to
+        with mock.patch.object(bridge, "rows_adding_up_to", side_effect=lambda total_row: [] if total_row == 11 else original(total_row)):
+            self.assertEqual([p["why"] for p in BS.item_schedule(bridge, "english") if p["type"] == "item"], ["", "", ""])
+
+    def test_a_box_about_nine_tenths_full_by_the_measure_is_one_page(self):
+        """A photo of the pages in PowerPoint (2026-12-15): the measure said 270 pt and the render came to 267, and at a safety factor of 1.15 the seventh item went alone on a second
+        page with 0.7 in of the box unused."""
+        from pptx.util import Inches as _I
+        box = SimpleNamespace(width=_I(4.78), height=_I(4.6))
+        plan = [{"kind": "line", "runs": [(f"Sentence {n}.", False, False)], "marL": 0.0, "hang": 0.0, "name": str(n)} for n in range(20)]
+        with mock.patch.object(BS, "_paragraph_heights_pt", return_value=[14.8] * 20), mock.patch.object(BS, "_room_pt", return_value=BS._COMMENTARY_SAFETY and 330.0 / BS._COMMENTARY_SAFETY):
+            pages, left_out = BS._paginate(plan, box, False)
+        self.assertEqual((len(pages), left_out), (1, []), "296 pt in a box of 330 pt")
+
     def test_a_page_whose_box_has_room_leaves_nothing_out(self):
         added = self.add(language="english", commentary={"QoE": ["Headline.", "One sentence."]})
         self.assertEqual([a["left_out"] for a in added], [[], []])

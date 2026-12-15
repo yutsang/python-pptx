@@ -19,6 +19,7 @@ moving slides in the saved deck, which this file does not do (the generator's sl
 from __future__ import annotations
 
 import copy
+import re
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence
 
@@ -187,6 +188,37 @@ def _item_text(row: Any, bridge: Any, language: str) -> str:
     return ""
 
 
+#: the item of the table that says the tax exposure, and the sentence the team's own pages put under it, which is the same from one project to the next: only the taxes differ
+#: (QoE: 尽调期间，目标公司主要存在房产税、增值税以及印花税的税务风险敞口。详见税务主要发现). The owner's word, 2026-12-15: "两个的税务都和原本项目组的差不多，只是涉及的税项可能有分别，
+#: 分析是死的，可以写死". The taxes are the labels of the lines the item adds up from (hidden ones too), so no figure and no tax is the page's own.
+_TAX_RISK = re.compile(r"税务风险|税务敞口|税项风险|tax\s+(?:risk|exposure)", re.I)
+_TAX_NOTE = {"zh": "尽调期间，目标公司主要存在{names}的税务风险敞口，详见税务主要发现。",
+             "en": "During the due diligence period the target company's tax exposure mainly relates to {names}; see the key tax findings."}
+
+
+def _joined(names: Sequence[str], chinese: bool) -> str:
+    """`房产税、增值税以及印花税` as the team writes it; `property tax, VAT and stamp duty` in English."""
+    if len(names) == 1:
+        return names[0]
+    return ("、".join(names[:-1]) + "以及" + names[-1]) if chinese else (", ".join(names[:-1]) + " and " + names[-1])
+
+
+def _tax_note(row: Any, bridge: Any, language: str) -> str:
+    """The fixed sentence for a tax-exposure item, with the taxes read from the lines it adds up from; "" for any other item or when it has no line under it that holds a figure."""
+    if not _TAX_RISK.search(row.label or ""):
+        return ""
+    by_row = {r.row: r for r in bridge.rows}
+    names: List[str] = []
+    for leaf in bridge.rows_adding_up_to(row.row) or []:
+        line = by_row.get(leaf)
+        if line is not None and line.label and any(v for v in line.values.values()) and line.label.strip() not in names:
+            names.append(line.label.strip())
+    if not names:
+        return ""
+    chinese = _chinese(language)
+    return _TAX_NOTE["zh" if chinese else "en"].format(names=_joined(names, chinese))
+
+
 def item_schedule(bridge: Any, language: str = "english") -> List[Dict[str, str]]:
     """The commentary of a page that does not need a model: every item of the table that has a note number (and every line with an amount under 'other considerations',
     numbered or not), under the heading of its section, in the table's order, with the figures of its own cells (the team's pages are written this way: 示意性会计调整 / 1. 计提应收账款坏账减值：... / 其他考虑事项 / 5. ...). Paragraphs, each {"type": "heading" | "note" | "item"
@@ -223,7 +255,7 @@ def item_schedule(bridge: Any, language: str = "english") -> List[Dict[str, str]
             if under_considerations:
                 out.append({"type": "note", "no": "", "lead": "", "text": _NOT_SUMMED["zh" if chinese else "en"]})
             opened = True
-        out.append({"type": "item", "no": row.note, "lead": row.label, "text": text})
+        out.append({"type": "item", "no": row.note, "lead": row.label, "text": text, "why": _tax_note(row, bridge, language)})
         if row.kind == "subtotal":
             for leaf in bridge.rows_adding_up_to(row.row) or []:
                 child = by_row.get(leaf)
@@ -237,10 +269,12 @@ def item_schedule(bridge: Any, language: str = "english") -> List[Dict[str, str]
 
 
 #: PowerPoint's own line breaks are not known here (CLAUDE.md: only real PowerPoint knows where lines break), so the room the box has is cut by this much before the
-#: page is judged full. 1.15 is the factor the first sample of the text-height constants passed at (a second, differently shaped text hit 101%); one sample of the box
-#: with the company's fonts decides nothing, so what was left out is said in the delivery (BRIDGE_COMMENTARY_TRIMMED) and not hidden.
-_COMMENTARY_SAFETY = 1.15
-_ITEM_INDENT_IN, _CHILD_INDENT_IN, _CHILD_HANG_IN = 0.2, 0.4, 0.15
+#: page is judged full. One real sample decides it (a photo of the pages in PowerPoint on the company's template, 2026-12-15, Chinese): the schedule of the QoE with the
+#: placeholder line came out 267 pt against 270 pt measured here, a 1% error. At 1.15 (the factor a first sample of the text-height constants passed at, before a second
+#: hit 101%) the seventh item went alone on a second page with 0.7 in of the box unused. 1.05 keeps a margin; below the box there is 0.36 in before the footer. A second,
+#: differently shaped text (English, long sentences) is still to be measured, and what is left out or carried over is said in the delivery.
+_COMMENTARY_SAFETY = 1.05
+_ITEM_INDENT_IN, _CHILD_INDENT_IN, _CHILD_HANG_IN, _LINE_INDENT_IN = 0.2, 0.4, 0.15, 0.15
 #: pages one kind of page may take for its commentary (the team's QoE is two); beyond them what does not fit is left out and said
 MAX_COMMENTARY_PAGES = 3
 
@@ -260,18 +294,24 @@ def _plan(model_lines: Sequence[str], schedule: Sequence[Dict[str, str]], chines
     """The paragraphs of the commentary box, in order: the model's verified sentences as they are, then the schedule (see item_schedule). Each paragraph is
     {"kind", "runs": [(text, bold, italic)], "marL", "hang" (inches)}; `name` is what the delivery calls it when it is left out."""
     sep = _separator(chinese)
-    plan: List[Dict[str, Any]] = [{"kind": "line", "runs": [(t, False, False)], "marL": 0.0, "hang": 0.0, "name": t[:24]} for t in model_lines]
+    # The company's template gives the commentary box a square bullet on every paragraph (the local template has none, so a render here does not show it; photos of the
+    # pages, 2026-12-15): the model's sentences keep it, with the hanging indent the generator's own bullets have, and the schedule's lines, which carry their own number,
+    # have none ("nobullet").
+    plan: List[Dict[str, Any]] = [{"kind": "line", "runs": [(t, False, False)], "marL": _LINE_INDENT_IN, "hang": _LINE_INDENT_IN, "name": t[:24]} for t in model_lines]
     for part in schedule:
         kind = part["type"]
         if kind == "heading":
-            plan.append({"kind": kind, "runs": [(part["lead"], True, False)], "marL": 0.0, "hang": 0.0, "name": part["lead"]})
+            plan.append({"kind": kind, "runs": [(part["lead"], True, False)], "marL": 0.0, "hang": 0.0, "name": part["lead"], "nobullet": True})
         elif kind == "note":
-            plan.append({"kind": kind, "runs": [(part["text"], False, True)], "marL": 0.0, "hang": 0.0, "name": part["text"][:24]})
+            plan.append({"kind": kind, "runs": [(part["text"], False, True)], "marL": 0.0, "hang": 0.0, "name": part["text"][:24], "nobullet": True})
         elif kind == "item":
-            plan.append({"kind": kind, "runs": [(_number_prefix(part["no"]) + part["lead"], True, False), (sep + part["text"], False, False)],
-                         "marL": _ITEM_INDENT_IN, "hang": _ITEM_INDENT_IN, "name": part["lead"]})
+            runs = [(_number_prefix(part["no"]) + part["lead"], True, False), (sep + part["text"], False, False)]
+            if part.get("why"):
+                runs.append((("。" if chinese else ". ") + part["why"], False, False))
+            plan.append({"kind": kind, "runs": runs, "marL": _ITEM_INDENT_IN, "hang": _ITEM_INDENT_IN, "name": part["lead"], "nobullet": True})
         else:
-            plan.append({"kind": "child", "runs": [("– " + part["lead"] + sep + part["text"], False, False)], "marL": _CHILD_INDENT_IN, "hang": _CHILD_HANG_IN, "name": part["lead"]})
+            plan.append({"kind": "child", "runs": [("– " + part["lead"] + sep + part["text"], False, False)], "marL": _CHILD_INDENT_IN, "hang": _CHILD_HANG_IN,
+                         "name": part["lead"], "nobullet": True})
     return plan
 
 
@@ -375,9 +415,14 @@ def _write_commentary(shape: Any, plan: Sequence[Dict[str, Any]], chinese: bool)
             run.font.bold, run.font.italic = bold or None, italic or None
         _set_paragraph_left_indent(paragraph, int(Inches(spec["marL"])), int(Inches(-spec["hang"])))
     _size_commentary(shape, chinese)
+    from pptx.oxml import parse_xml
     for paragraph, spec in zip(shape.text_frame.paragraphs, plan):
         if spec["kind"] == "heading":
             paragraph.space_before = Pt(4)
+        if spec.get("nobullet"):
+            pPr = paragraph._p.get_or_add_pPr()
+            if pPr.find("{http://schemas.openxmlformats.org/drawingml/2006/main}buNone") is None:
+                pPr.insert_element_before(parse_xml('<a:buNone xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"/>'), "a:tabLst", "a:defRPr", "a:extLst")
 
 
 def _size_commentary(shape: Any, chinese: bool) -> None:
