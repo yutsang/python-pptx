@@ -221,6 +221,25 @@ def report_lines(work: Any) -> List[str]:
     return lines
 
 
+def deck_outline(deck_path: str) -> List[str]:
+    """One line a slide of a saved deck: its number, its title, the characters of commentary on it and the tables on it. Read from the file: it says at once whether the
+    statements' pages are in the deck and carry their commentary, and where the pages were added."""
+    from pptx import Presentation
+    lines: List[str] = []
+    for number, slide in enumerate(Presentation(deck_path).slides, 1):
+        title, chars, tables = "", 0, 0
+        for shape in slide.shapes:
+            if getattr(shape, "has_table", False) and shape.has_table:
+                tables += 1
+            elif getattr(shape, "has_text_frame", False):
+                if shape.name == "projTitle" and not title:
+                    title = shape.text_frame.text.strip().replace("\n", " ")[:50]
+                elif shape.name.startswith("textMainBullets"):
+                    chars += len(shape.text_frame.text.strip())
+        lines.append(f"  slide {number}: {title or '(no title)'} | commentary {chars} characters | {tables} table(s)")
+    return lines
+
+
 def deck_pages_text(deck_path: str, count: int) -> Tuple[List[str], int]:
     """(lines, pages that still say the commentary has not been generated) for the last `count` slides of a saved deck, which are the pages (append_to_deck adds them
     after the others): every text shape in full and the size of every table. Read from the file, so it is what a reader opens."""

@@ -469,6 +469,36 @@ class ThePagesInADeck(unittest.TestCase):
         with open(os.path.join(folder, files[0]), encoding="utf-8") as fh:
             self.assertIn("123.0万元", fh.read())
 
+    def test_the_deck_run_lists_every_slide_and_says_it_holds_one_account_on_purpose(self):
+        """A deck of one account looks like a broken deck (the other statements' pages are not in it); the first real try read it so (2026-12-15)."""
+        _folder, text, _code = self.call(Script(lambda c: qoe_claims(c), nav_claims))
+        self.assertIn("holds 1 of 2 accounts on purpose", text)
+        self.assertIn("slides:", text)
+        outline = [line for line in text.splitlines() if line.startswith("  slide ")]
+        self.assertGreaterEqual(len(outline), 3, text)
+        self.assertTrue(all("commentary" in line and "table(s)" in line for line in outline), outline)
+
+    def test_the_whole_book_with_the_pages_reads_them_back_too(self):
+        import contextlib
+        import io
+        from unittest import mock
+        import fdd_agent
+        work = self.work_with(Script(lambda c: qoe_claims(c), nav_claims))
+        folder = tempfile.mkdtemp(prefix="pdk_")
+        out = io.StringIO()
+        with mock.patch.object(BK, "open_book", return_value=work), contextlib.redirect_stdout(out):
+            fdd_agent.main(["book", "wb.xlsx", "--nav-qoe", "--model", "dashscope", "--model-name", "m", "--out", os.path.join(folder, "all.pptx")])
+        text = out.getvalue()
+        self.assertIn("slides:", text)
+        self.assertIn("123.0万元", text)
+        self.assertIn("page(s) still read 'not generated yet'", text)
+        self.assertTrue([f for f in os.listdir(folder) if f.endswith("_pages.txt")], os.listdir(folder))
+        plain = io.StringIO()
+        work = self.work_with(Script(lambda c: [], None))
+        with mock.patch.object(BK, "open_book", return_value=work), contextlib.redirect_stdout(plain):
+            fdd_agent.main(["book", "wb.xlsx", "--model", "dashscope", "--model-name", "m", "--out", os.path.join(folder, "plain.pptx")])
+        self.assertNotIn("slides:", plain.getvalue(), "without --nav-qoe the book prints what it always printed")
+
     def test_a_page_without_commentary_is_said_to_be_blank_and_the_exit_is_not_ok(self):
         _folder, text, code = self.call(Script(lambda c: [], None))
         self.assertEqual(code, 2)

@@ -109,6 +109,20 @@ def _set_runs(shape: Any, lines: Sequence[str]) -> None:
             paragraph.text = line
 
 
+def _size_commentary(shape: Any, chinese: bool) -> None:
+    """Every commentary run of the deck is one size and one font (text.get_font_size_for_text: 9 pt Arial) with the paragraph's own spacing. The template's commentary box
+    has no run at all, only an end mark at 2.17 pt, so the text _set_runs puts in it has no size of its own and comes out at the default 18 pt, twice the other pages'
+    (a render of a deck with the pages, 2026-12-15; the fixture of the tests had a 10 pt run in it and hid it)."""
+    from .text import get_font_name_for_text, get_font_size_for_text, get_line_spacing_for_text, get_space_after_for_text
+    for paragraph in shape.text_frame.paragraphs:
+        text = paragraph.text
+        paragraph.line_spacing = get_line_spacing_for_text(text, chinese)
+        paragraph.space_after = get_space_after_for_text(text, chinese)
+        for run in paragraph.runs:
+            run.font.size = get_font_size_for_text(text, force_chinese_mode=chinese)
+            run.font.name = get_font_name_for_text(text)
+
+
 def _size_summary(shape: Any, text: str, chinese: bool) -> None:
     """The template's band carries a 2pt placeholder size (the generator sets the size of every summary it writes, text.get_font_size_for_text), so a cloned
     band says nothing until its runs are sized the same way."""
@@ -215,6 +229,7 @@ def append_bridge_slides(deck_path: str, template_path: str, bridges: Dict[str, 
         _set_runs(shapes["Text-commentary"], [overview])
         lines = list((commentary or {}).get(kind) or [])
         _set_runs(shapes["textMainBullets"], lines or [_PENDING["zh" if chinese else "en"]])
+        _size_commentary(shapes["textMainBullets"], chinese)
         placeholder = shapes["Table Placeholder"]
         drawn = _table(slide, bridge, placeholder, name, language)
         placeholder._element.getparent().remove(placeholder._element)

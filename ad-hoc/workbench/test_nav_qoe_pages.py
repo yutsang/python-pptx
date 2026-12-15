@@ -53,6 +53,12 @@ def make_template(path: str, drop: str = "") -> str:
             continue
         box = slide.shapes.add_textbox(Inches(left), Inches(top), Inches(width), Inches(height))
         box.name = name
+        if name == "textMainBullets":
+            # as the real template has it (read off fdd_utils/template.pptx, 2026-12-15): no run at all, only the paragraph's end mark at 2.17 pt. A fixture with a 10 pt run
+            # in it hid that the commentary of a page came out with no size of its own, so at the default 18 pt where every other page's is 9
+            end = box.text_frame.paragraphs[0]._p.get_or_add_endParaRPr()
+            end.set("sz", "217")
+            continue
         run = box.text_frame.paragraphs[0].add_run()
         run.text = f"template {name}"
         run.font.size = Pt(2) if name == "coSummaryShape" else Pt(10)
@@ -179,6 +185,19 @@ class Drawing(unittest.TestCase):
         added = BS.append_bridge_slides(self.deck, self.template, only, language="english")
         self.assertEqual([a["kind"] for a in added], ["NAV"])
         self.assertEqual(len(Presentation(self.deck).slides), 2)
+
+    def test_the_commentary_is_set_at_the_size_and_font_of_every_other_page(self):
+        """The real template's commentary box has no run, so the text of a page had no size and came out at the default 18 pt (seen in a render, 2026-12-15)."""
+        self.add(language="chinese", commentary={"QoE": ["第一句。", "第二句。"]})
+        slides = Presentation(self.deck).slides
+        for index, expected in ((1, 2), (2, 1)):                     # QoE with its sentences, NAV with the placeholder line
+            box = next(s for s in slides[index].shapes if s.name == "textMainBullets")
+            paragraphs = [p for p in box.text_frame.paragraphs if p.runs]
+            self.assertEqual(len(paragraphs), expected)
+            for paragraph in paragraphs:
+                for run in paragraph.runs:
+                    self.assertEqual((run.font.size.pt if run.font.size else None, run.font.name), (9.0, "Arial"))
+                self.assertIsNotNone(paragraph.space_after)
 
     def test_commentary_that_is_given_replaces_the_placeholder_line(self):
         added = self.add(language="english", commentary={"QoE": ["First sentence.", "Second sentence."]})

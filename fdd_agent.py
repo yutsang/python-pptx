@@ -521,9 +521,20 @@ def _pages_deck(args, work) -> int:
     if not result.deck_path:
         print("NO DECK: " + "; ".join(result.summary_lines(os.path.basename(args.databook))[-3:]))
         return 2
+    lines = [f"this deck holds {len(accounts)} of {len(work.entity_accounts())} accounts on purpose (the pages are what is being tried); the whole book is "
+             f"`python fdd_agent.py book {args.databook} --nav-qoe`"]
+    readback, pending, pages = _pages_readback(work, result)
+    print("\n".join(lines + readback))
+    return 0 if pages and not pending else 2
+
+
+def _pages_readback(work, result):
+    """(lines, pages still blank, pages) for a deck a run made with the pages: the slides one by one, the text of the pages as the saved file holds it, what the delivery
+    says about them, and the books. Also written, as UTF-8, next to the deck, because a Windows console shows Chinese with stray spaces."""
+    from fdd_utils.agent import nav_qoe as NQ
     pages = len(NQ.ensure_bridges(work.source).bridges)
-    lines, pending = NQ.deck_pages_text(result.deck_path, pages)
-    lines = [f"deck: {result.deck_path}"] + lines
+    text, pending = NQ.deck_pages_text(result.deck_path, pages)
+    lines = [f"deck: {result.deck_path}", "slides:"] + NQ.deck_outline(result.deck_path) + text
     lines += [f"[{f['severity']}] {f['code']}: {f['message']}" for f in result.delivery.get("findings") or [] if str(f.get("code") or "").startswith("BRIDGE_")]
     books = result.books()
     lines.append(f"{pending} of {pages} page(s) still read 'not generated yet'   model calls {books['calls']}   charged tokens {books['charged_tokens']:,}"
@@ -531,9 +542,8 @@ def _pages_deck(args, work) -> int:
     text_file = os.path.splitext(result.deck_path)[0] + "_pages.txt"
     with open(text_file, "w", encoding="utf-8") as fh:
         fh.write("\n".join(lines) + "\n")
-    print("\n".join(lines))
-    print(f"(the same, as UTF-8, in {text_file}: a Windows console shows Chinese with stray spaces)")
-    return 0 if pages and not pending else 2
+    lines.append(f"(the same, as UTF-8, in {text_file})")
+    return lines, pending, pages
 
 
 def _pages_only(args, work) -> int:
@@ -588,6 +598,9 @@ def _print_book(result, args) -> int:
     else:
         print(RULE)
         print("\n".join(result.summary_lines(os.path.basename(args.databook))))
+        if getattr(args, "nav_qoe", False) and result.deck_path:        # the pages' text and the slides, read back from the saved deck (nothing to fill in)
+            print(RULE)
+            print("\n".join(_pages_readback(result.work, result)[0]))
     ready = bool(result.deck_path) and result.delivery.get("status") == "ready"
     return 0 if ready else 2
 
