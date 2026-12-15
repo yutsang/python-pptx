@@ -578,7 +578,8 @@ class TheLinesThatMissTheTotalByAHiddenRow(unittest.TestCase):
         for period in (P23, P24, P25):
             note = self.why(c, period)
             self.assertEqual(len(note), 1, period)
-            self.assertIn("never 'after A and B'", note[0])
+            self.assertIn("'after A and B'", note[0])
+            self.assertNotIn("main adjustments include", note[0], "it says what is so, not how to write it: told how, four of five QoE runs wrote 主要调整包括 and listed a subtotal as an item")
             self.assertFalse([ch for ch in c.checks if ch["kind"] == "detail_vs_total" and ch["status"] != "pass"])
         self.assertFalse(any(ch.isdigit() for ch in "".join(self.why(c)).replace("A and B", "")), "no figure in it: the writer has none to quote")
 
@@ -596,6 +597,67 @@ class TheLinesThatMissTheTotalByAHiddenRow(unittest.TestCase):
         self.assertTrue(all(p["detail_basis"] == "untied" for p in c.permissions.values()))
         self.assertFalse(self.why(c), "an untied period already says the lines may not be written as the make-up")
 
+
+
+def cutoff_rows(hidden=False):
+    """The shape of the real QoE as read on 2026-12-15: a subtotal among the lines above the adjusted EBITDA that is the sum of adjustment lines, itself read by the total
+    (row 8 = rows 9+10+11 there). With `hidden`, one of the lines it adds is a row the sheet hides."""
+    rows = [
+        frow(4, "Reported EBITDA", (1000, 1200, 700)),
+        frow(5, "Adjustments", (None, None, None), "header"),
+        frow(6, "Impairment of receivables", (-40, 10, 5)),
+        frow(7, "Tax cut-off", (30, 20, 5)),
+        frow(8, "Other cut-off", (10, 5, 0)),
+    ]
+    if hidden:
+        rows.append(frow(9, "Kept out of the table", (2, 1, 1)))
+        rows[-1].hidden = True
+    n = len(rows) + 4 - 1                                  # the sheet row of the last line so far
+    rows.append(frow(n + 1, "Cost cut-off adjustments total", (40 + (2 if hidden else 0), 25 + (1 if hidden else 0), 5 + (1 if hidden else 0)), "subtotal", f"=SUM(D7:D{n})"))
+    rows.append(frow(n + 2, "Adjusted EBITDA", (1000 + (2 if hidden else 0), 1235 + (1 if hidden else 0), 710 + (1 if hidden else 0)), "subtotal", f"=D4+D6+D{n + 1}"))
+    return rows
+
+
+class TheSubtotalThatAddsOnlyAdjustments(unittest.TestCase):
+    """2026-12-15, 1719557: the QoE page listed 成本费用截止性调整 (a 合计 row, the sum of three adjustment lines above it) as a fourth adjustment beside its own line, in three of five
+    runs: 43.2万元 and 44.2万元 where the adjustments of the whole page move 44.2万元. The sheet's formula says what the subtotal adds; the writer is told."""
+
+    def view_rows(self, rows):
+        c = BC.build_bridge_contract(bridge(rows=rows), "QoE")
+        return c, {r["line"]: r for t in CL.evidence_view(c)["supporting_tables"] for r in t["rows"]}
+
+    def test_a_subtotal_that_adds_adjustment_lines_names_them_and_says_it_is_no_adjustment_of_its_own(self):
+        c, rows = self.view_rows(cutoff_rows())
+        row_ = rows["Cost cut-off adjustments total"]
+        self.assertEqual(row_["total_of"], ["Tax cut-off", "Other cut-off"])
+        self.assertIn("not an adjustment of its own", row_["write"])
+        self.assertNotIn("hides", row_["write"])
+        refs = {f["line"]: f["ref"] for f in c.facts if f["period"] == P24}
+        sub = next(f for f in c.facts if f["period"] == P24 and f["line"] == "Cost cut-off adjustments total")
+        self.assertEqual(sub["total_of"], [refs["Tax cut-off"], refs["Other cut-off"]], "refs, as every other link between facts")
+        self.assertTrue(all(f["role"] == "component" and f["stage"] == "adjustment" for f in c.facts if f["line"] in ("Tax cut-off", "Other cut-off")),
+                        "the lines stay components: the detail check and the verifier read them as they did")
+
+    def test_a_hidden_row_it_adds_is_said(self):
+        _c, rows = self.view_rows(cutoff_rows(hidden=True))
+        row_ = rows["Cost cut-off adjustments total"]
+        self.assertEqual(row_["total_of"], ["Tax cut-off", "Other cut-off"], "the hidden row is no fact and no name")
+        self.assertIn("hides", row_["write"])
+
+    def test_a_running_subtotal_and_a_ratio_row_are_no_total_of_adjustments(self):
+        _c, rows = self.view_rows(interleaved_rows())
+        for line, row_ in rows.items():
+            self.assertNotIn("total_of", row_, line)
+
+    def test_every_item_under_other_considerations_is_a_row_whatever_its_size(self):
+        """Five runs of 1719557 named 溢价 and the exposure and none of the three small items (116 yuan, 96.2万元, 1万元), which were notes only, below 1% of the net assets."""
+        rows = [row(4, "Net assets per management", (313468,)), row(5, "Adjustments", (None,), "header"), row(6, "Impairment of receivables", (-4118,)),
+                row(10, "Adjusted net assets", (309350,), "subtotal"), row(11, "Other considerations", (None,), "header"), row(12, "Premium of the property", (278278,)),
+                row(13, "Fixed assets write-down", (0.116,)), row(14, "Long-term prepayments", (962,)), row(15, "Receivables at risk", (10,))]
+        c = BC.build_bridge_contract(bridge("NAV", rows=rows, periods={"D": "2025-07-31"}), "NAV")
+        seen = [r["line"] for t in CL.evidence_view(c)["supporting_tables"] for r in t["rows"]]
+        for line in ("Premium of the property", "Fixed assets write-down", "Long-term prepayments", "Receivables at risk"):
+            self.assertIn(line, seen)
 
 
 if __name__ == "__main__":

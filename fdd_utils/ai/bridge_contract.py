@@ -270,9 +270,10 @@ def build_bridge_contract(bridge: Any, kind: str, *, binding: Optional[Dict[str,
         elif flat is not None and total is not None and abs(diff) > max(TIE_ABSOLUTE, 0.5 * multiplier * max(1, len(parts))):
             # The tie above allows 0.5% of the total: 154.6万元 on the real NAV's 31,346.8万元, so a hidden row of 0.5万元 read "tied" and a page said "经A、B后得出" with the two
             # lines 0.5万元 short of the table's own figure (company-machine runs, 2026-12-15; QoE has three hidden rows with figures). The tie stays (tightening it refuses every
-            # sentence that names the lines); what the lines miss by more than the table's own rounding (half a unit a line) is told to the writer, with no figure in it.
-            perm.reasons.append("the lines drawn do not quite add up to the total in this period (a row the sheet hides, or a total that is not their sum): they are the main "
-                                "adjustments, not the whole make-up; write 'the main adjustments include', never 'after A and B', and never give their sum as all of the adjustments")
+            # sentence that names the lines); what the lines miss by more than the table's own rounding (half a unit a line) is told to the writer, with no figure in it. It is not told how to write it: the first wording
+            # ('write the main adjustments include', here and in the QoE brief) came back as 主要调整包括 in four of five QoE runs, a fourth item listed and the signs gone (1719557).
+            perm.reasons.append("the lines drawn do not quite add up to the total in this period (a row the sheet hides, or a total that is not their sum): they are not the whole "
+                                "make-up of the total; never write the total as 'after A and B', and never give their sum as all of the adjustments")
         perm.state_nil_or_first_arose = False
         perm.reasons.append("a figure the table shows as nil is nil in the table; it is not said to be nil in the company")
         if previous is not None and perm.describe_total and contract.permissions[previous]["describe_total"]:
@@ -308,6 +309,25 @@ def build_bridge_contract(bridge: Any, kind: str, *, binding: Optional[Dict[str,
             at = {f["row"]: f for f in contract.facts if f["period"] == iso}
             top, bottom = (at.get(int(operands.group(1))), at.get(int(operands.group(2)))) if operands else (None, None)
             CL.derive_stated_ratio(contract, row.label, iso, float(value), numerator=top, denominator=bottom, where=f"{bridge.sheet}!{col}{row.row}")
+    # -- a subtotal in the middle that adds only adjustment lines is their total, not one more adjustment -----------------------------
+    # The real QoE has a "合计" row (the cost cut-off adjustments) that is the sum of three lines above it, itself read by the adjusted EBITDA; the writer sees it as a row of
+    # "Subtotals of the table" and the three lines as adjustments, and in three of five runs of 1719557 (2026-12-15) listed it as a fourth adjustment beside its own line:
+    # 43.2万元 and 44.2万元 where the adjustments of the whole page move 44.2万元 (the same sentences with the lines alone were right in all ten runs before). The tie is read from
+    # the sheet's own formula (rows_adding_up_to), as the total's make-up is. A subtotal that reads the line the table starts from is a running balance (reported EBITDA plus
+    # the adjustments so far), not a total of adjustments, and is left as it is; a ratio row (a division, a per cent format) is no total of anything.
+    by_row = {r.row: r for r in bridge.rows}
+    for sub in [f for f in contract.facts if f["role"] == ROLE_SUPPORT and f.get("stage") == "subtotal" and f.get("row") is not None]:
+        source = by_row.get(sub["row"])
+        if source is None or any("%" in str(v) for v in (source.formats or {}).values()) or any("/" in str(v) for v in (source.formulas or {}).values()):
+            continue
+        leaves = bridge.rows_adding_up_to(sub["row"])
+        if not leaves or first_component in leaves:
+            continue
+        kids = [k["id"] for k in contract.facts if k["period"] == sub["period"] and k["role"] == ROLE_COMPONENT and k.get("row") in leaves]
+        if kids:
+            sub["total_of"] = kids                                   # the lines' ids, replaced by their refs below
+            if any(by_row[n].hidden and any(v not in (None, 0, 0.0) for v in by_row[n].values.values()) for n in leaves if n in by_row):
+                sub["total_of_hidden_row"] = True                    # it also adds a row the sheet hides: the lines drawn add up to less than it
     # -- a listed item that is the exact sum of the items right under it (or above it) is their total ------------------------------
     # The tax exposure of the real NAV (17,505.9万元) and the four taxes under it (17,095.6 + 299.3 + 106.1 + 4.9) were five items to the writer, and a page said "税务风险敞口…，
     # 另有房产税…、增值税…、印花税…": a reader adding up the list counts the taxes twice (a company-machine run, 2026-12-15, two runs in a row). The tie is found as a statement
@@ -360,6 +380,8 @@ def build_bridge_contract(bridge: Any, kind: str, *, binding: Optional[Dict[str,
     for item in contract.facts:
         if item.get("nested_in") in ref_of:
             item["nested_in"] = ref_of[item["nested_in"]]
+        if item.get("total_of"):
+            item["total_of"] = [ref_of[k] for k in item["total_of"] if k in ref_of]
     for n, item in enumerate(contract.notes, 1):
         item["ref"] = f"N{n}"
     return contract

@@ -3128,18 +3128,27 @@ def _supporting_view(contract: EvidenceContract, totals: Dict[str, float], shown
         t = tables[tid]
         cols = t["columns"]
         ranked = sorted(t["rows"].items(), key=lambda kv: -max((abs(f["value"]) for c, f in kv[1].items() if c != "subtotal"), default=0))
+        # a QoE/NAV table's "other considerations" are listed whole, whatever their size: the page's commentary names every one with an amount, and the three below 1% of the
+        # adjusted net assets (116 yuan, 96.2万元, 1万元) were notes only and left out of all five runs of 1719557, after five of five two commits before (2026-12-15)
         keep = [kv for kv in ranked if kv[1]["subtotal"] or not latest or
-                max((abs(f["value"]) for c, f in kv[1].items() if c != "subtotal"), default=0) >= 0.01 * latest][:max_rows]
+                max((abs(f["value"]) for c, f in kv[1].items() if c != "subtotal"), default=0) >= 0.01 * latest
+                or any(f.get("stage") == "not summed" for c, f in kv[1].items() if c != "subtotal")][:max_rows]
         keep_keys = {k for k, _ in keep}
         rows = []
         for key, cells in sorted(t["rows"].items(), key=lambda kv: (kv[0][0] if kv[0][0] is not None else 10 ** 9)):
             if key not in keep_keys:
                 continue
             parent = next((by_ref.get(cells[c].get("nested_in") or "") for c in cols if c in cells and cells[c].get("nested_in")), None)
+            made_of = next((cells[c] for c in cols if c in cells and cells[c].get("total_of")), None)
+            lines_of = list(dict.fromkeys(by_ref[r]["line"] for r in (made_of or {}).get("total_of", []) if r in by_ref))
             rows.append({"line": key[1], "refs": [cells[c]["ref"] if c in cells else None for c in cols],
                          "wan": [_wan(cells[c]["value"]) if c in cells else None for c in cols],
                          **({"subtotal": True} if cells["subtotal"] else {}),
-                         **({"nested_in": parent["line"]} if parent is not None else {})})      # a part of that item: never listed beside it, never added to it
+                         **({"nested_in": parent["line"]} if parent is not None else {}),      # a part of that item: never listed beside it, never added to it
+                         # a subtotal in the middle of a QoE/NAV table that adds only adjustment lines: their total, not one more adjustment (bridge_contract)
+                         **({"total_of": lines_of, "write": "the total of these lines, not an adjustment of its own: write it with these lines under it as 其中, or leave it out; "
+                             "never list it beside them" + ("; it also adds a row the sheet hides, so the lines drawn add up to less than it" if made_of.get("total_of_hidden_row") else "")}
+                            if lines_of else {})})
         entry = {"title": t["title"], "where": t["where"],
                  "columns": [{"head": h, "period": p, **({"period_assumed": True} if a else {})} for h, p, a in cols], "rows": rows}
         indexed = {(f.get("column") or "", f["period"], bool(f.get("period_assumed"))): f for f in contract.facts

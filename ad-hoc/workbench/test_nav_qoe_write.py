@@ -650,14 +650,15 @@ class Asked(unittest.TestCase):
             self.assertIn("a part of", NQ.request_for(kind, "Eng"), "the note says it too, for the items the evidence shows only as notes")
             self.assertIn("“a part of”", NQ.request_for(kind, "Chi"))
 
-    def test_both_briefs_tell_the_writer_lines_that_miss_the_total_are_the_main_adjustments_and_not_the_whole(self):
-        """NAV page of the run on 690b9f4: "经A、B后得出" with the two lines 0.5万元 short, and "主要调整包括…合计调减433.9万元" whose two items add to 433.4."""
-        for kind in ("QoE", "NAV"):
-            self.assertIn("主要调整包括", NQ.request_for(kind, "Chi"))
-            self.assertIn("经A、B后得出", NQ.request_for(kind, "Chi"))
-            self.assertIn("why", NQ.request_for(kind, "Chi"))
-            self.assertIn("the main adjustments include", NQ.request_for(kind, "Eng"))
-            self.assertIn("after A and B", NQ.request_for(kind, "Eng"))
+    def test_only_the_nav_brief_tells_the_writer_lines_that_miss_the_total_are_the_main_adjustments(self):
+        """NAV page of the run on 690b9f4: "经A、B后得出" with the two lines 0.5万元 short. The QoE page never wrote it, and the same words in its brief came back as 主要调整包括
+        in four of five runs of 1719557, a subtotal listed as a fourth adjustment and the signs gone: the QoE brief keeps its old wording."""
+        self.assertIn("主要调整包括", NQ.request_for("NAV", "Chi"))
+        self.assertIn("经A、B后得出", NQ.request_for("NAV", "Chi"))
+        self.assertIn("the main adjustments include", NQ.request_for("NAV", "Eng"))
+        self.assertIn("after A and B", NQ.request_for("NAV", "Eng"))
+        self.assertNotIn("主要调整包括", NQ.request_for("QoE", "Chi"))
+        self.assertNotIn("the main adjustments include", NQ.request_for("QoE", "Eng"))
 
     def test_the_language_picks_the_brief(self):
         self.assertIn("盈利质量", NQ.request_for("QoE", "Chn"))
