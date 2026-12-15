@@ -215,7 +215,10 @@ def _style_cell(cell: Any, text: str, *, bold: bool = False, color=(0, 0, 0), fi
     paragraph = frame.paragraphs[0]
     paragraph.alignment = PP_ALIGN.RIGHT if align_right else PP_ALIGN.LEFT
     run = paragraph.add_run()
-    run.text = ("  " * indent) + text
+    # " ", never "": PowerPoint does not measure a run with an empty <a:t/> for line height and falls back to the theme default, which grows the row (the generator's
+    # _set_cell has the same rule, and the 2026-08-11 blank-space page was this). A third of this table's cells are empty (the note column, the figures of a heading row), and the
+    # 23-row QoE table came out 5.3 in tall in a deck with the pages, 0.4 in more than the 4.88 in it was given, over the footer (2026-12-15).
+    run.text = ("  " * indent) + text or " "
     run.font.name, run.font.size, run.font.bold = _FONT, Pt(size_pt), bold
     run.font.color.rgb = _rgb(color)
     cell.fill.solid()

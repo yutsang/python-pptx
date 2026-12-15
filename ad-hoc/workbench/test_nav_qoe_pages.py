@@ -230,6 +230,18 @@ class Drawing(unittest.TestCase):
                 self.assertEqual(str(run.font.color.rgb), "000000")
                 self.assertIs(run.font.bold, False)
 
+    def test_no_cell_of_a_table_holds_an_empty_run(self):
+        """PowerPoint does not measure a run with an empty <a:t/> and grows the row to the theme's size. A third of the cells are empty (the note column, the figures of a
+        heading row) and the real 23-row QoE table came out 5.3 in tall, 0.4 in more than the 4.88 in it was given, over the footer (photos of a deck with the pages,
+        2026-12-15). A cell with nothing to say holds one space, the way the generator's cells do."""
+        self.add(language="english", commentary={"QoE": ["A.", "B."]})
+        for slide in list(Presentation(self.deck).slides)[1:]:
+            table = table_of(slide)
+            for r in range(len(table.rows)):
+                for c in range(len(table.columns)):
+                    runs = [run for p in table.cell(r, c).text_frame.paragraphs for run in p.runs]
+                    self.assertTrue(runs and all(run.text for run in runs), (r, c))
+
     def test_the_order_is_data(self):
         added = self.add(language="english", order=("NAV", "QoE"))
         self.assertEqual([a["kind"] for a in added], ["NAV", "QoE"])
