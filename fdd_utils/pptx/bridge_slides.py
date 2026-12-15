@@ -196,7 +196,7 @@ def item_schedule(bridge: Any, language: str = "english") -> List[Dict[str, str]
     if body and body[0].kind == "header" and not any(v is not None for v in body[0].values.values()) and not body[0].texts and body[0].label:
         body = body[1:]
     out: List[Dict[str, str]] = []
-    from fdd_utils.workbook.bridges import CONSIDERATIONS
+    heading_of_considerations = bridge.consideration_heading()      # asked of the table: this module does not import the reader (test_bridges.TheFlag)
     by_row = {r.row: r for r in body}
     section, opened, used, unit_said = None, False, set(), False
     for row in body:
@@ -207,7 +207,7 @@ def item_schedule(bridge: Any, language: str = "english") -> List[Dict[str, str]
             continue
         if section is None or row.kind in ("blank", "check", "header"):
             continue
-        under_considerations = bool(CONSIDERATIONS.search(section.label or ""))
+        under_considerations = section.row == heading_of_considerations
         if not row.note and not under_considerations:       # the old brief asked for every item of that list that has an amount, with or without a number
             continue
         text = _item_text(row, bridge, language)

@@ -221,7 +221,7 @@ d27c5fb6bc59717b  fdd_utils/ai/response_cache.py
 6d2f95bd7120fdcf  fdd_utils/keyword_registry.py
 fde28f980532695e  fdd_utils/mappings.yml
 317649501c10ada5  fdd_utils/pptx/__init__.py
-3ae648866dbfc085  fdd_utils/pptx/bridge_slides.py
+fdab68c2f8e6c722  fdd_utils/pptx/bridge_slides.py
 b71afb9526021d8e  fdd_utils/pptx/exporters.py
 cc2fcd0decbee43b  fdd_utils/pptx/gen_measurement.py
 9d88dd2ca18ec915  fdd_utils/pptx/gen_packing.py
