@@ -77,6 +77,12 @@ def contract_lines(found):
                    f"notes: {sorted({n['kind'] for n in contract.notes})}")
         ratios = [d for d in contract.derived if d["kind"] == "ratio"]
         out.append(f"   stated ratios: {len(ratios)} figure(s) from per cent rows; worked again from two rows: {sum(1 for d in ratios if d['inputs'])}; not valid: {sum(1 for d in ratios if not d['valid'])}")
+        by_id = {f["ref"]: f for f in contract.facts}
+        parts_of: dict = {}
+        for f in contract.facts:
+            if f.get("nested_in") in by_id:
+                parts_of.setdefault(by_id[f["nested_in"]]["row"], set()).add(f["row"])
+        out.append(f"   listed items that are the sum of the items under them (row: its parts' rows): {({k: sorted(v) for k, v in sorted(parts_of.items())}) or 'none'}")
         components = sorted({f["row"] for f in contract.facts if f["role"] == "component"})
         out.append(f"   component rows: {components}; supporting rows: {sorted({f['row'] for f in contract.facts if f['role'] == 'supporting'})}")
         # what each formula of the table reads on its own sheet (row numbers only: no label, no figure, no other sheet's name): the structure the contract's components follow

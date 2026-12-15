@@ -503,5 +503,48 @@ class WhatTheVerifierMakesOfIt(unittest.TestCase):
         self.assertEqual(verdict, "failed")
 
 
+class TheListedItemsThatAreParts(unittest.TestCase):
+    """2026-12-15, two company-machine runs in a row: the NAV page listed the tax exposure (17,505.9万元) and then 房产税, 增值税 and 印花税 "另有", beside the 所得税 it had put under
+    the exposure. The four taxes add up to the exposure to the last digit, so they are its parts, and the writer is told so (nested_in) instead of being left to see five items."""
+
+    def contract(self, rows=None):
+        return BC.build_bridge_contract(bridge(rows=rows or interleaved_rows()), "QoE")
+
+    def by_label(self, c, label, period=P24):
+        return next(f for f in c.facts if f["period"] == period and f["line"] == label)
+
+    def test_items_that_add_up_to_the_item_after_them_are_its_parts_in_every_period(self):
+        c = self.contract()
+        for period in (P23, P24, "2025-10-31"):
+            parent = self.by_label(c, "Total tax exposure", period)
+            self.assertNotIn("nested_in", parent)
+            for part in ("增值税", "企业所得税"):
+                self.assertEqual(self.by_label(c, part, period).get("nested_in"), parent["ref"], f"{part} {period}")
+
+    def test_the_writers_view_says_so_in_the_row_of_each_part_and_of_no_other_row(self):
+        rows = {r["line"]: r for t in CL.evidence_view(self.contract())["supporting_tables"] for r in t["rows"]}
+        self.assertEqual(rows["增值税"]["nested_in"], "Total tax exposure")
+        self.assertEqual(rows["企业所得税"]["nested_in"], "Total tax exposure")
+        self.assertNotIn("nested_in", rows["Total tax exposure"])
+        self.assertNotIn("nested_in", rows["Adjusted revenue"])
+
+    def test_items_that_do_not_add_up_are_nothing_to_each_other(self):
+        rows = interleaved_rows()
+        next(r for r in rows if r.label == "企业所得税").values = {"D": 20, "E": 26, "F": 30}         # 60 + 26 is not 85
+        c = self.contract(rows)
+        self.assertEqual([f["line"] for f in c.facts if f.get("nested_in") and f["period"] == P24], [], "one period does not tie: no part in that period")
+        self.assertTrue(self.by_label(c, "增值税", P23).get("nested_in"), "the periods that tie are still read")
+
+    def test_the_reviewers_probe_names_them_by_row_number_and_no_label(self):
+        sys.path.insert(0, str(HERE.parent / "databook-probes"))
+        import probe_bridges as P
+        line = next(l for l in P.contract_lines(B.Located(bridges={"QoE": bridge(rows=interleaved_rows())})) if "sum of the items under them" in l)
+        self.assertIn("{21: [19, 20]}", line)
+        self.assertNotIn("增值税", line)
+
+    def test_a_table_with_no_list_under_its_heading_has_no_nesting(self):
+        self.assertFalse([f for f in BC.build_bridge_contract(bridge(), "QoE").facts if f.get("nested_in")])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

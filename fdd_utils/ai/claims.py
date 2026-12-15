@@ -3109,6 +3109,7 @@ def _supporting_view(contract: EvidenceContract, totals: Dict[str, float], shown
     """The other tables of the account's tab, as the preparer laid them out: one row per line, one ref and one 万元 figure per
     column. Rows of 1% or more of the account's latest total, and every subtotal; at most thirty a table, eight tables."""
     tables: Dict[str, Dict[str, Any]] = {}
+    by_ref = {f["ref"]: f for f in contract.facts if f.get("ref")}
     for f in contract.facts:
         if f["role"] != ROLE_SUPPORT:
             continue
@@ -3134,9 +3135,11 @@ def _supporting_view(contract: EvidenceContract, totals: Dict[str, float], shown
         for key, cells in sorted(t["rows"].items(), key=lambda kv: (kv[0][0] if kv[0][0] is not None else 10 ** 9)):
             if key not in keep_keys:
                 continue
+            parent = next((by_ref.get(cells[c].get("nested_in") or "") for c in cols if c in cells and cells[c].get("nested_in")), None)
             rows.append({"line": key[1], "refs": [cells[c]["ref"] if c in cells else None for c in cols],
                          "wan": [_wan(cells[c]["value"]) if c in cells else None for c in cols],
-                         **({"subtotal": True} if cells["subtotal"] else {})})
+                         **({"subtotal": True} if cells["subtotal"] else {}),
+                         **({"nested_in": parent["line"]} if parent is not None else {})})      # a part of that item: never listed beside it, never added to it
         entry = {"title": t["title"], "where": t["where"],
                  "columns": [{"head": h, "period": p, **({"period_assumed": True} if a else {})} for h, p, a in cols], "rows": rows}
         indexed = {(f.get("column") or "", f["period"], bool(f.get("period_assumed"))): f for f in contract.facts

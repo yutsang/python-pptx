@@ -641,6 +641,13 @@ class Asked(unittest.TestCase):
             self.assertIn("里每个有金额的项目", NQ.request_for(kind, "Chi"))
             self.assertIn("that has an amount", NQ.request_for(kind, "Eng"))
 
+    def test_both_briefs_tell_the_writer_a_nested_item_is_a_part_of_the_item_it_is_under(self):
+        for kind in ("QoE", "NAV"):
+            self.assertIn("nested_in", NQ.request_for(kind, "Chi"))
+            self.assertIn("其中", NQ.request_for(kind, "Chi"))
+            self.assertIn("nested_in", NQ.request_for(kind, "Eng"))
+            self.assertIn("of which", NQ.request_for(kind, "Eng"))
+
     def test_the_language_picks_the_brief(self):
         self.assertIn("盈利质量", NQ.request_for("QoE", "Chn"))
         self.assertIn("quality of earnings", NQ.request_for("QoE", "Eng").lower())

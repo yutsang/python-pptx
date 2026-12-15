@@ -320,9 +320,24 @@ def build_bridge_contract(bridge: Any, kind: str, *, binding: Optional[Dict[str,
     for line in [x.strip() for x in re.split(r"\n+", str(remarks or "")) if x.strip()]:
         contract.notes.append({"id": f"{account}|note|{len(contract.notes) + 1}", "kind": "person_remark", "text": line[:NOTE_CHARS], "period": None,
                                "sheet": None, "origin": "person"})
+    # -- a listed item that is the exact sum of the items right under it (or above it) is their total ------------------------------
+    # The tax exposure of the real NAV (17,505.9万元) and the four taxes under it (17,095.6 + 299.3 + 106.1 + 4.9) were five items to the writer, and a page said "税务风险敞口…，
+    # 另有房产税…、增值税…、印花税…": a reader adding up the list counts the taxes twice (a company-machine run, 2026-12-15, two runs in a row). The tie is found as a statement
+    # account's nesting is, by the figures and the sheet order (find_nesting), period by period, and a sub-item is told to the writer as one.
+    from .evidence_contract import find_nesting
+    for _col, iso, _m in columns:
+        listed = [f for f in contract.facts if f["period"] == iso and f["role"] == ROLE_SUPPORT and f.get("stage") == "not summed"]
+        under = {kid: parent for parent, kids in find_nesting(listed)["parents"].items() for kid in kids}
+        for f in listed:
+            if f["id"] in under:
+                f["nested_in"] = under[f["id"]]                      # the parent's id, replaced by its ref below
     # -- short references --------------------------------------------------------------------------------------------------------
     for n, item in enumerate(sorted(contract.facts, key=lambda f: f["id"]), 1):
         item["ref"] = f"F{n}"
+    ref_of = {f["id"]: f["ref"] for f in contract.facts}
+    for item in contract.facts:
+        if item.get("nested_in") in ref_of:
+            item["nested_in"] = ref_of[item["nested_in"]]
     for n, item in enumerate(contract.notes, 1):
         item["ref"] = f"N{n}"
     return contract
