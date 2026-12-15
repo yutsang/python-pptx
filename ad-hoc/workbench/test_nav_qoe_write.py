@@ -568,8 +568,16 @@ class Asked(unittest.TestCase):
 
     def test_the_qoe_brief_asks_for_the_stated_ratio_as_a_sentence_of_its_own_and_the_nav_brief_does_not(self):
         """First real run (Flash, 2026-12-15): three sentences about the latest period and none about the margin the table states, because the brief only said to quote it."""
-        self.assertIn("单独一句写出各期的比率", NQ.request_for("QoE", "Chi"))
-        self.assertIn("ratio of each period in a sentence of its own", NQ.request_for("QoE", "Eng"))
+        self.assertIn("每一行比率单独写一句", NQ.request_for("QoE", "Chi"))
+        self.assertIn("不要把两行比率写在同一句", NQ.request_for("QoE", "Chi"))
+        self.assertIn("write each ratio row in a sentence of its own", NQ.request_for("QoE", "Eng"))
+        self.assertIn("never put two ratio rows in one sentence", NQ.request_for("QoE", "Eng"))
+
+    def test_the_qoe_brief_tells_the_writer_to_describe_a_change_and_not_to_give_a_reason_it_has_no_note_for(self):
+        """Second real run (Flash): a sentence explaining the fall of adjusted EBITDA 'mainly because' of two items of the table was refused as a reason nothing supports
+        (CAUSE_UNSUPPORTED); the items are the table's, the 'because' is what the verifier refuses."""
+        self.assertIn("不要用“由于”“因为”“主要由于”", NQ.request_for("QoE", "Chi"))
+        self.assertIn("do not use 'because', 'due to' or 'mainly owing to'", NQ.request_for("QoE", "Eng"))
         self.assertNotIn("比率", NQ.request_for("NAV", "Chi"))
         self.assertNotIn("a ratio", NQ.request_for("NAV", "Eng"))
 

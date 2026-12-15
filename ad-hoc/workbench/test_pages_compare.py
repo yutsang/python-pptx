@@ -220,6 +220,24 @@ class TheFolder(unittest.TestCase):
         _opened, _script, text, _code = self.call(folder)
         self.assertIn("original report: " + os.path.join(folder, "report.pptx"), text)
 
+    def test_a_deck_the_app_or_this_tool_made_is_not_taken_for_the_report(self):
+        """The first real folder held the report and a deck the app had made (Weave_agent_20261214_212644_DRAFT-BLOCKED.pptx): two .pptx, no report chosen."""
+        folder = self.folder_with("Databook.xlsx", "report.pptx", "Client_agent_20261214_212644_DRAFT-BLOCKED.pptx", "Client_20261214_090000.pptx",
+                                  "Other_REVIEW.pptx", "Sidecar.pptx", "Sidecar.pptx.delivery.json")
+        _opened, _script, text, _code = self.call(folder)
+        self.assertIn("original report: " + os.path.join(folder, "report.pptx"), text)
+
+    def test_a_write_to_the_result_after_it_is_closed_goes_on_to_the_screen_and_does_not_raise(self):
+        """colorama writes a reset to the stream it wrapped when the process ends, which was ours by then: 'ValueError: I/O operation on closed file' (Windows, 2026-12-15)."""
+        import fdd_agent
+        screen = io.StringIO()
+        tee = fdd_agent._Tee(screen, os.path.join(tempfile.mkdtemp(prefix="pct_"), "r.txt"))
+        tee.write("a")
+        tee.close()
+        tee.write("b")
+        tee.flush()
+        self.assertEqual(screen.getvalue(), "ab")
+
     def test_several_pptx_are_listed_and_none_is_chosen(self):
         folder = self.folder_with("Databook.xlsx", "report.pptx", "report_old.pptx")
         _opened, _script, text, code = self.call(folder)

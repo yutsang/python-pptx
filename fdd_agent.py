@@ -560,11 +560,22 @@ def _pages_readback(work, result):
 PAGES_PREFIX = "fdd_pages_"
 
 
+def _made_by_this_tool(path: str) -> bool:
+    """A deck this tool wrote: a name from PAGES_PREFIX, a time stamp in the name (the app and `book` write <entity>_<YYYYMMDD>_<HHMMSS>), the delivery label of a blocked
+    or reviewed deck (_DRAFT-BLOCKED, _REVIEW), or the sidecar `.delivery.json` beside it. Found 2026-12-15: the folder held a deck the app had made, and the report was
+    not the folder's one .pptx."""
+    import re
+    name = os.path.basename(path)
+    stem = os.path.splitext(name)[0]
+    return (name.startswith(PAGES_PREFIX) or bool(re.search(r"_\d{8}_\d{6}", stem)) or stem.endswith(("_DRAFT-BLOCKED", "_REVIEW"))
+            or os.path.exists(path + ".delivery.json"))
+
+
 def _original_in(folder: str):
-    """(path, what to say) for the team's report in the databook's folder: its one .pptx (looked for under it too), not one this tool wrote (PAGES_PREFIX). ("", why not)
-    when there is none, or several, in which case --original names one."""
+    """(path, what to say) for the team's report in the databook's folder: its one .pptx (looked for under it too) that this tool did not write. ("", why not) when there
+    is none, or several, in which case --original names one."""
     found = sorted(os.path.join(root, name) for root, _dirs, names in os.walk(folder) for name in names
-                   if name.lower().endswith(".pptx") and not name.startswith("~$") and not name.startswith(PAGES_PREFIX))
+                   if name.lower().endswith(".pptx") and not name.startswith("~$") and not _made_by_this_tool(os.path.join(root, name)))
     if len(found) == 1:
         return found[0], f"original report: {found[0]}  (the one .pptx in {folder})"
     if not found:
@@ -579,11 +590,13 @@ class _Tee:
         self.stream, self.file = stream, open(path, "w", encoding="utf-8")
 
     def write(self, text):
-        self.file.write(text)
+        if not self.file.closed:                        # colorama, at exit, writes a reset to the stream it wrapped: ours, by then closed (seen 2026-12-15, Windows)
+            self.file.write(text)
         return self.stream.write(text)
 
     def flush(self):
-        self.file.flush()
+        if not self.file.closed:
+            self.file.flush()
         self.stream.flush()
 
     def __getattr__(self, name):
