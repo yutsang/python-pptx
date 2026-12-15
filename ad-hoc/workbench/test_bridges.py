@@ -49,7 +49,7 @@ def inject(path, cached):
             z.writestr(n, data)
 
 
-def build(path, *, qoe_name="Tab C", nav_name="Tab D", check_value=0, second_qoe=False, with_tables=True):
+def build(path, *, qoe_name="Tab C", nav_name="Tab D", check_value=0, second_qoe=False, with_tables=True, remark=""):
     wb = Workbook()
     fin = wb.active
     fin.title = "Financials"
@@ -63,7 +63,7 @@ def build(path, *, qoe_name="Tab C", nav_name="Tab D", check_value=0, second_qoe
     if with_tables:
         q = wb.create_sheet(qoe_name)
         cached[len(wb.sheetnames)] = {}
-        fill_qoe(q, cached[len(wb.sheetnames)], check_value)
+        fill_qoe(q, cached[len(wb.sheetnames)], check_value, remark)
         n = wb.create_sheet(nav_name)
         cached[len(wb.sheetnames)] = {}
         fill_nav(n, cached[len(wb.sheetnames)])
@@ -81,8 +81,10 @@ def put(ws, store, coord, formula, value):
     store[coord] = value
 
 
-def fill_qoe(ws, store, check_value):
+def fill_qoe(ws, store, check_value, remark=""):
     ws["B2"] = "Quality of earnings"
+    if remark:
+        ws["G6"], ws["G7"] = remark, "ok"                     # a column to the right of the periods: a remark of the databook, and a stray short mark that is not one
     ws["C3"] = "Note"
     for col, label in zip("DEF", ("FY1", "FY2", "YTD")):
         ws[f"{col}3"] = label
@@ -363,6 +365,14 @@ class TheFlag(unittest.TestCase):
         self.assertTrue(F.nav_qoe({"agent": {"nav_qoe": True}}))
         example = HERE.parents[1] / "fdd_utils" / "config.example.yml"
         self.assertIs(yaml.safe_load(example.read_text(encoding="utf-8"))["agent"]["nav_qoe"], False)
+
+    def test_the_yi_threshold_is_off_by_default_and_anything_but_a_positive_number_is_off(self):
+        import yaml
+        from fdd_utils.agent import flag as F
+        self.assertEqual([F.nav_qoe_yi_from(c) for c in ({}, {"agent": {}}, {"agent": {"nav_qoe_yi_from": None}}, {"agent": {"nav_qoe_yi_from": "x"}}, {"agent": {"nav_qoe_yi_from": -5}})], [0.0] * 5)
+        self.assertEqual(F.nav_qoe_yi_from({"agent": {"nav_qoe_yi_from": 100000000}}), 1e8)
+        example = HERE.parents[1] / "fdd_utils" / "config.example.yml"
+        self.assertEqual(yaml.safe_load(example.read_text(encoding="utf-8"))["agent"]["nav_qoe_yi_from"], 0)
 
     def test_only_the_pages_module_the_flag_and_the_config_example_read_it(self):
         """The reader is called from one place: agent/nav_qoe.py (when to search, what the delivery says). The generator, the verifier and the session do not

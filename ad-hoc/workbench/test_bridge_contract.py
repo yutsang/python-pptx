@@ -460,6 +460,23 @@ class WhatTheVerifierMakesOfIt(unittest.TestCase):
         cites = [ref_of(self.c, P23, "TOTAL"), ref_of(self.c, P24, "TOTAL"), derived_ref(self.c, "movement", P24)]
         self.assertEqual(self.verdict("正常化EBITDA由2023年度的88.5万元增至2024年度的123.0万元", [P23, P24], cites, "movement"), ("verified", []))
 
+    def test_yi_is_read_against_the_cells_two_sided_and_a_summary_of_three_periods_and_a_sentence_of_names_are_verified(self):
+        """2026-12-15 (the team writes 亿元 amounts and a band of three periods' EBITDA and the names of the adjustments): the writer's brief now asks for both, so what the verifier
+        does with them is pinned here. 5.17亿 for 516,700 thousand passes, 5.18亿 does not; three amounts of three periods in one sentence pass, a wrong one fails; a sentence that
+        names the adjustments and holds no figure passes."""
+        rows = [row(4, "Net assets, management", (521000,) * 3), row(5, "Adjustments", (None,) * 3, "header"), row(6, "Impairment of receivables", (-4100,) * 3, note="1"),
+                row(7, "Cut-off", (-200,) * 3, note="2"), row(8, "Net assets, adjusted", (516700,) * 3, "subtotal")]
+        big = BC.build_bridge_contract(bridge("NAV", rows), "NAV")
+        total = ref_of(big, P25, "TOTAL")
+        for text, expected in (("2025年10月31日，调整后的净资产为5.17亿元。", ("verified", [])), ("2025年10月31日，调整后的净资产为5.18亿元。", ("failed", ["AMOUNT_UNMATCHED"])),
+                               ("2025年10月31日，调整后的净资产为51,670.0万元。", ("verified", []))):
+            self.assertEqual(self.verdict(text, [P25], [total], contract=big), expected, text)
+        totals = [ref_of(self.c, p, "TOTAL") for p in (P23, P24, P25)]
+        three = "2023年度、2024年度和2025年1-10月正常化EBITDA为{}万元、{}万元以及{}万元。"
+        self.assertEqual(self.verdict(three.format("88.5", "123.0", "72.0"), [P23, P24, P25], totals), ("verified", []))
+        self.assertEqual(self.verdict(three.format("88.5", "129.0", "72.0"), [P23, P24, P25], totals), ("failed", ["AMOUNT_UNMATCHED"]))
+        self.assertEqual(self.verdict("示意性会计调整包括应收账款减值准备及截止性调整。", [P25], [], kind="context"), ("verified", []))
+
     def test_an_english_movement_is_verified_when_each_period_comes_before_its_amount(self):
         cites = [ref_of(self.c, P23, "TOTAL"), ref_of(self.c, P24, "TOTAL"), derived_ref(self.c, "movement", P24)]
         text = "In FY2023 normalised EBITDA was CNY0.89 million and in FY2024 it was CNY1.23 million, an increase of CNY345k."

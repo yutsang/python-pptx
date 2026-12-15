@@ -6,6 +6,7 @@
     python ad-hoc/databook-probes/probe_bridges.py <book.xlsx> --contract         # what the evidence contract makes of each table found (2026-12-14): headers, unit, checks, issues; no row label, no figure
     python ad-hoc/databook-probes/probe_bridges.py <book.xlsx> --layout [--language english] [--template T.pptx]   # the body of each page without a model (2026-12-15): the schedule of items the page lists from the cells, and how many pages it takes in the template's box. Prints row labels and figures: read it on the machine, do not paste it
     python ad-hoc/databook-probes/probe_bridges.py <book.xlsx> --deck [--language english] [--template T.pptx]   # no model: writes fdd_pages_nomodel.pptx next to the book: the template's own slides, then the two pages drawn from the tables, with the schedule and the "not generated yet" line where the model's sentences go. Open it in PowerPoint to see the table and the body; the model's sentences are the only thing missing
+    python ad-hoc/databook-probes/probe_bridges.py <book.xlsx> --trace           # no model (2026-12-15): is a cause of each item in the databook? text beside/under the table, cell comments, and where else each item's figure or wording appears (tab, cell, the text in that row)
     python ad-hoc/databook-probes/probe_bridges.py <folder or book.xlsx> --review # the one command for a reviewer: the code version, --contract, and a verdict per table (exit 0 = nothing to report)
 
 Free and quick (no model): shortlists by labels over the frames of each workbook, reads only the shortlisted tabs, and holds each to its CHECK row
@@ -233,7 +234,190 @@ def deck(paths, language, template=None):
         print(f"book {i}: {out}: " + (", ".join(f"{a['kind']} on slide(s) {', '.join(map(str, a['slides']))}" for a in added) or "no table found, nothing added"))
 
 
+def _col_index(letter):
+    from openpyxl.utils import column_index_from_string
+    return column_index_from_string(letter) - 1
+
+
+def _col_letter(index):
+    from openpyxl.utils import get_column_letter
+    return get_column_letter(index + 1)
+
+
+def comment_counts(path):
+    """{tab: number of cell comments (notes) it carries}, from the file's own parts: no workbook load, so a big book costs milliseconds. Tabs with none are not listed."""
+    import re
+    import zipfile
+    from xml.etree import ElementTree as ET
+    main_ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+    rel_id = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+    out = {}
+    try:
+        z = zipfile.ZipFile(path)
+    except Exception:                                                                  # noqa: BLE001
+        return out
+    with z:
+        names = set(z.namelist())
+
+        def rels(part):
+            base, name = part.rsplit("/", 1)
+            rels_part = f"{base}/_rels/{name}.rels"
+            if rels_part not in names:
+                return {}
+            found = {}
+            for r in ET.fromstring(z.read(rels_part)):
+                target = r.get("Target", "")
+                found[r.get("Id")] = (target.lstrip("/") if target.startswith("/") else os.path.normpath(f"{base}/{target}").replace("\\", "/"), r.get("Type", ""))
+            return found
+
+        sheets = ET.fromstring(z.read("xl/workbook.xml")).find(f"{main_ns}sheets")
+        workbook_rels = rels("xl/workbook.xml")
+        for sheet in sheets if sheets is not None else []:
+            part = workbook_rels.get(sheet.get(rel_id), ("", ""))[0]
+            count = 0
+            for target, kind in (rels(part).values() if part in names else []):
+                if target in names and kind.endswith("/comments"):
+                    count += len(re.findall(rb"<comment[ >]", z.read(target)))
+                elif target in names and kind.endswith("threadedComment"):
+                    count += len(re.findall(rb"<threadedComment[ >]", z.read(target)))
+            if count:
+                out[sheet.get("name")] = count
+    return out
+
+
+def _numbers(frame):
+    import pandas as pd
+    return frame.apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
+
+
+def _row_text(frame, r, skip=None, limit=3, width=22):
+    """The text cells of one row of a tab (left to right), cut: what a reader sees beside a figure."""
+    out = []
+    for c in range(frame.shape[1]):
+        v = frame.iat[r, c]
+        if isinstance(v, str) and len(v.strip()) >= 2 and c != skip:
+            out.append(v.strip()[:width])
+        if len(out) >= limit:
+            break
+    return out
+
+
+def find_figure(frames, yuan, table_multiplier, exclude=(), limit=4, numbers=None):
+    """Cells of other tabs that hold `yuan` (as yuan, thousand or ten thousand, within the rounding of the table's unit and of the other tab's): [(tab, address, text of the row)].
+    Under 10,000 yuan only an exact yuan figure counts (a small figure is in every tab)."""
+    import numpy as np
+    hits, seen = [], set()
+    scales = (1.0, 1000.0, 10000.0) if yuan >= 10000 else (1.0,)
+    for name, frame in frames.items():
+        if name in exclude:
+            continue
+        values = numbers.get(name) if numbers is not None else None
+        if values is None:
+            values = _numbers(frame)
+            if numbers is not None:
+                numbers[name] = values
+        for scale in scales:
+            tol = 0.5 if yuan < 10000 else 0.5 * max(table_multiplier or 1.0, scale)
+            shown = np.abs(values * scale)
+            for r, c in np.argwhere((np.abs(shown - yuan) <= tol) & (shown >= min(yuan, 10000.0))):
+                if (name, r, c) in seen:
+                    continue
+                seen.add((name, r, c))
+                hits.append((name, f"{_col_letter(int(c))}{int(r) + 1}", _row_text(frame, int(r))))
+                if len(hits) >= limit:
+                    return hits
+    return hits
+
+
+def find_wording(strings, label, exclude=(), limit=3):
+    """Cells of other tabs whose text holds the item's own words: [(tab, address, the text, cut)]. `strings` is {tab: [(row, col, text)]}."""
+    needle = label.strip().lower()
+    hits = []
+    for name, cells in strings.items():
+        if name in exclude:
+            continue
+        for r, c, text in cells:
+            if needle and needle in text.lower():
+                hits.append((name, f"{_col_letter(c)}{r + 1}", text.strip()[:70]))
+                if len(hits) >= limit:
+                    return hits
+    return hits
+
+
+def trace(paths, language):
+    """Is a cause of each item of the QoE and NAV pages in the databook? No model, no write. Per book: the cell comments of each tab; per table: the text cells beside the table (columns
+    that are neither the label, the note number nor a period) and under it; per item the page lists: the cells of other tabs that hold its latest figure (with the text of their row: a
+    counterparty, an age, a remark), the cells that hold its own words, and the tabs whose name the label contains. Prints labels, tab names and figures: read it on the machine that has the book."""
+    from fdd_utils.ai.bridge_contract import unit_multiplier
+    from fdd_utils.pptx import bridge_slides as BS
+    for i, path in enumerate(paths, 1):
+        try:
+            found = B.locate(path)
+            frames = frames_of(path)
+        except Exception as exc:                                                       # noqa: BLE001
+            print(f"book {i}: UNREADABLE {type(exc).__name__}: {str(exc)[:160]}")
+            continue
+        comments = comment_counts(path)
+        print(f"book {i}: {len(frames)} visible tab(s); cell comments: " + (", ".join(f"{k} {v}" for k, v in comments.items()) or "none"))
+        numbers, strings = {}, {}
+        for name, frame in frames.items():
+            strings[name] = [(r, c, v) for r in range(frame.shape[0]) for c in range(frame.shape[1]) if isinstance((v := frame.iat[r, c]), str) and len(v.strip()) >= 4]
+        for kind, bridge in found.bridges.items():
+            frame = frames.get(bridge.sheet)
+            used = {_col_index(c) for c in [bridge.label_col, bridge.note_col, *bridge.value_cols] if c}
+            rows = [r.row for r in bridge.rows]
+            labels = {r.row: r.label for r in bridge.rows}
+            first, last = (min(rows), max(rows)) if rows else (0, 0)
+            beside, below = [], []
+            if frame is not None and rows:
+                for r in range(first, min(last, frame.shape[0]) + 1):
+                    for c in range(frame.shape[1]):
+                        v = frame.iat[r - 1, c]
+                        if c not in used and isinstance(v, str) and len(v.strip()) >= 2:
+                            beside.append((r, c, v.strip()))
+                for r in range(last + 1, min(last + 31, frame.shape[0] + 1)):
+                    for c in range(frame.shape[1]):
+                        v = frame.iat[r - 1, c]
+                        if isinstance(v, str) and len(v.strip()) >= 6:
+                            below.append((r, c, v.strip()))
+            print(f"{kind} (tab {bridge.sheet!r}, unit {bridge.unit!r}): {len(beside)} text cell(s) beside the table, {len(below)} under it, {comments.get(bridge.sheet, 0)} cell comment(s)")
+            for r, c, v in beside[:12]:
+                print(f"   beside, row {r} [{labels.get(r, '')[:24]}] col {_col_letter(c)}: {v[:80]}")
+            for r, c, v in below[:8]:
+                print(f"   under, row {r} col {_col_letter(c)}: {v[:80]}")
+            schedule = BS.item_schedule(bridge, language)
+            leads = [p["lead"] for p in schedule if p["type"] in ("item", "child")]
+            multiplier = unit_multiplier(getattr(bridge, "unit", ""))
+            tally = {"figure": 0, "wording": 0, "tab": 0, "none": 0}
+            tabs = [n for n in frames if n != bridge.sheet and len(n.strip()) >= 2]
+            for row in BS.display_rows(bridge):
+                if row.label not in leads:
+                    continue
+                value = next((row.values[c] for c in reversed(bridge.value_cols) if row.values.get(c)), None)
+                yuan = abs(value) * multiplier if value and multiplier else None
+                hits = find_figure(frames, yuan, multiplier, exclude=(bridge.sheet,), numbers=numbers) if yuan else []
+                words = find_wording(strings, row.label, exclude=(bridge.sheet,))
+                named = [n for n in tabs if n.strip() in row.label]
+                tally["figure"] += bool(hits)
+                tally["wording"] += bool(words)
+                tally["tab"] += bool(named)
+                tally["none"] += not (hits or words or named)
+                print(f"  {row.note + '. ' if row.note else ''}{row.label}" + (f"  (latest {BS._amount_text(yuan)})" if yuan else ("  (a figure, but the table's unit is not known: not searched)" if value and not multiplier else "  (no figure)")))
+                for name, address, text in hits:
+                    print(f"      figure also at {name}!{address}  | " + " | ".join(text))
+                for name, address, text in words:
+                    print(f"      wording also at {name}!{address}  | {text}")
+                if named:
+                    print(f"      tab named in the label: {', '.join(named)}")
+                if not (hits or words or named):
+                    print("      no other cell holds this figure or these words")
+            print(f"  {kind}: {len(leads)} item(s): figure found elsewhere for {tally['figure']}, own words for {tally['wording']}, a tab named in the label for {tally['tab']}, nothing for {tally['none']}")
+
+
 def main(argv):
+    if "--trace" in argv:
+        language = argv[argv.index("--language") + 1] if "--language" in argv else "chinese"
+        return trace(books([a for a in argv if not a.startswith("--") and a != language]), language) or 0
     if "--deck" in argv:
         language = argv[argv.index("--language") + 1] if "--language" in argv else "chinese"
         template = argv[argv.index("--template") + 1] if "--template" in argv else None

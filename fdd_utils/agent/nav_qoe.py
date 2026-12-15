@@ -21,42 +21,59 @@ ACCOUNT_OF = {"QoE": "__QoE__", "NAV": "__NAV__"}
 _BRIEF = {
     "Chi": {
         "QoE": ("这是盈利质量分析（QoE）页的评论，表格已在页面上，数字全部来自databook里的那张表。表的结构：从报告的EBITDA出发，加上管理层判断的各项调整，得到调整后的EBITDA，"
-                "表末的“其他考虑事项”只列出、不计入合计。写法：先写最近一期调整后的EBITDA，并说明它由报告数加调整而来；再写金额较大的几项调整（名称、金额、方向）；"
-                "称呼最后的合计时用证据totals里的name，即表里该行的完整名称（表里有两个名称相近的合计行时，如示意性调整后与正常化调整后，不要把其中一个简写成“调整后EBITDA”）；"
-                "一句话涉及两个期间时，每个金额紧跟在它自己的期间后面，只属于某一期的调整项单独写一句并写明期间；调整项的方向用“调增”“调减”，同一句里各项方向必须一致，方向不同的分句写；"
-                "再写各期之间的变化（只用证据里已有的D引用）；表里写有比率（如EBITDA率）时，每一行比率单独写一句，句中写出所有期间和各期的比率，每个比率引用证据里它自己的D，不要把两行比率写在同一句，不要自己算比率，也不要写表里没有的比率；"
-                "解释变动时只描述表内各项的变化（例如“其中某项减少、某项增加”），不要用“由于”“因为”“主要由于”这类原因用语，原因只在证据的notes里有时才写；"
-                "表里每个有附注编号的项目，页面会另外逐项列出各期金额，其中包括“其他考虑事项”里的项目；你不要再逐项列出它们，也不要写“其他考虑事项”里的项目。"),
+                "表末的“其他考虑事项”只列出、不计入合计。写法：你写的前三句会放在页面顶部作摘要，各项明细由页面自己列在表格旁边，所以前三句按这个顺序写："
+                "第一句写最后的合计在每个期间的金额，称呼它时用证据totals里的name，即表里该行的完整名称（表里有两个名称相近的合计行时，如示意性调整后与正常化调整后，不要把其中一个简写成“调整后EBITDA”），每个金额紧跟在它自己的期间后面；"
+                "第二句写表里与它对应的那一行比率（如EBITDA率）在每个期间的数值，每一行比率单独写一句，不要把两行比率写在同一句，每个比率引用证据里它自己的D，不要自己算比率，也不要写表里没有的比率；"
+                "第三句写示意性会计调整和正常化调整包括哪些项目，只写表里这两部分的项目名称，不写小计和合计，不写金额。"
+                "三句之后不要再写表里已有的金额、比率或变动；只有证据的notes里有原因或背景时，才另写一句并引用该note。"
+                "无论哪一句：涉及两个期间时，每个金额紧跟在它自己的期间后面，只属于某一期的调整项单独写一句并写明期间；调整项的方向用“调增”“调减”，同一句里各项方向必须一致，方向不同的分句写；"
+                "描述变动时只写表内各项的变化，不要用“由于”“因为”“主要由于”这类原因用语；"
+                "表里每个有附注编号的项目，页面会另外逐项列出各期金额，所以任何一句都不要写这些项目的金额，也不要写“其他考虑事项”里的项目。"),
         "NAV": ("这是净资产（NAV）页的评论，表格已在页面上，数字全部来自databook里的那张表。表的结构：从管理层账面净资产出发，加上各项调整，得到调整后的净资产，"
-                "表末的“其他考虑事项”只列出、不计入合计。写法：先写最新日期调整后的净资产，并说明它由账面净资产加调整而来；再写金额较大的几项调整（名称、金额、方向）；证据permissions里某期的why写明画出的各行加起来与合计略有差额时，这些行只是“主要调整”：写“主要调整包括”，不要写“经A、B后得出”，也不要把它们的和说成调整的全部；"
-                "一句话涉及两个日期时，每个金额紧跟在它自己的日期后面；调整项的方向用“调增”“调减”，同一句里各项方向必须一致，方向不同的分句写；"
-                "表里每个有附注编号的项目，页面会另外逐项列出各期金额，其中包括“其他考虑事项”里的项目；你不要再逐项列出它们，也不要写“其他考虑事项”里的项目。"),
+                "表末的“其他考虑事项”只列出、不计入合计。写法：你写的前三句会放在页面顶部作摘要，各项明细由页面自己列在表格旁边，所以前三句按这个顺序写："
+                "第一句写我方基于管理层账面净资产提出了哪些示意性调整，只写表里调整部分的项目名称，不写小计，不写金额；"
+                "第二句写最新日期调整后的净资产，并说明它由账面净资产加调整而来；证据permissions里某期的why写明画出的各行加起来与合计略有差额时，这些行只是“主要调整”：写“主要调整包括”，不要写“经A、B后得出”，也不要把它们的和说成调整的全部；"
+                "第三句写建议贵方考虑哪些其他考虑事项，只写表里“其他考虑事项”下的项目名称，不写金额。"
+                "三句之后不要再写表里已有的金额或变动；只有证据的notes里有原因或背景时，才另写一句并引用该note。"
+                "无论哪一句：涉及两个日期时，每个金额紧跟在它自己的日期后面；调整项的方向用“调增”“调减”，同一句里各项方向必须一致，方向不同的分句写；"
+                "表里每个有附注编号的项目，页面会另外逐项列出各期金额，所以任何一句都不要写这些项目的金额。"),
         "rule": ("调整的原因、背景和管理层的看法，只在证据的notes里有（包括kind为person_remark的使用者说明）时才写，并引用该note；没有就写进unresolved，不要推测。"
                  "一句只写一件事，所有数字来自证据，不要引用表里没有的数字。"),
+        #: added when agent.nav_qoe_yi_from is set: the team writes 亿元 from one hundred million yuan, and a figure so written is read back by the verifier like any other
+        "yi": "金额的绝对值达到一亿元及以上时用亿元为单位，保留两位小数；低于一亿元仍用万元，保留一位小数。",
     },
     "Eng": {
         "QoE": ("This is the commentary of the quality of earnings (QoE) page; the table is already on the page and every figure comes from that table of the databook. "
                 "The table starts from reported EBITDA, adds the adjustments management judged, and reaches adjusted EBITDA; 'other considerations' under it are listed and "
-                "not summed. Write: first the latest adjusted EBITDA and that it is reported EBITDA plus adjustments; then the larger adjustments (name, amount, direction); "
-                "call the last total by the `name` the evidence's totals give, the full name of its row in the table (when two totals have similar names, such as the illustratively "
-                "adjusted and the normalised EBITDA, never shorten either to 'adjusted EBITDA'); in a sentence that names two periods put each amount right after its own period, and write an adjustment that "
-                "belongs to one period as a sentence of its own naming that period; give the direction of adjustments as an increase or a decrease only when every item "
-                "of the sentence moves the same way, and write items that move differently in separate sentences; "
-                "then the change between periods (only the D references the evidence already has); when the table states a ratio (an EBITDA margin), "
-                "write each ratio row in a sentence of its own, naming every period and giving each period's ratio, each citing that ratio's own D of the evidence; never put two ratio "
-                "rows in one sentence, do not work out a ratio yourself and do not write one the table does not have; when explaining a change, only describe the changes of the items "
-                "of the table ('of which one item fell and another rose') and do not use 'because', 'due to' or 'mainly owing to': a reason is written only when a note of the evidence "
-                "gives it; every item of the table that has a note number is listed by the page itself with its figures for each period, the items under 'other considerations' among them: do not list them again and do not write the items under 'other considerations'."),
+                "not summed. Write: the first three sentences you write are put at the top of the page as its summary and the page lists every detail itself beside the table, "
+                "so write those three in this order: the first gives the last total's amount in every period, calling it by the `name` the evidence's totals give, the full name "
+                "of its row in the table (when two totals have similar names, such as the illustratively adjusted and the normalised EBITDA, never shorten either to 'adjusted "
+                "EBITDA'), each amount right after its own period; the second gives the ratio row of the table that goes with it (an EBITDA margin) for every period, "
+                "write each ratio row in a sentence of its own and never put two ratio rows in one sentence, each ratio citing its own D of the evidence; do not work out a ratio "
+                "yourself and do not write one the table does not have; the third says which items the illustrative accounting adjustments and the normalisation adjustments "
+                "contain, by the names the table gives them, with no subtotal, no total and no amount. After those three do not write again an amount, ratio or movement the table "
+                "already has; write a further sentence only when a note of the evidence gives a reason or background, and cite that note. In any sentence: when it names two "
+                "periods put each amount right after its own period, and write an adjustment that belongs to one period as a sentence of its own naming that period; give the "
+                "direction of adjustments as an increase or a decrease only when every item of the sentence moves the same way, and write items that move differently in separate "
+                "sentences; when describing a change, only describe the changes of the items of the table and do not use 'because', 'due to' or 'mainly owing to'; every item of "
+                "the table that has a note number is listed by the page itself with its figures for each period, so no sentence gives the amount of such an item, and do not write "
+                "the items under 'other considerations'."),
         "NAV": ("This is the commentary of the net assets (NAV) page; the table is already on the page and every figure comes from that table of the databook. "
                 "The table starts from management's net assets, adds the adjustments, and reaches adjusted net assets; 'other considerations' under it are listed and not "
-                "summed. Write: first the adjusted net assets at the latest date and that they are management's net assets plus adjustments; then the larger adjustments "
-                "(name, amount, direction); when a period's `why` under permissions says the lines drawn do not quite add up to the total, they are only 'the main adjustments': write "
-                "'the main adjustments include', never 'after A and B', and never give their sum as all of the adjustments; "
-                "in a sentence that names two dates put each amount right after its own date; give the direction of adjustments as an increase or a "
-                "decrease only when every item of the sentence moves the same way, and write items that move differently in separate sentences; every item of the table that has a note number is listed by the page itself with its figures for each period, the items under 'other considerations' among them: do not list them again and do not write the items under 'other considerations'."),
+                "summed. Write: the first three sentences you write are put at the top of the page as its summary and the page lists every detail itself beside the table, "
+                "so write those three in this order: the first says which illustrative adjustments we propose to management's net assets, by the names of the table's adjustment "
+                "lines only, with no subtotal and no amount; the second gives the adjusted net assets at the latest date and that they are management's net assets plus "
+                "adjustments (when a period's `why` under permissions says the lines drawn do not quite add up to the total, they are only 'the main adjustments': write "
+                "'the main adjustments include', never 'after A and B', and never give their sum as all of the adjustments); the third says which other considerations we suggest "
+                "the reader weighs, by the names of the items under 'other considerations' only, with no amount. After those three do not write again an amount or movement the "
+                "table already has; write a further sentence only when a note of the evidence gives a reason or background, and cite that note. In any sentence: when it names two "
+                "dates put each amount right after its own date; give the direction of adjustments as an increase or a decrease only when every item of the sentence moves the same "
+                "way, and write items that move differently in separate sentences; every item of the table that has a note number is listed by the page itself with its figures "
+                "for each period, so no sentence gives the amount of such an item."),
         "rule": ("The reason for an adjustment, its background and management's view are written only when a note of the evidence says them (a note of kind person_remark is "
                  "what a person told you), and the sentence cites that note; otherwise put it in 'unresolved' and do not guess. One fact to a sentence, every figure from the "
                  "evidence, no figure the table does not have."),
+        "yi": "",
     },
 }
 
@@ -117,11 +134,19 @@ def prepare(work: Any, guidance: Optional[Dict[str, str]] = None) -> List[str]:
     return keys
 
 
-def request_for(kind: str, language: str) -> str:
-    """What a page is asked: the brief of its structure and the rule about causes. Nothing from the databook and nothing from the person (their words are notes)."""
+def request_for(kind: str, language: str, yi_from: float = 0) -> str:
+    """What a page is asked: the brief of its structure and the rule about causes. Nothing from the databook and nothing from the person (their words are notes). With
+    `yi_from` (agent.nav_qoe_yi_from) the Chinese brief also says where 亿元 begins."""
     lang = "Chi" if str(language or "").strip() in ("Chi", "Chn", "chinese", "Chinese", "zh") else "Eng"
     text = _BRIEF[lang]
-    return f"{text[kind]}{text['rule']}"
+    return f"{text[kind]}{text['rule']}{text['yi'] if yi_from else ''}"
+
+
+def yi_from_of(session: Any) -> float:
+    """agent.nav_qoe_yi_from as the session was run with (0 = never write 亿元)."""
+    session = session_of(session)
+    from . import flag as F
+    return F.nav_qoe_yi_from(getattr(getattr(session, "workspace", None), "config", None))
 
 
 def write(work: Any, guidance: Optional[Dict[str, str]] = None, on_account: Any = None) -> Dict[str, Any]:
@@ -131,7 +156,7 @@ def write(work: Any, guidance: Optional[Dict[str, str]] = None, on_account: Any 
         return {"accounts": [], "rows": [], "ok": [], "not_finished": []}
     language = getattr(session_of(work), "language", "")
     try:
-        done = work.draft_entity(keys, on_account=on_account, instructions={key: request_for(key.strip("_"), language) for key in keys})
+        done = work.draft_entity(keys, on_account=on_account, instructions={key: request_for(key.strip("_"), language, yi_from_of(work)) for key in keys})
     except Exception as exc:                                           # noqa: BLE001 -- the pages are an addition: the book is made without their commentary
         done = {"accounts": keys, "rows": [], "ok": [], "not_finished": keys, "error": f"{type(exc).__name__}: {exc}"[:200]}
     # why a page has no draft (the model's error, a stop reason): commentary_from says it, so a blank page is not left unexplained
@@ -327,6 +352,9 @@ def findings_for(located: Any, added: List[Dict[str, Any]], failed: str = "") ->
         if page.get("left_out"):
             out.append(("BRIDGE_COMMENTARY_TRIMMED", "review", f"the {page['kind']} commentary did not fit even {page.get('pages', 1)} pages; left out: " + "; ".join(page["left_out"][:8])
                         + (f" (and {len(page['left_out']) - 8} more)" if len(page["left_out"]) > 8 else "") + ". The box was measured here, not in PowerPoint: check how full it is"))
+        if page.get("remark_items"):
+            out.append(("BRIDGE_ITEM_REMARKS_SHOWN", "info", f"the {page['kind']} page shows the databook's own remark beside {page['remark_items']} item(s), as it is written in the sheet "
+                        "(not checked: it is the databook's wording, not a sentence of the writer's)"))
         if page.get("schedule_items"):
             out.append(("BRIDGE_ITEM_CAUSES_NOT_WRITTEN", "info", f"the {page['kind']} page lists {page['schedule_items']} item(s) with the databook's own figures; why each item is there "
                         "(management's explanation, the other tabs) is not in the table, so the page does not say it: a note from the person is what adds it"))
@@ -354,7 +382,8 @@ def append_to_deck(session: Any, deck_path: str, template_path: str, delivery: A
     if located.bridges:
         try:
             from ..pptx.bridge_slides import append_bridge_slides
-            added = append_bridge_slides(deck_path, template_path, located.bridges, language=language, project_name=project_name, commentary=commentary)
+            added = append_bridge_slides(deck_path, template_path, located.bridges, language=language, project_name=project_name, commentary=commentary,
+                                         yi_from=yi_from_of(session))
         except Exception as exc:                                       # noqa: BLE001
             failed = f"{type(exc).__name__}: {exc}"[:200]
     for code, severity, message in findings_for(located, added, failed) + extra:

@@ -154,15 +154,24 @@ _NOT_SUMMED = {"zh": "以下项目仅列示，不计入上述合计。", "en": "
 _NO_AMOUNT = {"zh": "各期均无金额", "en": "no amount in any period"}
 
 
-def _amount_text(yuan: float) -> str:
-    """An amount as the page's sentences write it: 万元 to one decimal from 10,000 yuan up (half up from the exact value, as the evidence view's _wan), yuan below."""
+def _yi(yuan: float) -> str:
+    """`4.27亿元`: two decimals, half up from the exact value, so a figure the page writes is the one the verifier reads back (4.27亿 for 427,350 千元; 4.28亿 is refused)."""
+    from decimal import ROUND_HALF_UP, Decimal
+    return f"{(Decimal(str(float(yuan))) / Decimal(100000000)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP):,.2f}亿元"
+
+
+def _amount_text(yuan: float, yi_from: float = 0) -> str:
+    """An amount as the page's sentences write it: 万元 to one decimal from 10,000 yuan up (half up from the exact value, as the evidence view's _wan), yuan below. From `yi_from`
+    yuan up (the team writes 4.27亿元 for 42,735万, config `agent.nav_qoe_yi_from`; 0 = never, as before) it is 亿元 to two decimals."""
     from fdd_utils.ai.claims import _wan
+    if yi_from and abs(yuan) >= yi_from:
+        return _yi(yuan)
     if abs(yuan) < 10000:
         return f"{yuan:,.0f}元" if abs(yuan - round(yuan)) < 0.005 else f"{yuan:,.2f}元"
     return f"{_wan(yuan):,.1f}万元"
 
 
-def _item_text(row: Any, bridge: Any, language: str) -> str:
+def _item_text(row: Any, bridge: Any, language: str, yi_from: float = 0) -> str:
     """What the databook's own cells say about one item, period by period: `2023年为-37.8万元，2025年1-7月为411.8万元`. A period with no figure or a zero is left out; a text cell
     ("[ - ]", "无法匡算") is quoted as it is. Chinese amounts are in 万元 from the table's unit; a table whose unit says none, and English, quote the figures of the table."""
     from fdd_utils.ai.bridge_contract import unit_multiplier
@@ -178,7 +187,7 @@ def _item_text(row: Any, bridge: Any, language: str) -> str:
             continue
         if value is None or value == 0 or "%" in (row.formats or {}).get(col, ""):
             continue
-        shown = _amount_text(value * multiplier) if multiplier else format_value(row, col)
+        shown = _amount_text(value * multiplier, yi_from) if multiplier else format_value(row, col)
         if len(bridge.value_cols) == 1:                 # the header already says which date it is
             parts.append(shown)
         else:
@@ -221,7 +230,7 @@ def _tax_note(row: Any, bridge: Any, language: str) -> str:
     return _TAX_NOTE["zh" if chinese else "en"].format(names=_joined(names, chinese))
 
 
-def item_schedule(bridge: Any, language: str = "english") -> List[Dict[str, str]]:
+def item_schedule(bridge: Any, language: str = "english", yi_from: float = 0) -> List[Dict[str, str]]:
     """The commentary of a page that does not need a model: every item of the table that has a note number (and every line with an amount under 'other considerations',
     numbered or not), under the heading of its section, in the table's order, with the figures of its own cells (the team's pages are written this way: 示意性会计调整 / 1. 计提应收账款坏账减值：... / 其他考虑事项 / 5. ...). Paragraphs, each {"type": "heading" | "note" | "item"
     | "child", "no", "lead", "text"}. The figures are the databook's cells, so nothing here is verified: there is no sentence of a model in it. An item with a figure under it that
@@ -246,7 +255,7 @@ def item_schedule(bridge: Any, language: str = "english") -> List[Dict[str, str]
         under_considerations = section.row == heading_of_considerations
         if not row.note and not under_considerations:       # the old brief asked for every item of that list that has an amount, with or without a number
             continue
-        text = _item_text(row, bridge, language)
+        text = _item_text(row, bridge, language, yi_from)
         if not text:
             continue
         if not opened:
@@ -257,13 +266,15 @@ def item_schedule(bridge: Any, language: str = "english") -> List[Dict[str, str]
             if under_considerations:
                 out.append({"type": "note", "no": "", "lead": "", "text": _NOT_SUMMED["zh" if chinese else "en"]})
             opened = True
-        out.append({"type": "item", "no": row.note, "lead": row.label, "text": text, "why": _tax_note(row, bridge, language)})
+        # the databook's own remark beside the row, as written, is the cause the page may give (it is the databook's words, not the page's); without one, the tax item has the fixed sentence
+        out.append({"type": "item", "no": row.note, "lead": row.label, "text": text, "why": (getattr(row, "remark", "") or "").strip() or _tax_note(row, bridge, language),
+                    "remark": bool((getattr(row, "remark", "") or "").strip())})
         if row.kind == "subtotal":
             for leaf in bridge.rows_adding_up_to(row.row) or []:
                 child = by_row.get(leaf)
                 if child is None or child.note or child.row in used:
                     continue
-                child_text = _item_text(child, bridge, language)
+                child_text = _item_text(child, bridge, language, yi_from)
                 if child_text:
                     used.add(child.row)
                     out.append({"type": "child", "no": "", "lead": child.label, "text": child_text})
@@ -279,6 +290,8 @@ _COMMENTARY_SAFETY = 1.05
 _ITEM_INDENT_IN, _CHILD_INDENT_IN, _CHILD_HANG_IN, _LINE_INDENT_IN = 0.2, 0.4, 0.15, 0.15
 #: pages one kind of page may take for its commentary (the team's QoE is two); beyond them what does not fit is left out and said
 MAX_COMMENTARY_PAGES = 3
+#: sentences of the model that make the band under the title (QoE: the normalised EBITDA of every period, its margin, the names of the adjustments)
+BAND_SENTENCES = 3
 
 
 def _separator(chinese: bool) -> str:
@@ -579,7 +592,7 @@ def _table(slide: Any, bridge: Any, frame: Any, title: str, language: str) -> Di
 
 
 def append_bridge_slides(deck_path: str, template_path: str, bridges: Dict[str, Any], *, language: str = "english", project_name: Optional[str] = None,
-                         order: Iterable[str] = SLIDE_ORDER, commentary: Optional[Dict[str, List[str]]] = None) -> List[Dict[str, Any]]:
+                         order: Iterable[str] = SLIDE_ORDER, commentary: Optional[Dict[str, List[str]]] = None, yi_from: float = 0) -> List[Dict[str, Any]]:
     """Add one page per bridge in `order` to the saved deck (and a page of commentary after it when the commentary does not fit one, up to MAX_COMMENTARY_PAGES) and save it.
     Returns one record per kind: kind, slide number (`slides`: all of them), rows drawn, hidden rows that hold figures (not drawn), and whether the commentary is a placeholder. Raises ValueError when the template's first slide lacks one of SOURCE_SHAPES, and
     leaves the deck as it was in that case."""
@@ -605,17 +618,20 @@ def append_bridge_slides(deck_path: str, template_path: str, bridges: Dict[str, 
             slide.shapes._spTree.append(copy.deepcopy(sources[source]._element))
         shapes = {shape.name: shape for shape in slide.shapes}
         lines = list((commentary or {}).get(kind) or [])
-        # The band under the title is the page's headline. The team's pages put a sentence there; a strip of the first figures ("EBITDA 11,117; 成本费用截止性调整 442;
-        # ...", in the table's thousands) read as nothing and picked lines by position (a deck with the pages, 2026-12-15). The first verified sentence is the headline
-        # (the brief puts it first) and is not said again in the box; with fewer than two the band keeps the figures and the box keeps its sentence.
-        if len(lines) >= 2:
-            summary, body = lines[0], lines[1:]
+        # The band under the title is the page's headline. The team's pages put a short paragraph there (QoE: the normalised EBITDA and its margin of every period and the
+        # names of the adjustments; NAV: the adjustments, the adjusted net assets, the other considerations) and nothing but the items under the table; a strip of the first
+        # figures ("EBITDA 11,117; 成本费用截止性调整 442; ...", in the table's thousands) read as nothing and picked lines by position (a deck with the pages, 2026-12-15).
+        # The first BAND_SENTENCES verified sentences are the headline (the brief asks for exactly those, in that order) and are not said again in the box; the box keeps the
+        # rest, and the figures of the table are the band only when no sentence passed. Before 2026-12-15 evening it was the first sentence alone, and the box held four
+        # more that said again what the table's ratios say.
+        if lines:
+            summary, body = ("" if chinese else " ").join(lines[:BAND_SENTENCES]), lines[BAND_SENTENCES:]
         else:
-            summary, body = summary_text(bridge, language) or name, lines
+            summary, body = summary_text(bridge, language) or name, []
         _set_runs(shapes["coSummaryShape"], [summary])
         _size_summary(shapes["coSummaryShape"], summary, chinese)
         _set_runs(shapes["Text-commentary"], [overview])
-        schedule = item_schedule(bridge, language)
+        schedule = item_schedule(bridge, language, yi_from)
         plan = _plan(body or ([] if lines else [_PENDING["zh" if chinese else "en"]]), schedule, chinese)
         pages, left_out = _paginate(plan, shapes["textMainBullets"], chinese)
         _set_runs(shapes["projTitle"], [_numbered(name, 1, len(pages), chinese)])
@@ -644,7 +660,7 @@ def append_bridge_slides(deck_path: str, template_path: str, bridges: Dict[str, 
         added.append({"kind": kind, "slide": slides[0], "slides": slides, "pages": len(pages), "rows": drawn["rows"], "hidden_with_figures": [r.label for r in hidden],
                       "hidden_drawn": [r.label for r in bridge.rows if r.row in also_drawn],
                       "commentary_pending": not lines, "too_many_rows": drawn["rows"] > MAX_ROWS_ON_A_PAGE,
-                      "schedule_items": sum(1 for part in schedule if part["type"] == "item"), "left_out": left_out})
+                      "schedule_items": sum(1 for part in schedule if part["type"] == "item"), "remark_items": sum(1 for part in schedule if part["type"] == "item" and part.get("remark")), "left_out": left_out})
     if added:
         deck.save(str(deck_path))
     return added

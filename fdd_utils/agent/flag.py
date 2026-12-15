@@ -287,6 +287,17 @@ def nav_qoe(config: Optional[Dict[str, Any]] = None) -> bool:
     return bool(_agent_block(config).get("nav_qoe"))
 
 
+def nav_qoe_yi_from(config: Optional[Dict[str, Any]] = None) -> float:
+    """agent.nav_qoe_yi_from (default 0 = never): the amount, in yuan, from which the NAV and QoE pages write 亿元 (two decimals) and not 万元, as the team's pages do
+    (4.27亿元 for 42,735万, 2,400万元 stays 万元). 100000000 is the team's reading. Both the page's own lines and the brief the writer is given follow it; the verifier
+    already reads 亿元 against the table's cells (4.27亿 passes for 427,350 千元, 4.28亿 is refused). Anything that is not a positive number is 0."""
+    try:
+        value = float(_agent_block(config).get("nav_qoe_yi_from") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return value if value > 0 else 0.0
+
+
 def parallel(config: Optional[Dict[str, Any]] = None) -> int:
     """agent.parallel (default 1 = one account after another, at most 8): how many accounts of a book are written at the same time. Each account is
     its own task (a fresh memory, its own contract); the model-call budget is shared and counted under a lock, the results are put in the order of

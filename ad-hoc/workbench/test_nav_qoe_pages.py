@@ -271,7 +271,7 @@ class Drawing(unittest.TestCase):
         """The template's commentary box has no run, so a run put into it takes the theme's default text colour, and on the company's template that is white: the
         sentences were on the page and could not be read (photos of a deck with the pages, 2026-12-15). The local template's default is black, so the colour has
         to be read off the run and not off a render."""
-        self.add(language="chinese", commentary={"QoE": ["第一句。", "第二句。"]})
+        self.add(language="chinese", commentary={"QoE": ["第一句。", "第二句。", "第三句。", "第四句。"]})      # three make the band, the fourth is in the box
         slides = Presentation(self.deck).slides
         for index in (1, 2):                                          # QoE with its sentences, NAV with the placeholder line
             box = next(s for s in slides[index].shapes if s.name == "textMainBullets")
@@ -280,7 +280,7 @@ class Drawing(unittest.TestCase):
             for run in runs:
                 self.assertEqual(str(run.font.color.rgb), "000000")
                 self.assertIn(run.font.bold, (True, False), "a run is bold because the page made it a heading or an item name, never because the template's default is")
-            sentence = next(p for p in box.text_frame.paragraphs if p.text == "第二句。") if index == 1 else None
+            sentence = next(p for p in box.text_frame.paragraphs if p.text == "第四句。") if index == 1 else None
             if sentence is not None:
                 self.assertIs(sentence.runs[0].font.bold, False, "a sentence of the model is not bold")
 
@@ -322,22 +322,26 @@ class Drawing(unittest.TestCase):
                     self.assertEqual((run.font.size.pt if run.font.size else None, run.font.name), (9.0, "Arial"))
                 self.assertIsNotNone(paragraph.space_after)
 
-    def test_commentary_that_is_given_replaces_the_placeholder_line_and_its_first_sentence_is_the_band(self):
-        """The band under the title is the headline: the first verified sentence, and it is not said again in the box. Fewer than two sentences leave the band as the
-        figures of the table (a strip of the first figures read as nothing and picked lines by position, a deck with the pages, 2026-12-15)."""
-        added = self.add(language="english", commentary={"QoE": ["First sentence.", "Second sentence.", "Third sentence."], "NAV": ["Only sentence."]})
+    def test_commentary_that_is_given_replaces_the_placeholder_line_and_its_first_three_sentences_are_the_band(self):
+        """The band under the title is the headline: the team's pages put a short paragraph there and only the items under the table. The first BAND_SENTENCES verified sentences
+        are the band and are not said again in the box (until 2026-12-15 evening only the first was, and the box held four more that said again what the table's ratios say). No sentence
+        leaves the band as the figures of the table (a strip of the first figures read as nothing and picked lines by position, a deck with the pages, 2026-12-15)."""
+        added = self.add(language="english", commentary={"QoE": ["First sentence.", "Second sentence.", "Third sentence.", "Fourth sentence.", "Fifth sentence."], "NAV": ["Only sentence."]})
         slides = Presentation(self.deck).slides
         qoe, nav = texts_of(slides[1]), texts_of(slides[2])
-        self.assertEqual(qoe["coSummaryShape"], "First sentence.")
-        self.assertTrue(qoe["textMainBullets"].startswith("Second sentence.\nThird sentence.\n"), "the model's sentences first, the schedule under them")
+        self.assertEqual(BS.BAND_SENTENCES, 3)
+        self.assertEqual(qoe["coSummaryShape"], "First sentence. Second sentence. Third sentence.")
+        self.assertTrue(qoe["textMainBullets"].startswith("Fourth sentence.\nFifth sentence.\n"), "what is left of the model's sentences first, the schedule under them")
         self.assertNotIn("First sentence.", qoe["textMainBullets"])
-        self.assertIn("Adjusted net assets", nav["coSummaryShape"].replace("Illustratively a", "A"), "one sentence: the band keeps the figures")
-        self.assertTrue(nav["textMainBullets"].startswith("Only sentence.\n"))
+        self.assertEqual(nav["coSummaryShape"], "Only sentence.", "one sentence is the whole band")
+        self.assertNotIn("Only sentence.", nav["textMainBullets"], "the box holds the schedule alone")
+        self.assertNotIn("not been generated", nav["textMainBullets"], "a page with a sentence has no placeholder line")
         self.assertFalse(added[0]["commentary_pending"])
         self.assertFalse(added[1]["commentary_pending"])
         shutil.copy(self.template, self.deck)
         added = self.add(language="english")
         self.assertTrue(all(a["commentary_pending"] for a in added))
+        self.assertIn("Adjusted net assets", texts_of(Presentation(self.deck).slides[2])["coSummaryShape"].replace("Illustratively a", "A"), "no sentence: the band keeps the figures")
 
     def test_no_bridge_no_page_and_the_deck_is_not_saved(self):
         before = Path(self.deck).read_bytes()
@@ -378,7 +382,7 @@ class Drawing(unittest.TestCase):
                          "a zero period is left out; a figure is shown as the cell shows it")
 
     def test_the_schedule_is_written_into_the_box_bold_lead_in_hanging_indent_and_the_sentences_above_it(self):
-        self.add(language="english", commentary={"QoE": ["Headline.", "A sentence of the model."]})
+        self.add(language="english", commentary={"QoE": ["Headline.", "Second.", "Third.", "A sentence of the model."]})
         paragraphs = self.paragraphs(1)
         self.assertEqual(paragraphs[0].text, "A sentence of the model.")
         heading = next(p for p in paragraphs if p.text == "Illustrative accounting adjustments")
@@ -426,7 +430,7 @@ class Drawing(unittest.TestCase):
         self.assertEqual(names[at + 1][0], "child")
 
     def long_commentary(self, n):
-        return ["Headline."] + [f"Sentence {k} of the model, long enough to take a line or two of the box when it is set in nine point type." for k in range(n)]
+        return ["Headline.", "Second.", "Third."] + [f"Sentence {k} of the model, long enough to take a line or two of the box when it is set in nine point type." for k in range(n)]
 
     def test_a_commentary_that_does_not_fit_goes_on_to_a_second_page_as_the_teams_qoe_does(self):
         """A photo of the team's QoE: page 1 is the table and items 1-3, page 2 is titled (2/2), has no table and a header "盈利质量分析（续）" at the left, and goes on with items
@@ -444,7 +448,7 @@ class Drawing(unittest.TestCase):
         first_box = next(s for s in slides[1].shapes if s.name == "textMainBullets")
         self.assertLess(names["textMainBullets"].left, first_box.left, "the text sits at the left, where the first page has its table")
         paragraphs = [p.text for i in (1, 2) for p in next(s for s in slides[i].shapes if s.name == "textMainBullets").text_frame.paragraphs]
-        expected = self.long_commentary(14)[1:] + [p["lead"] if p["type"] == "heading" else (p["text"] if p["type"] == "note" else "") for p in BS.item_schedule(self.located.bridges["QoE"], "english") if p["type"] in ("heading", "note")]
+        expected = self.long_commentary(14)[BS.BAND_SENTENCES:] + [p["lead"] if p["type"] == "heading" else (p["text"] if p["type"] == "note" else "") for p in BS.item_schedule(self.located.bridges["QoE"], "english") if p["type"] in ("heading", "note")]
         for text in expected:
             if text:
                 self.assertEqual(paragraphs.count(text), 1, text)
@@ -494,6 +498,55 @@ class Drawing(unittest.TestCase):
         self.assertIn("[note] The items below are listed only", text)
         self.assertEqual(text.count("the schedule alone: 1 page(s)"), 2, "one line a table, with the points it takes of the box's room")
 
+    def test_a_remark_the_databook_has_beside_a_row_is_shown_under_that_item_as_written_and_said_in_the_delivery(self):
+        """2026-12-15, "右边几个cols可能会放notes的部分，如果有，可以放进来": text in a column to the right of the periods is the databook's own words about the row. It is read
+        (a stray two-letter mark and a CHECK label are not remarks), shown after the item's figures as it is written, and the delivery says it is not the writer's sentence."""
+        book = build(os.path.join(self.dir, "remarked.xlsx"), remark="Management says the receivable cannot be recovered.")
+        located = B.locate(book)
+        rows = {r.label: r for r in located.bridges["QoE"].rows}
+        self.assertEqual(rows["Impairment of receivables"].remark, "Management says the receivable cannot be recovered.")
+        self.assertEqual(rows["Cut-off accruals"].remark, "", "'ok' is no remark")
+        schedule = BS.item_schedule(located.bridges["QoE"], "english")
+        item = next(p for p in schedule if p["lead"] == "Impairment of receivables")
+        self.assertEqual((item["why"], item["remark"]), ("Management says the receivable cannot be recovered.", True))
+        shutil.copy(self.template, self.deck)
+        added = BS.append_bridge_slides(self.deck, self.template, located.bridges, language="english")
+        self.assertEqual(added[0]["remark_items"], 1)
+        text = "\n".join(p.text for p in self.paragraphs(1))
+        self.assertIn("1. Impairment of receivables: FY1: (40); FY2: 10; YTD: 5. Management says the receivable cannot be recovered.", text)
+        from fdd_utils.agent import nav_qoe as NQ
+        codes = {c: m for c, _s, m in NQ.findings_for(located, added, "")}
+        self.assertIn("BRIDGE_ITEM_REMARKS_SHOWN", codes)
+        self.assertIn("1 item(s)", codes["BRIDGE_ITEM_REMARKS_SHOWN"])
+
+    def test_the_trace_probe_says_where_else_an_items_figure_and_words_are_and_what_stands_beside_the_table(self):
+        """`probe_bridges.py <book> --trace` (2026-12-15, "原因我们能够从data内归因吗"): the free way to find out, on the machine that has the book, whether a cause of an item is in the
+        databook: the text beside and under the table, the cell comments, the cells of other tabs that hold the item's figure (with the text of their row: a counterparty, an age), the
+        cells that hold its words, and the tabs the label names. Here a made-up tab holds the premium's figure with a counterparty and an age beside it."""
+        import contextlib
+        import io
+        import pandas as pd
+        from unittest import mock
+        sys.path.insert(0, str(HERE.parent / "databook-probes"))
+        import probe_bridges as P
+        book = os.path.join(self.dir, "book.xlsx")
+        located = B.locate(book)
+        for bridge in located.bridges.values():
+            bridge.unit = "RMB'000"
+        frames = dict(P.frames_of(book))
+        frames["Tab X"] = pd.DataFrame([["Counterparty", "Amount", "Age"], ["Tenant A", 500000, "over 2 years"], ["Property valuation premium, see the agreement", None, None]])
+        out = io.StringIO()
+        with mock.patch.object(P.B, "locate", return_value=located), mock.patch.object(P, "frames_of", return_value=frames), contextlib.redirect_stdout(out):
+            P.trace([book], "english")
+        text = out.getvalue()
+        self.assertIn("cell comments: none", text)
+        self.assertIn("Property valuation premium  (latest 50.0万元)", text)
+        self.assertIn("figure also at Tab X!B2  | Tenant A | over 2 years", text)
+        self.assertIn("wording also at Tab X!A3  | Property valuation premium, see the agreement", text)
+        self.assertIn("nothing for", text)
+        self.assertEqual(P.find_figure({"T": pd.DataFrame([[5000.0]])}, 5000.0, 1000.0), [("T", "A1", [])], "a small figure counts only when it is exact, in yuan")
+        self.assertEqual(P.find_figure({"T": pd.DataFrame([[5.0]])}, 5000.0, 1000.0), [], "and is not looked for in thousands")
+
     def test_the_deck_probe_writes_the_pages_with_no_model(self):
         """`probe_bridges.py <book> --deck`: the pages drawn from the tables with the schedule and the placeholder line, for a reviewer to open in PowerPoint when no model can be
         called (the gateway was down on 2026-12-15)."""
@@ -517,7 +570,7 @@ class Drawing(unittest.TestCase):
         """The company's template puts a square bullet on every paragraph of the commentary box (photos of the pages in PowerPoint, 2026-12-15: "■ 1. 计提应收账款..."), the local
         one has none, so the schedule's lines are given `buNone` explicitly, in the place the schema wants it, and a sentence of the model hangs 0.15 in under its bullet."""
         from lxml import etree
-        self.add(language="english", commentary={"QoE": ["Headline.", "A sentence of the model."]})
+        self.add(language="english", commentary={"QoE": ["Headline.", "Second.", "Third.", "A sentence of the model."]})
         paragraphs = self.paragraphs(1)
         local = lambda c: etree.QName(c).localname                      # noqa: E731
         for paragraph in paragraphs:
@@ -538,7 +591,7 @@ class Drawing(unittest.TestCase):
         from lxml import etree
         self.template = make_template(os.path.join(self.dir, "bulleted.pptx"), bullets=True)
         shutil.copy(self.template, self.deck)
-        self.add(language="english", commentary={"QoE": ["Headline.", "A sentence of the model."]})
+        self.add(language="english", commentary={"QoE": ["Headline.", "Second.", "Third.", "A sentence of the model."]})
         local = lambda c: etree.QName(c).localname                      # noqa: E731
         choice = {"buNone", "buAutoNum", "buChar", "buBlip"}
         order = ["lnSpc", "spcBef", "spcAft", "buClrTx", "buClr", "buSzTx", "buSzPct", "buSzPts", "buFontTx", "buFont", "buNone", "buAutoNum", "buChar", "buBlip", "tabLst", "defRPr", "extLst"]
@@ -555,6 +608,34 @@ class Drawing(unittest.TestCase):
                 self.assertEqual(bullet, ["buNone"], paragraph.text)
                 seen["schedule"] += 1
         self.assertTrue(seen["sentence"] and seen["schedule"], seen)
+
+    def test_from_the_yi_threshold_a_chinese_amount_is_written_in_yi_to_two_decimals_and_without_the_setting_nothing_changes(self):
+        """The team writes 亿元 from one hundred million yuan and 万元 below it (photos of the team's pages, 2026-12-15). agent.nav_qoe_yi_from is in yuan, 0 = never, as the
+        pages were. The verifier already reads 亿元 against the cells (test_bridge_contract), so the page and the brief can say it."""
+        self.assertEqual(BS._amount_text(427350000, 1e8), "4.27亿元")
+        self.assertEqual(BS._amount_text(-153280000, 1e8), "-1.53亿元")
+        self.assertEqual(BS._amount_text(99999000, 1e8), "9,999.9万元", "under the threshold it is 万元 as before")
+        self.assertEqual(BS._amount_text(427500000, 1e8), "4.28亿元", "half up from the exact value, the way _wan rounds")
+        self.assertEqual(BS._amount_text(427350000), "42,735.0万元")
+        self.assertEqual(BS._amount_text(427350000, 0), BS._amount_text(427350000))
+        bridge = self.located.bridges["NAV"]
+        bridge.unit = "RMB'000"
+        premium = next(r for r in bridge.rows if r.label == "Property valuation premium")
+        for col in bridge.value_cols:
+            premium.values[col] = 500000.0                                  # 500,000 thousand yuan
+        text = lambda yi: next(p["text"] for p in BS.item_schedule(bridge, "chinese", yi) if p["lead"] == "Property valuation premium")      # noqa: E731
+        self.assertEqual((text(0), text(1e8)), ("50,000.0万元", "5.00亿元"))
+        english = next(p["text"] for p in BS.item_schedule(bridge, "english", 1e8) if p["lead"] == "Property valuation premium")
+        self.assertEqual(english, "500,000", "English quotes the table's own figures whatever the setting")
+
+    def test_the_yi_setting_of_the_config_reaches_the_pages_and_the_brief(self):
+        from fdd_utils.agent import nav_qoe as NQ
+        on = SimpleNamespace(workspace=SimpleNamespace(config={"agent": {"nav_qoe": True, "nav_qoe_yi_from": 100000000}}))
+        off = SimpleNamespace(workspace=SimpleNamespace(config={"agent": {"nav_qoe": True}}))
+        self.assertEqual((NQ.yi_from_of(on), NQ.yi_from_of(off)), (1e8, 0))
+        self.assertNotIn("亿元", NQ.request_for("NAV", "Chi"), "off, the brief is what it was")
+        self.assertIn("亿元", NQ.request_for("NAV", "Chi", 1e8))
+        self.assertEqual(NQ.request_for("NAV", "Eng", 1e8), NQ.request_for("NAV", "Eng"), "English amounts are CNY1.23 million whatever the setting")
 
     def test_a_tax_exposure_item_gets_the_fixed_sentence_with_the_taxes_it_adds_up_from(self):
         """The owner, 2026-12-15: the tax analysis is the same as the project team's, only the taxes differ, so it is written in the code. The taxes are the labels of the lines the

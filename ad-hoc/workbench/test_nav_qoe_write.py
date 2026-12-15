@@ -131,7 +131,7 @@ class Written(Run):
         self.assertNotIn("130.0", qoe["textMainBullets"], "the wrong figure never reaches the page")
         self.assertNotIn("破产", qoe["textMainBullets"])
         self.assertNotIn(CAUSE[:6], qoe["textMainBullets"], "a reason nothing supports is not on the page")
-        self.assertIn("770.0万元", nav["textMainBullets"])
+        self.assertIn("770.0万元", nav["coSummaryShape"] + nav["textMainBullets"], "the NAV sentence is the band when it is the only one")
         codes = set(self.codes(result))
         self.assertIn("BRIDGE_CONTEXT_NEEDED", codes)
         self.assertIn("BRIDGE_SENTENCES_LEFT_OUT", codes)
@@ -594,6 +594,18 @@ class Asked(unittest.TestCase):
                 self.assertIn("EBITDA" if kind == "QoE" else "NAV", text)
                 self.assertRegex(text, r"person_remark")
                 self.assertFalse([c for c in text if c.isdigit()], "no figure in a brief: the figures are the table's")
+
+    def test_both_briefs_ask_for_the_three_sentences_the_band_is_made_of_and_nothing_the_table_already_says(self):
+        """2026-12-15 evening, from the team's report: its band is a short paragraph (QoE: the normalised EBITDA and the margin of every period, the names of the adjustments;
+        NAV: the adjustments, the adjusted net assets, the other considerations) and its right panel holds the items, so the writer's first three sentences are the band
+        (bridge_slides.BAND_SENTENCES) and the four sentences that said again what the table's ratios say are not asked for. A figure of an item is the page's, so only names."""
+        for language, three in (("Chi", "前三句"), ("Eng", "first three sentences")):
+            for kind in ("QoE", "NAV"):
+                text = NQ.request_for(kind, language)
+                self.assertIn(three, text)
+                self.assertIn("不写金额" if language == "Chi" else "no amount", text, "the names of the items are the sentence, never their figures")
+        self.assertIn("每个期间", NQ.request_for("QoE", "Chi"))
+        self.assertIn("in every period", NQ.request_for("QoE", "Eng"))
 
     def test_the_qoe_brief_asks_for_the_stated_ratio_as_a_sentence_of_its_own_and_the_nav_brief_does_not(self):
         """First real run (Flash, 2026-12-15): three sentences about the latest period and none about the margin the table states, because the brief only said to quote it."""

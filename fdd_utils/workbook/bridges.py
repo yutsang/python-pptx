@@ -111,6 +111,9 @@ class BridgeRow:
     # indent and fill). Keys: bold, italic, indent (levels), filled (a fill that is not white), blue (an explicit blue font). {} when the cell carries none of it.
     # Only the page's drawing reads it; no fact or check does.
     style: Dict[str, Any] = field(default_factory=dict)
+    # what the databook itself says beside the row, in columns to the right of the periods (a remark, a reason): the text cells there, joined, as written. "" when there is none.
+    # Only the page's schedule reads it (as the cause of an item, said to be the databook's own); no fact and no check does.
+    remark: str = ""
 
 
 @dataclass
@@ -470,7 +473,9 @@ def read_bridge(path: str, sheet: str, kind: str, top: Optional[int] = None, bot
         note = _text(rv[note_idx]) if 0 <= note_idx < len(rv) else ""
         row_styles = styles[i] if i < len(styles) else []
         style = dict(row_styles[label_idx]) if label_idx < len(row_styles) else {}
-        out.append(BridgeRow(number, label, note, vals, fms, fmts, words, refs, kind_of, number in hidden, style))
+        beside = " ".join(dict.fromkeys(_text(rv[c]) for c in range(max(value_idx) + 1, len(rv)) if c != note_idx and isinstance(rv[c], str) and len(_text(rv[c])) >= 4
+                                        and not _CHECK.search(_text(rv[c])))) if kind_of in ("line", "subtotal") else ""
+        out.append(BridgeRow(number, label, note, vals, fms, fmts, words, refs, kind_of, number in hidden, style, beside))
     while out and out[-1].kind == "blank":
         out.pop()
     while out and out[0].kind == "blank":
