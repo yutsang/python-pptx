@@ -40,9 +40,19 @@ def _chinese(language: str) -> bool:
     return str(language or "").strip().lower() in ("chi", "chn", "chinese", "zh")
 
 
+def _repeats_the_header(row: Any, bridge: Any) -> bool:
+    """A row with no figure whose every cell is the period label the header above already carries: the databook's own header, which the page draws as its first row
+    ("人民币千元 | 注释 | 2023年 | 2024年" under the page's own "人民币千元 | 附注 | 2023年 | 2024年", photos of a deck with the pages, 2026-12-15). It holds no figure, so the
+    contract, which reads bridge.visible_rows(), is not touched."""
+    texts = getattr(row, "texts", None) or {}
+    if not texts or any(v is not None for v in row.values.values()):
+        return False
+    return all(text == bridge.periods.get(col) for col, text in texts.items())
+
+
 def display_rows(bridge: Any) -> List[Any]:
-    """The rows that are drawn: not hidden, not a CHECK row, not blank, and none before the first row that says something."""
-    return bridge.visible_rows()
+    """The rows that are drawn: not hidden, not a CHECK row, not blank, and not the databook's own header repeated under the page's."""
+    return [r for r in bridge.visible_rows() if not _repeats_the_header(r, bridge)]
 
 
 def format_value(row: Any, col: str) -> str:
@@ -121,6 +131,47 @@ def _size_commentary(shape: Any, chinese: bool) -> None:
         for run in paragraph.runs:
             run.font.size = get_font_size_for_text(text, force_chinese_mode=chinese)
             run.font.name = get_font_name_for_text(text)
+            # Black and not bold, as the other pages' commentary runs are (gen_tables sets both on every run it writes). The template's commentary box has no run, so
+            # a run put into it inherits the theme's default text colour, and on the company's template that is white: the sentences were there and could not be read
+            # (photos of a deck with the pages, 2026-12-15). The local template's default is black, so a render here does not show it; the test reads the colour off the run.
+            run.font.color.rgb = _rgb((0, 0, 0))
+            run.font.bold = False
+
+
+def _title(name: str, entity: Optional[str], chinese: bool) -> str:
+    """`财务概览 - 净资产（甲项目）`, or `Financial Overview - Net Assets`; the other pages' form (PowerPointGenerator._statement_title) except that an English title
+    never carried the entity here."""
+    head = f"财务概览 - {name}" if chinese else f"Financial Overview - {name}"
+    return f"{head}（{entity}）" if chinese and entity else head
+
+
+def _title_fits(shape: Any, text: str, chinese: bool) -> bool:
+    """Does `text` fit on one line of the title box? The measure of PowerPointGenerator._titles_fit_with_entity (the run's own size, the box's own margins, the
+    shipped font metrics), for one box. True when the size or the metrics are not known: nothing is removed on a guess. The measurer does not know the weight, and
+    the title is bold, so only real PowerPoint says where the line breaks."""
+    try:
+        from fdd_utils.text_metrics import get_measurer
+        from . import helpers as _helpers
+        from .generation import PowerPointGenerator
+        path = _helpers._resolve_font_metrics_path(chinese, {})
+        size = PowerPointGenerator._title_font_pt(shape)
+        if not path or not size:
+            return True
+        measurer = get_measurer(_helpers._measurer_family(chinese, {}), size, is_cjk=chinese, metrics_path=path)
+        frame = shape.text_frame
+        inset = sum(int(m if m is not None else 91440) for m in (frame.margin_left, frame.margin_right)) / 12700.0
+        return measurer.text_width_pt(text) <= shape.width / 12700.0 - inset
+    except Exception:                                       # noqa: BLE001 -- the title is cosmetic; the full text stands when it cannot be measured
+        return True
+
+
+def _drop_entity_that_does_not_fit(shape: Any, name: str, chinese: bool) -> None:
+    """The title is one line at 32 pt in a box that spAutoFit grows downward, so a long entity (the databook's file name, when no project name is set) wrapped to a
+    second line that drew over the summary band under it (photos of a deck with the pages, 2026-12-15). The other pages drop the entity from every title when one
+    is too long (label_statement_slides); a page added after the generator has saved does the same for its own title."""
+    if _title_fits(shape, shape.text_frame.text, chinese):
+        return
+    _set_runs(shape, [_title(name, None, chinese)])
 
 
 def _size_summary(shape: Any, text: str, chinese: bool) -> None:
@@ -221,8 +272,8 @@ def append_bridge_slides(deck_path: str, template_path: str, bridges: Dict[str, 
         for source in SOURCE_SHAPES:
             slide.shapes._spTree.append(copy.deepcopy(sources[source]._element))
         shapes = {shape.name: shape for shape in slide.shapes}
-        head = f"财务概览 - {name}" + (f"（{project_name}）" if project_name else "") if chinese else f"Financial Overview - {name}"
-        _set_runs(shapes["projTitle"], [head])
+        _set_runs(shapes["projTitle"], [_title(name, project_name, chinese)])
+        _drop_entity_that_does_not_fit(shapes["projTitle"], name, chinese)
         summary = summary_text(bridge, language) or name
         _set_runs(shapes["coSummaryShape"], [summary])
         _size_summary(shapes["coSummaryShape"], summary, chinese)

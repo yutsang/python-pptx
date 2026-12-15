@@ -108,6 +108,20 @@ class Cells(unittest.TestCase):
         self.assertNotIn("CHECK", labels)
         self.assertIn("Reported EBITDA", labels)
 
+    def test_the_databooks_own_header_row_is_not_drawn_under_the_pages_header(self):
+        """A databook that puts its unit and period labels in a row of the table (a label, "注释", the periods as text) had that row drawn as the table's first line, under
+        the header the page draws from the same cells: the header twice (photos of a deck with the pages, 2026-12-15). A text cell that is not a period label stays."""
+        bridge = B.read_bridge(build(os.path.join(tmp(), "b.xlsx")), "Tab C", "QoE")
+        header = B.BridgeRow(3, "CNY'000", "Note", {c: None for c in bridge.value_cols}, {}, {}, dict(bridge.periods), [], "line", False)
+        kept_text = B.BridgeRow(4, "Lease incentive", "5", {c: None for c in bridge.value_cols}, {}, {}, {c: "[ - ]" for c in bridge.value_cols}, [], "line", False)
+        before = BS.display_rows(bridge)
+        bridge.rows = [header, kept_text] + list(bridge.rows)
+        after = BS.display_rows(bridge)
+        self.assertNotIn(header, after)
+        self.assertIn(kept_text, after)
+        self.assertEqual(len(after), len(before) + 1)
+        self.assertIn(header, bridge.visible_rows(), "only the page's own drawing leaves it out; what the contract reads is unchanged")
+
     def test_a_row_worked_out_from_the_rows_above_is_a_total_like_a_sum(self):
         bridge = B.read_bridge(build(os.path.join(tmp(), "b.xlsx")), "Tab C", "QoE")
         kinds = {r.label: r.kind for r in bridge.rows}
@@ -174,6 +188,32 @@ class Drawing(unittest.TestCase):
         self.assertEqual(shapes["projTitle"], "财务概览 - 盈利质量分析（Demo）")
         self.assertEqual(shapes["Text-commentary"], "盈利质量分析概览")
         self.assertIn("尚未生成", shapes["textMainBullets"])
+
+    def test_a_title_that_would_wrap_loses_the_entity_and_one_that_fits_keeps_it(self):
+        """The title is one line at 32 pt in a box that grows downward; a databook's file name as the entity wrapped it to two lines over the summary band (photos of a
+        deck with the pages, 2026-12-15). The fixture's title run is 10 pt in a 9.76 in box: 80 CJK characters are 800 pt, 12 are 120."""
+        long_entity = "甲" * 80
+        self.add(language="chinese", project_name=long_entity)
+        slides = Presentation(self.deck).slides
+        self.assertEqual(texts_of(slides[1])["projTitle"], "财务概览 - 盈利质量分析")
+        self.assertEqual(texts_of(slides[2])["projTitle"], "财务概览 - 净资产")
+        shutil.copy(self.template, self.deck)
+        self.add(language="chinese", project_name="甲" * 12)
+        self.assertEqual(texts_of(Presentation(self.deck).slides[1])["projTitle"], "财务概览 - 盈利质量分析（" + "甲" * 12 + "）")
+
+    def test_the_commentary_is_black_and_not_bold_whatever_the_templates_default_text_is(self):
+        """The template's commentary box has no run, so a run put into it takes the theme's default text colour, and on the company's template that is white: the
+        sentences were on the page and could not be read (photos of a deck with the pages, 2026-12-15). The local template's default is black, so the colour has
+        to be read off the run and not off a render."""
+        self.add(language="chinese", commentary={"QoE": ["第一句。", "第二句。"]})
+        slides = Presentation(self.deck).slides
+        for index in (1, 2):                                          # QoE with its sentences, NAV with the placeholder line
+            box = next(s for s in slides[index].shapes if s.name == "textMainBullets")
+            runs = [r for p in box.text_frame.paragraphs for r in p.runs]
+            self.assertTrue(runs)
+            for run in runs:
+                self.assertEqual(str(run.font.color.rgb), "000000")
+                self.assertIs(run.font.bold, False)
 
     def test_the_order_is_data(self):
         added = self.add(language="english", order=("NAV", "QoE"))
