@@ -308,6 +308,100 @@ class Written(Run):
         self.assertEqual([p.get("projTitle") for p in self.pages(base)], [p.get("projTitle") for p in self.pages(off)])
 
 
+class ThePagesAlone(unittest.TestCase):
+    """`fdd_agent.py book --pages-only` (2026-12-15): the two pages' commentary without a statement account, an overview or a deck, so a person can see at the price of two
+    accounts whether the pages come out and, when one does not, why. No template is needed: no deck is made."""
+
+    def work_with(self, script, *, flag=True, tick=True, bridges=None):
+        work = two_account_work(script, config={"agent": {"nav_qoe": True} if flag else {}})
+        script.work = work
+        work.source.include_bridges = tick
+        work.source.bridge_located = B.Located(bridges={"QoE": bridge(), "NAV": nav_bridge()} if bridges is None else bridges)
+        return work
+
+    def test_only_the_two_pages_are_asked_about_and_the_sentences_that_passed_are_printed_in_full(self):
+        script = Script(lambda c: qoe_claims(c), nav_claims)
+        work = self.work_with(script)
+        self.assertEqual(BK.run_pages(work), ["__QoE__", "__NAV__"])
+        self.assertEqual(sorted(set(script.asked)), ["__NAV__", "__QoE__"], "no statement account is written")
+        lines = NQ.report_lines(work)
+        printed = [line for line in lines if line.startswith("  - ")]
+        self.assertTrue(any("123.0万元" in line for line in printed) and any("770.0万元" in line for line in printed), lines)
+        self.assertFalse(any("130.0" in line for line in printed), "the wrong figure is not printed as a sentence of the page")
+        self.assertEqual(len(set(printed)), 3, "the two sentences of the QoE page and the one of the NAV page (the script's repair rounds say the same ones again)")
+        self.assertTrue(any(line.startswith("QoE: ") and "would be on the page" in line for line in lines), lines)
+        self.assertTrue(any("AMOUNT_UNMATCHED" in line for line in lines), "and the report says why it was left out")
+
+    def test_a_page_with_none_says_why_in_the_report(self):
+        def fails(contract):
+            raise RuntimeError("gateway timeout")
+        work = self.work_with(Script(fails, nav_claims))
+        BK.run_pages(work)
+        text = "\n".join(NQ.report_lines(work))
+        self.assertIn("QoE: 0 sentence(s)", text)
+        self.assertIn("not generated yet", text)
+        self.assertIn("gateway timeout", text)
+        self.assertIn("NAV: 1 sentence(s)", text)
+
+    def test_the_ceilings_are_the_books_for_two_accounts(self):
+        work = self.work_with(Script(lambda c: qoe_claims(c), nav_claims))
+        BK.run_pages(work)
+        self.assertEqual(work.max_model_calls, BK.book_cap(work.config, 2))
+
+    def test_with_either_switch_off_nothing_is_asked(self):
+        for flag, tick in ((False, True), (True, False)):
+            script = Script(lambda c: qoe_claims(c), nav_claims)
+            work = self.work_with(script, flag=flag, tick=tick)
+            self.assertEqual(BK.run_pages(work), [])
+            self.assertEqual(script.asked, [])
+
+    def test_the_plan_names_a_blocked_table_and_what_is_ready_without_a_model(self):
+        script = Script(lambda c: qoe_claims(c), nav_claims)
+        work = self.work_with(script, bridges={"QoE": bridge(unit=""), "NAV": nav_bridge()})
+        NQ.prepare(work)
+        text = "\n".join(NQ.plan_lines(work))
+        self.assertIn("nothing will be written for the QoE page", text)
+        self.assertIn("NAV: ready to write", text)
+        self.assertEqual(script.asked, [])
+
+    def test_the_command_prints_the_plan_and_the_preflight_for_a_dry_run_and_the_pages_for_a_run(self):
+        import argparse
+        import contextlib
+        import io
+        import fdd_agent as CLI
+        script = Script(lambda c: qoe_claims(c), nav_claims)
+        work = self.work_with(script)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = CLI._pages_only(argparse.Namespace(dry_run=True, ping=False, max_calls=None, max_tokens=None), work)
+        self.assertEqual(code, 0, out.getvalue())
+        self.assertIn("PREFLIGHT  2 account(s) in scope: __QoE__, __NAV__", out.getvalue())
+        self.assertEqual(script.asked, [], "a dry run asks nothing")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = CLI._pages_only(argparse.Namespace(dry_run=False, ping=False, max_calls=None, max_tokens=None), work)
+        self.assertEqual(code, 0, out.getvalue())
+        self.assertIn("would be on the page", out.getvalue())
+        self.assertIn("123.0万元", out.getvalue())
+        self.assertIn("model calls", out.getvalue())
+
+    def test_the_flag_is_on_the_book_command_and_implies_the_tick_and_the_switch(self):
+        import contextlib
+        import io
+        from unittest import mock
+        import fdd_agent
+        script = Script(lambda c: qoe_claims(c), nav_claims)
+        work = self.work_with(script, tick=False)
+        out = io.StringIO()
+        with mock.patch.object(BK, "open_book", return_value=work) as opened, contextlib.redirect_stdout(out):
+            code = fdd_agent.main(["book", "wb.xlsx", "--model", "dashscope", "--model-name", "m", "--pages-only"])
+        self.assertEqual(opened.call_args.kwargs["config"]["agent"]["nav_qoe"], True, "the switch is on for this run")
+        self.assertTrue(work.source.include_bridges, "and so is the tick")
+        self.assertEqual(sorted(set(script.asked)), ["__NAV__", "__QoE__"], "no statement account, and no deck: the model was asked about the two pages only")
+        self.assertIn("123.0万元", out.getvalue())
+        self.assertEqual(code, 0)
+
+
 class ThePage(unittest.TestCase):
     """The commentary section of the app, after a run with the pages: what passed and what will be said, and a button that writes only the pages again."""
 

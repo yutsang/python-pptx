@@ -255,6 +255,22 @@ def preflight(work: Any, accounts: List[str], *, max_calls: Optional[int] = None
     return lines, ok
 
 
+def run_pages(work: Any, *, on_account: Optional[Callable[..., Any]] = None, max_calls: Optional[int] = None,
+              max_tokens: Optional[int] = None) -> List[str]:
+    """The QoE and NAV pages' commentary alone (fdd_agent.py book --pages-only): the accounts the pages add and nothing else, no statement account, no overview, no
+    deck. Returns the accounts it asked about ([] when either switch is off or no table was found). The ceilings are the book's, for that many accounts."""
+    from . import nav_qoe
+    keys = nav_qoe.prepare(work)
+    if not keys:
+        return []
+    cap = max_calls if max_calls is not None else book_cap(work.config, len(keys))
+    if cap is not None:
+        work.max_model_calls = cap
+    work.shared.limits.max_tokens = max_tokens if max_tokens is not None else book_token_cap(work.config, len(keys))
+    nav_qoe.write(work, on_account=on_account)
+    return keys
+
+
 def results_for_deck(work: Any) -> Dict[str, Any]:
     """The per-account results as the deck and the app's commentary tabs read them (claims.to_legacy_result): the accepted drafts and
     the drafts carried with their rejected sentences marked."""

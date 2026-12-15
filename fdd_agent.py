@@ -435,6 +435,7 @@ def cmd_book(args) -> int:
     from fdd_utils.agent import book as B
     from fdd_utils.agent.flag import agent_policy, parse_role
     model = None
+    args.nav_qoe = args.nav_qoe or args.pages_only                  # 2026-12-15: the pages alone are the pages, so the tick and the flag are for this run
     if args.scripted:
         with open(args.scripted, encoding="utf-8") as fh:
             model = ScriptedModel(json.load(fh))
@@ -456,6 +457,8 @@ def cmd_book(args) -> int:
                        policy=agent_policy(mode=args.routing), thinking=args.thinking or "", session_path=args.session, config=config)
     if args.nav_qoe:
         work.source.include_bridges = True
+    if args.pages_only:
+        return _pages_only(args, work)
     accounts = work.entity_accounts()
     if args.limit:
         accounts = accounts[:args.limit]
@@ -484,6 +487,35 @@ def cmd_book(args) -> int:
             fh.write(_paragraphs(work, accounts))
         print(f"paragraphs: {args.paragraphs}")
     return _print_book(result, args)
+
+
+def _pages_only(args, work) -> int:
+    """`book --pages-only`: the QoE and NAV pages' commentary on their own. Prints what there is to write, then (unless --dry-run/--ping) what each page came to."""
+    from fdd_utils.agent import book as B, nav_qoe as NQ
+    keys = NQ.prepare(work)
+    print("\n".join(NQ.plan_lines(work)))
+    if args.dry_run or args.ping:
+        lines, ok = B.preflight(work, keys, max_calls=args.max_calls, max_tokens=args.max_tokens, ping=args.ping)
+        print("\n".join(lines))
+        return 0 if ok and keys else 2
+    if not keys:
+        print("nothing to write: no QoE or NAV table can be written about (see above)")
+        return 2
+    bar = None
+    try:
+        from tqdm import tqdm
+        bar = tqdm(total=len(keys), desc="pages", file=sys.stderr, dynamic_ncols=True)
+    except Exception:                                                # noqa: BLE001
+        pass
+    B.run_pages(work, on_account=(lambda key, turn: bar.update(1)) if bar is not None else None, max_calls=args.max_calls, max_tokens=args.max_tokens)
+    if bar is not None:
+        bar.close()
+    print(RULE)
+    print("\n".join(NQ.report_lines(work)))
+    books = work.shared.summary()
+    print(f"model calls {books['calls']}   charged tokens {books['charged_tokens']:,}" + (f"   cost {books['cost']:.2f} yuan" if books.get("cost") is not None else ""))
+    sentences, _ = NQ.commentary_from(work.source)
+    return 0 if all(sentences.get(kind) for kind in NQ.KINDS if kind in NQ.ensure_bridges(work.source).bridges) else 2
 
 
 def _paragraphs(work, accounts) -> str:
@@ -926,6 +958,8 @@ def main(argv=None) -> int:
     b.add_argument("--dry-run", action="store_true", help="say which model would write, the ceilings and what they allow at its price, then stop: no model call")
     b.add_argument("--ping", action="store_true", help="like --dry-run, plus one tiny call to the model (a few tokens) to see that the key and gateway answer; writes nothing")
     b.add_argument("--out", default=None, metavar="DECK")
+    b.add_argument("--pages-only", action="store_true", help="write only the QoE and NAV pages' commentary (two accounts, so a few minutes and the tokens of two): no statement account, no deck; "
+                   "prints the sentences that passed and, for a page with none, why. Implies --nav-qoe. With --dry-run or --ping: free")
     b.add_argument("--nav-qoe", action="store_true", help="also add the QoE and NAV tables of the databook as two pages at the end of the deck (agent.nav_qoe and the app's \"inc NAV&QoE\" box, for this run)")
     b.add_argument("--buyside", action="store_true", help="the writer as the buyer's adviser for this run (agent.buyside), whatever config.yml says")
     b.add_argument("--paragraphs", default=None, metavar="FILE", help="also write each account's paragraph, with how its sentences were judged, to FILE")

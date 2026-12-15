@@ -189,6 +189,37 @@ def commentary_from(session: Any) -> Tuple[Dict[str, List[str]], List[tuple]]:
     return commentary, findings
 
 
+def plan_lines(work: Any) -> List[str]:
+    """What there is to write, free: each page's table found or not, and why one is blocked. Searches the workbook once (ensure_bridges) and calls no model."""
+    session = session_of(work)
+    located = ensure_bridges(session)
+    lines = [f"[{sev}] {code}: {msg}" for code, sev, msg in findings_for(located, [], "")]
+    for kind in KINDS:
+        contract = session.contracts.get(ACCOUNT_OF[kind])
+        reason = blocked_reason(contract) if contract is not None else ""
+        if reason:
+            lines.append(f"[review] BRIDGE_NOT_WRITTEN: nothing will be written for the {kind} page: {reason}")
+        elif contract is not None:
+            lines.append(f"{kind}: ready to write ({len(contract.facts)} facts, {len(contract.derived)} derived figures)")
+    return lines
+
+
+def report_lines(work: Any) -> List[str]:
+    """What the pages came to, as a person reads it when no deck was made (fdd_agent.py book --pages-only): per page the sentences that passed, in full, and then every
+    finding the delivery would carry about the pages, with the reason a page has none."""
+    session = session_of(work)
+    located = ensure_bridges(session)
+    sentences, findings = commentary_from(session)
+    lines: List[str] = []
+    for kind in KINDS:
+        if kind in located.bridges:
+            passed = sentences.get(kind) or []
+            lines.append(f"{kind}: {len(passed)} sentence(s) would be on the page" + ("" if passed else "  <- the page would show 'not generated yet'"))
+            lines.extend(f"  - {text}" for text in passed)
+    lines.extend(f"[{sev}] {code}: {msg}" for code, sev, msg in findings_for(located, [], "") + findings)
+    return lines
+
+
 def findings_for(located: Any, added: List[Dict[str, Any]], failed: str = "") -> List[tuple]:
     """(code, severity, message) for what the person should know about the tables and the pages. Nothing is said about a table that was not asked for, because the box
     was ticked."""
