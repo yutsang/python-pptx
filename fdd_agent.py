@@ -524,8 +524,17 @@ def _pages_deck(args, work) -> int:
     lines = [f"this deck holds {len(accounts)} of {len(work.entity_accounts())} accounts on purpose (the pages are what is being tried); the whole book is "
              f"`python fdd_agent.py book {args.databook} --nav-qoe`"]
     readback, pending, pages = _pages_readback(work, result)
-    print("\n".join(lines + readback))
+    print("\n".join(lines + readback + _original_lines(args, work)))
     return 0 if pages and not pending else 2
+
+
+def _original_lines(args, work):
+    """The pages against the team's report (--original), or nothing when none is named. Free: a file is read."""
+    if not getattr(args, "original", None):
+        return []
+    from fdd_utils.agent import nav_qoe as NQ, pages_compare as PC
+    sentences, _ = NQ.commentary_from(work.source)
+    return [RULE] + PC.compare_lines(args.original, sentences)
 
 
 def _pages_readback(work, result):
@@ -554,6 +563,10 @@ def _pages_only(args, work) -> int:
     if args.dry_run or args.ping:
         lines, ok = B.preflight(work, keys, max_calls=args.max_calls, max_tokens=args.max_tokens, ping=args.ping)
         print("\n".join(lines))
+        if getattr(args, "original", None):
+            from fdd_utils.agent import pages_compare as PC
+            print(RULE)
+            print("\n".join(PC.original_lines(args.original)))
         return 0 if ok and keys else 2
     if not keys:
         print("nothing to write: no QoE or NAV table can be written about (see above)")
@@ -569,6 +582,7 @@ def _pages_only(args, work) -> int:
         bar.close()
     print(RULE)
     print("\n".join(NQ.report_lines(work)))
+    print("\n".join(_original_lines(args, work)))
     books = work.shared.summary()
     print(f"model calls {books['calls']}   charged tokens {books['charged_tokens']:,}" + (f"   cost {books['cost']:.2f} yuan" if books.get("cost") is not None else ""))
     sentences, _ = NQ.commentary_from(work.source)
@@ -600,7 +614,7 @@ def _print_book(result, args) -> int:
         print("\n".join(result.summary_lines(os.path.basename(args.databook))))
         if getattr(args, "nav_qoe", False) and result.deck_path:        # the pages' text and the slides, read back from the saved deck (nothing to fill in)
             print(RULE)
-            print("\n".join(_pages_readback(result.work, result)[0]))
+            print("\n".join(_pages_readback(result.work, result)[0] + _original_lines(args, result.work)))
     ready = bool(result.deck_path) and result.delivery.get("status") == "ready"
     return 0 if ready else 2
 
@@ -1022,6 +1036,8 @@ def main(argv=None) -> int:
                    "prints the sentences that passed and, for a page with none, why. Implies --nav-qoe. With --dry-run or --ping: free")
     b.add_argument("--deck", action="store_true", help="with --pages-only: also write the first account and make the deck (to --out, default nav_qoe_check.pptx), then print the text "
                    "of the two pages as they stand in the saved deck, and say if one still reads 'not generated yet'")
+    b.add_argument("--original", default=None, metavar="REPORT.pptx", help="with --pages-only or --nav-qoe: hold the two pages against the team's own report (a .pptx): the figures its QoE and NAV "
+                   "pages quote that ours do not, and the other way round; with --dry-run it only prints what is read of the report. Free apart from the run itself")
     b.add_argument("--nav-qoe", action="store_true", help="also add the QoE and NAV tables of the databook as two pages at the end of the deck (agent.nav_qoe and the app's \"inc NAV&QoE\" box, for this run)")
     b.add_argument("--buyside", action="store_true", help="the writer as the buyer's adviser for this run (agent.buyside), whatever config.yml says")
     b.add_argument("--paragraphs", default=None, metavar="FILE", help="also write each account's paragraph, with how its sentences were judged, to FILE")

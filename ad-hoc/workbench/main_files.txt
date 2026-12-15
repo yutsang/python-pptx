@@ -134,6 +134,7 @@ ad-hoc/workbench/test_nav_qoe_pages.py
 ad-hoc/workbench/test_nav_qoe_toggle.py
 ad-hoc/workbench/test_nav_qoe_write.py
 ad-hoc/workbench/test_overview_unit.py
+ad-hoc/workbench/test_pages_compare.py
 ad-hoc/workbench/test_privacy_check.py
 ad-hoc/workbench/test_prove_red.py
 ad-hoc/workbench/test_public_config.py
@@ -197,6 +198,7 @@ fdd_utils/agent/lengths.py
 fdd_utils/agent/nav_qoe.py
 fdd_utils/agent/overview.py
 fdd_utils/agent/overview_fit.py
+fdd_utils/agent/pages_compare.py
 fdd_utils/agent/playbooks.py
 fdd_utils/agent/playbooks/borrowings.playbook
 fdd_utils/agent/playbooks/cash.playbook
