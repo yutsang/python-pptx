@@ -147,6 +147,14 @@ class Comparing(unittest.TestCase):
         self.assertIn("报告EBITDA为130.0万元", text)
 
 
+class TheFiguresAsAList(unittest.TestCase):
+    def test_each_distinct_figure_of_the_reports_two_pages_says_whether_ours_quotes_it(self):
+        path = report(os.path.join(tempfile.mkdtemp(prefix="pc_"), "report.pptx"))
+        hits = PC.figure_hits(path, {"QoE": ["2024年度正常化EBITDA为123.0万元。"], "NAV": []})
+        self.assertEqual(hits, [("QoE", "123.0万元", True), ("QoE", "88.5万元", False), ("QoE", "130.0万元", False),
+                                ("NAV", "770.0万元", False), ("NAV", "30.0万元", False)])
+
+
 class TheCommand(unittest.TestCase):
     def setUp(self):
         self.path = report(os.path.join(tempfile.mkdtemp(prefix="pc_"), "report.pptx"))
@@ -175,6 +183,26 @@ class TheCommand(unittest.TestCase):
         self.assertIn("NAV: slide(s) 3", text)
         self.assertNotIn("COVERAGE", text)
         self.assertEqual(code, 0, text)
+
+    def test_runs_writes_the_pages_that_many_times_and_says_how_often_each_figure_of_the_report_is_quoted(self):
+        """2026-12-15: the same book gave 12, 12 and 10 of the report's 12 reachable figures on three runs of one version, so one run says little about a change to the brief."""
+        script, text, code = self.call("pages", "wb.xlsx", "--original", self.path, "--runs", "3")
+        self.assertEqual(code, 0, text)
+        for n in (1, 2, 3):
+            self.assertIn(f"run {n} of 3:", text)
+        self.assertGreaterEqual(script.asked.count("__QoE__"), 3, "the pages are asked about in each run")
+        self.assertIn("3 runs: QoE", text)
+        self.assertIn("3 of 3: ", text)
+        self.assertRegex(text, r"3 of 3: .*123\.0万元 \(QoE\)")
+        self.assertRegex(text, r"0 of 3: .*130\.0万元 \(QoE\)", "the report's figure ours never writes is counted as none")
+        self.assertEqual(text.count("the report: "), 0, "the report's own paragraphs are not printed once a run: only the count against them")
+
+    def test_one_run_prints_as_it_did_and_runs_does_not_apply_to_a_dry_run(self):
+        _script, text, _code = self.call("pages", "wb.xlsx", "--original", self.path)
+        self.assertNotIn("run 1 of", text)
+        script, text, _code = self.call("pages", "wb.xlsx", "--original", self.path, "--runs", "3", "--dry-run")
+        self.assertEqual(script.asked, [])
+        self.assertNotIn("run 1 of", text)
 
     def test_without_the_option_nothing_of_it_is_printed(self):
         _script, text, _code = self.call("pages", "wb.xlsx")

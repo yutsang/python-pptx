@@ -130,7 +130,7 @@ ca7a45d252e3febb  ad-hoc/workbench/test_nav_qoe_pages.py
 37d41039a1cd3ca0  ad-hoc/workbench/test_nav_qoe_toggle.py
 6c3f771b9f77a68e  ad-hoc/workbench/test_nav_qoe_write.py
 4e2494cfea341188  ad-hoc/workbench/test_overview_unit.py
-ceb42176d41163cf  ad-hoc/workbench/test_pages_compare.py
+8559748cbecc9904  ad-hoc/workbench/test_pages_compare.py
 1bedbbdb28031d4e  ad-hoc/workbench/test_privacy_check.py
 2fce742d84a57e7f  ad-hoc/workbench/test_prove_red.py
 0e86b830e607f0f6  ad-hoc/workbench/test_public_config.py
@@ -165,7 +165,7 @@ c631f436b6f4c19d  apply_private_settings.py
 727817ba1e46cdb2  deploy_check.py
 c9ce4e3cff2da97c  diagnose_capacity_gap.py
 9eb5d768f194fd76  diagnose_summary.py
-8b352f857c2c25db  fdd_agent.py
+7d5cd88b4c5741df  fdd_agent.py
 57d4530adf1caec3  fdd_app.py
 5768771098a63e93  fdd_utils/__init__.py
 0b8891bce3cd7fc9  fdd_utils/agent/__init__.py
@@ -194,7 +194,7 @@ f2d44aa664d79241  fdd_utils/agent/layout_pass.py
 ec4735e0800e472e  fdd_utils/agent/nav_qoe.py
 5daf4cdc4fa1e8c2  fdd_utils/agent/overview.py
 6338bc8c012670c8  fdd_utils/agent/overview_fit.py
-e16b67a8cee1a6fa  fdd_utils/agent/pages_compare.py
+27515e486a1b488f  fdd_utils/agent/pages_compare.py
 e88d25966e8f568e  fdd_utils/agent/playbooks.py
 ac2e2ad1af7b3a8f  fdd_utils/agent/probe.py
 d607be8ac819b1d2  fdd_utils/agent/routing.py

@@ -457,14 +457,19 @@ def cmd_book(args) -> int:
             config.setdefault("agent", {})["buyside"] = True
         if args.nav_qoe:                            # 2026-12-14: the QoE and NAV pages of the deck, as the app's "inc NAV&QoE" box with agent.nav_qoe on
             config.setdefault("agent", {})["nav_qoe"] = True
-    work = B.open_book(args.databook, entity=args.entity or "", sheet=args.sheet, financials_from=args.financials_from,
-                       financials_sheet=args.financials_sheet, mapping_overrides=overrides, model_type=model_type,
-                       model_name=model_name, model=model,
-                       escalation=parse_role(args.escalation_model) if args.escalation_model else None,
-                       policy=agent_policy(mode=args.routing), thinking=args.thinking or "", session_path=args.session, config=config)
-    if args.nav_qoe:
-        work.source.include_bridges = True
+    def make_work():
+        made = B.open_book(args.databook, entity=args.entity or "", sheet=args.sheet, financials_from=args.financials_from,
+                           financials_sheet=args.financials_sheet, mapping_overrides=overrides, model_type=model_type,
+                           model_name=model_name, model=model,
+                           escalation=parse_role(args.escalation_model) if args.escalation_model else None,
+                           policy=agent_policy(mode=args.routing), thinking=args.thinking or "", session_path=args.session, config=config)
+        if args.nav_qoe:
+            made.source.include_bridges = True
+        return made
+    work = make_work()
     if args.pages_only:
+        if (getattr(args, "runs", 1) or 1) > 1 and not (args.deck or args.dry_run or args.ping):
+            return _pages_runs(args, work, make_work)
         return _pages_deck(args, work) if args.deck and not (args.dry_run or args.ping) else _pages_only(args, work)
     accounts = work.entity_accounts()
     if args.limit:
@@ -638,6 +643,59 @@ def _pages_only(args, work) -> int:
     print(f"model calls {books['calls']}   charged tokens {books['charged_tokens']:,}" + (f"   cost {books['cost']:.2f} yuan" if books.get("cost") is not None else ""))
     sentences, _ = NQ.commentary_from(work.source)
     return 0 if all(sentences.get(kind) for kind in NQ.KINDS if kind in NQ.ensure_bridges(work.source).bridges) else 2
+
+
+def _pages_runs(args, first, make_work) -> int:
+    """`pages DATABOOK --runs N`: the two pages written N times, each in a session of its own, and what changes from one run to the next. What the model writes differs
+    from run to run (2026-12-15: the same book gave 12, 12 and 10 of the report's 12 reachable figures on three runs of one version), so one run says little about a
+    change to the brief; N runs say how often each figure is quoted. Each run prints as a single run does, without the report; the report is held against every run once,
+    at the end. Costs N times a single run."""
+    from fdd_utils.agent import book as B, nav_qoe as NQ, pages_compare as PC
+    original = getattr(args, "original", None)
+    bar = None
+    try:
+        from tqdm import tqdm
+        bar = tqdm(total=args.runs, desc="runs", file=sys.stderr, dynamic_ncols=True)
+    except Exception:                                                # noqa: BLE001
+        pass
+    runs, hits, ok = [], {}, True
+    for n in range(1, args.runs + 1):
+        work = first if n == 1 else make_work()
+        keys = NQ.prepare(work)
+        if not keys:
+            print("nothing to write: no QoE or NAV table can be written about (see the plan lines of a single run)")
+            return 2
+        B.run_pages(work, max_calls=args.max_calls, max_tokens=args.max_tokens)
+        if bar is not None:
+            bar.update(1)
+        sentences, _findings = NQ.commentary_from(work.source)
+        books = work.shared.summary()
+        left = [line for line in NQ.left_out_lines(work.source) if " not on the page: " in line]
+        found = [(kind, raw, quoted) for kind, raw, quoted in (PC.figure_hits(original, sentences) if original and os.path.isfile(original) else [])]
+        for kind, raw, quoted in found:
+            hits.setdefault((kind, raw), [0, 0])
+            hits[(kind, raw)][0] += 1 if quoted else 0
+            hits[(kind, raw)][1] += 1
+        runs.append({"qoe": len(sentences.get("QoE") or []), "nav": len(sentences.get("NAV") or []), "left": len(left), "quoted": sum(1 for f in found if f[2]), "of": len(found),
+                     "calls": books["calls"], "tokens": books["charged_tokens"], "cost": books.get("cost") or 0.0})
+        ok = ok and all(sentences.get(kind) for kind in NQ.KINDS if kind in NQ.ensure_bridges(work.source).bridges)
+        print(RULE)
+        r = runs[-1]
+        print(f"run {n} of {args.runs}: QoE {r['qoe']} and NAV {r['nav']} sentence(s) on the pages, {r['left']} left out"
+              + (f", the report's figures quoted {r['quoted']} of {r['of']}" if r["of"] else "") + f"; {r['calls']} calls, {r['tokens']:,} tokens, {r['cost']:.2f} yuan")
+        print("\n".join(NQ.report_lines(work)))
+    if bar is not None:
+        bar.close()
+    print(RULE)
+    span = lambda key: f"{min(r[key] for r in runs)} to {max(r[key] for r in runs)}"                       # noqa: E731
+    print(f"{args.runs} runs: QoE {span('qoe')} sentence(s), NAV {span('nav')}; left out {sum(r['left'] for r in runs)} in all; "
+          f"{sum(r['calls'] for r in runs)} calls, {sum(r['tokens'] for r in runs):,} tokens, {sum(r['cost'] for r in runs):.2f} yuan")
+    if hits:
+        print("the report's figures by the runs that quote them (a figure the databook does not hold is quoted by none):")
+        for count in sorted({c[0] for c in hits.values()}, reverse=True):
+            names = [f"{raw} ({kind})" for (kind, raw), c in hits.items() if c[0] == count]
+            print(f"  {count} of {args.runs}: " + ", ".join(names))
+    return 0 if ok else 2
 
 
 def _paragraphs(work, accounts) -> str:
@@ -1090,6 +1148,8 @@ def main(argv=None) -> int:
     b.add_argument("--original", default=None, metavar="REPORT.pptx", help="with --pages-only or --nav-qoe: hold the two pages against the team's own report (a .pptx): the figures its QoE and NAV "
                    "pages quote that ours do not, and the other way round; with --dry-run it only prints what is read of the report. Not needed when DATABOOK is a folder "
                    "with one .pptx in it: that is the report. Free apart from the run itself")
+    b.add_argument("--runs", type=int, default=1, metavar="N", help="with --pages-only (and no --deck): write the two pages N times, each in a session of its own, and say how often each "
+                   "figure of the report (--original) is quoted. What the model writes differs from run to run, so this is the way to judge a change; it costs N times a single run")
     b.add_argument("--nav-qoe", action="store_true", help="also add the QoE and NAV tables of the databook as two pages at the end of the deck (agent.nav_qoe and the app's \"inc NAV&QoE\" box, for this run)")
     b.add_argument("--buyside", action="store_true", help="the writer as the buyer's adviser for this run (agent.buyside), whatever config.yml says")
     b.add_argument("--paragraphs", default=None, metavar="FILE", help="also write each account's paragraph, with how its sentences were judged, to FILE")

@@ -155,6 +155,21 @@ def compare_lines(path: str, ours: Dict[str, List[str]]) -> List[str]:
     return lines
 
 
+def figure_hits(path: str, ours: Dict[str, List[str]]) -> List[Tuple[str, str, bool]]:
+    """[(page, the figure as the report writes it, whether ours quotes it)] for each distinct figure of the report's two pages, in the order the report has them. The
+    figure's own words are what `compare_lines` prints; this is the same count as a list, so several runs of the pages can be added up (`pages DATABOOK --runs N`)."""
+    pages, _titles = read_pages(path)
+    out: List[Tuple[str, str, bool]] = []
+    for kind in KINDS:
+        page = pages.get(kind)
+        if not page:
+            continue
+        mine = _distinct([f for text in ours.get(kind) or [] for f in figures(text)])
+        for f in _distinct([f for text in page["text"] for f in figures(text)]):
+            out.append((kind, f["raw"], any(same(f, o) for o in mine)))
+    return out
+
+
 def _around(text: str, raw: str, width: int = 36) -> str:
     at = text.find(raw)
     if at < 0:
