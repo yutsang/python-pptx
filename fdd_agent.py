@@ -547,7 +547,9 @@ def _pages_readback(work, result):
     says about them, and the books. Also written, as UTF-8, next to the deck, because a Windows console shows Chinese with stray spaces."""
     from fdd_utils.agent import nav_qoe as NQ
     pages = len(NQ.ensure_bridges(work.source).bridges)
-    text, pending = NQ.deck_pages_text(result.deck_path, pages)
+    # a page whose commentary went on to another has more slides than kinds: the export's record says how many were added
+    recorded = ((getattr(work.source, "exports", None) or [{}])[-1] or {}).get("bridge_pages") or []
+    text, pending = NQ.deck_pages_text(result.deck_path, sum(int(p.get("pages", 1)) for p in recorded) or pages)
     lines = [f"deck: {result.deck_path}", "slides:"] + NQ.deck_outline(result.deck_path) + text
     lines += [f"[{f['severity']}] {f['code']}: {f['message']}" for f in result.delivery.get("findings") or [] if str(f.get("code") or "").startswith("BRIDGE_")]
     books = result.books()

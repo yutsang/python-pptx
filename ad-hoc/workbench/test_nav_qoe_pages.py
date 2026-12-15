@@ -416,21 +416,60 @@ class Drawing(unittest.TestCase):
         at = names.index(("item", "Illustratively adjusted EBITDA"))
         self.assertEqual(names[at + 1][0], "child")
 
-    def test_what_does_not_fit_is_cut_from_the_end_and_said(self):
-        """The box was measured, never rendered: when the schedule and the sentences are more than the box holds, the model's last sentences go first, then the children,
-        then the items from the end, and the page says what it left out (a heading with nothing under it goes too)."""
-        sentences = ["Headline."] + [f"Sentence {n} of the model, long enough to take a line or two of the box when it is set in nine point type." for n in range(60)]
-        added = self.add(language="english", commentary={"QoE": sentences})
-        self.assertTrue(added[0]["left_out"], "sixty sentences cannot be in the box")
-        self.assertTrue(added[0]["left_out"][0].startswith("Sentence 59"), "the last sentence of the model goes first")
-        text = "\n".join(p.text for p in self.paragraphs(1))
+    def long_commentary(self, n):
+        return ["Headline."] + [f"Sentence {k} of the model, long enough to take a line or two of the box when it is set in nine point type." for k in range(n)]
+
+    def test_a_commentary_that_does_not_fit_goes_on_to_a_second_page_as_the_teams_qoe_does(self):
+        """A photo of the team's QoE: page 1 is the table and items 1-3, page 2 is titled (2/2), has no table and a header "盈利质量分析（续）" at the left, and goes on with items
+        4-7 (2026-12-15, "qoe拆成2页是因为篇幅"). A page is cut where it is full, never at a heading, and nothing is lost or said twice."""
+        added = self.add(language="english", commentary={"QoE": self.long_commentary(14)})
+        qoe = added[0]
+        self.assertEqual((qoe["pages"], qoe["slides"], qoe["left_out"]), (2, [2, 3], []))
+        slides = list(Presentation(self.deck).slides)
+        self.assertEqual(len(slides), 4, "QoE (1/2), QoE (2/2), NAV")
+        self.assertEqual([texts_of(slides[i])["projTitle"] for i in (1, 2, 3)], ["Quality of Earnings (1/2)", "Quality of Earnings (2/2)", "Net Assets"])
+        self.assertFalse([s for s in slides[2].shapes if getattr(s, "has_table", False)], "the second page has no table")
+        names = {s.name: s for s in slides[2].shapes}
+        self.assertEqual(texts_of(slides[2])["Text-commentary"], "Quality of earnings overview (cont'd)")
+        self.assertEqual(names["Text-commentary"].left, names["textMainBullets"].left)
+        first_box = next(s for s in slides[1].shapes if s.name == "textMainBullets")
+        self.assertLess(names["textMainBullets"].left, first_box.left, "the text sits at the left, where the first page has its table")
+        paragraphs = [p.text for i in (1, 2) for p in next(s for s in slides[i].shapes if s.name == "textMainBullets").text_frame.paragraphs]
+        expected = self.long_commentary(14)[1:] + [p["lead"] if p["type"] == "heading" else (p["text"] if p["type"] == "note" else "") for p in BS.item_schedule(self.located.bridges["QoE"], "english") if p["type"] in ("heading", "note")]
+        for text in expected:
+            if text:
+                self.assertEqual(paragraphs.count(text), 1, text)
+        self.assertFalse([t for t in paragraphs if t.startswith("1. Impairment")][1:], "an item is on one page only")
+        self.assertEqual(self.add_again_findings(added, "BRIDGE_COMMENTARY_CONTINUED"), ["BRIDGE_COMMENTARY_CONTINUED"])
+
+    def test_a_page_never_ends_on_a_heading_and_an_item_stays_with_its_children(self):
+        from pptx.util import Inches as _I
+        plan = BS._plan([], BS.item_schedule(self.located.bridges["QoE"], "english"), False)
+        box = SimpleNamespace(width=_I(4.78), height=_I(4.6))
+        heights = [10.0] * len(plan)
+        for room in (10, 15, 20, 25, 30, 35, 45):
+            pages = BS._split_pages(plan, heights, float(room))
+            self.assertEqual([p for page in pages for p in page], plan, "nothing lost, nothing twice")
+            for page in pages[:-1]:
+                self.assertNotIn(page[-1]["kind"], ("heading", "note"), room)
+            for page in pages:
+                self.assertNotEqual(page[0]["kind"], "child", room)
+                self.assertNotEqual(page[0]["kind"], "note", room)
+
+    def test_what_does_not_fit_even_the_pages_allowed_is_cut_from_the_end_and_said(self):
+        """Beyond MAX_COMMENTARY_PAGES the model's last sentences go first (the schedule is the page's structure and its figures are the databook's own), and the page says what it
+        left out."""
+        added = self.add(language="english", commentary={"QoE": self.long_commentary(160)})
+        self.assertEqual(added[0]["pages"], BS.MAX_COMMENTARY_PAGES)
+        self.assertTrue(added[0]["left_out"], "a hundred and sixty sentences cannot be on three pages")
+        self.assertTrue(added[0]["left_out"][0].startswith("Sentence 159"), "the last sentence of the model goes first")
+        text = "\n".join(p.text for s in list(Presentation(self.deck).slides)[1:1 + BS.MAX_COMMENTARY_PAGES] for p in next(x for x in s.shapes if x.name == "textMainBullets").text_frame.paragraphs)
         self.assertIn("1. Impairment of receivables", text, "the schedule stays while a sentence of the model can go instead")
-        self.assertNotIn("Sentence 59", text)
+        self.assertNotIn("Sentence 159", text)
         self.assertEqual(self.add_again_findings(added), ["BRIDGE_COMMENTARY_TRIMMED"])
 
-    def add_again_findings(self, added):
-        codes = [code for code, _sev, _msg in NQ.findings_for(self.located, added) if code == "BRIDGE_COMMENTARY_TRIMMED"]
-        return sorted(set(codes))
+    def add_again_findings(self, added, code="BRIDGE_COMMENTARY_TRIMMED"):
+        return sorted({c for c, _sev, _msg in NQ.findings_for(self.located, added) if c == code})
 
     def test_a_page_whose_box_has_room_leaves_nothing_out(self):
         added = self.add(language="english", commentary={"QoE": ["Headline.", "One sentence."]})

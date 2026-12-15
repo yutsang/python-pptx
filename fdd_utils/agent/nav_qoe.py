@@ -321,8 +321,11 @@ def findings_for(located: Any, added: List[Dict[str, Any]], failed: str = "") ->
                         + "; ".join(page["hidden_with_figures"][:6])))
         if page["commentary_pending"]:
             out.append(("BRIDGE_COMMENTARY_PENDING", "info", f"the {page['kind']} page has its table and no commentary"))
+        if page.get("pages", 1) > 1:
+            out.append(("BRIDGE_COMMENTARY_CONTINUED", "info", f"the {page['kind']} commentary did not fit one page and continues on {page['pages'] - 1} more (slides "
+                        + ", ".join(str(n) for n in page["slides"]) + "), as the team's QoE does when its text is long; the pages were measured here, not in PowerPoint"))
         if page.get("left_out"):
-            out.append(("BRIDGE_COMMENTARY_TRIMMED", "review", f"the {page['kind']} page's commentary box did not have room for all of it; left out: " + "; ".join(page["left_out"][:8])
+            out.append(("BRIDGE_COMMENTARY_TRIMMED", "review", f"the {page['kind']} commentary did not fit even {page.get('pages', 1)} pages; left out: " + "; ".join(page["left_out"][:8])
                         + (f" (and {len(page['left_out']) - 8} more)" if len(page["left_out"]) > 8 else "") + ". The box was measured here, not in PowerPoint: check how full it is"))
         if page.get("schedule_items"):
             out.append(("BRIDGE_ITEM_CAUSES_NOT_WRITTEN", "info", f"the {page['kind']} page lists {page['schedule_items']} item(s) with the databook's own figures; why each item is there "

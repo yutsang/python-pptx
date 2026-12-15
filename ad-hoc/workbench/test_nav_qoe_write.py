@@ -109,6 +109,11 @@ class Run(unittest.TestCase):
         slides = list(Presentation(result.deck_path).slides)
         return [texts_of(s) for s in slides]
 
+    @staticmethod
+    def qoe_text(slides):
+        """The commentary of the QoE page: every slide that carries its title (a commentary that does not fit one page goes on to a second, titled (2/2))."""
+        return "\n".join(t.get("textMainBullets", "") for t in slides if t.get("projTitle", "").startswith(("盈利质量", "Quality of Earnings")))
+
     def codes(self, result):
         return sorted(f["code"] for f in result.delivery["findings"] if f["code"].startswith("BRIDGE_"))
 
@@ -143,7 +148,7 @@ class Written(Run):
             return qoe_claims(contract, with_cause=True, remark_ref=note["ref"])
         script = Script(plan, nav_claims)
         result, work = self.run_book(script, guidance={"__QoE__": REMARK})
-        qoe = self.pages(result)[-2]["textMainBullets"]
+        qoe = self.qoe_text(self.pages(result))
         self.assertIn("无法收回", qoe, "the reason is on the page once a person's note stands behind it")
         codes = set(self.codes(result))
         self.assertNotIn("BRIDGE_CONTEXT_NEEDED", codes)
@@ -157,13 +162,13 @@ class Written(Run):
         script = Script(plan, nav_claims)
         first, work = self.run_book(script)
         self.assertIn("BRIDGE_CONTEXT_NEEDED", self.codes(first))
-        self.assertNotIn("无法收回", self.pages(first)[-2]["textMainBullets"])
+        self.assertNotIn("无法收回", self.qoe_text(self.pages(first)))
         asked = len(script.asked)
         NQ.write(work, {"__QoE__": REMARK})
         self.assertEqual(script.asked[asked:].count("__NAV__") + script.asked[asked:].count("__QoE__"), len(script.asked) - asked,
                          "only the two pages' accounts were asked about")
         second = work.export(out_path=os.path.join(self.dir, "again.pptx"), first_generation=True)["data"]
-        self.assertIn("无法收回", [texts_of(s) for s in Presentation(second["path"]).slides][-2]["textMainBullets"])
+        self.assertIn("无法收回", self.qoe_text([texts_of(s) for s in Presentation(second["path"]).slides]))
         self.assertNotIn("BRIDGE_CONTEXT_NEEDED", {f["code"] for f in second["delivery"]["findings"]})
         self.assertIn("BRIDGE_PERSON_REMARK", {f["code"] for f in second["delivery"]["findings"]})
 

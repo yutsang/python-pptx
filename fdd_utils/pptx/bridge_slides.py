@@ -25,6 +25,8 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence
 #: the order the pages follow the deck's own; a kind that is not in `bridges` is skipped
 SLIDE_ORDER = ("QoE", "NAV")
 SOURCE_SHAPES = ("projTitle", "coSummaryShape", "Text-commentary", "textMainBullets", "Table Placeholder")
+#: what a page that only carries the commentary on (2/2) is cloned from
+CONTINUATION_SHAPES = ("projTitle", "Text-commentary", "textMainBullets")
 #: statement name, commentary header, per language (generation.py words the other pages the same way: "财务概览 - 资产负债表（项目）", "Financial Overview - Balance Sheet")
 _NAMES = {
     "QoE": {"zh": ("盈利质量分析", "盈利质量分析"), "en": ("Quality of Earnings", "Quality of earnings overview")},
@@ -239,6 +241,8 @@ def item_schedule(bridge: Any, language: str = "english") -> List[Dict[str, str]
 #: with the company's fonts decides nothing, so what was left out is said in the delivery (BRIDGE_COMMENTARY_TRIMMED) and not hidden.
 _COMMENTARY_SAFETY = 1.15
 _ITEM_INDENT_IN, _CHILD_INDENT_IN, _CHILD_HANG_IN = 0.2, 0.4, 0.15
+#: pages one kind of page may take for its commentary (the team's QoE is two); beyond them what does not fit is left out and said
+MAX_COMMENTARY_PAGES = 3
 
 
 def _separator(chinese: bool) -> str:
@@ -271,8 +275,8 @@ def _plan(model_lines: Sequence[str], schedule: Sequence[Dict[str, str]], chines
     return plan
 
 
-def _plan_height_pt(plan: Sequence[Dict[str, Any]], shape: Any, chinese: bool) -> float:
-    """What the paragraphs of `plan` come to in the box, measured as the other pages are (text_metrics.get_measurer: the client font's metrics.json when the deck has
+def _paragraph_heights_pt(plan: Sequence[Dict[str, Any]], shape: Any, chinese: bool) -> List[float]:
+    """What each paragraph of `plan` comes to in the box, measured as the other pages are (text_metrics.get_measurer: the client font's metrics.json when the deck has
     one, line pitch 1.2 x the size), with the gap _size_commentary gives each paragraph and the 4 pt before a heading. A measurer that cannot be built falls back to a
     width in characters, a full em for Chinese and 0.55 em for Latin."""
     from .helpers import _measurer_family, _resolve_font_metrics_path
@@ -293,12 +297,12 @@ def _plan_height_pt(plan: Sequence[Dict[str, Any]], shape: Any, chinese: bool) -
 
         def lines_of(text: str, first: float, rest: float) -> int:
             return max(1, -(-int(len(text) * em) // int(max(rest, em))))
-    total = 0.0
+    heights: List[float] = []
     for paragraph in plan:
         text = "".join(run[0] for run in paragraph["runs"])
         left, hang = paragraph["marL"] * 72, paragraph["hang"] * 72
-        total += lines_of(text, box_width - (left - hang), box_width - left) * pitch + gap + (4.0 if paragraph["kind"] == "heading" else 0.0)
-    return total
+        heights.append(lines_of(text, box_width - (left - hang), box_width - left) * pitch + gap + (4.0 if paragraph["kind"] == "heading" else 0.0))
+    return heights
 
 
 def _room_pt(shape: Any) -> float:
@@ -306,44 +310,61 @@ def _room_pt(shape: Any) -> float:
     return text_box_from_shape(shape).height_pt / _COMMENTARY_SAFETY
 
 
-def _without_orphans(plan: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """A heading (and the note that follows it) that has no item under it any more is not kept."""
-    out: List[Dict[str, Any]] = []
-    for index, paragraph in enumerate(plan):
-        if paragraph["kind"] in ("heading", "note"):
-            rest = plan[index + 1:]
-            following = next((q["kind"] for q in rest if q["kind"] not in ("note",)), None)
-            if paragraph["kind"] == "heading" and following not in ("item", "child"):
-                continue
-            if paragraph["kind"] == "note" and (not out or out[-1]["kind"] != "heading"):
-                continue
-        out.append(paragraph)
-    return out
+def _can_break_before(plan: Sequence[Dict[str, Any]], index: int) -> bool:
+    """A page may start at a sentence of the model, at a heading or at an item; never at a child (it stays under its item), at the line that says the considerations are not
+    in the total, or at an item right under its heading (the heading would be the last line of the page before)."""
+    if plan[index]["kind"] not in ("line", "heading", "item"):
+        return False
+    return index == 0 or plan[index - 1]["kind"] not in ("heading", "note")
 
 
-def _fit(plan: List[Dict[str, Any]], shape: Any, chinese: bool) -> tuple:
-    """Cut `plan` to the room the box has. The model's sentences go first, last one first (the schedule is the page's structure, and the figures in it are the databook's
-    own), then the children of the items, then the items from the end. Returns (plan, names of what was left out)."""
+def _split_pages(plan: List[Dict[str, Any]], heights: Sequence[float], room: float) -> List[List[Dict[str, Any]]]:
+    """Cut `plan` into pages of at most `room` points, filling each page and breaking at the last place a page may start (_can_break_before); a paragraph taller than a page is
+    alone on its page, and a heading is never the last of one. Every paragraph is on exactly one page."""
+    pages: List[List[Dict[str, Any]]] = []
+    start, used, last_break = 0, 0.0, None
+    for index, height in enumerate(heights):
+        if index > start and _can_break_before(plan, index):
+            last_break = index
+        if used + height > room and index > start:
+            # no place to cut and the paragraph cannot start a page (it is a child, or it is under a heading): the page runs on to the next place there is one
+            cut = last_break if last_break is not None and last_break > start else (index if _can_break_before(plan, index) else None)
+            if cut is not None:
+                pages.append(plan[start:cut])
+                start = cut
+                used = sum(heights[start:index])
+                last_break = None
+        used += height
+    pages.append(plan[start:])
+    return pages
+
+
+def _paginate(plan: List[Dict[str, Any]], shape: Any, chinese: bool) -> tuple:
+    """(pages, names of what was left out): `plan` cut into the pages the box holds, at most MAX_COMMENTARY_PAGES of them. The team's own QoE is two pages when its commentary
+    is long (the second is headed 盈利质量分析（续）, a photo of the team's deck, 2026-12-15), so the text continues and is not cut. Beyond the last page the model's last sentences
+    go first (the schedule is the page's structure, and its figures are the databook's own), then the children of the items, then the items from the end."""
     left_out: List[str] = []
     room = _room_pt(shape)
+    pages = _split_pages(plan, _paragraph_heights_pt(plan, shape, chinese), room)
     for kind in ("line", "child", "item"):
-        while _plan_height_pt(plan, shape, chinese) > room:
+        while len(pages) > MAX_COMMENTARY_PAGES:
             index = next((i for i in range(len(plan) - 1, -1, -1) if plan[i]["kind"] == kind), None)
             if index is None:
                 break
             left_out.append(plan[index]["name"])
-            plan = _without_orphans(plan[:index] + plan[index + 1:])
-    return plan, left_out
+            plan = plan[:index] + plan[index + 1:]
+            plan = [q for i, q in enumerate(plan) if not (q["kind"] in ("heading", "note") and not any(r["kind"] in ("item", "child", "line") for r in plan[i + 1:i + 3]))]
+            pages = _split_pages(plan, _paragraph_heights_pt(plan, shape, chinese), room)
+    return pages, left_out
 
 
-def _write_commentary(shape: Any, model_lines: Sequence[str], schedule: Sequence[Dict[str, str]], chinese: bool, pending: str = "") -> List[str]:
-    """Write the box: the model's sentences (or `pending`, when there are none), then the schedule, cut to the room the box has. Returns the names of what was left out."""
+def _write_commentary(shape: Any, plan: Sequence[Dict[str, Any]], chinese: bool) -> None:
+    """Write the paragraphs of one page of `plan` into the box: bold lead-ins, a hanging indent for the items, the size and colour every other page's commentary has."""
     from pptx.util import Inches, Pt
     from .helpers import _set_paragraph_left_indent
-    plan, left_out = _fit(_plan(list(model_lines) or ([pending] if pending else []), schedule, chinese), shape, chinese)
-    _set_runs(shape, ["".join(run[0] for run in paragraph["runs"]) for paragraph in plan] or [pending])
+    _set_runs(shape, ["".join(run[0] for run in paragraph["runs"]) for paragraph in plan] or [""])
     if not plan:
-        return left_out
+        return
     for paragraph, spec in zip(shape.text_frame.paragraphs, plan):
         first, *more = spec["runs"]
         paragraph.runs[0].text = first[0]
@@ -357,7 +378,6 @@ def _write_commentary(shape: Any, model_lines: Sequence[str], schedule: Sequence
     for paragraph, spec in zip(shape.text_frame.paragraphs, plan):
         if spec["kind"] == "heading":
             paragraph.space_before = Pt(4)
-    return left_out
 
 
 def _size_commentary(shape: Any, chinese: bool) -> None:
@@ -378,6 +398,13 @@ def _size_commentary(shape: Any, chinese: bool) -> None:
             run.font.color.rgb = _rgb((0, 0, 0))
             if run.font.bold is None:          # a lead-in the page wrote bold (the schedule's headings and item names) keeps it
                 run.font.bold = False
+
+
+def _numbered(name: str, page: int, pages: int, chinese: bool) -> str:
+    """`盈利质量分析（1/2）` / `Quality of Earnings (1/2)`, as the team's deck titles the pages of one subject; a subject on one page has the name alone."""
+    if pages <= 1:
+        return name
+    return f"{name}（{page}/{pages}）" if chinese else f"{name} ({page}/{pages})"
 
 
 def _title(name: str) -> str:
@@ -502,8 +529,8 @@ def _table(slide: Any, bridge: Any, frame: Any, title: str, language: str) -> Di
 
 def append_bridge_slides(deck_path: str, template_path: str, bridges: Dict[str, Any], *, language: str = "english", project_name: Optional[str] = None,
                          order: Iterable[str] = SLIDE_ORDER, commentary: Optional[Dict[str, List[str]]] = None) -> List[Dict[str, Any]]:
-    """Add one page per bridge in `order` to the saved deck and save it. Returns one record per page: kind, slide number, rows drawn, hidden rows that hold
-    figures (not drawn), and whether the commentary is a placeholder. Raises ValueError when the template's first slide lacks one of SOURCE_SHAPES, and
+    """Add one page per bridge in `order` to the saved deck (and a page of commentary after it when the commentary does not fit one, up to MAX_COMMENTARY_PAGES) and save it.
+    Returns one record per kind: kind, slide number (`slides`: all of them), rows drawn, hidden rows that hold figures (not drawn), and whether the commentary is a placeholder. Raises ValueError when the template's first slide lacks one of SOURCE_SHAPES, and
     leaves the deck as it was in that case."""
     from pptx import Presentation
     chinese = _chinese(language)
@@ -526,7 +553,6 @@ def append_bridge_slides(deck_path: str, template_path: str, bridges: Dict[str, 
         for source in SOURCE_SHAPES:
             slide.shapes._spTree.append(copy.deepcopy(sources[source]._element))
         shapes = {shape.name: shape for shape in slide.shapes}
-        _set_runs(shapes["projTitle"], [_title(name)])
         lines = list((commentary or {}).get(kind) or [])
         # The band under the title is the page's headline. The team's pages put a sentence there; a strip of the first figures ("EBITDA 11,117; 成本费用截止性调整 442;
         # ...", in the table's thousands) read as nothing and picked lines by position (a deck with the pages, 2026-12-15). The first verified sentence is the headline
@@ -539,13 +565,32 @@ def append_bridge_slides(deck_path: str, template_path: str, bridges: Dict[str, 
         _size_summary(shapes["coSummaryShape"], summary, chinese)
         _set_runs(shapes["Text-commentary"], [overview])
         schedule = item_schedule(bridge, language)
-        left_out = _write_commentary(shapes["textMainBullets"], body, schedule, chinese, pending="" if lines else _PENDING["zh" if chinese else "en"])
+        plan = _plan(body or ([] if lines else [_PENDING["zh" if chinese else "en"]]), schedule, chinese)
+        pages, left_out = _paginate(plan, shapes["textMainBullets"], chinese)
+        _set_runs(shapes["projTitle"], [_numbered(name, 1, len(pages), chinese)])
+        _write_commentary(shapes["textMainBullets"], pages[0], chinese)
         placeholder = shapes["Table Placeholder"]
         drawn = _table(slide, bridge, placeholder, name, language)
         placeholder._element.getparent().remove(placeholder._element)
         also_drawn = hidden_rows_the_totals_add(bridge)
         hidden = [r for r in bridge.hidden_with_values() if r.row not in also_drawn]
-        added.append({"kind": kind, "slide": len(deck.slides), "rows": drawn["rows"], "hidden_with_figures": [r.label for r in hidden],
+        slides = [len(deck.slides)]
+        for number, page_plan in enumerate(pages[1:], start=2):
+            # The commentary goes on: a page of its own with the title numbered (2/2), the box under the header 盈利质量分析（续） at the left where the table is on the first page,
+            # and no table, as the team's second page of the QoE is (a photo of the team's deck, 2026-12-15)
+            more = deck.slides.add_slide(layout)
+            for placeholder in list(more.shapes):
+                placeholder._element.getparent().remove(placeholder._element)
+            for source in CONTINUATION_SHAPES:
+                more.shapes._spTree.append(copy.deepcopy(sources[source]._element))
+            further = {shape.name: shape for shape in more.shapes}
+            _set_runs(further["projTitle"], [_numbered(name, number, len(pages), chinese)])
+            _set_runs(further["Text-commentary"], [f"{overview}（续）" if chinese else f"{overview} (cont'd)"])
+            for box in (further["Text-commentary"], further["textMainBullets"]):
+                box.left = sources["Table Placeholder"].left
+            _write_commentary(further["textMainBullets"], page_plan, chinese)
+            slides.append(len(deck.slides))
+        added.append({"kind": kind, "slide": slides[0], "slides": slides, "pages": len(pages), "rows": drawn["rows"], "hidden_with_figures": [r.label for r in hidden],
                       "hidden_drawn": [r.label for r in bridge.rows if r.row in also_drawn],
                       "commentary_pending": not lines, "too_many_rows": drawn["rows"] > MAX_ROWS_ON_A_PAGE,
                       "schedule_items": sum(1 for part in schedule if part["type"] == "item"), "left_out": left_out})
