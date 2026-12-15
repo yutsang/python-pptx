@@ -485,6 +485,25 @@ class Drawing(unittest.TestCase):
         self.assertIn("[note] The items below are listed only", text)
         self.assertEqual(text.count("the schedule alone: 1 page(s)"), 2, "one line a table, with the points it takes of the box's room")
 
+    def test_the_deck_probe_writes_the_pages_with_no_model(self):
+        """`probe_bridges.py <book> --deck`: the pages drawn from the tables with the schedule and the placeholder line, for a reviewer to open in PowerPoint when no model can be
+        called (the gateway was down on 2026-12-15)."""
+        import contextlib
+        import io
+        sys.path.insert(0, str(HERE.parent / "databook-probes"))
+        import probe_bridges as P
+        book = os.path.join(self.dir, "book.xlsx")
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            P.deck([book], "english", self.template)
+        out = os.path.join(self.dir, "fdd_pages_nomodel.pptx")
+        self.assertIn(out, printed.getvalue())
+        slides = list(Presentation(out).slides)
+        self.assertEqual(len(slides), 3, "the template's slide, QoE, NAV")
+        self.assertEqual([texts_of(s).get("projTitle") for s in slides[1:]], ["Quality of Earnings", "Net Assets"])
+        nav = texts_of(slides[2])["textMainBullets"]
+        self.assertIn("not been generated", nav)
+        self.assertIn("Property valuation premium: 500", nav, "the schedule is on the page without a sentence of a model")
+
     def test_a_page_whose_box_has_room_leaves_nothing_out(self):
         added = self.add(language="english", commentary={"QoE": ["Headline.", "One sentence."]})
         self.assertEqual([a["left_out"] for a in added], [[], []])

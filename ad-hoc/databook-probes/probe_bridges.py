@@ -5,6 +5,7 @@
     python ad-hoc/databook-probes/probe_bridges.py <book.xlsx> --why <tab name>   # for one tab: which label matched which class, which had none (labels, no figures)
     python ad-hoc/databook-probes/probe_bridges.py <book.xlsx> --contract         # what the evidence contract makes of each table found (2026-12-14): headers, unit, checks, issues; no row label, no figure
     python ad-hoc/databook-probes/probe_bridges.py <book.xlsx> --layout [--language english] [--template T.pptx]   # the body of each page without a model (2026-12-15): the schedule of items the page lists from the cells, and how many pages it takes in the template's box. Prints row labels and figures: read it on the machine, do not paste it
+    python ad-hoc/databook-probes/probe_bridges.py <book.xlsx> --deck [--language english] [--template T.pptx]   # no model: writes fdd_pages_nomodel.pptx next to the book: the template's own slides, then the two pages drawn from the tables, with the schedule and the "not generated yet" line where the model's sentences go. Open it in PowerPoint to see the table and the body; the model's sentences are the only thing missing
     python ad-hoc/databook-probes/probe_bridges.py <folder or book.xlsx> --review # the one command for a reviewer: the code version, --contract, and a verdict per table (exit 0 = nothing to report)
 
 Free and quick (no model): shortlists by labels over the frames of each workbook, reads only the shortlisted tabs, and holds each to its CHECK row
@@ -213,7 +214,29 @@ def layout(paths, language, template=None):
                   + (f"; left out: {left_out}" if left_out else ""))
 
 
+def deck(paths, language, template=None):
+    """The pages of a book as a deck, with no model (2026-12-15, the gateway was down): the template, then the QoE and NAV pages drawn from the tables, the schedule of items
+    in the commentary box and the placeholder line where the model's sentences go. Written next to the book. Free."""
+    import shutil
+    from fdd_utils.pptx import bridge_slides as BS
+    template = template or os.path.join(os.path.dirname(__file__), "..", "..", "fdd_utils", "template.pptx")
+    for i, path in enumerate(paths, 1):
+        try:
+            found = B.locate(path)
+        except Exception as exc:                                                       # noqa: BLE001
+            print(f"book {i}: UNREADABLE {type(exc).__name__}: {str(exc)[:160]}")
+            continue
+        out = os.path.join(os.path.dirname(os.path.abspath(path)), "fdd_pages_nomodel.pptx" if len(paths) == 1 else f"fdd_pages_nomodel_{i}.pptx")
+        shutil.copy(template, out)
+        added = BS.append_bridge_slides(out, template, found.bridges, language=language)
+        print(f"book {i}: {out}: " + (", ".join(f"{a['kind']} on slide(s) {', '.join(map(str, a['slides']))}" for a in added) or "no table found, nothing added"))
+
+
 def main(argv):
+    if "--deck" in argv:
+        language = argv[argv.index("--language") + 1] if "--language" in argv else "chinese"
+        template = argv[argv.index("--template") + 1] if "--template" in argv else None
+        return deck(books([a for a in argv if not a.startswith("--") and a not in (language, template)]), language, template) or 0
     if "--layout" in argv:
         language = argv[argv.index("--language") + 1] if "--language" in argv else "chinese"
         template = argv[argv.index("--template") + 1] if "--template" in argv else None
