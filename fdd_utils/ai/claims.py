@@ -3223,6 +3223,10 @@ def evidence_view(contract: EvidenceContract, *, max_lines: int = 30, min_lines:
                "yuan": round(f["value"], 2), "wan": _wan(f["value"])}
         if f.get("nested_in"):
             out["nested_in"] = f["nested_in"]          # a sub-line of that line: never add it to its parent
+        if f.get("name"):
+            # the row's own name, for a total whose line is empty (the last total of a QoE/NAV table, which has the name of its row and no line): shown as "(total)" only, the
+            # writer could not call it by its name, and wrote "调整后EBITDA" for the row the table calls 正常化调整后EBITDA, beside a subtotal it does name (2026-12-15)
+            out["name"] = f["name"]
         return out
     shown_periods = contract.periods[-component_periods:]
     by_ref = {f["ref"]: f for f in contract.facts}

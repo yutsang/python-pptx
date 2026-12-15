@@ -128,7 +128,7 @@ af78c5a2d4947a16  ad-hoc/workbench/test_label_normalization.py
 95ae11f5df47ba68  ad-hoc/workbench/test_layout.py
 ca7a45d252e3febb  ad-hoc/workbench/test_nav_qoe_pages.py
 37d41039a1cd3ca0  ad-hoc/workbench/test_nav_qoe_toggle.py
-81b04a8ab6cb4cb2  ad-hoc/workbench/test_nav_qoe_write.py
+2ba42f87c8ffa8d7  ad-hoc/workbench/test_nav_qoe_write.py
 4e2494cfea341188  ad-hoc/workbench/test_overview_unit.py
 ceb42176d41163cf  ad-hoc/workbench/test_pages_compare.py
 1bedbbdb28031d4e  ad-hoc/workbench/test_privacy_check.py
@@ -191,7 +191,7 @@ a84abc305c47f663  fdd_utils/agent/issues.py
 5304d9a04a1576cb  fdd_utils/agent/layout.py
 f2d44aa664d79241  fdd_utils/agent/layout_pass.py
 4430d127323d844d  fdd_utils/agent/lengths.py
-65b18213458662cc  fdd_utils/agent/nav_qoe.py
+f2cee602c184bb0d  fdd_utils/agent/nav_qoe.py
 5daf4cdc4fa1e8c2  fdd_utils/agent/overview.py
 6338bc8c012670c8  fdd_utils/agent/overview_fit.py
 e16b67a8cee1a6fa  fdd_utils/agent/pages_compare.py
@@ -207,7 +207,7 @@ b18d9e9dae448643  fdd_utils/agent/summary.py
 fe479054420414aa  fdd_utils/agent/workspace.py
 08382465795c3f7e  fdd_utils/ai/__init__.py
 e7b019e980b795b7  fdd_utils/ai/bridge_contract.py
-10fcc9cda447eebb  fdd_utils/ai/claims.py
+54ba4019b3880c69  fdd_utils/ai/claims.py
 38d7f7c636d93cea  fdd_utils/ai/client.py
 4a3d10c245f82315  fdd_utils/ai/config.py
 0e3a673b077436f2  fdd_utils/ai/evidence_contract.py

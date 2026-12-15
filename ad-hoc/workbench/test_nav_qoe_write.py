@@ -612,12 +612,28 @@ class Asked(unittest.TestCase):
         self.assertIn("完整名称", zh)
         self.assertIn("紧跟在它自己的期间后面", zh)
         self.assertIn("同一句里各项方向必须一致", zh)
-        self.assertIn("full name in the table", en)
+        self.assertIn("the full name of its row in the table", en)
         self.assertIn("right after its own period", en)
         self.assertIn("moves the same way", en)
         self.assertIn("紧跟在它自己的日期后面", NQ.request_for("NAV", "Chi"))
         self.assertIn("right after its own date", NQ.request_for("NAV", "Eng"))
         self.assertIn("同一句里各项方向必须一致", NQ.request_for("NAV", "Chi"))
+
+    def test_the_writer_is_given_the_name_of_the_last_total_row_and_an_ordinary_account_is_given_none(self):
+        """Second company-machine run, 2026-12-15: the totals of the writer's evidence said '(total)' and nothing else, so a brief asking for the row's full name could not be
+        followed and the page called the normalised EBITDA 'adjusted EBITDA' beside a subtotal that has its name. An account that is no table's last total has no name key."""
+        script = Script(lambda c: qoe_claims(c), nav_claims)
+        work = ThePagesAlone.work_with(self, script)
+        BK.run_pages(work)
+        totals = script.views["__QoE__"]["totals"]
+        self.assertEqual({t["name"] for t in totals}, {"Normalised EBITDA"})
+        self.assertEqual({t["line"] for t in totals}, {"(total)"}, "the line is as it was: other code reads it")
+        self.assertEqual({t["name"] for t in script.views["__NAV__"]["totals"]}, {"Adjusted net assets"})
+        from fdd_utils.ai import claims as cl
+        from test_claims import build
+        ordinary = cl.evidence_view(build(notes=[]))["totals"]
+        self.assertTrue(ordinary)
+        self.assertFalse([t for t in ordinary if "name" in t], "a statement account's totals are the writer's evidence as before")
 
     def test_both_briefs_ask_for_every_item_under_other_considerations_that_has_an_amount(self):
         """NAV page of the same run: the writer named two of the items under 'other considerations' and left two small ones (116 yuan, 10,000 yuan) the team's page has."""
