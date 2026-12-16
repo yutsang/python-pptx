@@ -1048,7 +1048,8 @@ class Switches(unittest.TestCase):
         added, decision = self.run_it(self.session(book=plain))
         self.assertEqual(added, [])
         self.assertEqual(self.codes(decision), ["BRIDGE_NOT_FOUND", "BRIDGE_NOT_FOUND"])
-        self.assertEqual(decision.status, D.STATUS_REVIEW, "the person asked for the pages and they are not there")
+        self.assertEqual(decision.status, D.STATUS_READY, "the box is ticked by default and most workbooks have neither table: said in an info line, the deck is not put under review")
+        self.assertEqual({f.severity for f in decision.findings}, {"info"})
         self.assertEqual(Path(self.deck).read_bytes(), before)
 
     def test_two_tabs_that_both_tie_are_said_and_neither_is_drawn_for_that_kind(self):

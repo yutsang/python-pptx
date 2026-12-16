@@ -2,7 +2,7 @@
 
     python ad-hoc/workbench/test_nav_qoe_toggle.py
 
-Free, no model, no workbook. The box exists, is unticked by default, keeps its value across reruns and across the reset of a processing session, and the
+Free, no model, no workbook. The box exists, is ticked by default (2026-12-16, the owner: if the UI takes a book, this runs too), keeps its value across reruns and across the reset of a processing session, and the
 whole sidebar still renders with it there. Ticked, it brings nothing else with it: the two remark boxes ("facts the databook does not have") that were under it
 were taken out on 2026-12-14 because the owner had no use for them, and a test says they stay out.
 """
@@ -43,12 +43,12 @@ def box(at):
 
 @unittest.skipIf(AppTest is None, "streamlit.testing is not available")
 class TheTickBox(unittest.TestCase):
-    def test_it_is_there_with_the_name_the_team_asked_for_and_is_unticked(self):
+    def test_it_is_there_with_the_name_the_team_asked_for_and_is_ticked(self):
         at = AppTest.from_function(toggle_only, default_timeout=30).run()
         self.assertFalse(at.exception)
         self.assertEqual(box(at).label, "inc NAV&QoE")
-        self.assertFalse(box(at).value)
-        self.assertIs(at.session_state["seen"], False)
+        self.assertTrue(box(at).value)
+        self.assertIs(at.session_state["seen"], True)
 
     def test_ticked_it_brings_no_text_box_with_it(self):
         """The remark boxes under the tick (2026-12-14) were taken out on the owner's word: nothing but the tick is there, ticked or not."""
@@ -56,13 +56,13 @@ class TheTickBox(unittest.TestCase):
         box(at).check().run()
         self.assertEqual([t.key for t in at.sidebar.text_area], [])
 
-    def test_ticking_it_is_recorded_and_survives_the_next_rerun(self):
+    def test_unticking_it_is_recorded_and_survives_the_next_rerun(self):
         at = AppTest.from_function(toggle_only, default_timeout=30).run()
-        box(at).check().run()
-        self.assertIs(at.session_state["include_nav_qoe"], True)
-        self.assertIs(at.session_state["seen"], True)
+        box(at).uncheck().run()
+        self.assertIs(at.session_state["include_nav_qoe"], False)
+        self.assertIs(at.session_state["seen"], False)
         at.run()
-        self.assertTrue(box(at).value, "a rerun that touches nothing keeps it")
+        self.assertFalse(box(at).value, "a rerun that touches nothing keeps a choice not to have the pages")
 
     def test_the_reset_of_a_processing_session_does_not_untick_it(self):
         from fdd_utils.ui.state import DEFAULT_SESSION_STATE, DELETE_SESSION_KEYS, RESET_SESSION_KEYS
@@ -73,7 +73,7 @@ class TheTickBox(unittest.TestCase):
     def test_the_sidebar_as_a_whole_still_renders_with_it_and_without_a_file(self):
         at = AppTest.from_function(whole_sidebar, default_timeout=60).run()
         self.assertFalse(at.exception, [e.value for e in at.exception])
-        self.assertFalse(box(at).value)
+        self.assertTrue(box(at).value)
         names = [c.label for c in at.sidebar.checkbox]
         self.assertEqual(names.count("inc NAV&QoE"), 1, names)
 

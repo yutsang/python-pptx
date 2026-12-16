@@ -566,7 +566,8 @@ def findings_for(located: Any, added: List[Dict[str, Any]], failed: str = "") ->
                         "no page was made for it, because choosing one would be a guess"))
         elif kind not in located.bridges:
             near = [c for c in located.candidates if c.kind == kind]
-            out.append(("BRIDGE_NOT_FOUND", "review", f"no {kind} table was found in the workbook" + (
+            # info, not review: the box is ticked by default (2026-12-16) and most workbooks have neither table (2 of 23 had), so a book without one is not a book to look at
+            out.append(("BRIDGE_NOT_FOUND", "info", f"no {kind} table was found in the workbook" + (
                 " (a tab that looks like one has no CHECK row that reads 0, so it is not taken for one)" if near else "")))
     if failed:
         out.append(("BRIDGE_PAGES_FAILED", "review", f"the NAV and QoE pages could not be added to the deck: {failed}"))

@@ -156,16 +156,17 @@ NAV_QOE_KEY = "include_nav_qoe"
 
 
 def render_nav_qoe_toggle(session_state: Any) -> bool:
-    """The "inc NAV&QoE" tick box (2026-12-14): whether the deck should also carry the net-asset-value and quality-of-earnings sections. The choice is kept
+    """The "inc NAV&QoE" tick box (2026-12-14): whether the deck should also carry the net-asset-value and quality-of-earnings sections. It is ticked by default since 2026-12-16 (the
+    owner: "if the UI takes a book, this runs too"); a workbook that has neither table is told so in one info line and its deck is what it was. The choice is kept
     in session_state["include_nav_qoe"] (a widget key, so it survives reruns and the reset of a processing session); ui/agent_run.run_for_state hands it to
-    the book it opens, and agent/nav_qoe.py adds the pages when agent.nav_qoe is on in config.yml as well. With that key off, ticking it changes nothing."""
+    the book it opens, and agent/nav_qoe.py adds the pages unless agent.nav_qoe is false in config.yml. With that key false, the box changes nothing."""
     ticked = st.checkbox(
         "inc NAV&QoE",
-        value=False,
+        value=True,
         key=NAV_QOE_KEY,
-        help="Also add the quality-of-earnings (QoE) and net-asset (NAV) tables of the databook as two pages at the end of the deck. "
-             "Needs agent.nav_qoe: true in config.yml. The tables are read from the workbook; the agent writes their commentary, and only sentences the "
-             "databook supports reach the page.",
+        help="Also add the quality-of-earnings (QoE) and net-asset (NAV) tables of the databook as two pages at the end of the deck, when the workbook has them. "
+             "The tables are read from the workbook, the sentences under each title are written from the table, and the agent is asked about a page only when you "
+             "give a remark for it (the NAV & QoE step). Off with agent.nav_qoe: false in config.yml.",
     )
     return bool(ticked)
 

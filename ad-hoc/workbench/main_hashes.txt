@@ -126,9 +126,9 @@ d34e1d085fb1f4f0  ad-hoc/workbench/test_import_audit.py
 1d7fff9d9c216fb7  ad-hoc/workbench/test_issue_cases.py
 af78c5a2d4947a16  ad-hoc/workbench/test_label_normalization.py
 95ae11f5df47ba68  ad-hoc/workbench/test_layout.py
-8b7032d8c846a3f8  ad-hoc/workbench/test_nav_qoe_pages.py
+48cc396ebdf53017  ad-hoc/workbench/test_nav_qoe_pages.py
 4097e7901b0f0f3d  ad-hoc/workbench/test_nav_qoe_step.py
-37d41039a1cd3ca0  ad-hoc/workbench/test_nav_qoe_toggle.py
+34cbe9fbda9319da  ad-hoc/workbench/test_nav_qoe_toggle.py
 883d67f7b8bc4ec7  ad-hoc/workbench/test_nav_qoe_write.py
 4e2494cfea341188  ad-hoc/workbench/test_overview_unit.py
 8559748cbecc9904  ad-hoc/workbench/test_pages_compare.py
@@ -192,7 +192,7 @@ a84abc305c47f663  fdd_utils/agent/issues.py
 5304d9a04a1576cb  fdd_utils/agent/layout.py
 f2d44aa664d79241  fdd_utils/agent/layout_pass.py
 4430d127323d844d  fdd_utils/agent/lengths.py
-9aab146a0b85e08c  fdd_utils/agent/nav_qoe.py
+f5118bc029759fc3  fdd_utils/agent/nav_qoe.py
 5daf4cdc4fa1e8c2  fdd_utils/agent/overview.py
 6338bc8c012670c8  fdd_utils/agent/overview_fit.py
 27515e486a1b488f  fdd_utils/agent/pages_compare.py
@@ -249,7 +249,7 @@ e4c97ed3eb9acf1f  fdd_utils/ui/bridge_view.py
 ac334b7b9f9acd67  fdd_utils/ui/pptx_export.py
 db03b72f649c4f25  fdd_utils/ui/processed.py
 b5f9ccc9c4e9d735  fdd_utils/ui/review_flow.py
-5e63cf9f02541766  fdd_utils/ui/sidebar.py
+4120c7b70354d16d  fdd_utils/ui/sidebar.py
 88840a64f2d9883e  fdd_utils/ui/state.py
 34ba070ccd213c27  fdd_utils/ui/views.py
 a380cad8f6129707  fdd_utils/usage_ledger.py
