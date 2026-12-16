@@ -126,7 +126,7 @@ d34e1d085fb1f4f0  ad-hoc/workbench/test_import_audit.py
 1d7fff9d9c216fb7  ad-hoc/workbench/test_issue_cases.py
 af78c5a2d4947a16  ad-hoc/workbench/test_label_normalization.py
 95ae11f5df47ba68  ad-hoc/workbench/test_layout.py
-506b64bdf319aab9  ad-hoc/workbench/test_nav_qoe_pages.py
+289c0d730a862bab  ad-hoc/workbench/test_nav_qoe_pages.py
 37d41039a1cd3ca0  ad-hoc/workbench/test_nav_qoe_toggle.py
 44fa57bfcda3b0d0  ad-hoc/workbench/test_nav_qoe_write.py
 4e2494cfea341188  ad-hoc/workbench/test_overview_unit.py
@@ -221,7 +221,7 @@ cca0e7a2b76d12f6  fdd_utils/config.example.yml
 6d2f95bd7120fdcf  fdd_utils/keyword_registry.py
 fde28f980532695e  fdd_utils/mappings.yml
 317649501c10ada5  fdd_utils/pptx/__init__.py
-953fc77afca0dfa9  fdd_utils/pptx/bridge_slides.py
+18f09e9f709181c1  fdd_utils/pptx/bridge_slides.py
 b71afb9526021d8e  fdd_utils/pptx/exporters.py
 cc2fcd0decbee43b  fdd_utils/pptx/gen_measurement.py
 9d88dd2ca18ec915  fdd_utils/pptx/gen_packing.py

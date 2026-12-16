@@ -774,6 +774,21 @@ class Drawing(unittest.TestCase):
         added = self.add(language="chinese", notice=["很长的提示" * 600])
         self.assertEqual((added[1]["notice"], added[1]["notice_fits"]), (True, False))
 
+    def test_a_table_as_tall_as_the_real_qoe_still_has_its_source_line_under_it(self):
+        """2026-12-16, the company's run of 9d7b668: the NAV page had its source line and the QoE page (23 rows) none: the table filled the template's whole area, so there was no room under it
+        and the line was dropped without a word. A table leaves the room for it."""
+        bridge = self.located.bridges["QoE"]
+        extra = [B.BridgeRow(100 + i, f"Extra {i}", "", {"D": float(i), "E": float(i), "F": float(i)}, {}, {}, {}, [], "line", False) for i in range(23 - len(BS.display_rows(bridge)) - 2)]
+        tall = B.Bridge(**{**bridge.__dict__, "rows": list(bridge.rows) + extra})
+        self.assertEqual(len(BS.display_rows(tall)) + 2, 23)
+        added = BS.append_bridge_slides(self.deck, self.template, {"QoE": tall}, language="chinese")
+        slide = Presentation(self.deck).slides[1]
+        table, source = self.shape_of(slide, "BridgeTable"), self.shape_of(slide, "BridgeSource")
+        self.assertIsNotNone(source, "the line is there")
+        self.assertGreaterEqual(source.top, table.top + sum(r.height for r in table.table.rows))
+        self.assertLessEqual(source.top + source.height, BS.AREA_BOTTOM)
+        self.assertEqual(added[0]["table_bottom"], table.top + sum(r.height for r in table.table.rows))
+
     def test_the_pages_take_their_source_and_notice_from_the_config(self):
         from fdd_utils.agent import nav_qoe as NQ
         ns = lambda config: SimpleNamespace(workspace=SimpleNamespace(config=config))      # noqa: E731

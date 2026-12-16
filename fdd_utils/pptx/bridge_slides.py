@@ -41,8 +41,10 @@ NARROW_TABLE_WIDTH, NARROW_GAP = 3_050_000, 350_000
 #: and the firm's name is the person's to add in `pptx.source_labels` of config.yml, not in the code)
 _SOURCE = {"zh": "资料来源：管理层信息；独立分析", "en": "Source: Management information; independent analysis"}
 _NOTICE_HEAD = {"zh": "重要提示：", "en": "Important notice:"}
-#: below the template's table area, above its footer
-AREA_BOTTOM = 6_020_000
+#: below the template's table area, above its footer; and the room a table leaves at the bottom of its area for the line under it (the 23-row QoE filled the whole area and the line
+#: was dropped, the company's run of 2026-12-16)
+AREA_BOTTOM = 6_030_000
+SOURCE_ROOM = 230_000
 _FONT = "Arial"
 DARK_BLUE, HEADER_BLUE, GREY_TOTAL = (0x00, 0x33, 0x8D), (0x1E, 0x4C, 0xE2), (0xD9, 0xD9, 0xD9)
 #: the team's pages: a note number is white on a blue square, a per cent row is blue italic (a deck of the team's own, 2026-12-15)
@@ -629,7 +631,7 @@ def _table(slide: Any, bridge: Any, frame: Any, title: str, language: str) -> Di
     n_rows = 2 + len(body)
     size = 8.0 if n_rows <= 24 else 7.0
     narrow = len(cols) == 1
-    row_height = min(Inches(0.17) if narrow else Inches(0.24), int(height / max(n_rows, 1)))
+    row_height = min(Inches(0.17) if narrow else Inches(0.24), int((height - SOURCE_ROOM) / max(n_rows, 1)))
     shape = slide.shapes.add_table(n_rows, n_cols, left, top, width, row_height * n_rows)
     shape.name = "BridgeTable"
     table = shape.table
