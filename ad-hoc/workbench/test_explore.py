@@ -458,7 +458,7 @@ class Basis(unittest.TestCase):
         from fdd_utils.agent.workspace import WorkSession
         writer = BoundWriter(kind)
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            work = WorkSession.open(WORKBOOK, model=writer, model_name="scripted", config={"agent": {"explore": explore}})
+            work = WorkSession.open(WORKBOOK, model=writer, model_name="scripted", config={"agent": {"explore": explore, "harness": False}})
         return work, writer
 
     def test_end_to_end_a_range_that_differs_written_as_the_make_up_of_the_balance_is_orange(self):

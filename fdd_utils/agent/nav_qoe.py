@@ -182,6 +182,19 @@ def page_gaps(session: Any, account: str) -> List[Dict[str, str]]:
     return gaps
 
 
+def page_text_of(session: Any) -> Dict[str, Any]:
+    """The words the person's config adds under the pages' tables: `source_labels`, `pptx.source_labels` (the line under every table, the one the statement tables read; the firm's own
+    name goes after the default there, not in the code), and `notice`, `pptx.bridge_pages.nav_notice`, the paragraphs of the boxed notice under the NAV table (absent = no box: they
+    name the project and what was audited, which no databook says)."""
+    config = getattr(getattr(session_of(session), "workspace", None), "config", None)
+    pptx = (config.get("pptx") if isinstance(config, dict) else None) or {}
+    block = pptx.get("bridge_pages") if isinstance(pptx.get("bridge_pages"), dict) else {}
+    labels = pptx.get("source_labels") if isinstance(pptx.get("source_labels"), dict) else {}
+    notice = block.get("nav_notice")
+    return {"source_labels": {str(k): str(v) for k, v in labels.items() if v},
+            "notice": [str(x) for x in notice] if isinstance(notice, (list, tuple)) else ([str(notice)] if isinstance(notice, str) and notice.strip() else [])}
+
+
 def yi_from_of(session: Any) -> float:
     """agent.nav_qoe_yi_from as the session was run with (0 = never write 亿元)."""
     session = session_of(session)
@@ -553,7 +566,8 @@ def append_to_deck(session: Any, deck_path: str, template_path: str, delivery: A
         try:
             from ..pptx.bridge_slides import append_bridge_slides
             added = append_bridge_slides(deck_path, template_path, located.bridges, language=language, project_name=project_name, commentary=commentary,
-                                         yi_from=yi_from_of(session), causes=getattr(session, "bridge_causes", None))
+                                         yi_from=yi_from_of(session), causes=getattr(session, "bridge_causes", None),
+                                         source_labels=page_text_of(session)["source_labels"], notice=page_text_of(session)["notice"])
         except Exception as exc:                                       # noqa: BLE001
             failed = f"{type(exc).__name__}: {exc}"[:200]
     for code, severity, message in findings_for(located, added, failed) + extra:

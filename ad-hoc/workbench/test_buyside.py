@@ -164,8 +164,9 @@ class Buyside(unittest.TestCase):
         self.assertFalse(C.table_planned(SimpleNamespace(), "营业收入"), "not knowing changes nothing in what the writer is told")
         self.assertTrue(H.presentation_tables_in_force({}))
 
-    def test_the_flag_is_off_unless_the_config_says_so(self):
-        self.assertFalse(F.buyside({}))
+    def test_the_flag_is_on_unless_the_config_says_false(self):
+        self.assertTrue(F.buyside({}), "since 2026-12-16 the code's default is on")
+        self.assertTrue(F.buyside({"agent": {"buyside": ""}}))
         self.assertFalse(F.buyside({"agent": {"buyside": False}}))
         self.assertTrue(F.buyside({"agent": {"buyside": True}}))
 

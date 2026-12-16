@@ -76,6 +76,13 @@ def _agent_block(config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     return _config(config).get("agent") or {}
 
 
+def _on_unless_off(config: Optional[Dict[str, Any]], key: str) -> bool:
+    """A switch that is on unless the config says no (2026-12-16, the owner: what the company runs is the code's default, the config is not where it is set). A key that is
+    absent or empty is on; `false` is the one way to turn it off."""
+    value = _agent_block(config).get(key)
+    return True if value in (None, "") else bool(value)
+
+
 def prepared_write(config: Optional[Dict[str, Any]] = None) -> bool:
     """agent.prepared_write (default true): a paragraph for one known account is written once from evidence the controller read
     itself, then repaired claim by claim; false sends it through the tool loop from the first step, as before."""
@@ -104,21 +111,21 @@ def findings_steps(config: Optional[Dict[str, Any]] = None) -> int:
 
 
 def buyside(config: Optional[Dict[str, Any]] = None) -> bool:
-    """agent.buyside (default false): the writer is the buyer's adviser and not a transcriber. It may add, after the facts, what a buyer would
+    """agent.buyside (default true since 2026-12-16, false turns it off): the writer is the buyer's adviser and not a transcriber. It may add, after the facts, what a buyer would
     take from them (what it means for the net assets or the price, a debt or debt-like item, the quality of a balance, a concentration, a
     related-party dependence, what to confirm with management), and offer a cause the notes do not state as a possibility, marked as an
     inference (the deck colours it for a person) and followed by what to ask; and it is shown the team's own sentences for the account
     (mappings.yml patterns) as the form to follow, with every fact still from the evidence. Off, the writer states figures, notes and
     nothing else, which read as mechanical."""
-    return bool(_agent_block(config).get("buyside"))
+    return _on_unless_off(config, "buyside")
 
 
 def survey(config: Optional[Dict[str, Any]] = None) -> bool:
-    """agent.survey (default false): before the paragraphs are written a model supervises a survey that starts from the Financials lines
+    """agent.survey (default true since 2026-12-16, false turns it off): before the paragraphs are written a model supervises a survey that starts from the Financials lines
     (graph.supervise): it reads the state of every line (its tab, what the tab holds, what is missing) and chooses, step by step, what to
     search for or read in the workbook; what a search finds on a line with a tab is filed as notes the writer may cite. At most
     agent.survey_steps replies (default 32, at most 64), by agent.survey_role (default escalation, else the primary)."""
-    return bool(_agent_block(config).get("survey"))
+    return _on_unless_off(config, "survey")
 
 
 def survey_steps(config: Optional[Dict[str, Any]] = None) -> int:
@@ -146,13 +153,13 @@ HARNESS_PARTS = ("notes", "playbooks", "recall", "compact", "hands", "wrap", "tr
 
 
 def harness_parts(config: Optional[Dict[str, Any]] = None) -> frozenset:
-    """agent.harness (default false): the working habits of an agent harness, after Hermes Agent and offline (PLAN_harness.md). The book's
+    """agent.harness (default true since 2026-12-16, false turns it off): the working habits of an agent harness, after Hermes Agent and offline (PLAN_harness.md). The book's
     working notes (bounded, a lead and never a fact), playbooks for reading a kind of tab, recall over the session's own earlier work, a
     summary of the older turns of a long chat, and the survey's read-only hands in the chat. It makes agent.explore true. Off, nothing
     changes (the baseline is identical). agent.harness_off lists parts to leave out: notes, playbooks, recall, compact, hands.
     Returns the parts that are on (empty when the switch is off)."""
     block = _agent_block(config)
-    if not block.get("harness"):
+    if not _on_unless_off(config, "harness"):
         return frozenset()
     off = block.get("harness_off") or []
     if isinstance(off, str):
@@ -271,13 +278,13 @@ def autoapply_wide(config: Optional[Dict[str, Any]] = None) -> bool:
 
 
 def overview_fit(config: Optional[Dict[str, Any]] = None) -> bool:
-    """agent.overview_fit (default false): the executive summary of each statement is written to the size the template's summary band really holds
+    """agent.overview_fit (default true since 2026-12-16, false turns it off): the executive summary of each statement is written to the size the template's summary band really holds
     (the exporter's own measurement of coSummaryShape, taken out of the generator so that the agent can ask it first) and not to the fixed 140
     characters. On the template of the machine this was written on the band holds 300 Chinese characters, and a summary written at less than half of
     what was asked is thrown away for a splice of each account's first sentence (overview.too_short). Where the band cannot be measured (no template,
     no shape, a band under one line) the size is the 140 it always was. The size is kept with the overview, and an overview written at another size
     is stale."""
-    return bool(_agent_block(config).get("overview_fit"))
+    return _on_unless_off(config, "overview_fit")
 
 
 def nav_qoe(config: Optional[Dict[str, Any]] = None) -> bool:

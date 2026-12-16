@@ -194,7 +194,8 @@ agent:
   # balance, a related-party dependence, what to confirm with management), may offer a cause the notes do not state as a possibility marked as an
   # inference (the deck colours it for a person), and is shown the team's own sentences for the account (mappings.yml patterns) as the form to
   # follow; every fact still comes from the evidence. Off, the writer states figures and notes and nothing else.
-  buyside: false
+  # (on since 2026-12-16, also what the code does when the key is absent: false is the one way to turn it off)
+  buyside: true
   # findings_steps: the most replies the agent takes in step 4 (a model call each, up to 64). A reply carries up to eight steps (open an account, search,
   # read, work a ratio out, record a finding, answer for an area); ratios cost no reply. The agent starts from what Python worked out (the panel) and may not
   # finish while an area (revenue, expenses, working capital, debt, equity, cash, related parties, whether the statements tie) has neither a finding nor
@@ -208,7 +209,8 @@ agent:
   # what a search finds on a line with a tab is filed as notes the writer may cite. survey_steps is the most replies (a model call each, up to 64; a
   # reply carries up to six steps, a few thousand tokens in); survey_role is the model (escalation, else the primary). Try it alone first:
   #   python fdd_agent.py survey <databook> --ask --trail
-  survey: false
+  # (on since 2026-12-16, also what the code does when the key is absent: false is the one way to turn it off)
+  survey: true
   survey_steps: 32
   survey_role: "escalation"
   # explore: one state for steps 2, 3 and 4, and the agent's own hands on the workbook (PLAN_agent_state.md): the survey can grep words or
@@ -244,7 +246,8 @@ agent:
   # side by side and lists what a person should settle (repeats, bases, causes stated as fact, questions for management; it rewrites nothing, and the notes are
   # information in the delivery sidecar and in the account's expander on the page). Try it alone first:
   #   python fdd_agent.py survey <databook> --ask --trail      (with harness: true)
-  harness: false
+  # (on since 2026-12-16, also what the code does when the key is absent: false is the one way to turn it off)
+  harness: true
   harness_off: []
   # -- the agent finds its own answers (2026-12-12): the model costs next to nothing, so the fences come down one at a time; Python still holds every
   #    figure of a sentence (it is a fact Python read, or one the agent bound and Python tied). Every key below is off or as it was; a run with all of them
@@ -274,7 +277,8 @@ agent:
   # overview_fit: the executive summary of each statement is written to the size the template's summary band really holds (measured from coSummaryShape, the
   #   exporter's own number) and not to a fixed 140 characters; where the band cannot be measured it is 140 as before. An overview written at another size is
   #   stale and is written again. The number of the template on the machine that exports is the one that counts: a template without the band falls back to 140.
-  overview_fit: false
+  # (on since 2026-12-16, also what the code does when the key is absent: false is the one way to turn it off)
+  overview_fit: true
   # nav_qoe: kill switch of the net-asset (NAV) and quality-of-earnings (QoE) sections. false: the tick box "inc NAV&QoE" in the left panel does nothing and the
   #   deck is what it was. true: the tick box decides per run; a ticked book gets two pages at the end of the deck, the QoE and the NAV table read off the databook
   #   (workbook/bridges.py), and the agent writes each page's commentary like an account's (ai/bridge_contract.py: the table is the evidence; two more accounts in the
@@ -314,6 +318,10 @@ logging:
 pptx:
   # Optional per-machine attribution; the public default is independent analysis.
   source_labels: {}
+  # bridge_pages (2026-12-16): the NAV page's boxed notice under its table ("重要提示：" and the paragraphs), one string per paragraph. They name the project and what was audited,
+  # which no databook says, so there is no default and no box without them. The line under every table of the NAV and QoE pages is `source_labels` above.
+  #   bridge_pages:
+  #     nav_notice: ["first paragraph", "second paragraph"]
   # Table style GUID for generated BS/IS tables. Blank = auto-detect from any
   # styled table already in the template (e.g. your UpSlide style). Find GUIDs
   # with: python list_table_styles.py <file>.pptx

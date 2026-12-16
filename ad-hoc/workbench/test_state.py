@@ -130,7 +130,7 @@ class SavedWithTheSession(unittest.TestCase):
         from fdd_utils.agent.workspace import WorkSession
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             cls.on = WorkSession.open(WORKBOOK, config={"agent": {"explore": True}})
-            cls.off = WorkSession.open(WORKBOOK, config={"agent": {}})
+            cls.off = WorkSession.open(WORKBOOK, config={"agent": {"harness": False}})
 
     def test_off_the_session_file_carries_no_state(self):
         self.off.state.lines[0].insight.append("x")

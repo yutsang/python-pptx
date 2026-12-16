@@ -227,18 +227,18 @@ class Playbooks(unittest.TestCase):
 
 class Flags(unittest.TestCase):
     def test_off_by_default_and_the_switch_turns_every_part_on_except_those_left_out(self):
-        self.assertEqual(F.harness_parts({}), frozenset())
+        self.assertEqual(F.harness_parts({}), frozenset(F.HARNESS_PARTS), "on unless the config says false (2026-12-16)")
         self.assertEqual(F.harness_parts({"agent": {"harness": False}}), frozenset())
         self.assertEqual(F.harness_parts({"agent": {"harness": True}}), frozenset(F.HARNESS_PARTS))
         self.assertEqual(F.harness_parts({"agent": {"harness": True, "harness_off": ["compact", "Hands"]}}), frozenset(F.HARNESS_PARTS) - {"compact", "hands"})
         self.assertEqual(F.harness_parts({"agent": {"harness": True, "harness_off": "notes; recall"}}), frozenset({"playbooks", "compact", "hands", "wrap", "triage", "explain", "focus", "grade", "autoapply", "leads", "editor"}))
-        self.assertEqual(F.harness_parts({"agent": {"harness_off": ["notes"]}}), frozenset(), "harness_off alone turns nothing on")
+        self.assertEqual(F.harness_parts({"agent": {"harness": False, "harness_off": ["notes"]}}), frozenset(), "harness_off alone turns nothing on")
 
     def test_the_harness_makes_explore_true_and_nothing_else_does(self):
-        self.assertFalse(F.explore({"agent": {}}))
+        self.assertFalse(F.explore({"agent": {"harness": False}}))
         self.assertTrue(F.explore({"agent": {"harness": True}}))
         self.assertTrue(F.explore({"agent": {"explore": True}}))
-        self.assertEqual(F.harness_parts({"agent": {"explore": True}}), frozenset())
+        self.assertEqual(F.harness_parts({"agent": {"explore": True, "harness": False}}), frozenset())
 
     def test_the_parts_in_flag_and_in_harness_are_the_same_list(self):
         self.assertEqual(tuple(F.HARNESS_PARTS), tuple(H.PARTS))
@@ -510,7 +510,7 @@ class OnABook(unittest.TestCase):
 
     def work(self, harness=True, **block):
         from fdd_utils.agent.workspace import WorkSession
-        config = {"agent": {"harness": True, **block} if harness else {}}
+        config = {"agent": {"harness": True, **block} if harness else {"harness": False}}
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             return WorkSession.open(WORKBOOK, model=lambda s, u, m: {"content": "{}"}, model_name="scripted", config=config)
 

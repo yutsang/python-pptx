@@ -53,6 +53,10 @@ def write_book(path: str, remark: str = "应收甲公司的租金因装修免租
     wb.save(path)
 
 
+#: what a test that wants the plain path writes in its agent block: since 2026-12-16 survey, buyside, harness and overview_fit are on unless the config says false
+PLAIN_AGENT = {"survey": False, "buyside": False, "harness": False, "overview_fit": False}
+
+
 def session_on(path: str, rows=ROWS, financials=None, notes=None, **kw) -> SourceSession:
     contract = build(rows, financials=financials, notes=notes if notes is not None else [], **kw)
     for f in contract.facts:

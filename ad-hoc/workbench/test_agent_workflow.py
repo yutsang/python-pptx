@@ -33,7 +33,7 @@ from fdd_utils.agent import inquiry as IQ  # noqa: E402
 from fdd_utils.agent.session import capture_context, context_changes  # noqa: E402
 from fdd_utils.ai import claims as cl  # noqa: E402
 from test_agent_controller import Policy, evidence_of, returned, tool, total_ref  # noqa: E402
-from test_workspace import ACCOUNT, OTHER, P1, P2, answer_policy, build, session_on, write_book  # noqa: E402
+from test_workspace import ACCOUNT, OTHER, P1, P2, PLAIN_AGENT, answer_policy, build, session_on, write_book  # noqa: E402
 
 
 def reply(content="{}", **usage):
@@ -138,7 +138,7 @@ class Books(unittest.TestCase):
         work.policy, work.shared = R.Policy(), R.SharedBudget()
         work.config = {"agent": {"explore": True, "explore_max_output": 5000}}
         self.assertEqual(work._router().purpose_output, {"survey": 5000, "findings": 5000})
-        work.config = {"agent": {}}
+        work.config = {"agent": {"harness": False}}
         self.assertEqual(work._router().purpose_output, {})
 
     def test_a_role_output_allowance_caps_the_call_and_is_what_the_cap_reserves(self):
@@ -686,7 +686,7 @@ class PreparedWrite(unittest.TestCase):
             other.binding = source.binding.to_dict()
             source.contracts[OTHER] = other
         return W.WorkSession(source, model=model, escalation=escalation, model_name="m", policy=R.Policy(mode=mode),
-                             budget=C.Budget(max_steps=8), prepare=True, config=config or {"agent": {}})
+                             budget=C.Budget(max_steps=8), prepare=True, config=config or {"agent": dict(PLAIN_AGENT)})
 
     SEEDED = {"agent": {"seed_facts": True, "repair_inference": False}}          # these tests script the writer's replies one by one
     REVIEWED = {"agent": {"seed_facts": True, "review_meaning": True, "repair_inference": False}}
@@ -1015,7 +1015,7 @@ class PreparedWrite(unittest.TestCase):
         write_book(book)
         source = session_on(book)
         source.load_params = {"workbook": book}
-        agent = {"repair_inference": False, "judge_binding": True}
+        agent = {"repair_inference": False, "judge_binding": True, "harness": False}
         if grade:
             agent.update(harness=True, harness_off=self.GRADE_OFF)
         return W.WorkSession(source, model=writer, model_name="m", policy=R.Policy(mode="single"), budget=C.Budget(max_steps=8, max_rejections=1),

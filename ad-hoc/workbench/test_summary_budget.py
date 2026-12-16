@@ -221,7 +221,7 @@ class WriteOverview(unittest.TestCase):
         return int(re.search(r"at most (\d+) Chinese characters", self.strong.systems[-1]).group(1))
 
     def test_with_the_flag_off_the_size_is_140_and_nothing_is_recorded(self):
-        work = self.work({"agent": {}})
+        work = self.work({"agent": {"overview_fit": False}})
         with mock.patch("fdd_utils.agent.overview_fit.band", side_effect=AssertionError("asked while the flag is off")):
             work.write_overview("escalation", [ACCOUNT])
         self.assertEqual(self.asked(), 140)
@@ -346,13 +346,11 @@ class Freshness(unittest.TestCase):
         self.assertIn("another size than the template's holds now", text)
         self.assertNotIn("after an edit", text)
 
-    def test_the_flag_exists_and_is_off_by_default_in_both_configs(self):
-        import yaml
+    def test_the_flag_is_on_unless_the_config_says_false(self):
         from fdd_utils.agent import flag as F
-        self.assertFalse(F.overview_fit({}))
+        self.assertTrue(F.overview_fit({}), "since 2026-12-16 the code's default is on")
+        self.assertFalse(F.overview_fit({"agent": {"overview_fit": False}}))
         self.assertTrue(F.overview_fit({"agent": {"overview_fit": True}}))
-        example = HERE.parents[1] / "fdd_utils" / "config.example.yml"
-        self.assertIs(yaml.safe_load(example.read_text(encoding="utf-8"))["agent"]["overview_fit"], False)
 
 
 

@@ -715,6 +715,72 @@ class Drawing(unittest.TestCase):
         self.assertEqual(BS.in_yi("EBITDA of CNY30.9 million", 1e8), "EBITDA of CNY30.9 million", "English amounts are not 万元")
         self.assertEqual(BS.in_yi("2024年度为42,735.0万元，2023年度为8,800.0万元", 1e8), "2024年度为4.27亿元，2023年度为8,800.0万元")
 
+    # -- 2026-12-16, a photo of the team's NAV page: the table is the narrow column, the commentary the wide one, a source line under the table and a boxed notice under that ------------
+
+    def shape_of(self, slide, name):
+        return next((s for s in slide.shapes if s.name == name), None)
+
+    def test_a_one_period_table_is_the_narrow_column_and_the_commentary_the_wide_one_beside_it(self):
+        self.add(language="english")
+        prs = Presentation(self.deck)
+        template = {s.name: s for s in Presentation(self.template).slides[0].shapes}
+        qoe, nav = prs.slides[1], prs.slides[2]
+        table = self.shape_of(nav, "BridgeTable")
+        self.assertEqual(table.width, BS.NARROW_TABLE_WIDTH)
+        for name in ("Text-commentary", "textMainBullets"):
+            box = self.shape_of(nav, name)
+            self.assertEqual(box.left, table.left + table.width + BS.NARROW_GAP, name)
+            self.assertEqual(box.left + box.width, template[name].left + template[name].width, "up to the right edge the template's box had")
+            self.assertGreater(box.width, template[name].width, "wider than the template's half")
+        self.assertEqual(self.shape_of(qoe, "BridgeTable").width, template["Table Placeholder"].width, "a table of three periods keeps the template's half")
+        self.assertEqual(self.shape_of(qoe, "textMainBullets").left, template["textMainBullets"].left)
+
+    def test_every_table_has_its_source_line_under_it_and_the_person_can_word_it(self):
+        self.add(language="english")
+        prs = Presentation(self.deck)
+        for slide in (prs.slides[1], prs.slides[2]):
+            table, source = self.shape_of(slide, "BridgeTable"), self.shape_of(slide, "BridgeSource")
+            self.assertEqual(source.text_frame.text, "Source: Management information; independent analysis", "the statement tables' own default")
+            self.assertGreaterEqual(source.top, table.top + sum(r.height for r in table.table.rows), "under the table, not over its last row")
+            self.assertLessEqual(source.top + source.height, BS.AREA_BOTTOM, "above the footer")
+            self.assertEqual(source.left, table.left)
+        shutil.copy(self.template, self.deck)
+        self.add(language="chinese", source_labels={"zh": "资料来源：管理层信息；某某分析", "en": "Source: X"})
+        self.assertEqual(self.shape_of(Presentation(self.deck).slides[1], "BridgeSource").text_frame.text, "资料来源：管理层信息；某某分析")
+        shutil.copy(self.template, self.deck)
+        self.add(language="chinese")
+        self.assertEqual(self.shape_of(Presentation(self.deck).slides[2], "BridgeSource").text_frame.text, "资料来源：管理层信息；独立分析", "no firm's name in the default")
+        shutil.copy(self.template, self.deck)
+        self.add(language="english", source_labels={"zh": "资料来源：管理层信息；某某分析"})
+        self.assertEqual(self.shape_of(Presentation(self.deck).slides[1], "BridgeSource").text_frame.text, "Source: Management information; independent analysis", "the other language's label is not used")
+
+    def test_the_notice_is_drawn_under_the_nav_table_only_when_the_config_has_words_for_it_and_it_fits_above_the_footer(self):
+        added = self.add(language="chinese")
+        self.assertFalse(any(self.shape_of(s, "BridgeNotice") for s in Presentation(self.deck).slides), "no words, no box: nothing about the project is in the code")
+        self.assertEqual([a["notice"] for a in added], [False, False])
+        shutil.copy(self.template, self.deck)
+        paragraphs = ["我方基于目标公司的审计报告和管理层报表，识别了可能影响股权对价的事项。", "我方并未对目标公司的财务表现进行审计。"]
+        added = self.add(language="chinese", notice=paragraphs)
+        prs = Presentation(self.deck)
+        self.assertIsNone(self.shape_of(prs.slides[1], "BridgeNotice"), "the QoE page has none")
+        box, source = self.shape_of(prs.slides[2], "BridgeNotice"), self.shape_of(prs.slides[2], "BridgeSource")
+        self.assertEqual([p.text for p in box.text_frame.paragraphs], ["重要提示："] + paragraphs)
+        self.assertGreaterEqual(box.top, source.top + source.height, "under the source line")
+        self.assertLessEqual(box.top + box.height, BS.AREA_BOTTOM)
+        self.assertEqual(box.left, self.shape_of(prs.slides[2], "BridgeTable").left)
+        self.assertEqual((added[1]["notice"], added[1]["notice_fits"]), (True, True))
+        # a notice too long for the room is said not to fit (the page still draws it: the person sees it and shortens it)
+        shutil.copy(self.template, self.deck)
+        added = self.add(language="chinese", notice=["很长的提示" * 600])
+        self.assertEqual((added[1]["notice"], added[1]["notice_fits"]), (True, False))
+
+    def test_the_pages_take_their_source_and_notice_from_the_config(self):
+        from fdd_utils.agent import nav_qoe as NQ
+        ns = lambda config: SimpleNamespace(workspace=SimpleNamespace(config=config))      # noqa: E731
+        self.assertEqual(NQ.page_text_of(ns({})), {"source_labels": {}, "notice": []})
+        self.assertEqual(NQ.page_text_of(ns({"pptx": {"source_labels": {"zh": "S", "en": ""}, "bridge_pages": {"nav_notice": ["a", "b"]}}})), {"source_labels": {"zh": "S"}, "notice": ["a", "b"]})
+        self.assertEqual(NQ.page_text_of(ns({"pptx": {"bridge_pages": {"nav_notice": "one"}}}))["notice"], ["one"])
+
     def test_a_reason_joins_the_remark_with_one_full_stop(self):
         """2026-12-16, the company's run: the fixed tax sentence ends in 。 and a reason was joined with another, '。。'."""
         self.assertEqual(BS._with_cause("系税务风险。", "原因是甲", True), "系税务风险。原因是甲")

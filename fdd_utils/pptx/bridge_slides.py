@@ -34,6 +34,15 @@ _NAMES = {
     "NAV": {"zh": ("净资产", "净资产分析"), "en": ("Net Assets", "Net assets overview")},
 }
 _PENDING = {"zh": "本部分的评论尚未生成。", "en": "The commentary for this section has not been generated yet."}
+#: a one-period table (the NAV) is the narrow column of the team's page and the commentary the wide one (a photo of the team's NAV page, 2026-12-16: the table is 31% of the slide's
+#: width, the box 56%, 0.35 M EMU between them; a table of several periods keeps the template's half and half)
+NARROW_TABLE_WIDTH, NARROW_GAP = 3_050_000, 350_000
+#: the line under each table, which the team writes on every page ("资料来源：管理层信息；<the firm>分析"). The words are the statement tables' own (gen_tables.py: the same default,
+#: and the firm's name is the person's to add in `pptx.source_labels` of config.yml, not in the code)
+_SOURCE = {"zh": "资料来源：管理层信息；独立分析", "en": "Source: Management information; independent analysis"}
+_NOTICE_HEAD = {"zh": "重要提示：", "en": "Important notice:"}
+#: below the template's table area, above its footer
+AREA_BOTTOM = 6_020_000
 _FONT = "Arial"
 DARK_BLUE, HEADER_BLUE, GREY_TOTAL = (0x00, 0x33, 0x8D), (0x1E, 0x4C, 0xE2), (0xD9, 0xD9, 0xD9)
 #: the team's pages: a note number is white on a blue square, a per cent row is blue italic (a deck of the team's own, 2026-12-15)
@@ -619,7 +628,8 @@ def _table(slide: Any, bridge: Any, frame: Any, title: str, language: str) -> Di
     left, top, width, height = int(frame.left), int(frame.top), int(frame.width), int(frame.height)
     n_rows = 2 + len(body)
     size = 8.0 if n_rows <= 24 else 7.0
-    row_height = min(Inches(0.24), int(height / max(n_rows, 1)))
+    narrow = len(cols) == 1
+    row_height = min(Inches(0.17) if narrow else Inches(0.24), int(height / max(n_rows, 1)))
     shape = slide.shapes.add_table(n_rows, n_cols, left, top, width, row_height * n_rows)
     shape.name = "BridgeTable"
     table = shape.table
@@ -631,8 +641,16 @@ def _table(slide: Any, bridge: Any, frame: Any, title: str, language: str) -> Di
     widths = [label_w] + ([note_w] if note else []) + [value_w] * len(cols)
     for i, w in enumerate(widths):
         table.columns[i].width = int(w)
+    heights = [int(row_height)] * n_rows
+    if narrow:
+        # the label column is narrow: a label that wraps makes its row two lines high, and PowerPoint grows the row whatever height it was given. The height the page plans the
+        # lines under the table by is the sum of what each row needs (an estimate of the lines, not PowerPoint's own count).
+        usable = (label_w - Inches(0.08)) / 914400
+        for r, row in enumerate(body, start=2):
+            lines = _lines_of(row.label, usable - 0.12 * _look(row, _has_styles(body), True)["indent"], size, _chinese(language))
+            heights[r] = max(heights[r], Inches(0.02) + int(Inches(size * 1.2 / 72) * lines))
     for r in range(n_rows):
-        table.rows[r].height = int(row_height)
+        table.rows[r].height = int(heights[r])
     first = 2 if note else 1
     # row 0: the navy band, merged across every column (the generator's tables do the same)
     table.cell(0, 0).merge(table.cell(0, n_cols - 1))
@@ -659,12 +677,91 @@ def _table(slide: Any, bridge: Any, frame: Any, title: str, language: str) -> Di
                 _style_cell(table.cell(i, 1), "", fill=fill, size_pt=size)
         for j, col in enumerate(cols):
             _style_cell(table.cell(i, first + j), format_value(row, col), bold=look["bold"], italic=look["italic"], color=color, fill=fill, align="right", size_pt=size)
-    return {"rows": len(shown), "columns": n_cols, "note_column": note}
+    return {"rows": len(shown), "columns": n_cols, "note_column": note, "height": int(sum(heights)), "narrow": narrow}
+
+
+def _lines_of(text: str, usable_in: float, size_pt: float, chinese: bool) -> int:
+    """How many lines `text` takes in a box `usable_in` inches wide at `size_pt`: a CJK character is one em, a Latin one about half. An estimate, which only the page's own planning
+    reads (PowerPoint wraps where it wraps)."""
+    em = size_pt / 72
+    width = sum(em if ord(ch) > 0x2E80 else 0.52 * em for ch in str(text or ""))
+    return max(1, int(-(-width // max(usable_in, em))))
+
+
+def _text_below(slide: Any, left: int, top: int, width: int, paragraphs: Sequence[Tuple[str, bool]], size_pt: float, chinese: bool, *, border: bool = False,
+                limit: int = AREA_BOTTOM, name: str = "BridgeSource") -> Optional[Any]:
+    """A box of text under the table: (text, bold) paragraphs at `size_pt`, `width` wide, its height the estimate of its lines (and no more than `limit` - `top`). No autofit: python-pptx's
+    text box ships spAutoFit, and PowerPoint then overrides the height that was computed and blocks a manual resize (the 'phantom blank line', commentary box of 2026-08)."""
+    from pptx.enum.text import MSO_ANCHOR, MSO_AUTO_SIZE
+    from pptx.util import Emu, Inches, Pt
+    margin = Inches(0.06) if border else Inches(0.02)
+    usable = (width - 2 * margin) / 914400
+    lines = sum(_lines_of(text, usable, size_pt, chinese) for text, _bold in paragraphs)
+    height = min(int(Inches(size_pt * 1.2 / 72) * lines + 2 * Inches(0.03) + (Pt(2) * (len(paragraphs) - 1) if len(paragraphs) > 1 else 0)), max(limit - top, 0))
+    if height <= 0:
+        return None
+    box = slide.shapes.add_textbox(Emu(left), Emu(top), Emu(width), Emu(height))
+    box.name = name
+    frame = box.text_frame
+    frame.word_wrap, frame.auto_size, frame.vertical_anchor = True, MSO_AUTO_SIZE.NONE, MSO_ANCHOR.TOP
+    frame.margin_left = frame.margin_right = margin
+    frame.margin_top = frame.margin_bottom = Inches(0.03)
+    for i, (text, bold) in enumerate(paragraphs):
+        paragraph = frame.paragraphs[0] if i == 0 else frame.add_paragraph()
+        paragraph.space_after = Pt(2) if i < len(paragraphs) - 1 else Pt(0)
+        run = paragraph.add_run()
+        run.text = text
+        run.font.name, run.font.size, run.font.bold = _FONT, Pt(size_pt), bold
+        run.font.color.rgb = _rgb(DARK_BLUE if bold else (0, 0, 0))
+    if border:
+        box.line.color.rgb = _rgb(DARK_BLUE)
+        box.line.width = Pt(0.75)
+    return box
+
+
+def _under_the_table(slide: Any, kind: str, frame: Any, table_height: int, chinese: bool, source_labels: Optional[Dict[str, str]], notice: Optional[Sequence[str]]) -> Dict[str, Any]:
+    """The source line under the table and, on the NAV page when the person's config has text for it, the boxed notice under that (the team's pages, a photo of its NAV page,
+    2026-12-16). `source_labels` is `pptx.source_labels` of the config ({"zh": ..., "en": ...}, as the statement tables read it, the default line when it has none); `notice` is the
+    paragraphs of the person's own config (they name the project and the periods audited, which no databook says, so there is no default). Returns where each ended and whether
+    the notice fitted above the footer."""
+    out: Dict[str, Any] = {"source_bottom": None, "notice": False, "notice_fits": None}
+    language = "zh" if chinese else "en"
+    text = str((source_labels or {}).get(language) or "").strip() or _SOURCE[language]
+    top = int(frame.top) + int(table_height) + 40_000
+    if text:
+        box = _text_below(slide, int(frame.left), top, int(frame.width), [(text, False)], 7.0, chinese)
+        if box is not None:
+            top = int(box.top) + int(box.height) + 60_000
+            out["source_bottom"] = top
+    paragraphs = [str(p).strip() for p in (notice or []) if str(p).strip()]
+    if kind == "NAV" and paragraphs:
+        head = _NOTICE_HEAD["zh" if chinese else "en"]
+        for size in (7.0, 6.5, 6.0):
+            wanted = [(head, True)] + [(p, False) for p in paragraphs]
+            box = _text_below(slide, int(frame.left), top, int(frame.width), wanted, size, chinese, border=True, limit=10 ** 9, name="BridgeNotice")
+            if box is not None and int(box.top) + int(box.height) <= AREA_BOTTOM:
+                break
+            if box is not None and size > 6.0:
+                box._element.getparent().remove(box._element)
+        out["notice"] = box is not None
+        out["notice_fits"] = box is not None and int(box.top) + int(box.height) <= AREA_BOTTOM
+    return out
+
+
+def _narrow_layout(shapes: Dict[str, Any]) -> None:
+    """The table in a narrow column and the commentary (its header bar and its box) in the wide one beside it, up to the right edge they had."""
+    table = shapes["Table Placeholder"]
+    left = int(table.left) + NARROW_TABLE_WIDTH + NARROW_GAP
+    for name in ("Text-commentary", "textMainBullets"):
+        shape = shapes[name]
+        right = int(shape.left) + int(shape.width)
+        shape.left, shape.width = left, right - left
+    table.width = NARROW_TABLE_WIDTH
 
 
 def append_bridge_slides(deck_path: str, template_path: str, bridges: Dict[str, Any], *, language: str = "english", project_name: Optional[str] = None,
                          order: Iterable[str] = SLIDE_ORDER, commentary: Optional[Dict[str, List[str]]] = None, yi_from: float = 0,
-                         causes: Optional[Dict[str, Dict[str, str]]] = None) -> List[Dict[str, Any]]:
+                         causes: Optional[Dict[str, Dict[str, str]]] = None, source_labels: Optional[Dict[str, str]] = None, notice: Optional[Sequence[str]] = None) -> List[Dict[str, Any]]:
     """Add one page per bridge in `order` to the saved deck (and a page of commentary after it when the commentary does not fit one, up to MAX_COMMENTARY_PAGES) and save it.
     Returns one record per kind: kind, slide number (`slides`: all of them), rows drawn, hidden rows that hold figures (not drawn), and whether the commentary is a placeholder. Raises ValueError when the template's first slide lacks one of SOURCE_SHAPES, and
     leaves the deck as it was in that case."""
@@ -700,6 +797,8 @@ def append_bridge_slides(deck_path: str, template_path: str, bridges: Dict[str, 
             summary, body = ("" if chinese else " ").join(lines[:BAND_SENTENCES]), lines[BAND_SENTENCES:]
         else:
             summary, body = summary_text(bridge, language) or name, []
+        if len(bridge.value_cols) == 1:
+            _narrow_layout(shapes)
         _set_runs(shapes["coSummaryShape"], [summary])
         _size_summary(shapes["coSummaryShape"], summary, chinese)
         _set_runs(shapes["Text-commentary"], [overview])
@@ -710,6 +809,7 @@ def append_bridge_slides(deck_path: str, template_path: str, bridges: Dict[str, 
         _write_commentary(shapes["textMainBullets"], pages[0], chinese)
         placeholder = shapes["Table Placeholder"]
         drawn = _table(slide, bridge, placeholder, name, language)
+        under = _under_the_table(slide, kind, placeholder, drawn["height"], chinese, source_labels, notice)
         placeholder._element.getparent().remove(placeholder._element)
         also_drawn = hidden_rows_the_totals_add(bridge)
         hidden = [r for r in bridge.hidden_with_values() if r.row not in also_drawn]
@@ -731,7 +831,8 @@ def append_bridge_slides(deck_path: str, template_path: str, bridges: Dict[str, 
             slides.append(len(deck.slides))
         added.append({"kind": kind, "slide": slides[0], "slides": slides, "pages": len(pages), "rows": drawn["rows"], "hidden_with_figures": [r.label for r in hidden],
                       "hidden_drawn": [r.label for r in bridge.rows if r.row in also_drawn],
-                      "commentary_pending": not lines, "too_many_rows": drawn["rows"] > MAX_ROWS_ON_A_PAGE,
+                      "commentary_pending": not lines, "too_many_rows": drawn["rows"] > MAX_ROWS_ON_A_PAGE, "narrow": drawn["narrow"], "notice": under["notice"], "notice_fits": under["notice_fits"],
+                      "table_bottom": int(placeholder.top) + drawn["height"],
                       "schedule_items": sum(1 for part in schedule if part["type"] == "item"), "remark_items": sum(1 for part in schedule if part["type"] in ("item", "note", "child") and part.get("remark")),
                       "remarks_not_shown": unshown_remarks(bridge, schedule), "left_out": left_out})
     if added:

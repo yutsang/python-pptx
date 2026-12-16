@@ -28,7 +28,7 @@ from fdd_utils.agent import routing as R  # noqa: E402
 from fdd_utils.agent import workspace as W  # noqa: E402
 from test_agent_workflow import GOOD, OTHER, Writer, amount_claim, writer_view  # noqa: E402
 from test_claims import build as build_contract  # noqa: E402
-from test_workspace import ACCOUNT, P1, P2, session_on, write_book  # noqa: E402
+from test_workspace import ACCOUNT, P1, P2, PLAIN_AGENT, session_on, write_book  # noqa: E402
 
 
 def two_account_work(fn, config=None):
@@ -41,7 +41,7 @@ def two_account_work(fn, config=None):
     other.binding = source.binding.to_dict()
     source.contracts[OTHER] = other
     return W.WorkSession(source, model=Writer(fn), model_name="m", policy=R.Policy(mode="single"), budget=C.Budget(max_steps=8),
-                         prepare=True, config=config or {"agent": {}})
+                         prepare=True, config=config or {"agent": dict(PLAIN_AGENT)})
 
 
 def finishes_one_account(system, user, n):

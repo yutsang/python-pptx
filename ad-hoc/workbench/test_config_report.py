@@ -117,7 +117,7 @@ logging:
 agent:
   max_steps: 12
   max_tokens: 80000     # this machine's own choice
-  survey: true
+  survey: false
   prepared_write: true
   seed_facts: false
   research_lookups: 3
@@ -143,13 +143,17 @@ agent:
         self.assertNotIn("temperature", text)
         self.assertNotIn("embedding", after)
         self.assertEqual(after["logging"], {"level": "INFO"})
-        self.assertEqual(sorted(after["agent"]), ["max_tokens", "models", "survey"], "max_tokens differs from the code's, survey is on where the code has it off: this machine's choices stay")
+        self.assertEqual(sorted(after["agent"]), ["max_tokens", "models", "survey"], "max_tokens differs from the code's, survey is off where the code has it on: this machine's choices stay")
         self.assertEqual(after["agents"], {"agent_1": "1_Generator"}, "a key the code names is not taken out, even when what it points to is gone")
         self.assertEqual(after["dashscope"]["kIdentity_Id"], "synthetic-identity", "the gateway's identity is read by the client under another spelling of its name")
         self.assertIn("# kept comment", text)
         self.assertIn("# this machine's own choice", text)
         for line in ("agent.max_steps", "agent.prepared_write", "agent.seed_facts", "agent.research_lookups", "agents.1_Generator", "embedding", "logging.max_log_files"):
             self.assertIn(line, said)
+
+    def test_a_flag_that_is_on_in_the_code_is_the_codes_default_when_the_file_says_true_and_a_choice_when_it_says_false(self):
+        """2026-12-16: survey, buyside, harness and overview_fit are on unless the config says false, so the company's `true` is the code's own and goes, and a `false` is its choice."""
+        self.assertEqual(cr.equal_to_code({"agent": {"survey": True, "buyside": False, "overview_fit": True, "nav_qoe": False}}), {"survey": True, "overview_fit": True, "nav_qoe": False})
 
     def test_a_second_run_has_nothing_to_take_out(self):
         with tempfile.TemporaryDirectory() as tmp:

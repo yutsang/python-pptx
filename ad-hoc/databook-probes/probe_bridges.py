@@ -190,7 +190,6 @@ def layout(paths, language, template=None):
     from fdd_utils.pptx import bridge_slides as BS
     chinese = BS._chinese(language)
     template = template or os.path.join(os.path.dirname(__file__), "..", "..", "fdd_utils", "template.pptx")          # the machine's own, which is not in the repo
-    box = next(shape for shape in Presentation(template).slides[0].shapes if shape.name == "textMainBullets")
     for i, path in enumerate(paths, 1):
         try:
             found = B.locate(path)
@@ -204,6 +203,10 @@ def layout(paths, language, template=None):
                 head = {"heading": "", "note": "  ", "item": "  ", "child": "      "}[part["type"]]
                 print(f"  {head}[{part['type']}] " + (part["no"] + ". " if part["no"] else "") + part["lead"] + ("：" if chinese else ": ") * bool(part["lead"] and part["text"]) + part["text"]
                   + (("。" if chinese else ". ") + part["why"] if part.get("why") else ""))
+            shapes = {shape.name: shape for shape in Presentation(template).slides[0].shapes}
+            if len(bridge.value_cols) == 1:                        # 2026-12-16: a one-period table is the narrow column and its commentary box the wide one
+                BS._narrow_layout(shapes)
+            box = shapes["textMainBullets"]
             plan = BS._plan([], schedule, chinese)
             pages, left_out = BS._paginate(plan, box, chinese)
             heights = BS._paragraph_heights_pt(plan, box, chinese)
