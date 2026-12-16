@@ -288,10 +288,12 @@ def overview_fit(config: Optional[Dict[str, Any]] = None) -> bool:
 
 
 def nav_qoe(config: Optional[Dict[str, Any]] = None) -> bool:
-    """agent.nav_qoe (default false): the kill switch of the net-asset (NAV) and quality-of-earnings (QoE) sections. With it false the tick box "inc NAV&QoE"
-    of the left panel does nothing, the workbook is not searched for the two bridge tables and the deck is what it was. With it true the tick box decides per
-    run. Most databooks have neither table (2 of 23 had), so the search is by labels over frames the profile already read (workbook/bridges.py)."""
-    return bool(_agent_block(config).get("nav_qoe"))
+    """agent.nav_qoe (on unless the config says false, since 2026-12-16): the kill switch of the net-asset (NAV) and quality-of-earnings (QoE) sections. With it false the tick box "inc NAV&QoE"
+    of the left panel and the "NAV & QoE" step of the review do nothing, the workbook is not searched for the two bridge tables and the deck is what it was. With it on the tick box decides
+    per run, and a book that is not ticked is what it was: the search for the tables is made only for a ticked book or when the step is opened. Most databooks have neither table
+    (2 of 23 had), so the search is by labels over frames the profile already read (workbook/bridges.py). It was false until 2026-12-16 (the owner: "merge NAV and QoE so the UI runs
+    them"); what runs is the code's default, config.yml is not where it is set."""
+    return _on_unless_off(config, "nav_qoe")
 
 
 def nav_qoe_research(config: Optional[Dict[str, Any]] = None) -> bool:

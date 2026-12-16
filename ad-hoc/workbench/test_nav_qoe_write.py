@@ -106,7 +106,7 @@ class Run(unittest.TestCase):
         self.dir = tempfile.mkdtemp(prefix="nqw_")
 
     def run_book(self, script, *, tick=True, flag=True, bridges=None, guidance=None, agent=None, **kwargs):
-        config = {"agent": dict(MODEL_BAND, **(agent or {})) if flag else {}}
+        config = {"agent": dict(MODEL_BAND, nav_qoe=bool(flag), **(agent or {}))}
         work = two_account_work(script, config=config)
         script.work = work
         work.source.include_bridges = tick
@@ -539,7 +539,7 @@ class ThePagesAlone(unittest.TestCase):
     accounts whether the pages come out and, when one does not, why. No template is needed: no deck is made."""
 
     def work_with(self, script, *, flag=True, tick=True, bridges=None):
-        work = two_account_work(script, config={"agent": dict(MODEL_BAND) if flag else {}})
+        work = two_account_work(script, config={"agent": dict(MODEL_BAND, nav_qoe=bool(flag))})
         script.work = work
         work.source.include_bridges = tick
         work.source.bridge_located = B.Located(bridges={"QoE": bridge(), "NAV": nav_bridge()} if bridges is None else bridges)

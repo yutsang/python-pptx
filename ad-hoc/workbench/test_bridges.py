@@ -365,14 +365,17 @@ class WhatAFormulaReads(unittest.TestCase):
 
 
 class TheFlag(unittest.TestCase):
-    def test_it_is_off_by_default_in_the_code_and_in_the_example_config(self):
+    def test_it_is_on_unless_false_in_the_code_and_the_example_config_says_true(self):
+        """2026-12-16, the owner: "merge NAV and QoE so the UI runs them". It was off until then; the tick box still decides per run, so a book that is not ticked is what it was."""
         import yaml
         from fdd_utils.agent import flag as F
-        self.assertFalse(F.nav_qoe({}))
-        self.assertFalse(F.nav_qoe({"agent": {}}))
+        self.assertTrue(F.nav_qoe({}))
+        self.assertTrue(F.nav_qoe({"agent": {}}))
+        self.assertTrue(F.nav_qoe({"agent": {"nav_qoe": None}}))
         self.assertTrue(F.nav_qoe({"agent": {"nav_qoe": True}}))
+        self.assertFalse(F.nav_qoe({"agent": {"nav_qoe": False}}), "false is the one way to turn it off")
         example = HERE.parents[1] / "fdd_utils" / "config.example.yml"
-        self.assertIs(yaml.safe_load(example.read_text(encoding="utf-8"))["agent"]["nav_qoe"], False)
+        self.assertIs(yaml.safe_load(example.read_text(encoding="utf-8"))["agent"]["nav_qoe"], True)
 
     def test_the_yi_threshold_is_the_teams_reading_in_the_code_and_zero_or_anything_but_a_positive_number_is_never(self):
         """2026-12-16, the owner: a settled value lives in the code, not in each machine's config.yml (the company's run of 2a566c5 still wrote 万元 because the key was not there). A
@@ -390,9 +393,10 @@ class TheFlag(unittest.TestCase):
         from fdd_utils.agent import flag as F
         self.assertEqual([F.nav_qoe_research(c) for c in ({}, {"agent": {}}, {"agent": {"nav_qoe_research": None}}, {"agent": {"nav_qoe_research": True}})], [True] * 4)
         self.assertFalse(F.nav_qoe_research({"agent": {"nav_qoe_research": False}}))
-        self.assertFalse(F.pages_research({}), "no pages, no research: a book without them is what it was")
-        self.assertFalse(F.pages_research({"agent": {"nav_qoe_research": True}}))
+        self.assertFalse(F.pages_research({"agent": {"nav_qoe": False, "nav_qoe_research": True}}), "no pages, no research: a book without them is what it was")
         self.assertTrue(F.pages_research({"agent": {"nav_qoe": True}}))
+        self.assertTrue(F.pages_research({}), "on with no key: the controller is told, and it only reads it for the pages' own accounts")
+        self.assertFalse(F.pages_research({"agent": {"nav_qoe": False}}))
         self.assertFalse(F.pages_research({"agent": {"nav_qoe": True, "nav_qoe_research": False}}))
 
     def test_only_the_pages_module_the_flag_and_the_config_example_read_it(self):

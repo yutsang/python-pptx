@@ -97,13 +97,20 @@ def session_of(work: Any) -> Any:
     return getattr(work, "source", work)
 
 
+def switched_on(session: Any) -> bool:
+    """agent.nav_qoe as the session was run with (WorkSession.config; config.yml for a session with no workspace), whatever the tick says: whether the pages can be asked for at all.
+    The review's "NAV & QoE" step shows its tables when this is on and the deck carries them only when `enabled` is."""
+    session = session_of(session)
+    from . import flag as F
+    return bool(F.nav_qoe(getattr(getattr(session, "workspace", None), "config", None)))
+
+
 def enabled(session: Any) -> bool:
     """The flag as the session was run with (WorkSession.config; config.yml for a session with no workspace) and the person's tick."""
     session = session_of(session)
     if not getattr(session, "include_bridges", False):
         return False
-    from . import flag as F
-    return bool(F.nav_qoe(getattr(getattr(session, "workspace", None), "config", None)))
+    return switched_on(session)
 
 
 def ensure_bridges(session: Any) -> Any:

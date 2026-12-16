@@ -279,8 +279,8 @@ agent:
   #   stale and is written again. The number of the template on the machine that exports is the one that counts: a template without the band falls back to 140.
   # (on since 2026-12-16, also what the code does when the key is absent: false is the one way to turn it off)
   overview_fit: true
-  # nav_qoe: kill switch of the net-asset (NAV) and quality-of-earnings (QoE) sections. false: the tick box "inc NAV&QoE" in the left panel does nothing and the
-  #   deck is what it was. true: the tick box decides per run; a ticked book gets two pages at the end of the deck, the QoE and the NAV table read off the databook
+  # nav_qoe: kill switch of the net-asset (NAV) and quality-of-earnings (QoE) sections. false: the tick box "inc NAV&QoE" in the left panel and the "NAV & QoE" step of the
+  #   review do nothing and the deck is what it was. on (since 2026-12-16, also what the code does when the key is absent): the tick box decides per run; a ticked book gets two pages at the end of the deck, the QoE and the NAV table read off the databook
   #   (workbook/bridges.py), and the agent writes each page's commentary like an account's (ai/bridge_contract.py: the table is the evidence; two more accounts in the
   #   call and token ceilings): only a sentence the verifier passed reaches the page, the rest is listed in the delivery, and what the databook cannot say (why an
   #   adjustment was made) is not written. Also `fdd_agent.py book --nav-qoe` for one run. The pages are drawn
@@ -288,8 +288,8 @@ agent:
   #   textMainBullets, Table Placeholder); a template that does not gives a BRIDGE_PAGES_FAILED finding, not a broken deck.
   #   On a page: the band under the title is the first three verified sentences (the writer is asked for the team's: QoE the normalised EBITDA and its margin of every period and the names of the adjustments; NAV the adjustments, the adjusted net assets, the other considerations; the figures of the table when none passed), the box holds the schedule of items under it (each item with its figures from the cells, and the databook's own remark beside its row when it has one), and a row the
   #   sheet hides is drawn when a total above "other considerations" adds it (so the table adds up; BRIDGE_HIDDEN_ROWS_DRAWN says which), else it is only listed
-  #   (BRIDGE_HIDDEN_ROWS). To go live on a machine, set this to true in that machine's config.yml; the tick box still decides per run.
-  nav_qoe: false
+  #   (BRIDGE_HIDDEN_ROWS). The tick box still decides per run.
+  nav_qoe: true
   # nav_qoe_yi_from: not set here. The code's own default is 100000000 (the team's reading: 1.23亿元 for 12,300万元, 800万元 stays 万元, a figure below 10,000 yuan in whole yuan, 87元).
   #   Write the key only to change it: 0 = never use 亿元 (what the pages did before 2026-12-16). Only read when nav_qoe is true.
   # nav_qoe_research: not set here either. The code's default is true: the writer of a page is told which items of its table have no reason and may look for one in the databook

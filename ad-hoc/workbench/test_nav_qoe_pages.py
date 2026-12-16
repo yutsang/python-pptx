@@ -961,7 +961,7 @@ class Switches(unittest.TestCase):
         self.book = build(os.path.join(self.dir, "book.xlsx"))
 
     def session(self, *, tick=True, flag=True, book=None):
-        config = {"agent": {"nav_qoe": True}} if flag else {"agent": {}}
+        config = {"agent": {"nav_qoe": True}} if flag else {"agent": {"nav_qoe": False}}
         return SimpleNamespace(include_bridges=tick, workspace=SimpleNamespace(config=config), workbook_path=book or self.book, financials_sheet="Financials",
                                bridges={}, bridge_located=None, contracts={}, candidates={}, source_version="v1")
 
@@ -973,10 +973,10 @@ class Switches(unittest.TestCase):
     def codes(self, decision):
         return sorted(f.code for f in decision.findings)
 
-    def test_the_flag_is_off_by_default_and_on_when_the_config_says_so(self):
-        self.assertFalse(F.nav_qoe({"agent": {}}))
-        self.assertTrue(F.nav_qoe({"agent": {"nav_qoe": True}}))
-        self.assertRegex((ROOT / "fdd_utils" / "config.example.yml").read_text(encoding="utf-8"), r"(?m)^\s*nav_qoe:\s*false")
+    def test_the_flag_is_on_by_default_and_off_when_the_config_says_false(self):
+        self.assertTrue(F.nav_qoe({"agent": {}}))
+        self.assertFalse(F.nav_qoe({"agent": {"nav_qoe": False}}))
+        self.assertRegex((ROOT / "fdd_utils" / "config.example.yml").read_text(encoding="utf-8"), r"(?m)^\s*nav_qoe:\s*true")
 
     def test_what_the_page_says_in_words_includes_the_schedule_it_lists_itself(self):
         """2026-12-16: the figures of the team's report were counted against the writer's sentences alone, so the page that quoted 11 of 19 (schedule included) was reported
@@ -1116,7 +1116,7 @@ class InTheDeck(unittest.TestCase):
     def export(self, *, tick, flag, located=None):
         from fdd_utils.agent import book as B2
         from test_book import finishes_one_account, two_account_work
-        work = two_account_work(finishes_one_account, config={"agent": {"nav_qoe": True} if flag else {}})
+        work = two_account_work(finishes_one_account, config={"agent": {"nav_qoe": bool(flag)}})
         work.source.include_bridges = tick
         if located is not None:
             work.source.bridge_located = located

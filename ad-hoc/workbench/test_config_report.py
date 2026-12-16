@@ -153,7 +153,8 @@ agent:
 
     def test_a_flag_that_is_on_in_the_code_is_the_codes_default_when_the_file_says_true_and_a_choice_when_it_says_false(self):
         """2026-12-16: survey, buyside, harness and overview_fit are on unless the config says false, so the company's `true` is the code's own and goes, and a `false` is its choice."""
-        self.assertEqual(cr.equal_to_code({"agent": {"survey": True, "buyside": False, "overview_fit": True, "nav_qoe": False}}), {"survey": True, "overview_fit": True, "nav_qoe": False})
+        self.assertEqual(cr.equal_to_code({"agent": {"survey": True, "buyside": False, "overview_fit": True, "nav_qoe": True}}), {"survey": True, "overview_fit": True, "nav_qoe": True})
+        self.assertEqual(cr.equal_to_code({"agent": {"nav_qoe": False}}), {}, "nav_qoe is on in the code since 2026-12-16: a false is the machine's own choice")
 
     def test_a_second_run_has_nothing_to_take_out(self):
         with tempfile.TemporaryDirectory() as tmp:

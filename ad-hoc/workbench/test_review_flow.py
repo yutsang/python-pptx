@@ -704,7 +704,7 @@ class Comments(unittest.TestCase):
         from fdd_utils.agent import graph as G
         at = self.run_app()
         self.assertFalse(at.exception, at.exception)
-        self.assertEqual((at.radio(key="ws_step").value, at.radio(key="ws_step").options), ("3", ["Financials", "Supporting", "Comments", "Key findings"]),
+        self.assertEqual((at.radio(key="ws_step").value, at.radio(key="ws_step").options), ("3", ["Financials", "Supporting", "Comments", "Key findings", "NAV & QoE"]),
                          "no step numbers (2026-12-05, the owner: the page should give its room to the account)")
         self.assertNotIn("**Review**", [m.value for m in at.markdown], "and no Review line over the tabs")
         self.assertEqual(len(at.chat_input), 1, "the agent chat is in step 3")
@@ -713,6 +713,10 @@ class Comments(unittest.TestCase):
         self.assertTrue(any("reportable lines" in c.value for c in one.caption))
         self.assertEqual(len(one.chat_input), 0)
         self.assertTrue(any("Reconciliation" in df.value.columns for df in one.dataframe), "Financials line by line with its evidence status")
+        five = self.run_app(step="5")
+        self.assertFalse(five.exception, five.exception)
+        self.assertTrue(any(m.value.startswith("#### NAV & QoE") for m in five.markdown), "the fifth step is the NAV and QoE pages (2026-12-16, the owner)")
+        self.assertEqual(len(five.chat_input), 0)
         self.work.survey = None
         self.addCleanup(lambda: setattr(self.work, "survey", None))
         two = self.run_app(step="2")

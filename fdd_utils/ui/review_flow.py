@@ -1416,7 +1416,7 @@ def _choose(work: Any, accounts: List[str], session_state: Any, marked: Optional
 
 
 #: the steps of the review; no numbers on the buttons (2026-12-05, the owner: the page should give its room to the account)
-STEPS = {"1": "Financials", "2": "Supporting", "3": "Comments", "4": "Key findings"}
+STEPS = {"1": "Financials", "2": "Supporting", "3": "Comments", "4": "Key findings", "5": "NAV & QoE"}
 
 
 def _survey_of(work: Any, session_state: Any) -> Any:
@@ -1743,6 +1743,10 @@ def render_workspace(session_state: Any, factory: Optional[Callable[[Any], Any]]
             return
         if session_state["ws_step"] == "4":
             _step_findings(work, session_state)
+            return
+        if session_state["ws_step"] == "5":
+            from .bridge_view import render as nav_qoe_step          # the owner, 2026-12-16: the steps get one more, for the NAV and QoE pages
+            nav_qoe_step(work, session_state)
             return
     current = _choose(work, accounts, session_state, marked)
     if comments and running_job(session_state) is not None:
