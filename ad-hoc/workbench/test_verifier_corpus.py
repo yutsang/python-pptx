@@ -241,11 +241,12 @@ DEF = "截至2025年12月31日，未分配利润为累计亏损{bal}万元，较
 GA = "2025年度管理费用为233.4万元，较上年增加264.3万元"
 REV_CITES = (*P3, "moves_total")
 
-QP23, QP24 = "2023-12-31", "2024-12-31"
+QP23, QP24, QP25 = "2023-12-31", "2024-12-31", "2025-10-31"
 MARGIN = "Normalised EBITDA margin"
 R_PAGES = "company-machine run of the QoE and NAV pages held against the team's report, 2026-12-15"
 R_RATIO = "review of 42dae4e (neon, 2026-12-14): the QoE page's EBITDA% rows"
-M23, M24 = ("ratio", QP23, MARGIN), ("ratio", QP24, MARGIN)
+M23, M24, M25 = ("ratio", QP23, MARGIN), ("ratio", QP24, MARGIN), ("ratio", QP25, MARGIN)
+R_BAND_RATIO = "company-machine run of the QoE page, 2026-12-16: the band's margin sentence, periods listed first and the figures after 分别, was refused WRONG_PERIOD"
 CASES = [
     # a ratio the table states (agent.nav_qoe): its figure is the cell's, bound by its period; a wrong figure, a wrong period, a wrong direction and a ratio that is not its own inputs are refused
     case("ratio_stated_flat", R_RATIO, "qoe_ratios", "In FY2024 the normalised EBITDA margin was 12.9%.", (M24,), [QP24], verified()),
@@ -263,6 +264,14 @@ CASES = [
     case("ratio_a_rate_of_growth_is_not_a_ratio", R_RATIO, "qoe_ratios", "In FY2024 the normalised EBITDA margin grew 12.9%.", (M24,), [QP24], refused("DIRECTION_UNSUPPORTED")),
     case("ratio_cited_by_no_one", R_RATIO, "qoe_ratios", "In FY2024 the normalised EBITDA margin was 12.9%.", (QP24,), [QP24], refused("PERCENT_UNMATCHED")),
     case("ratio_the_table_does_not_make_from_its_rows", R_RATIO, "qoe_ratio_that_is_not_its_inputs", "In FY2023 the normalised EBITDA margin was 20.0%.", (M23,), [QP23], refused("DERIVED_NOT_VALID")),
+    # "2023年度、2024年度及2025年10月，…率分别为A%、B%及C%": the n-th percentage after 分别 is the n-th period before it, as the n-th amount is; the percentages were read under the
+    # last period named and every one refused. The same sentence with the figures the other way round is still refused.
+    case("ratio_periods_listed_then_figures_after_fenbie_two_periods", R_BAND_RATIO, "qoe_ratios", "2023年度及2024年度，正常化EBITDA率分别为10.2%及12.9%。", (M23, M24), [QP23, QP24], verified()),
+    case("ratio_periods_listed_then_figures_after_fenbie_three_periods", R_BAND_RATIO, "qoe_ratios", "2023年度、2024年度及2025年10月，正常化EBITDA率分别为10.2%、12.9%及11.8%。",
+         (M23, M24, M25), [QP23, QP24, QP25], verified()),
+    case("ratio_periods_listed_then_figures_after_fenbie_swapped", R_BAND_RATIO, "qoe_ratios", "2023年度及2024年度，正常化EBITDA率分别为12.9%及10.2%。", (M23, M24), [QP23, QP24], refused("WRONG_PERIOD")),
+    case("ratio_periods_listed_then_figures_after_fenbie_one_figure_short", R_BAND_RATIO, "qoe_ratios", "2023年度、2024年度及2025年10月，正常化EBITDA率分别为10.2%及12.9%。",
+         (M23, M24, M25), [QP23, QP24, QP25], refused("WRONG_PERIOD")),
     # a reason beyond the lines is a cause; the lines that make a balance up are not
     case("tax_lines_are_not_a_cause", R1207, "tax", "主要系应付房产税106.6万元及土地使用税36.8万元。", ((T, "房产税"), (T, "应付土地使用税")), [T], verified()),
     case("tax_a_reason_beyond_the_lines_is_a_cause", R1207, "tax", "主要系房产税106.6万元及土地使用税36.8万元未及时缴纳所致。", ((T, "房产税"), (T, "应付土地使用税")), [T], refused("CAUSE_UNSUPPORTED")),

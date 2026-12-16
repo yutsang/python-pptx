@@ -220,8 +220,8 @@ def commentary_from(session: Any) -> Tuple[Dict[str, List[str]], List[tuple]]:
         passed, repeated = without_repeats(session, kind, passed, kinds)
         if repeated:
             from ..pptx.bridge_slides import BAND_SENTENCES
-            findings.append(("BRIDGE_SENTENCES_REPEAT_PAGE", "info", f"the {kind} page: {len(repeated)} sentence(s) after the first {BAND_SENTENCES} say only figures that the band or the "
-                             "schedule beside the table already has, so they are left out of the page: " + " | ".join(t[:90] for t in repeated[:3])))
+            findings.append(("BRIDGE_SENTENCES_REPEAT_PAGE", "info", f"the {kind} page: {len(repeated)} sentence(s) after the first {BAND_SENTENCES} say only what the band or the "
+                             "schedule beside the table already says (or quote no figure and give no reason), so they are left out of the page: " + " | ".join(t[:90] for t in repeated[:3])))
         if passed:
             commentary[kind] = passed
         if needs:
@@ -239,15 +239,12 @@ def commentary_from(session: Any) -> Tuple[Dict[str, List[str]], List[tuple]]:
     return commentary, findings
 
 
-#: kinds of a sentence that state figures and nothing else: only these can be a repeat. A `cause` carries a reason and stays whatever figures it quotes.
-_FIGURE_KINDS = ("amount", "movement", "share", "sum", "difference", "annualized", "ratio")
-
-
 def without_repeats(session: Any, kind: str, passed: List[str], kinds: List[str]) -> Tuple[List[str], List[str]]:
-    """(the sentences to put on the page, the ones left out): a sentence after the band whose figures are all figures the band or the schedule already says, to the digits it
-    writes, says nothing the page does not. The run of 2026-12-16 on the real QoE put the writer's fourth sentence (the tax exposure of each period, "仅列示不计入合计")
-    above the schedule, whose seventh item says the same three figures: the brief asks for three sentences and a model wrote a fourth. A sentence with no figure, one with
-    a figure the page does not have, and a `cause` are kept. Only the amounts the page writes in the same unit match, so an English page is left as it is."""
+    """(the sentences to put on the page, the ones left out). The brief asks for three sentences, the band, and then a sentence only for a reason a note of the evidence gives (a
+    `cause`); the page lists every item itself. A sentence after the band is kept when it is a `cause` or quotes a figure the band and the schedule do not have, and left out when
+    every figure it quotes is already there, or when it quotes none. The run of 2026-12-16 on the real QoE put the writer's fourth sentence (the tax exposure of each period) above
+    the schedule, whose seventh item says the same three figures, and the next run's third band sentence was a fourth one that says the other considerations are not summed,
+    which the schedule's own note says. Only the amounts the page writes in the same unit match, so an English page keeps a sentence that repeats the schedule."""
     from ..pptx.bridge_slides import BAND_SENTENCES, item_schedule
     from .pages_compare import figures, same
     bridge = (getattr(ensure_bridges(session), "bridges", None) or {}).get(kind)
@@ -260,7 +257,7 @@ def without_repeats(session: Any, kind: str, passed: List[str], kinds: List[str]
     kept, repeated = list(passed[:BAND_SENTENCES]), []
     for sentence, sort in zip(passed[BAND_SENTENCES:], kinds[BAND_SENTENCES:]):
         mine = figures(sentence)
-        if sort in _FIGURE_KINDS and mine and all(any(same(m, s) for s in said) for m in mine):
+        if sort != "cause" and (not mine or all(any(same(m, s) for s in said) for m in mine)):
             repeated.append(sentence)
         else:
             kept.append(sentence)

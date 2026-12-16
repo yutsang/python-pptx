@@ -378,11 +378,17 @@ def attached_period(text: str, start: int, end: int, mentions: List[Dict[str, An
         if later:
             limit = min(limit, min(later))
         shut = _bracket_spans(text)
-        series = [sp for sp in text_amounts(text) if split < sp["start"] < limit and not any(b0 <= sp["start"] < b1 for b0, b1 in shut)]
+        # The series is the one the figure at `start` belongs to. "2023年度、2024年度及2025年10月，EBITDA率分别为10.2%、12.9%及11.8%" is a series of percentages, and counting the
+        # amounts of the sentence (none) left the index empty, so every percentage was read under the last period named and refused WRONG_PERIOD (the QoE band of a
+        # company-machine run, 2026-12-16: the margin sentence was left out of the page, and its three figures with it).
+        percents = [sp for sp in text_percents(text) if not sp["points"]]
+        in_percents = any(sp["start"] == start for sp in percents)
+        series = [sp for sp in (percents if in_percents else text_amounts(text)) if split < sp["start"] < limit and not any(b0 <= sp["start"] < b1 for b0, b1 in shut)]
         # "分别为0元、0元、281.1万元和0元": a bare zero is no amount to the extractor and the series came up one short of its periods, so
         # the one amount went under the last period (a refused right sentence, 2026-11-17)
-        series += [{"start": m.start(), "end": m.end(), "value": 0.0} for m in re.finditer(r"(?<![\d.,])0(?:\.0+)?元|零元", text)
-                   if split < m.start() < limit and not any(sp["start"] <= m.start() < sp["end"] for sp in series)]
+        if not in_percents:
+            series += [{"start": m.start(), "end": m.end(), "value": 0.0} for m in re.finditer(r"(?<![\d.,])0(?:\.0+)?元|零元", text)
+                       if split < m.start() < limit and not any(sp["start"] <= m.start() < sp["end"] for sp in series)]
         series.sort(key=lambda sp: sp["start"])
         index = next((i for i, sp in enumerate(series) if sp["start"] == start), None)
         if len(listed) >= 2 and index is not None and len(series) == len(listed):

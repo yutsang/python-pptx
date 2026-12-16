@@ -801,25 +801,27 @@ class Switches(unittest.TestCase):
     def test_a_sentence_after_the_band_that_says_only_figures_the_band_or_the_schedule_has_is_left_out(self):
         """2026-12-16, the paid run on a real databook: the brief asks for three sentences, the writer wrote a fourth (the tax exposure of each period, "仅列示不计入合计") and it
         stood above the schedule, whose seventh item says the same three figures. A sentence after the band whose figures are all figures the band or the schedule already
-        has says nothing the page does not; one with a figure the page lacks, one with no figure, and a cause are kept."""
+        has says nothing the page does not, and so does one with no figure at all (the next run's third sentence said the considerations are not summed, which the schedule's own
+        note says); one with a figure the page lacks and a cause are kept."""
         session = self.session()
         session.language = "Chinese"
         NQ.ensure_bridges(session).bridges["QoE"].unit = "人民币千元"
         said = ["调整后EBITDA为123.0万元。", "调整后EBITDA率为40.0%。", "调整包括减值。"]
         repeat = "减值在FY1为-4.0万元，FY2为1.0万元，仅列示。"
         fresh = "减值在FY1为-4.0万元，FY2为9.9万元。"
-        words = "以下项目仅列示。"
+        words = "以下项目仅列示，不计入调整后EBITDA。"
         reason = "减值在FY1为-4.0万元，因为客户破产。"
         passed = said + [repeat, fresh, words, reason]
         kinds = ["amount", "ratio", "amount", "amount", "amount", "amount", "cause"]
         kept, left = NQ.without_repeats(session, "QoE", passed, kinds)
-        self.assertEqual(left, [repeat])
-        self.assertEqual(kept, said + [fresh, words, reason])
+        self.assertEqual(left, [repeat, words])
+        self.assertEqual(kept, said + [fresh, reason])
         self.assertEqual(NQ.without_repeats(session, "QoE", said, kinds[:3]), (said, []), "three sentences are the band, and the band is never cut")
         again = NQ.without_repeats(session, "QoE", [repeat] * 4, ["amount"] * 4)
         self.assertEqual((again[0], again[1]), ([repeat] * 3, [repeat]), "the first three are the band even when they repeat the schedule")
         session.language = "english"
-        self.assertEqual(NQ.without_repeats(session, "QoE", passed, kinds), (passed, []), "an English page quotes the table's own figures, which no sentence of the model matches")
+        self.assertEqual(NQ.without_repeats(session, "QoE", passed, kinds), ([p for p in passed if p != words], [words]),
+                         "an English page quotes the table's own figures, which no sentence of the model matches: only the sentence with no figure goes")
 
     def test_both_switches_on_gives_two_pages_and_their_findings(self):
         added, decision = self.run_it(self.session())
