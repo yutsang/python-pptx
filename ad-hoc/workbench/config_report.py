@@ -7,6 +7,7 @@ aligned by reading one short report from each.
     python ad-hoc/workbench/config_report.py --add-section agent  append that block from the example to a file that lacks it (backs up first)
     python ad-hoc/workbench/config_report.py --set processing.read_cell_styles=true  change one existing setting by its one line (backs up first)
     python ad-hoc/workbench/config_report.py --section agent pptx also every value of those sections (--verbose: every difference)
+    python ad-hoc/workbench/config_report.py --redacted-copy fdd_utils/output/config_redacted.yml   the whole file with keys, links, hosts, file names and folders taken out
 
 What the report holds:
     FILE        which config.yml is read, its size and age, duplicate top-level keys (YAML keeps only the last one, silently)
@@ -16,6 +17,7 @@ What the report holds:
     VS EXAMPLE  keys the example has and this file lacks (the code default applies, shown), values that differ, keys only this file has
                 (a typo shows up here: it is read by nothing), and the settings that hold a secret as set / empty only
     SECTIONS    one short hash per top-level section over its non-secret values: two machines with the same hash have the same section
+    NOT NAMED   the settings whose key no .py writes as a string: nothing reads them (2026-12-16: the blocks of the pipeline removed on 2026-11-19 were still there)
 
 A value is masked (shown as set / empty and its length) when its key is api_key, api_base, charge_code, region_override, header_names,
 a token or a secret, or when it looks like a URL or a key. Nothing else is masked, so a pasted report holds no credential, no host and
@@ -76,10 +78,20 @@ def load(path: Path) -> Tuple[Dict[str, Any], List[Tuple[str, int]]]:
     return data, list(loader.duplicates)
 
 
+#: values that are no credential and still must not leave the machine: the name of a client's file, a folder of the machine, an address, a host (2026-12-16: the owner asked for a
+#: copy of the whole config.yml with the links and keys taken out, to pass on, and `demo.filename` of a real file shows what the key-name list alone lets through)
+_FILE = re.compile(r"\.(?:xlsx|xlsm|xls|pptx?|docx?|pdf|csv|txt|json|ya?ml|zip|png|jpe?g)$", re.I)
+_EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[A-Za-z]{2,}")
+_PATH = re.compile(r"^(?:[A-Za-z]:[\\/]|\\\\|/|~|\.{1,2}[\\/])|\\")
+_HOST = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b|\b[\w-]+(?:\.[\w-]+)*\.(?:com|cn|net|org|io|ai|local|internal|corp|lan|cloud|gov|edu)\b", re.I)
+
+
 def secret(path: str, value: Any) -> bool:
     last = path.rsplit(".", 1)[-1].lower()
     if last in SECRET_KEYS or any(part.lower() in ("header_names",) for part in path.split(".")):
         return True
+    if isinstance(value, str) and any(p.search(value) for p in (_FILE, _EMAIL, _PATH, _HOST)):
+        return True                                    # whatever the key is called: a file, a folder, an address, a host
     if last in {"model", "chat_model", "id", "label", "name", "provider", "ai_provider", "api_version"}:
         return False                                   # a model id is as long as a key and is not one
     return isinstance(value, str) and bool(_URLISH.search(value))
@@ -112,6 +124,43 @@ def shown(path: str, value: Any) -> str:
         n = len(str(value)) if not isinstance(value, dict) else len(value)
         return f"set ({n})"
     return repr(value)
+
+
+def redact(obj: Any, prefix: str = "") -> Any:
+    """The whole config as it is, every value `secret()` calls a credential, a host, a file or a folder replaced by <empty> or <hidden, N chars>. The keys, the comments' absence aside,
+    are all there, so a person can send the file and the structure can be read back."""
+    if isinstance(obj, dict):
+        return {k: redact(v, f"{prefix}.{k}" if prefix else str(k)) for k, v in obj.items()}
+    if isinstance(obj, list):
+        if obj and all(isinstance(x, dict) and "id" in x for x in obj):
+            return [redact(x, f"{prefix}[{x['id']}]") for x in obj]
+        return [redact(x, prefix) for x in obj]
+    if secret(prefix, obj):
+        return "<empty>" if obj in (None, "") else f"<hidden, {len(str(obj))} chars>"
+    return obj
+
+
+def code_text(root: Path = ROOT) -> str:
+    """The text of every .py the app runs from (the root scripts and fdd_utils): a setting is read only where its key is written as a string."""
+    files = list(root.glob("*.py")) + [p for p in (root / "fdd_utils").rglob("*.py") if "__pycache__" not in p.parts]
+    return "\n".join(p.read_text(encoding="utf-8", errors="ignore") for p in files)
+
+
+def unnamed(paths: Any, text: str) -> Dict[str, int]:
+    """{the shallowest key of a setting's path that no .py writes as a quoted string: how many settings are under it}. Nothing reads such a key: the pipeline that was removed on
+    2026-11-19 left its blocks (`agents.1_Generator`) in the files of machines that had them. A key the code builds from data (a model id) is not in the code either, so the
+    brackets of a list of models are cut off first and the key after them is what is looked for."""
+    out: Dict[str, int] = {}
+    for path in paths:
+        if path.endswith("#ids"):
+            continue
+        keys = re.sub(r"\[[^\]]*\]", "", path).split(".")
+        for i, key in enumerate(keys):
+            if key and f'"{key}"' not in text and f"'{key}'" not in text:
+                where = ".".join(keys[:i + 1])
+                out[where] = out.get(where, 0) + 1
+                break
+    return out
 
 
 def section_hashes(flat: Dict[str, Any]) -> Dict[str, Tuple[str, int]]:
@@ -512,6 +561,13 @@ def report(path: Path, example_path: Path, *, verbose: bool = False, section: An
     if len(shown_different) < len(diff["different"]):
         out.append(f"  ... {len(diff['different']) - len(shown_different)} more (--verbose)")
     out += ["", f"SECRET OR HOST SETTINGS (set / empty only): {len(diff['secrets'])}"] + [f"  {x}" for x in diff["secrets"]]
+    text = code_text()
+    dead, dead_example = unnamed(mine, text), unnamed(example, text)
+    out += ["", f"NOT NAMED BY ANY .py (nothing reads these keys, so they can go): {sum(dead.values())} setting(s) under {len(dead)} key(s)"]
+    out += [f"  {k}  ({n} setting(s))" + ("  also in config.example.yml" if k in dead_example else "") for k, n in sorted(dead.items())[:None if verbose else 40]]
+    if len(dead) > 40 and not verbose:
+        out.append(f"  ... {len(dead) - 40} more (--verbose)")
+    out += [f"  in config.example.yml only, nothing reads it: {k} ({n})" for k, n in sorted(dead_example.items()) if k not in dead]
     if verbose:
         for title, key in (("MISSING from this file (the code default applies)", "missing"), ("ONLY in this file", "only_mine")):
             out += ["", f"{title}: {len(diff[key])}"] + [f"  {x}" for x in diff[key]]
@@ -543,6 +599,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--set", dest="assignments", nargs="+", default=[], metavar="SECTION.KEY=VALUE", help="change one existing setting by its one line")
     ap.add_argument("--verbose", action="store_true", help="list every missing / different / only-here setting")
     ap.add_argument("--section", nargs="*", default=[], help="list every value of these top-level sections (agent, dashscope, processing, ...)")
+    ap.add_argument("--redacted-copy", default="", metavar="FILE", help="also write the whole config as YAML with every key, link, host, file and folder value taken out (to send)")
     args = ap.parse_args(argv)
     path = Path(args.config)
     if not path.exists():
@@ -557,6 +614,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     for assignment in args.assignments:
         print(set_value(path, assignment) + "\n")
     print(report(path, Path(args.example), verbose=args.verbose, section=args.section))
+    if args.redacted_copy:
+        data, _dups = load(path)
+        target = Path(args.redacted_copy)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(yaml.safe_dump(redact(data), allow_unicode=True, sort_keys=False, width=200), encoding="utf-8")
+        print(f"\nredacted copy of the whole file (no comments, every key and structure, no secret, host, file name or folder): {target} ({target.stat().st_size} bytes)")
     return 0
 
 

@@ -231,13 +231,19 @@ def _tax_note(row: Any, bridge: Any, language: str) -> str:
     return _TAX_NOTE["zh" if chinese else "en"].format(names=_joined(names, chinese))
 
 
-def item_schedule(bridge: Any, language: str = "english", yi_from: float = 0) -> List[Dict[str, str]]:
+def _with_cause(why: str, cause: str, chinese: bool) -> str:
+    return (why + ("。" if chinese else ". ") + cause) if (why and cause) else (why or cause)
+
+
+def item_schedule(bridge: Any, language: str = "english", yi_from: float = 0, causes: Optional[Dict[str, str]] = None) -> List[Dict[str, str]]:
     """The commentary of a page that does not need a model: every item of the table that has a note number (and every line with an amount under 'other considerations',
     numbered or not), under the heading of its section, in the table's order, with the figures of its own cells (the team's pages are written this way: 示意性会计调整 / 1. 计提应收账款坏账减值：... / 其他考虑事项 / 5. ...). Paragraphs, each {"type": "heading" | "note" | "item"
     | "child", "no", "lead", "text"}. The figures are the databook's cells, so nothing here is verified: there is no sentence of a model in it. An item with a figure under it that
     is one of the lines it adds (the formulas of the sheet say which, rows_adding_up_to) follows it as a child. Why an item is there, which only management can say, is not in
-    the databook and is not written."""
+    the databook and is not written. `causes` ({item name: a reason}, agent.nav_qoe_research) is what the writer found for an item in the databook and the verifier passed: it follows
+    the item's figures, and the databook's own remark when there is one."""
     chinese = _chinese(language)
+    causes = causes or {}
     body = display_rows(bridge)
     if body and body[0].kind == "header" and not any(v is not None for v in body[0].values.values()) and not body[0].texts and body[0].label:
         body = body[1:]
@@ -286,7 +292,8 @@ def item_schedule(bridge: Any, language: str = "english", yi_from: float = 0) ->
                 out.append({"type": "note", "no": "", "lead": "", "text": _NOT_SUMMED["zh" if chinese else "en"]})
             opened = True
         # the databook's own remark beside the row, as written, is the cause the page may give (it is the databook's words, not the page's); without one, the tax item has the fixed sentence
-        out.append({"type": "item", "no": row.note, "lead": row.label, "text": text, "why": (getattr(row, "remark", "") or "").strip() or _tax_note(row, bridge, language),
+        out.append({"type": "item", "no": row.note, "lead": row.label, "text": text,
+                    "why": _with_cause((getattr(row, "remark", "") or "").strip() or _tax_note(row, bridge, language), causes.get(row.label, ""), chinese),
                     "remark": bool((getattr(row, "remark", "") or "").strip())})
         if row.kind == "subtotal":
             for leaf in bridge.rows_adding_up_to(row.row) or []:
@@ -297,7 +304,8 @@ def item_schedule(bridge: Any, language: str = "english", yi_from: float = 0) ->
                 child_text = _item_text(child, bridge, language, yi_from) or (_NO_AMOUNT["zh" if chinese else "en"] if child_said else "")
                 if child_text:
                     used.add(child.row)
-                    out.append({"type": "child", "no": "", "lead": child.label, "text": child_text, "why": child_said, "remark": bool(child_said)})
+                    out.append({"type": "child", "no": "", "lead": child.label, "text": child_text, "why": _with_cause(child_said, causes.get(child.label, ""), chinese),
+                                "remark": bool(child_said)})
     return out
 
 
@@ -632,7 +640,8 @@ def _table(slide: Any, bridge: Any, frame: Any, title: str, language: str) -> Di
 
 
 def append_bridge_slides(deck_path: str, template_path: str, bridges: Dict[str, Any], *, language: str = "english", project_name: Optional[str] = None,
-                         order: Iterable[str] = SLIDE_ORDER, commentary: Optional[Dict[str, List[str]]] = None, yi_from: float = 0) -> List[Dict[str, Any]]:
+                         order: Iterable[str] = SLIDE_ORDER, commentary: Optional[Dict[str, List[str]]] = None, yi_from: float = 0,
+                         causes: Optional[Dict[str, Dict[str, str]]] = None) -> List[Dict[str, Any]]:
     """Add one page per bridge in `order` to the saved deck (and a page of commentary after it when the commentary does not fit one, up to MAX_COMMENTARY_PAGES) and save it.
     Returns one record per kind: kind, slide number (`slides`: all of them), rows drawn, hidden rows that hold figures (not drawn), and whether the commentary is a placeholder. Raises ValueError when the template's first slide lacks one of SOURCE_SHAPES, and
     leaves the deck as it was in that case."""
@@ -671,7 +680,7 @@ def append_bridge_slides(deck_path: str, template_path: str, bridges: Dict[str, 
         _set_runs(shapes["coSummaryShape"], [summary])
         _size_summary(shapes["coSummaryShape"], summary, chinese)
         _set_runs(shapes["Text-commentary"], [overview])
-        schedule = item_schedule(bridge, language, yi_from)
+        schedule = item_schedule(bridge, language, yi_from, (causes or {}).get(kind))
         plan = _plan(body or ([] if lines else [_PENDING["zh" if chinese else "en"]]), schedule, chinese)
         pages, left_out = _paginate(plan, shapes["textMainBullets"], chinese)
         _set_runs(shapes["projTitle"], [_numbered(name, 1, len(pages), chinese)])

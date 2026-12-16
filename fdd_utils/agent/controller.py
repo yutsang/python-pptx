@@ -385,10 +385,18 @@ LOOK_HANDS = ('Hands for the workbook itself: {"tool": "grep", "args": {"number"
               '{"tool": "map", "args": {}}; {"tool": "lookup", "args": {"sheet": "...", "where": {"B": "<company>"}, "sum": "M", "by": "A"}}; '
               '{"tool": "bind", "args": {"sheet": "...", "range": "A5:E30", "kind": "breakdown|ageing|movement|terms|list|other", "why": "..."}} '
               "binds a range as a support of this account: Python reads it and files its figures as facts you may cite (their refs come back).\n")
+#: the hands of a PAGE (agent.nav_qoe_research): the same, without bind. A page has no Financials line to bind a range to (inquiry.run_action refuses it), so what the hands show
+#: is where to look, and what may be cited is a note: the writer is told to ask search_notes, one word, for the words it found.
+LOOK_HANDS_PAGE = (LOOK_HANDS.split('{"tool": "bind"')[0].rstrip("; ") + ".\nThey only show you where to look (a tab that breaks an item down, the words that tab uses for it): "
+                   "what you may cite is a note, so then ask search_notes, ONE word, for those words.\n")
 #: the reads a prepared write's writer may ask for (investigate.py); none of them writes, calls a model or leaves the workbook
 RESEARCH_TOOLS = ("search_notes", "get_account_components", "adjustment_evidence", "cross_account_evidence", "read_source_block")
 #: what one lookup's answer may take of the next prompt
 RESEARCH_RESULT_CHARS = 1600
+#: agent.nav_qoe_research: the two pages (ai/bridge_contract.ACCOUNT_OF), and what one of them may ask for in all: a page has several items to look for, an account has one term
+PAGE_ACCOUNTS = ("__QoE__", "__NAV__")
+PAGE_LOOKUPS = 8
+PAGE_ROUNDS = 3
 REPAIR_PROTOCOL = (
     "Reply with exactly ONE JSON object and nothing else:\n"
     '  {"fix": [{"index": <n>, "claim": {...}}, {"index": <n>, "drop": "<why; it goes to unresolved>"}],\n'
@@ -814,7 +822,7 @@ class AgentController:
                  lead: bool = False, plan: bool = False, tool_loop_on_repeat: bool = False, review_mark: bool = False,
                  research: bool = False, research_lookups: int = 3, repair_inference: bool = False, judge_binding: bool = False,
                  buyside: bool = False, explore: bool = False, investigate: bool = False, inquiry_rounds: int = 4, inquiry_max: int = 2,
-                 research_rounds: int = 1, research_hands: bool = False):
+                 research_rounds: int = 1, research_hands: bool = False, research_pages: bool = False):
         self.session = session
         #: prepared write only (agent.investigate_refusals): a refused sentence is looked into by the agent, with the survey's hands, before it goes
         #: back to the writer (inquiry.py); replaces the one-shot readers judge_binding and grade
@@ -822,6 +830,9 @@ class AgentController:
         self.inquiry_rounds, self.inquiry_max = max(1, int(inquiry_rounds)), max(1, int(inquiry_max))
         #: agent.research_rounds / research_hands: how many replies may ask for lookups, and whether the survey's hands are among them
         self.research_rounds, self.research_hands = max(1, int(research_rounds)), bool(research_hands)
+        #: agent.nav_qoe_research: the two pages (`__QoE__`, `__NAV__`) are written with the lookups and the survey's hands whatever agent.research says, and are told which of
+        #: their items have no reason in the evidence (nav_qoe.page_gaps). Every other account is what it was.
+        self.research_pages = bool(research_pages)
         #: agent.explore: the writer is shown the account's line in the databook's one state (state.line_state_text) right after its evidence
         self.explore = explore
         #: prepared write only (agent.buyside): the writer is the buyer's adviser (BUYSIDE_RULES), may offer a cause the notes do not state as an
@@ -1501,8 +1512,8 @@ class AgentController:
                          "sentence):\n" + "\n".join(f"  - {p['point']}" + (f" [{', '.join(p['refs'])}]" if p.get("refs") else "")
                                                      for p in plan.get("points") or [])
                          + ("\nTRAPS:\n" + "\n".join(f"  - {c}" for c in plan.get("cautions") or []) if plan.get("cautions") else ""))
-        if self.research:
-            gaps = K.describe(K.missing(account, view))
+        if self._researching(account):
+            gaps = K.describe(self._gaps(account, view))
             if gaps:
                 parts.append(gaps)
             if self._research_log:
@@ -1512,11 +1523,11 @@ class AgentController:
         parts.append(length_line(view, self.language))
         parts.append(f"REQUEST: {goal}")
         if not claims:
-            look = LOOK_PROTOCOL.replace("{n}", str(self._lookups_left)) if (self.research and self._lookups_left > 0 and K.missing(account, view)) else ""
-            if look and self.research_rounds > 1:
+            look = LOOK_PROTOCOL.replace("{n}", str(self._lookups_left)) if (self._researching(account) and self._lookups_left > 0 and self._gaps(account, view)) else ""
+            if look and self._rounds_of(account) > 1:
                 look = look.replace("ONCE, ", "") + LOOK_AGAIN
-            if look and self.research_hands:
-                look += LOOK_HANDS
+            if look and self._hands_of(account):
+                look += LOOK_HANDS_PAGE if self._on_page(account) else LOOK_HANDS
             parts.append(WRITER_PROTOCOL + look + "Your JSON object:")
             return "\n\n".join(parts)
         if not rejected and not unresolved:          # the first prompt of a seeded write: Python's sentences, the model adds
@@ -2331,7 +2342,7 @@ class AgentController:
         required = self._required_refs(view)
         self._view, self._must = view, self._must_address(view)
         self._plan = {}
-        self._lookups_left, self._research_log, self._research_open, self._asked_for_evidence = self.research_lookups, [], [], 0
+        self._lookups_left, self._research_log, self._research_open, self._asked_for_evidence = (PAGE_LOOKUPS if self._on_page(account) else self.research_lookups), [], [], 0
         if self.plan and self.router is not None and R.ROLE_ESCALATION in self.router.roles:
             self._plan = self._make_plan(run, account, view, usage)
             run.report["plan"] = self._plan
@@ -2371,7 +2382,7 @@ class AgentController:
             if role:
                 record["role"] = role
             codes: List[str] = []
-            if self.research and turn is not None and not any(k in turn for k in ("draft", "fix", "add")):
+            if self._researching(account) and turn is not None and not any(k in turn for k in ("draft", "fix", "add")):
                 handled = self._research_turn(run, account, turn, record)
                 if handled is not None:
                     run.steps.append(record)
@@ -2601,6 +2612,27 @@ class AgentController:
         run.stop_reason = STOP_STEPS
         return True
 
+    def _on_page(self, account: str) -> bool:
+        """agent.nav_qoe_research and the account is one of the two pages."""
+        return self.research_pages and account in PAGE_ACCOUNTS
+
+    def _researching(self, account: str) -> bool:
+        return self.research or self._on_page(account)
+
+    def _hands_of(self, account: str) -> bool:
+        return self.research_hands or self._on_page(account)
+
+    def _rounds_of(self, account: str) -> int:
+        return max(self.research_rounds, PAGE_ROUNDS) if self._on_page(account) else self.research_rounds
+
+    def _gaps(self, account: str, view: Dict[str, Any]) -> List[Dict[str, str]]:
+        """What the writer is told its evidence lacks: an account's expected terms (knowledge.py), and for a page the items of its table that have no reason in the evidence."""
+        gaps = K.missing(account, view)
+        if self._on_page(account):
+            from . import nav_qoe as NQ
+            gaps = gaps + NQ.page_gaps(self.session, account)
+        return gaps
+
     def _research_turn(self, run: AgentRun, account: str, turn: Dict[str, Any], record: Dict[str, Any]) -> Optional[str]:
         """A prepared write's writer replied with no draft. In research mode that is a request, answered here and not by the tool
         loop: "continue" (the lookups were run, or declined, and the writer is asked again), "stop" (it asked for evidence twice
@@ -2615,7 +2647,14 @@ class AgentController:
         if isinstance(look, list) and look:
             self._asked_for_evidence += 1
             record["action"] = "research"
-            if self._asked_for_evidence > 2 + self.research_rounds:         # 3 with one round, as it always was
+            if self._asked_for_evidence > 2 + self._rounds_of(account):         # 3 with one round, as it always was
+                if self._on_page(account) and self._asked_for_evidence == 3 + self._rounds_of(account):
+                    # a page's three sentences come from its table, whatever the databook holds beyond it: the first time the replies without a draft run out the writer is
+                    # told to write now (no lookups left, so the prompt no longer offers any), and only a second such reply stops the page (agent.nav_qoe_research, 2026-12-16)
+                    self._lookups_left = 0
+                    self._research_log.append("- no more lookups: write the page's sentences now from EVIDENCE and RESEARCH; the reasons you did not find are left out")
+                    record["looked"] = []
+                    return "continue"
                 run.stop_reason, run.report["source_gap"] = STOP_SOURCE_GAP, list(self._research_open) + ["lookups asked for without a draft"]
                 return "stop"
             looked: List[Dict[str, Any]] = []
@@ -2628,7 +2667,7 @@ class AgentController:
                 self._lookups_left -= 1
                 name = str(item.get("tool") or "")
                 args = dict(item.get("args")) if isinstance(item.get("args"), dict) else {}
-                if self.research_hands and name in IQ.HANDS:
+                if self._hands_of(account) and name in IQ.HANDS:
                     # the survey's hands (agent.research_hands): the same code the inquiry runs; a refusal is a result the writer reads
                     text = IQ.run_action(self.session, account, {"action": name, **args}, IQ.line_name(self.session, account), [])
                     self._research_log.append(f"- {name}: " + text[:RESEARCH_RESULT_CHARS])
@@ -2636,7 +2675,7 @@ class AgentController:
                     looked.append({"tool": name, "ok": " refused" not in text[:60].lower() and " sent back" not in text[:120].lower(), "hands": True})
                     continue
                 if name not in RESEARCH_TOOLS:
-                    self._research_log.append(f"- {name or '(no tool)'}: not a lookup you may ask for ({', '.join(RESEARCH_TOOLS + (IQ.HANDS if self.research_hands else ()))})")
+                    self._research_log.append(f"- {name or '(no tool)'}: not a lookup you may ask for ({', '.join(RESEARCH_TOOLS + (IQ.HANDS if self._hands_of(account) else ()))})")
                     looked.append({"tool": name, "ok": False, "error": "NOT_A_LOOKUP"})
                     continue
                 spec = T.TOOLS[name].args

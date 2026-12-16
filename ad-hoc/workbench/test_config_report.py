@@ -45,6 +45,50 @@ def files(tmp: str):
     return cfg, ex
 
 
+class Redacted(unittest.TestCase):
+    """2026-12-16, the owner: a copy of the whole config.yml with the links and keys taken out, to pass on, and the settings nothing reads any more named."""
+    FAKE = {"demo": {"filename": "Some Client Ltd confidential databook.xlsx", "progress_duration_seconds": 3},
+            "dashscope": {"api_key": "synthetic-credential-0001", "api_base": "https://gw.invalid/v1", "charge_code": "X-123", "chat_model": "dashscope_qwen3.7-max",
+                          "contact": "someone@client-name.com", "folder": "D:\\Clients\\Acme\\books", "relay": "10.20.30.40", "host": "relay.corp.example.cn",
+                          "available_models": [{"id": "dashscope_deepseek-v4-flash-0731", "label": "Flash", "price_in": 1.0}], "header_names": {"charge_code": "x-private-header"}},
+            "agent": {"max_steps": 12, "nav_qoe": False, "profile": "", "findings_role": "escalation"},
+            "agents": {"1_Generator": {"temperature": 0.2}}}
+
+    def test_nothing_that_must_stay_on_the_machine_is_in_the_copy_and_what_may_be_read_is(self):
+        text = yaml_text(cr.redact(self.FAKE))
+        for leak in ("Some Client", "synthetic-credential", "gw.invalid", "X-123", "client-name.com", "Acme", "10.20.30.40", "corp.example", "x-private-header"):
+            self.assertNotIn(leak, text)
+        for kept in ("dashscope_qwen3.7-max", "dashscope_deepseek-v4-flash-0731", "max_steps: 12", "nav_qoe: false", "findings_role: escalation", "price_in: 1.0", "progress_duration_seconds: 3"):
+            self.assertIn(kept, text)
+        self.assertIn("api_key: <hidden, 25 chars>", text)
+        self.assertIn("profile: ''", text, "an empty setting stays empty, so an unset key and a set key can be told apart")
+
+    def test_a_key_no_py_names_is_found_and_a_key_the_code_reads_is_not(self):
+        text = 'config.get("agent"); a.get("max_steps"); b["nav_qoe"]; c.get("findings_role"); ("dashscope", "chat_model", "api_key", "available_models", "price_in", "label")'
+        found = cr.unnamed(cr.flatten(self.FAKE), text)
+        self.assertEqual(found.get("agents"), 1, "a block nothing names is reported once, at its shallowest key, with the count under it")
+        self.assertEqual(found.get("agent.profile"), 1, "a key of a block the code reads that the code never writes is reported on its own")
+        for read in ("agent.max_steps", "agent.nav_qoe", "agent.findings_role", "dashscope.chat_model"):
+            self.assertNotIn(read, found)
+        self.assertEqual([k for k in found if "flash" in k.lower() or "qwen" in k.lower() or "available_models" in k], [], "the id of a listed model is data, not a key the code must name")
+
+    def test_the_report_names_what_nothing_reads_and_the_copy_is_written_on_request(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg, ex = files(tmp)
+            text = cr.report(cfg, ex)
+            self.assertIn("NOT NAMED BY ANY .py", text)
+            target = Path(tmp) / "out" / "copy.yml"
+            self.assertEqual(cr.main(["--config", str(cfg), "--example", str(ex), "--redacted-copy", str(target)]), 0)
+            copy = target.read_text(encoding="utf-8")
+        self.assertNotIn("THISISASECRET", copy)
+        self.assertIn("dashscope_qwen3.7-max", copy)
+
+
+def yaml_text(obj) -> str:
+    import yaml
+    return yaml.safe_dump(obj, allow_unicode=True, sort_keys=False)
+
+
 class Masking(unittest.TestCase):
     def test_no_secret_host_or_code_reaches_the_report(self):
         with tempfile.TemporaryDirectory() as tmp:

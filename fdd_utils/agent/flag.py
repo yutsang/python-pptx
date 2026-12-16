@@ -287,12 +287,40 @@ def nav_qoe(config: Optional[Dict[str, Any]] = None) -> bool:
     return bool(_agent_block(config).get("nav_qoe"))
 
 
+def nav_qoe_research(config: Optional[Dict[str, Any]] = None) -> bool:
+    """agent.nav_qoe_research (default true, and only read when agent.nav_qoe is on): the writer of the NAV and QoE pages is told which items of the table have no reason in the evidence
+    and may look for one in the databook itself, as agent.research and agent.research_hands do for an account: search_notes files what it finds (a remark beside an item, a note in
+    a tab that breaks the item down) as a note a `cause` sentence may cite, and map / grep / read / lookup let it find the tab to search in. A sentence that begins with an item's
+    name and passes the verifier is written under that item on the page, as the team writes a reason under each item (the owner, 2026-12-16: "let Hermes find the cause first, some of
+    it is in the breakdowns"). A hit is the text of one cell and the verifier holds the sentence to it; an item the databook says nothing about gets no sentence and the delivery names it
+    (BRIDGE_CAUSES_NOT_FOUND). False restores the pages as they were: no lookup, the brief and the prompt unchanged."""
+    value = _agent_block(config).get("nav_qoe_research")
+    return True if value is None or (isinstance(value, str) and not value.strip()) else bool(value)
+
+
+def pages_research(config: Optional[Dict[str, Any]] = None) -> bool:
+    """What the controller is given: the pages exist (agent.nav_qoe) and agent.nav_qoe_research. It is a flag here and not two reads in workspace.py because only this module and
+    agent/nav_qoe.py may read agent.nav_qoe (test_bridges.TheFlag)."""
+    return nav_qoe(config) and nav_qoe_research(config)
+
+
+#: the team's reading of where 亿元 begins on the NAV and QoE pages (1.23亿元 for 12,300万, 800万元 stays 万元). It is the code's own default since 2026-12-16 (the owner: a
+#: settled value is not a setting of the machine); a machine that wants the pages as they were writes 0.
+NAV_QOE_YI_FROM = 100_000_000.0
+
+
 def nav_qoe_yi_from(config: Optional[Dict[str, Any]] = None) -> float:
-    """agent.nav_qoe_yi_from (default 0 = never): the amount, in yuan, from which the NAV and QoE pages write 亿元 (two decimals) and not 万元, as the team's pages do
-    (4.27亿元 for 42,735万, 2,400万元 stays 万元). 100000000 is the team's reading. Both the page's own lines and the brief the writer is given follow it; the verifier
-    already reads 亿元 against the table's cells (4.27亿 passes for 427,350 千元, 4.28亿 is refused). Anything that is not a positive number is 0."""
+    """agent.nav_qoe_yi_from (default 100000000 = the team's reading, 0 = never): the amount, in yuan, from which the NAV and QoE pages write 亿元 (two decimals) and not 万元, as the
+    team's pages do (1.23亿元 for 12,300万, 800万元 stays 万元), and below 10,000 yuan whole yuan. Both the page's own lines and the brief the writer is given follow it; the
+    verifier already reads 亿元 against the table's cells (1.23亿 passes for 123,000 千元, 1.24亿 is refused). It was 0 (never) until 2026-12-16: the company's run of 2a566c5 still
+    wrote 万元 because the key was not in that machine's config, and the owner asked for a settled value to live in the code. Only the two pages read it, and they exist only with
+    agent.nav_qoe and the tick, so a book without them is what it was. A key that is not there or is empty is the default; a value that is not a positive number (0, a negative,
+    a word) is 0."""
+    value = _agent_block(config).get("nav_qoe_yi_from")
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return NAV_QOE_YI_FROM
     try:
-        value = float(_agent_block(config).get("nav_qoe_yi_from") or 0)
+        value = float(value)
     except (TypeError, ValueError):
         return 0.0
     return value if value > 0 else 0.0

@@ -52,15 +52,20 @@ def nav_bridge():
 class Script:
     """The writer: ordinary accounts as test_book writes them; the bridge accounts as `plan` says. Records every account it was asked about."""
 
-    def __init__(self, qoe_plan, nav_plan=None):
+    def __init__(self, qoe_plan, nav_plan=None, look=None, looks=1):
         self.qoe_plan, self.nav_plan, self.asked, self.views = qoe_plan, nav_plan, [], {}
         self.work = None
+        #: every prompt a page's writer was sent, by account; `look` is the reply the QoE writer gives first (a request for lookups, agent.nav_qoe_research)
+        self.users, self.look, self.looks = {}, look, looks
 
     def __call__(self, system, user, n):
         view = writer_view(user)
         account = view["account"]
         self.asked.append(account)
         self.views[account] = view
+        self.users.setdefault(account, []).append(user)
+        if account == "__QoE__" and self.look is not None and len(self.users[account]) <= self.looks:
+            return self.look
         if account not in ("__QoE__", "__NAV__"):
             return finishes_one_account(system, user, n)
         contract = self.work.source.contracts[account]
@@ -95,8 +100,8 @@ class Run(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="nqw_")
 
-    def run_book(self, script, *, tick=True, flag=True, bridges=None, guidance=None, **kwargs):
-        config = {"agent": {"nav_qoe": True} if flag else {}}
+    def run_book(self, script, *, tick=True, flag=True, bridges=None, guidance=None, agent=None, **kwargs):
+        config = {"agent": dict({"nav_qoe": True}, **(agent or {})) if flag else {}}
         work = two_account_work(script, config=config)
         script.work = work
         work.source.include_bridges = tick
@@ -113,6 +118,11 @@ class Run(unittest.TestCase):
     def qoe_text(slides):
         """The commentary of the QoE page: every slide that carries its title (a commentary that does not fit one page goes on to a second, titled (2/2))."""
         return "\n".join(t.get("textMainBullets", "") for t in slides if t.get("projTitle", "").startswith(("盈利质量", "Quality of Earnings")))
+
+    @staticmethod
+    def qoe_all(slides):
+        """The band and the box of the QoE page: a sentence that is the third passed is in the band (the scripted writer used to repeat its claims, which put it in the box)."""
+        return "\n".join(t.get("coSummaryShape", "") + "\n" + t.get("textMainBullets", "") for t in slides if t.get("projTitle", "").startswith(("盈利质量", "Quality of Earnings")))
 
     def codes(self, result):
         return sorted(f["code"] for f in result.delivery["findings"] if f["code"].startswith("BRIDGE_"))
@@ -162,13 +172,113 @@ class Written(Run):
         self.assertIn(repeat, said["message"])
         self.assertEqual(said["severity"], "info")
 
+    # -- agent.nav_qoe_research (2026-12-16): the writer of a page may look in the databook for the reason of an item --------------------------------------------------
+
+    @staticmethod
+    def band_then(extra):
+        """The three sentences of the band, then `extra(contract)`: a sentence after the band is what the page may place under an item."""
+        def plan(contract):
+            return [{"kind": "amount", "periods": [P24], "cites": [ref_of(contract, P24, "TOTAL")], "text": "2024年度正常化EBITDA为123.0万元"},
+                    {"kind": "amount", "periods": [P23], "cites": [ref_of(contract, P23, "TOTAL")], "text": "2023年度正常化EBITDA为88.5万元"},
+                    {"kind": "movement", "periods": [P23, P24], "cites": [ref_of(contract, P23, "TOTAL"), ref_of(contract, P24, "TOTAL"), derived_ref(contract, "movement", P24)],
+                     "text": "正常化EBITDA由2023年度的88.5万元增至2024年度的123.0万元"}] + extra(contract)
+        return plan
+
+    LOOK = {"look": [{"tool": "search_notes", "args": {"query": "免租期"}}]}
+    FOUND = "应收甲公司的租金因装修免租期延迟收取"
+
+    def found_cause(self, text):
+        def extra(contract):
+            note = next(n for n in contract.notes if n["kind"] == "searched_remark")
+            return [{"kind": "cause", "periods": [P24], "cites": [ref_of(contract, P24, "Impairment of receivables")], "cause_cites": [note["ref"]], "text": text}]
+        return extra
+
+    def test_the_writer_of_a_page_is_told_which_items_have_no_reason_and_may_look_and_the_writer_of_an_account_is_not(self):
+        script = Script(lambda c: qoe_claims(c), nav_claims)
+        self.run_book(script)
+        first = script.users["__QoE__"][0]
+        self.assertIn("NOT IN EVIDENCE", first)
+        self.assertIn("Impairment of receivables", first, "each item with no reason is a line of the gaps")
+        self.assertIn('"look"', first)
+        self.assertIn("then ask search_notes", first, "the hands of a page only show where to look")
+        self.assertNotIn('"tool": "bind"', first, "a page has no Financials line to bind a range to")
+        self.assertIn("databook里查找", first, "the brief says the writer may look, and how a reason is written")
+        for account, users in script.users.items():
+            if account not in ("__QoE__", "__NAV__"):
+                self.assertTrue(users)
+                for user in users:
+                    self.assertNotIn('"look"', user, "an account is written as before: agent.research is off")
+                    self.assertNotIn("NOT IN EVIDENCE", user)
+
+    def test_with_the_switch_off_the_page_is_asked_what_it_was_asked(self):
+        script = Script(lambda c: qoe_claims(c), nav_claims)
+        self.run_book(script, agent={"nav_qoe_research": False})
+        for user in script.users["__QoE__"] + script.users["__NAV__"]:
+            self.assertNotIn('"look"', user)
+            self.assertNotIn("NOT IN EVIDENCE", user)
+            self.assertNotIn("databook里查找", user)
+        self.assertNotIn("BRIDGE_CAUSES_NOT_FOUND", self.codes(self.run_book(Script(self.band_then(lambda c: []), nav_claims), agent={"nav_qoe_research": False})[0]))
+
+    def test_a_reason_the_writer_found_in_the_databook_is_written_under_its_item_and_the_delivery_says_which_cell(self):
+        reason = f"Impairment of receivables：{self.FOUND}"
+        script = Script(self.band_then(self.found_cause(reason)), nav_claims, look=self.LOOK)
+        result, work = self.run_book(script)
+        self.assertGreaterEqual(len(script.users["__QoE__"]), 2, "one request for a lookup, then the draft (and the repair rounds the fixture's own notes ask for)")
+        self.assertIn(self.FOUND, script.users["__QoE__"][1], "what the lookup found is in the next prompt")
+        qoe = self.qoe_text(self.pages(result))
+        self.assertEqual(qoe.count(self.FOUND), 1, "once, under the item, and not again in the box above the schedule")
+        line = next(l for l in qoe.splitlines() if self.FOUND in l)
+        self.assertIn("1. Impairment of receivables", line, "it is the item's own paragraph")
+        found = next(f for f in result.delivery["findings"] if f["code"] == "BRIDGE_CAUSES_FOUND")
+        self.assertIn("Impairment of receivables (AR!A9)", found["message"])
+        self.assertEqual(found["severity"], "info")
+        bare = next(f for f in result.delivery["findings"] if f["code"] == "BRIDGE_CAUSES_NOT_FOUND")
+        self.assertNotIn("Impairment of receivables", bare["message"], "an item that has its reason is not listed as one without")
+
+    def test_a_writer_that_keeps_asking_to_look_is_told_once_to_write_and_the_band_is_not_lost(self):
+        """A page's three sentences come from its table. A writer that asked for lookups in every reply (the cap is two plus the rounds, so the sixth reply with no draft) used to stop the page on STOP_SOURCE_GAP and
+        the page had no band at all; now it is told once that no lookups are left, and the page is written when it then does."""
+        script = Script(self.band_then(lambda c: []), nav_claims, look=self.LOOK, looks=6)
+        result, _ = self.run_book(script)
+        self.assertIn("123.0万元", self.qoe_all(self.pages(result)), "the band is on the page")
+        self.assertTrue(any("no more lookups" in u for u in script.users["__QoE__"]), "the writer was told")
+        self.assertNotIn("BRIDGE_NOT_WRITTEN", self.codes(result))
+        stubborn = Script(self.band_then(lambda c: []), nav_claims, look=self.LOOK, looks=99)
+        result, _ = self.run_book(stubborn)
+        self.assertIn("BRIDGE_NOT_WRITTEN", self.codes(result), "a writer that never writes still ends the page, as before")
+
+    def test_a_reason_that_begins_with_no_item_name_stays_in_the_box_and_places_nothing(self):
+        script = Script(self.band_then(self.found_cause(f"该调整系{self.FOUND}")), nav_claims, look=self.LOOK)
+        result, _ = self.run_book(script)
+        qoe = self.qoe_text(self.pages(result))
+        self.assertEqual(qoe.count(self.FOUND), 1)
+        line = next(l for l in qoe.splitlines() if self.FOUND in l)
+        self.assertNotIn("Impairment of receivables", line)
+        self.assertNotIn("BRIDGE_CAUSES_FOUND", self.codes(result))
+        self.assertIn("BRIDGE_CAUSES_NOT_FOUND", self.codes(result), "no item has a reason, and the delivery says so")
+
+    def test_a_reason_nothing_supports_is_not_placed_under_an_item(self):
+        """A sentence that begins with an item's name but cites no note of the evidence is a reason nothing supports: left out as ever, not written under the item."""
+        script = Script(self.band_then(lambda c: [{"kind": "cause", "periods": [P24], "cites": [ref_of(c, P24, "Impairment of receivables")],
+                                                  "text": "Impairment of receivables：客户破产所致"}]), nav_claims)
+        result, _ = self.run_book(script)
+        self.assertNotIn("破产", self.qoe_text(self.pages(result)))
+        self.assertIn("BRIDGE_CONTEXT_NEEDED", self.codes(result))
+
+    def test_the_gaps_of_a_page_are_its_items_with_no_reason_and_an_account_has_none_of_them(self):
+        result, work = self.run_book(Script(lambda c: qoe_claims(c), nav_claims))
+        gaps = NQ.page_gaps(work.source, "__QoE__")
+        self.assertIn("Impairment of receivables", [g["need"].split(":", 1)[1] for g in gaps])
+        self.assertTrue(all(g["facet"] == "cause" and g["query"] for g in gaps))
+        self.assertEqual(NQ.page_gaps(work.source, "AR"), [])
+
     def test_a_remark_the_person_pasted_is_a_note_the_reason_can_cite(self):
         def plan(contract):
             note = next(n for n in contract.notes if n["kind"] == "person_remark")
             return qoe_claims(contract, with_cause=True, remark_ref=note["ref"])
         script = Script(plan, nav_claims)
         result, work = self.run_book(script, guidance={"__QoE__": REMARK})
-        qoe = self.qoe_text(self.pages(result))
+        qoe = self.qoe_all(self.pages(result))
         self.assertIn("无法收回", qoe, "the reason is on the page once a person's note stands behind it")
         codes = set(self.codes(result))
         self.assertNotIn("BRIDGE_CONTEXT_NEEDED", codes)
@@ -188,7 +298,7 @@ class Written(Run):
         self.assertEqual(script.asked[asked:].count("__NAV__") + script.asked[asked:].count("__QoE__"), len(script.asked) - asked,
                          "only the two pages' accounts were asked about")
         second = work.export(out_path=os.path.join(self.dir, "again.pptx"), first_generation=True)["data"]
-        self.assertIn("无法收回", self.qoe_text([texts_of(s) for s in Presentation(second["path"]).slides]))
+        self.assertIn("无法收回", self.qoe_all([texts_of(s) for s in Presentation(second["path"]).slides]))
         self.assertNotIn("BRIDGE_CONTEXT_NEEDED", {f["code"] for f in second["delivery"]["findings"]})
         self.assertIn("BRIDGE_PERSON_REMARK", {f["code"] for f in second["delivery"]["findings"]})
 

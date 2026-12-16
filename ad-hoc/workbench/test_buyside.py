@@ -80,6 +80,7 @@ class Buyside(unittest.TestCase):
         for buyside, shown in ((True, True), (False, False)):
             ctl = mock.MagicMock()
             ctl.buyside, ctl.language, ctl.research, ctl.issues = buyside, "Eng", False, {}
+            ctl._researching.return_value = False          # what an account that is not researching answers (agent.research off, not a page)
             ctl.session = SimpleNamespace(survey_insights={"OP": ["92% of liabilities, so the funding of the entity"]}, mappings={})
             ctl._earlier_answer.return_value = ""
             ctl._must, ctl._plan = [], {}
@@ -129,6 +130,7 @@ class Buyside(unittest.TestCase):
         for buyside in (True, False):
             ctl = mock.MagicMock()
             ctl.buyside, ctl.language, ctl.research, ctl.issues = buyside, "Chi", False, {}
+            ctl._researching.return_value = False          # what an account that is not researching answers (agent.research off, not a page)
             ctl.session = SimpleNamespace(survey_insights={}, mappings=load_mappings())
             ctl._earlier_answer.return_value = ""
             ctl._must, ctl._plan = [], {}

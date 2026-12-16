@@ -374,13 +374,26 @@ class TheFlag(unittest.TestCase):
         example = HERE.parents[1] / "fdd_utils" / "config.example.yml"
         self.assertIs(yaml.safe_load(example.read_text(encoding="utf-8"))["agent"]["nav_qoe"], False)
 
-    def test_the_yi_threshold_is_off_by_default_and_anything_but_a_positive_number_is_off(self):
+    def test_the_yi_threshold_is_the_teams_reading_in_the_code_and_zero_or_anything_but_a_positive_number_is_never(self):
+        """2026-12-16, the owner: a settled value lives in the code, not in each machine's config.yml (the company's run of 2a566c5 still wrote 万元 because the key was not there). A
+        key that is absent or empty is the team's reading, 100000000; 0, a negative or a word is 0 (never), as it always was."""
         import yaml
         from fdd_utils.agent import flag as F
-        self.assertEqual([F.nav_qoe_yi_from(c) for c in ({}, {"agent": {}}, {"agent": {"nav_qoe_yi_from": None}}, {"agent": {"nav_qoe_yi_from": "x"}}, {"agent": {"nav_qoe_yi_from": -5}})], [0.0] * 5)
-        self.assertEqual(F.nav_qoe_yi_from({"agent": {"nav_qoe_yi_from": 100000000}}), 1e8)
+        self.assertEqual([F.nav_qoe_yi_from(c) for c in ({}, {"agent": {}}, {"agent": {"nav_qoe_yi_from": None}}, {"agent": {"nav_qoe_yi_from": ""}})], [1e8] * 4)
+        self.assertEqual([F.nav_qoe_yi_from({"agent": {"nav_qoe_yi_from": v}}) for v in (0, "x", -5, "0")], [0.0] * 4)
+        self.assertEqual(F.nav_qoe_yi_from({"agent": {"nav_qoe_yi_from": 50000000}}), 5e7)
         example = HERE.parents[1] / "fdd_utils" / "config.example.yml"
-        self.assertEqual(yaml.safe_load(example.read_text(encoding="utf-8"))["agent"]["nav_qoe_yi_from"], 0)
+        self.assertNotIn("nav_qoe_yi_from", yaml.safe_load(example.read_text(encoding="utf-8"))["agent"], "the example does not set what the code already says")
+
+    def test_the_pages_look_for_a_reason_by_default_and_only_when_the_pages_exist(self):
+        """2026-12-16, the owner: Hermes finds the reasons first (some are in the breakdowns). The key is read only with agent.nav_qoe: a book without the pages is what it was."""
+        from fdd_utils.agent import flag as F
+        self.assertEqual([F.nav_qoe_research(c) for c in ({}, {"agent": {}}, {"agent": {"nav_qoe_research": None}}, {"agent": {"nav_qoe_research": True}})], [True] * 4)
+        self.assertFalse(F.nav_qoe_research({"agent": {"nav_qoe_research": False}}))
+        self.assertFalse(F.pages_research({}), "no pages, no research: a book without them is what it was")
+        self.assertFalse(F.pages_research({"agent": {"nav_qoe_research": True}}))
+        self.assertTrue(F.pages_research({"agent": {"nav_qoe": True}}))
+        self.assertFalse(F.pages_research({"agent": {"nav_qoe": True, "nav_qoe_research": False}}))
 
     def test_only_the_pages_module_the_flag_and_the_config_example_read_it(self):
         """The reader is called from one place: agent/nav_qoe.py (when to search, what the delivery says). The generator, the verifier and the session do not

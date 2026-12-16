@@ -706,8 +706,9 @@ class Drawing(unittest.TestCase):
     def test_the_yi_setting_of_the_config_reaches_the_pages_and_the_brief(self):
         from fdd_utils.agent import nav_qoe as NQ
         on = SimpleNamespace(workspace=SimpleNamespace(config={"agent": {"nav_qoe": True, "nav_qoe_yi_from": 100000000}}))
-        off = SimpleNamespace(workspace=SimpleNamespace(config={"agent": {"nav_qoe": True}}))
-        self.assertEqual((NQ.yi_from_of(on), NQ.yi_from_of(off)), (1e8, 0))
+        unset = SimpleNamespace(workspace=SimpleNamespace(config={"agent": {"nav_qoe": True}}))
+        off = SimpleNamespace(workspace=SimpleNamespace(config={"agent": {"nav_qoe": True, "nav_qoe_yi_from": 0}}))
+        self.assertEqual((NQ.yi_from_of(on), NQ.yi_from_of(unset), NQ.yi_from_of(off)), (1e8, 1e8, 0), "no key is the team's reading (2026-12-16); 0 is never")
         self.assertNotIn("亿元", NQ.request_for("NAV", "Chi"), "off, the brief is what it was")
         self.assertIn("亿元", NQ.request_for("NAV", "Chi", 1e8))
         self.assertEqual(NQ.request_for("NAV", "Eng", 1e8), NQ.request_for("NAV", "Eng"), "English amounts are CNY1.23 million whatever the setting")

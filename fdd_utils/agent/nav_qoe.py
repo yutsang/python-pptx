@@ -12,6 +12,7 @@ person's choice for this book. With either off nothing here runs: no search, no 
 """
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, List, Optional, Tuple
 
 KINDS = ("QoE", "NAV")
@@ -42,6 +43,10 @@ _BRIEF = {
                  "一句只写一件事，所有数字来自证据，不要引用表里没有的数字。"),
         #: added when agent.nav_qoe_yi_from is set: the team writes 亿元 from one hundred million yuan, and a figure so written is read back by the verifier like any other
         "yi": "金额的绝对值达到一亿元及以上时用亿元为单位，保留两位小数；低于一亿元仍用万元，保留一位小数。",
+        #: added with agent.nav_qoe_research (2026-12-16): the writer may look in the databook for the reason of an item, and writes it under the item's name
+        "research": ("证据里NOT IN EVIDENCE列出的是表中缺少原因的项目：可以按提示在databook里查找（可用的查找和次数见后面的说明）；前三句照常先写，不要因为在查而不写。"
+                     "查到的单元格文字会成为证据里的note：只有note确实说明了某个项目的原因或明细时，才另写一句，以该项目在表里的名称开头，后接冒号，再写原因，kind写cause，cause_cites引用该note；"
+                     "只写note里有的内容，不要推测，什么也没查到的项目不写。"),
     },
     "Eng": {
         "QoE": ("This is the commentary of the quality of earnings (QoE) page; the table is already on the page and every figure comes from that table of the databook. "
@@ -79,6 +84,10 @@ _BRIEF = {
                  "what a person told you), and the sentence cites that note; otherwise put it in 'unresolved' and do not guess. One fact to a sentence, every figure from the "
                  "evidence, no figure the table does not have."),
         "yi": "",
+        "research": ("The evidence's NOT IN EVIDENCE lists items of the table whose reason is missing: you may look for it in the databook as the instructions below explain; write the "
+                     "three sentences of the page first, as usual, and do not leave them out because you are looking. What a search finds becomes a note of the evidence: only when a "
+                     "note really gives the reason or the breakdown of an item, write one more sentence for it that begins with the item's name as the table writes it, then a colon, "
+                     "then the reason, with kind cause and the note in cause_cites; write only what the note says, never guess, and write nothing for an item you found nothing on."),
     },
 }
 
@@ -139,12 +148,38 @@ def prepare(work: Any, guidance: Optional[Dict[str, str]] = None) -> List[str]:
     return keys
 
 
-def request_for(kind: str, language: str, yi_from: float = 0) -> str:
+def request_for(kind: str, language: str, yi_from: float = 0, research: bool = False) -> str:
     """What a page is asked: the brief of its structure and the rule about causes. Nothing from the databook and nothing from the person (their words are notes). With
     `yi_from` (agent.nav_qoe_yi_from) the Chinese brief also says where 亿元 begins."""
     lang = "Chi" if str(language or "").strip() in ("Chi", "Chn", "chinese", "Chinese", "zh") else "Eng"
     text = _BRIEF[lang]
-    return f"{text[kind]}{text['rule']}{text['yi'] if yi_from else ''}"
+    return f"{text[kind]}{text['rule']}{text['research'] if research else ''}{text['yi'] if yi_from else ''}"
+
+
+def research_of(session: Any) -> bool:
+    """agent.nav_qoe_research as the session was run with (the pages are written with the lookups of agent.research and are told which items have no reason)."""
+    session = session_of(session)
+    from . import flag as F
+    return F.nav_qoe_research(getattr(getattr(session, "workspace", None), "config", None))
+
+
+def page_gaps(session: Any, account: str) -> List[Dict[str, str]]:
+    """What the writer of a page is told its evidence lacks (knowledge.missing's form): each item the page lists (a numbered item, and what is under 'other considerations') that has
+    no reason beside it, neither the databook's own remark nor the fixed tax sentence. One line each, with the words of its name to search the databook with."""
+    import re
+    kind = next((k for k, a in ACCOUNT_OF.items() if a == account), "")
+    bridge = (getattr(ensure_bridges(session), "bridges", None) or {}).get(kind) if kind else None
+    if bridge is None:
+        return []
+    from ..pptx.bridge_slides import item_schedule
+    gaps: List[Dict[str, str]] = []
+    for part in item_schedule(bridge, str(getattr(session_of(session), "language", "") or ""), yi_from_of(session)):
+        if part["type"] != "item" or part.get("why"):
+            continue
+        words = re.findall(r"[A-Za-z]{4,}|[\u4e00-\u9fff]{2,}", part["lead"])[:3]
+        gaps.append({"need": f"{account}:{part['lead']}", "facet": "cause", "label": f"why '{part['lead']}' is in the table (a remark in the databook, or the tab that breaks it down)",
+                     "query": " / ".join(words)})
+    return gaps
 
 
 def yi_from_of(session: Any) -> float:
@@ -161,7 +196,7 @@ def write(work: Any, guidance: Optional[Dict[str, str]] = None, on_account: Any 
         return {"accounts": [], "rows": [], "ok": [], "not_finished": []}
     language = getattr(session_of(work), "language", "")
     try:
-        done = work.draft_entity(keys, on_account=on_account, instructions={key: request_for(key.strip("_"), language, yi_from_of(work)) for key in keys})
+        done = work.draft_entity(keys, on_account=on_account, instructions={key: request_for(key.strip("_"), language, yi_from_of(work), research_of(work)) for key in keys})
     except Exception as exc:                                           # noqa: BLE001 -- the pages are an addition: the book is made without their commentary
         done = {"accounts": keys, "rows": [], "ok": [], "not_finished": keys, "error": f"{type(exc).__name__}: {exc}"[:200]}
     # why a page has no draft (the model's error, a stop reason): commentary_from says it, so a blank page is not left unexplained
@@ -203,6 +238,7 @@ def commentary_from(session: Any) -> Tuple[Dict[str, List[str]], List[tuple]]:
         verdicts = (candidate.outcome or {}).get("verdicts") or []
         passed: List[str] = []
         kinds: List[str] = []
+        cause_refs: Dict[str, List[str]] = {}
         left_out: List[Tuple[str, List[str]]] = []
         needs: List[str] = []
         for claim, verdict in zip(candidate.claims, verdicts):
@@ -212,11 +248,23 @@ def commentary_from(session: Any) -> Tuple[Dict[str, List[str]], List[tuple]]:
             if verdict.get("verdict") == "verified":
                 passed.append(text)
                 kinds.append(str(claim.get("kind") or ""))
+                cause_refs[text] = [str(r) for r in claim.get("cause_cites") or []]
                 continue
             codes = [f.get("code") for f in verdict.get("findings") or [] if f.get("severity") in ("failed", "review")]
             left_out.append((text, codes))
             if "CAUSE_UNSUPPORTED" in codes:
                 needs.append(text)
+        causes: Dict[str, str] = {}
+        if research_of(session):
+            passed, kinds, causes, sources = place_causes(session, kind, passed, kinds, cause_refs, contract)
+            session.bridge_causes = dict(getattr(session, "bridge_causes", None) or {}, **{kind: causes})
+            if causes:
+                findings.append(("BRIDGE_CAUSES_FOUND", "info", f"the {kind} page: {len(causes)} item(s) have a reason the writer found in the databook and the verifier passed, written under the "
+                                 "item (the cell each rests on): " + "; ".join(f"{lead} ({sources.get(lead) or 'the table'})" for lead in causes)))
+            bare = items_without_reason(session, kind, causes)
+            if bare:
+                findings.append(("BRIDGE_CAUSES_NOT_FOUND", "info", f"the {kind} page: no reason was found in the databook for {len(bare)} item(s), so none is written: " + "; ".join(bare[:8])
+                                 + (f" (and {len(bare) - 8} more)" if len(bare) > 8 else "") + ". A remark in a column right of the table (as written) or a note from the person adds it"))
         passed, repeated = without_repeats(session, kind, passed, kinds)
         if repeated:
             from ..pptx.bridge_slides import BAND_SENTENCES
@@ -239,6 +287,49 @@ def commentary_from(session: Any) -> Tuple[Dict[str, List[str]], List[tuple]]:
     return commentary, findings
 
 
+_LEAD_IN = re.compile(r"^[\s\"'“”‘’「」『』(（\[]*(?:\d{1,2}\s*[\.、)）]\s*)?[\s\"'“”‘’「」『』]*")
+_AFTER_LEAD = re.compile(r"^[\s\"'“”‘’「」『』)）\]：:，,、;；\-–—]+")
+
+
+def place_causes(session: Any, kind: str, passed: List[str], kinds: List[str], cause_refs: Dict[str, List[str]], contract: Any
+                 ) -> Tuple[List[str], List[str], Dict[str, str], Dict[str, str]]:
+    """(the sentences without the ones placed, their kinds, {item name: the reason written under it}, {item name: the cell it rests on}). A `cause` sentence after the band that begins with the
+    name of an item of the page's schedule is that item's reason: it is written under the item, as the team writes a reason under each, and not in the box above the schedule. A sentence
+    that begins with no item's name, or says nothing after it, stays where it was. agent.nav_qoe_research (2026-12-16)."""
+    from ..pptx.bridge_slides import BAND_SENTENCES, item_schedule
+    bridge = (getattr(ensure_bridges(session), "bridges", None) or {}).get(kind)
+    if bridge is None or len(passed) <= BAND_SENTENCES:
+        return passed, kinds, {}, {}
+    leads = sorted({p["lead"] for p in item_schedule(bridge, str(getattr(session, "language", "") or ""), yi_from_of(session)) if p["type"] in ("item", "child") and p["lead"]},
+                   key=len, reverse=True)
+    notes = {str(n.get("ref")): n for n in getattr(contract, "notes", []) or []}
+    kept, kept_kinds, placed, sources = list(passed[:BAND_SENTENCES]), list(kinds[:BAND_SENTENCES]), {}, {}
+    for sentence, sort in zip(passed[BAND_SENTENCES:], kinds[BAND_SENTENCES:]):
+        body = sentence[_LEAD_IN.match(sentence).end():] if sort == "cause" else ""
+        lead = next((name for name in leads if body.casefold().startswith(name.casefold())), None)
+        reason = _AFTER_LEAD.sub("", body[len(lead):]).rstrip("。.; ") if lead else ""
+        if not reason:
+            kept.append(sentence)
+            kept_kinds.append(sort)
+            continue
+        if lead not in placed:
+            placed[lead] = reason
+        elif reason not in placed[lead]:
+            placed[lead] += ("；" if re.search(r"[\u4e00-\u9fff]", reason) else "; ") + reason
+        cells = [f"{notes[r].get('sheet')}!{notes[r].get('address')}" for r in cause_refs.get(sentence, []) if r in notes and notes[r].get("sheet")]
+        sources[lead] = ", ".join(cells) if cells else sources.get(lead, "")
+    return kept, kept_kinds, placed, sources
+
+
+def items_without_reason(session: Any, kind: str, causes: Dict[str, str]) -> List[str]:
+    """The items of a page's schedule that have no reason beside them: no remark of the databook, no fixed tax sentence, no reason the writer found."""
+    from ..pptx.bridge_slides import item_schedule
+    bridge = (getattr(ensure_bridges(session), "bridges", None) or {}).get(kind)
+    if bridge is None:
+        return []
+    return [p["lead"] for p in item_schedule(bridge, str(getattr(session, "language", "") or ""), yi_from_of(session)) if p["type"] == "item" and not p.get("why") and p["lead"] not in causes]
+
+
 def without_repeats(session: Any, kind: str, passed: List[str], kinds: List[str]) -> Tuple[List[str], List[str]]:
     """(the sentences to put on the page, the ones left out). The brief asks for three sentences, the band, and then a sentence only for a reason a note of the evidence gives (a
     `cause`); the page lists every item itself. A sentence after the band is kept when it is a `cause` or quotes a figure the band and the schedule do not have, and left out when
@@ -257,7 +348,7 @@ def without_repeats(session: Any, kind: str, passed: List[str], kinds: List[str]
     kept, repeated = list(passed[:BAND_SENTENCES]), []
     for sentence, sort in zip(passed[BAND_SENTENCES:], kinds[BAND_SENTENCES:]):
         mine = figures(sentence)
-        if sort != "cause" and (not mine or all(any(same(m, s) for s in said) for m in mine)):
+        if sentence in kept or (sort != "cause" and (not mine or all(any(same(m, s) for s in said) for m in mine))):      # a sentence written twice is on the page once
             repeated.append(sentence)
         else:
             kept.append(sentence)
@@ -349,7 +440,7 @@ def commentary_with_schedule(session: Any, language: str = "") -> Dict[str, List
     from ..pptx.bridge_slides import item_schedule, _plan, _chinese
     language = language or str(getattr(session, "language", "") or "")
     for kind, bridge in located.bridges.items():
-        plan = _plan([], item_schedule(bridge, language, yi_from_of(session)), _chinese(language))
+        plan = _plan([], item_schedule(bridge, language, yi_from_of(session), (getattr(session, "bridge_causes", None) or {}).get(kind)), _chinese(language))
         out.setdefault(kind, []).extend("".join(run[0] for run in paragraph["runs"]) for paragraph in plan if paragraph["kind"] != "heading")
     return out
 
@@ -439,7 +530,7 @@ def append_to_deck(session: Any, deck_path: str, template_path: str, delivery: A
         try:
             from ..pptx.bridge_slides import append_bridge_slides
             added = append_bridge_slides(deck_path, template_path, located.bridges, language=language, project_name=project_name, commentary=commentary,
-                                         yi_from=yi_from_of(session))
+                                         yi_from=yi_from_of(session), causes=getattr(session, "bridge_causes", None))
         except Exception as exc:                                       # noqa: BLE001
             failed = f"{type(exc).__name__}: {exc}"[:200]
     for code, severity, message in findings_for(located, added, failed) + extra:

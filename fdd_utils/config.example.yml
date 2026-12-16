@@ -286,11 +286,11 @@ agent:
   #   sheet hides is drawn when a total above "other considerations" adds it (so the table adds up; BRIDGE_HIDDEN_ROWS_DRAWN says which), else it is only listed
   #   (BRIDGE_HIDDEN_ROWS). To go live on a machine, set this to true in that machine's config.yml; the tick box still decides per run.
   nav_qoe: false
-  # nav_qoe_yi_from: the amount in yuan from which the NAV and QoE pages write 亿元 (two decimals) and not 万元, as the team's pages do (4.27亿元 for 42,735万元, 2,400万元 stays 万元).
-  #   0 = never (what the pages did before). 100000000 is the team's reading. It changes the schedule of items under the table and the brief the writer is given; the
-  #   verifier reads 亿元 against the table's cells as it does for any account. With it set, a figure below 10,000 yuan is also written in whole yuan (87元, not 87.15元), as
-  #   the team writes it. Only read when nav_qoe is true.
-  nav_qoe_yi_from: 0
+  # nav_qoe_yi_from: not set here. The code's own default is 100000000 (the team's reading: 1.23亿元 for 12,300万元, 800万元 stays 万元, a figure below 10,000 yuan in whole yuan, 87元).
+  #   Write the key only to change it: 0 = never use 亿元 (what the pages did before 2026-12-16). Only read when nav_qoe is true.
+  # nav_qoe_research: not set here either. The code's default is true: the writer of a page is told which items of its table have no reason and may look for one in the databook
+  #   (search_notes files what it finds as a note a `cause` sentence may cite; map / grep / read / lookup show it where to look, in the tabs that break an item down), and a reason
+  #   that begins with an item's name and passes the verifier is written under that item. Write false to turn it off. Only read when nav_qoe is true.
   # repair_inference: a draft that passes only as an inference (a reason such as "主要因X所致" with no note behind it) goes back to the
   # writer ONCE, before the deck colours the sentence orange, to cite the note or leave the reason out; what comes back is taken as
   # it is. On (the verifier colours only what the writer could not settle); false restores the colour without the extra call.

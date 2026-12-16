@@ -322,7 +322,8 @@ class WorkSession:
                                repair_inference=F.repair_inference(self.config), judge_binding=F.judge_binding(self.config),
                                explore=F.explore(self.config), investigate=F.investigate_refusals(self.config),
                                inquiry_rounds=F.inquiry_rounds(self.config), inquiry_max=F.inquiry_max(self.config),
-                               research_rounds=F.research_rounds(self.config), research_hands=F.research_hands(self.config))
+                               research_rounds=F.research_rounds(self.config), research_hands=F.research_hands(self.config),
+                               research_pages=F.pages_research(self.config))
 
     def _start_strong(self, account: str) -> bool:
         return bool(account) and self.plan.get(self.source.resolve_account(account) or account) == "pro"
