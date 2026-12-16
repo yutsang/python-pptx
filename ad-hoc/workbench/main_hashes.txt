@@ -98,7 +98,7 @@ f75bbcb16a629c8e  ad-hoc/workbench/test_app_book.py
 cda039ee17153432  ad-hoc/workbench/test_baseline_snapshot.py
 3d022659b17e6e0b  ad-hoc/workbench/test_book.py
 33e51633531a0ef6  ad-hoc/workbench/test_bridge_contract.py
-695c6a8503234077  ad-hoc/workbench/test_bridges.py
+956692dcfd694d29  ad-hoc/workbench/test_bridges.py
 334b4912513b2b78  ad-hoc/workbench/test_buyside.py
 4fb3c7a8f756b2d8  ad-hoc/workbench/test_chat_lookup.py
 f3eddf98d7298f01  ad-hoc/workbench/test_claims.py
@@ -126,9 +126,9 @@ d34e1d085fb1f4f0  ad-hoc/workbench/test_import_audit.py
 1d7fff9d9c216fb7  ad-hoc/workbench/test_issue_cases.py
 af78c5a2d4947a16  ad-hoc/workbench/test_label_normalization.py
 95ae11f5df47ba68  ad-hoc/workbench/test_layout.py
-69f37d770209b5da  ad-hoc/workbench/test_nav_qoe_pages.py
+8133d4f2d3cbbb86  ad-hoc/workbench/test_nav_qoe_pages.py
 37d41039a1cd3ca0  ad-hoc/workbench/test_nav_qoe_toggle.py
-ec8d08aefd8ef544  ad-hoc/workbench/test_nav_qoe_write.py
+e23f23f403c56cd8  ad-hoc/workbench/test_nav_qoe_write.py
 4e2494cfea341188  ad-hoc/workbench/test_overview_unit.py
 8559748cbecc9904  ad-hoc/workbench/test_pages_compare.py
 1bedbbdb28031d4e  ad-hoc/workbench/test_privacy_check.py
@@ -150,7 +150,7 @@ af9a68824ad21a54  ad-hoc/workbench/test_tab_context.py
 e019b0fefebc400e  ad-hoc/workbench/test_text_transfer.py
 aeb8855218ccbc60  ad-hoc/workbench/test_ui_jobs.py
 1445790a8b9870df  ad-hoc/workbench/test_variants_build.py
-123d158ecd75c407  ad-hoc/workbench/test_verifier_corpus.py
+dc751e8df0197277  ad-hoc/workbench/test_verifier_corpus.py
 c4f388463da35639  ad-hoc/workbench/test_verify_update.py
 34ce76f9c6fb357a  ad-hoc/workbench/test_workbench_connectivity.py
 a4f16cef3853d792  ad-hoc/workbench/test_workspace.py
@@ -165,7 +165,7 @@ c631f436b6f4c19d  apply_private_settings.py
 727817ba1e46cdb2  deploy_check.py
 c9ce4e3cff2da97c  diagnose_capacity_gap.py
 9eb5d768f194fd76  diagnose_summary.py
-d9376226ef3a292f  fdd_agent.py
+fb1a01c106b29c14  fdd_agent.py
 57d4530adf1caec3  fdd_app.py
 5768771098a63e93  fdd_utils/__init__.py
 0b8891bce3cd7fc9  fdd_utils/agent/__init__.py
@@ -191,7 +191,7 @@ a84abc305c47f663  fdd_utils/agent/issues.py
 5304d9a04a1576cb  fdd_utils/agent/layout.py
 f2d44aa664d79241  fdd_utils/agent/layout_pass.py
 4430d127323d844d  fdd_utils/agent/lengths.py
-a054dd0dcfbd754a  fdd_utils/agent/nav_qoe.py
+0a51de51e330a92e  fdd_utils/agent/nav_qoe.py
 5daf4cdc4fa1e8c2  fdd_utils/agent/overview.py
 6338bc8c012670c8  fdd_utils/agent/overview_fit.py
 27515e486a1b488f  fdd_utils/agent/pages_compare.py
@@ -207,7 +207,7 @@ b18d9e9dae448643  fdd_utils/agent/summary.py
 fe479054420414aa  fdd_utils/agent/workspace.py
 08382465795c3f7e  fdd_utils/ai/__init__.py
 d6d242ee16686d92  fdd_utils/ai/bridge_contract.py
-ca35e6d35ef97f26  fdd_utils/ai/claims.py
+2637ed146cead53f  fdd_utils/ai/claims.py
 38d7f7c636d93cea  fdd_utils/ai/client.py
 4a3d10c245f82315  fdd_utils/ai/config.py
 0e3a673b077436f2  fdd_utils/ai/evidence_contract.py
@@ -221,13 +221,13 @@ d27c5fb6bc59717b  fdd_utils/ai/response_cache.py
 6d2f95bd7120fdcf  fdd_utils/keyword_registry.py
 fde28f980532695e  fdd_utils/mappings.yml
 317649501c10ada5  fdd_utils/pptx/__init__.py
-033662dc576c36a7  fdd_utils/pptx/bridge_slides.py
+56ef9d26ac8d9823  fdd_utils/pptx/bridge_slides.py
 b71afb9526021d8e  fdd_utils/pptx/exporters.py
 cc2fcd0decbee43b  fdd_utils/pptx/gen_measurement.py
-9d88dd2ca18ec915  fdd_utils/pptx/gen_packing.py
+62fb6fcf87274932  fdd_utils/pptx/gen_packing.py
 35e3615bcd5165da  fdd_utils/pptx/gen_splitting.py
 697b2c8d2b4789ff  fdd_utils/pptx/gen_summary.py
-b34cef689fe4442e  fdd_utils/pptx/gen_tables.py
+80e8ffc0334f0a1a  fdd_utils/pptx/gen_tables.py
 e6d9324c8a0af526  fdd_utils/pptx/generation.py
 bbde1d2c7ad2eaf8  fdd_utils/pptx/helpers.py
 178ffacebc603aef  fdd_utils/pptx/lineage.py
@@ -254,7 +254,7 @@ a380cad8f6129707  fdd_utils/usage_ledger.py
 85bde60bd3ef73df  fdd_utils/workbook/__init__.py
 3bdea9e88314c151  fdd_utils/workbook/analysis.py
 295763451eee1259  fdd_utils/workbook/authority.py
-94fa01c72f3fdb14  fdd_utils/workbook/bridges.py
+9cc1f3be8a8f2138  fdd_utils/workbook/bridges.py
 3e31102939cf0ce8  fdd_utils/workbook/databook.py
 c2af722b1e599803  fdd_utils/workbook/digest.py
 e9bb5da0eb5a5ab6  fdd_utils/workbook/entity.py

@@ -23,18 +23,19 @@ _BRIEF = {
         "QoE": ("这是盈利质量分析（QoE）页的评论，表格已在页面上，数字全部来自databook里的那张表。表的结构：从报告的EBITDA出发，加上管理层判断的各项调整，得到调整后的EBITDA，"
                 "表末的“其他考虑事项”只列出、不计入合计。写法：你写的前三句会放在页面顶部作摘要，各项明细由页面自己列在表格旁边，所以前三句按这个顺序写："
                 "第一句写最后的合计在每个期间的金额，称呼它时用证据totals里的name，即表里该行的完整名称（表里有两个名称相近的合计行时，如示意性调整后与正常化调整后，不要把其中一个简写成“调整后EBITDA”），每个金额紧跟在它自己的期间后面；"
-                "第二句写表里与它对应的那一行比率（如EBITDA率）在每个期间的数值，每一行比率单独写一句，不要把两行比率写在同一句，每个比率引用证据里它自己的D，不要自己算比率，也不要写表里没有的比率；"
-                "第三句写示意性会计调整和正常化调整包括哪些项目，只写表里这两部分的项目名称，不写小计和合计，不写金额。"
-                "三句之后不要再写表里已有的金额、比率或变动；只有证据的notes里有原因或背景时，才另写一句并引用该note。"
+                "第二句只写一行比率：名称里带有第一句那个合计的名称的那一行（合计叫“X”，就写“X率”或“X%”那一行）在每个期间的数值，引用证据里它自己的D；表里其他口径的比率行（名称里没有这个合计的名称的）一律不写，即使它们也叫EBITDA率；不要自己算比率，也不要写表里没有的比率；"
+                "第三句写示意性会计调整和正常化调整包括哪些项目，只写表里这两部分的项目名称，不写小计和合计，不写金额，也不说哪个项目属于哪一部分、各部分之间是什么关系。"
+                "“其他考虑事项”下的项目只列示，不是调整，也不在任何合计里：任何一句都不要把它们称作调整、调减或扣减项，也不要说它们影响了哪个合计。"
+                "只写这三句，到此为止（表里已有的金额、比率、变动、各项的关系都不要再写）；只有证据的notes里有原因或背景时，才另写一句并引用该note。"
                 "无论哪一句：涉及两个期间时，每个金额紧跟在它自己的期间后面，只属于某一期的调整项单独写一句并写明期间；调整项的方向用“调增”“调减”，同一句里各项方向必须一致，方向不同的分句写；"
                 "描述变动时只写表内各项的变化，不要用“由于”“因为”“主要由于”这类原因用语；"
                 "表里每个有附注编号的项目，页面会另外逐项列出各期金额，所以任何一句都不要写这些项目的金额，也不要写“其他考虑事项”里的项目。"),
         "NAV": ("这是净资产（NAV）页的评论，表格已在页面上，数字全部来自databook里的那张表。表的结构：从管理层账面净资产出发，加上各项调整，得到调整后的净资产，"
                 "表末的“其他考虑事项”只列出、不计入合计。写法：你写的前三句会放在页面顶部作摘要，各项明细由页面自己列在表格旁边，所以前三句按这个顺序写："
                 "第一句写我方基于管理层账面净资产提出了哪些示意性调整，只写表里调整部分的项目名称，不写小计，不写金额；"
-                "第二句写最新日期调整后的净资产，并说明它由账面净资产加调整而来；证据permissions里某期的why写明画出的各行加起来与合计略有差额时，这些行只是“主要调整”：写“主要调整包括”，不要写“经A、B后得出”，也不要把它们的和说成调整的全部；"
-                "第三句写建议贵方考虑哪些其他考虑事项，只写表里“其他考虑事项”下的项目名称，不写金额。"
-                "三句之后不要再写表里已有的金额或变动；只有证据的notes里有原因或背景时，才另写一句并引用该note。"
+                "第二句写最新日期调整后的净资产，并说明它由账面净资产加调整而来；证据permissions里某期的why写明画出的各行加起来与合计略有差额时，这些行只是“主要调整”：写“主要调整包括”，不要写“经A、B后得出”，也不要写“经上述调整后得出”这类把前一句的几项说成全部调整的话，也不要把它们的和说成调整的全部；"
+                "第三句写建议贵方考虑哪些其他考虑事项，只写表里“其他考虑事项”下的项目名称，名称照表里原样写（名称开头的“调减”“调增”也是名称的一部分），不写金额。"
+                "只写这三句，到此为止（表里已有的金额、变动都不要再写）；只有证据的notes里有原因或背景时，才另写一句并引用该note。"
                 "无论哪一句：涉及两个日期时，每个金额紧跟在它自己的日期后面；调整项的方向用“调增”“调减”，同一句里各项方向必须一致，方向不同的分句写；"
                 "表里每个有附注编号的项目，页面会另外逐项列出各期金额，所以任何一句都不要写这些项目的金额。"),
         "rule": ("调整的原因、背景和管理层的看法，只在证据的notes里有（包括kind为person_remark的使用者说明）时才写，并引用该note；没有就写进unresolved，不要推测。"
@@ -49,10 +50,13 @@ _BRIEF = {
                 "so write those three in this order: the first gives the last total's amount in every period, calling it by the `name` the evidence's totals give, the full name "
                 "of its row in the table (when two totals have similar names, such as the illustratively adjusted and the normalised EBITDA, never shorten either to 'adjusted "
                 "EBITDA'), each amount right after its own period; the second gives the ratio row of the table that goes with it (an EBITDA margin) for every period, "
-                "write each ratio row in a sentence of its own and never put two ratio rows in one sentence, each ratio citing its own D of the evidence; do not work out a ratio "
-                "yourself and do not write one the table does not have; the third says which items the illustrative accounting adjustments and the normalisation adjustments "
-                "contain, by the names the table gives them, with no subtotal, no total and no amount. After those three do not write again an amount, ratio or movement the table "
-                "already has; write a further sentence only when a note of the evidence gives a reason or background, and cite that note. In any sentence: when it names two "
+                "write only the one ratio row whose name contains the name of the first sentence's total (a total called 'X' goes with the row 'X margin' or 'X %'), citing its own D of the "
+                "evidence; never write another basis of ratio of the table, even when it is also called an EBITDA margin; do not work out a ratio yourself and do not write one the table "
+                "does not have; the third says which items the illustrative accounting adjustments and the normalisation adjustments "
+                "contain, by the names the table gives them, with no subtotal, no total and no amount, and without saying which item belongs to which part or how the parts relate. "
+                "The items under 'other considerations' are only listed: they are not adjustments and are in no total, so no sentence calls them adjustments, reductions or "
+                "deductions or says which total they affect. Write those three sentences and stop (do not write again an amount, ratio, movement or relation the table already "
+                "has); write a further sentence only when a note of the evidence gives a reason or background, and cite that note. In any sentence: when it names two "
                 "periods put each amount right after its own period, and write an adjustment that belongs to one period as a sentence of its own naming that period; give the "
                 "direction of adjustments as an increase or a decrease only when every item of the sentence moves the same way, and write items that move differently in separate "
                 "sentences; when describing a change, only describe the changes of the items of the table and do not use 'because', 'due to' or 'mainly owing to'; every item of "
@@ -64,9 +68,10 @@ _BRIEF = {
                 "so write those three in this order: the first says which illustrative adjustments we propose to management's net assets, by the names of the table's adjustment "
                 "lines only, with no subtotal and no amount; the second gives the adjusted net assets at the latest date and that they are management's net assets plus "
                 "adjustments (when a period's `why` under permissions says the lines drawn do not quite add up to the total, they are only 'the main adjustments': write "
-                "'the main adjustments include', never 'after A and B', and never give their sum as all of the adjustments); the third says which other considerations we suggest "
-                "the reader weighs, by the names of the items under 'other considerations' only, with no amount. After those three do not write again an amount or movement the "
-                "table already has; write a further sentence only when a note of the evidence gives a reason or background, and cite that note. In any sentence: when it names two "
+                "'the main adjustments include', never 'after A and B', never 'after the adjustments above' (as if the lines just named were all of them), and never give their sum as all "
+                "of the adjustments); the third says which other considerations we suggest the reader weighs, by the names of the items under 'other considerations' only, written "
+                "as the table writes them (a name that begins with 'reduction of' or 'addition of' keeps those words), with no amount. Write those three sentences and stop (do not "
+                "write again an amount or movement the table already has); write a further sentence only when a note of the evidence gives a reason or background, and cite that note. In any sentence: when it names two "
                 "dates put each amount right after its own date; give the direction of adjustments as an increase or a decrease only when every item of the sentence moves the same "
                 "way, and write items that move differently in separate sentences; every item of the table that has a note number is listed by the page itself with its figures "
                 "for each period, so no sentence gives the amount of such an item."),
@@ -299,6 +304,22 @@ def deck_outline(deck_path: str) -> List[str]:
                     chars += len(shape.text_frame.text.strip())
         lines.append(f"  slide {number}: {title or '(no title)'} | commentary {chars} characters | {tables} table(s)")
     return lines
+
+
+def commentary_with_schedule(session: Any, language: str = "") -> Dict[str, List[str]]:
+    """{kind: what the page says in words}: the writer's sentences that passed (commentary_from) and the paragraphs of the schedule the page lists itself beside them
+    (bridge_slides.item_schedule, the databook's own figures and remarks). What a reader finds on the page, which is what it is held against the team's report with: the run
+    of 2026-12-16 counted 8 of 19 of the report's figures where the page, schedule included, quoted 11, because only the writer's sentences were read."""
+    session = session_of(session)
+    sentences, _findings = commentary_from(session)
+    out: Dict[str, List[str]] = {kind: list(lines) for kind, lines in sentences.items()}
+    located = ensure_bridges(session)
+    from ..pptx.bridge_slides import item_schedule, _plan, _chinese
+    language = language or str(getattr(session, "language", "") or "")
+    for kind, bridge in located.bridges.items():
+        plan = _plan([], item_schedule(bridge, language, yi_from_of(session)), _chinese(language))
+        out.setdefault(kind, []).extend("".join(run[0] for run in paragraph["runs"]) for paragraph in plan if paragraph["kind"] != "heading")
+    return out
 
 
 def deck_pages_text(deck_path: str, count: int) -> Tuple[List[str], int]:

@@ -49,7 +49,7 @@ def inject(path, cached):
             z.writestr(n, data)
 
 
-def build(path, *, qoe_name="Tab C", nav_name="Tab D", check_value=0, second_qoe=False, with_tables=True, remark=""):
+def build(path, *, qoe_name="Tab C", nav_name="Tab D", check_value=0, second_qoe=False, with_tables=True, remark="", header_remark=""):
     wb = Workbook()
     fin = wb.active
     fin.title = "Financials"
@@ -63,7 +63,7 @@ def build(path, *, qoe_name="Tab C", nav_name="Tab D", check_value=0, second_qoe
     if with_tables:
         q = wb.create_sheet(qoe_name)
         cached[len(wb.sheetnames)] = {}
-        fill_qoe(q, cached[len(wb.sheetnames)], check_value, remark)
+        fill_qoe(q, cached[len(wb.sheetnames)], check_value, remark, header_remark)
         n = wb.create_sheet(nav_name)
         cached[len(wb.sheetnames)] = {}
         fill_nav(n, cached[len(wb.sheetnames)])
@@ -81,8 +81,11 @@ def put(ws, store, coord, formula, value):
     store[coord] = value
 
 
-def fill_qoe(ws, store, check_value, remark=""):
+def fill_qoe(ws, store, check_value, remark="", header_remark=""):
     ws["B2"] = "Quality of earnings"
+    if header_remark:
+        ws["G3"] = "Management comments"                                    # a column title above the first figures: it is not a remark
+        ws["B13"], ws["G13"] = "Other cut-off effects", header_remark       # a label with no figure, a remark to the right of it, below the first figures (a real databook has this)
     if remark:
         ws["G6"], ws["G7"] = remark, "ok"                     # a column to the right of the periods: a remark of the databook, and a stray short mark that is not one
     ws["C3"] = "Note"

@@ -249,6 +249,17 @@ def item_schedule(bridge: Any, language: str = "english", yi_from: float = 0) ->
             continue
         if row.kind == "header" and not any(v is not None for v in row.values.values()) and not (row.texts or {}):
             section, opened = row, False
+            said = (getattr(row, "remark", "") or "").strip()
+            if said:
+                # a label-only row that has a remark of the databook's beside it (the reader only keeps one below the first figures): the label as a heading and the
+                # remark under it, as written. A real databook has this under its items (其他潜在截止性调整, 2026-12-16), and the page showed neither.
+                unit = "" if chinese or unit_said or not getattr(bridge, "unit", "") else f" ({bridge.unit})"
+                unit_said = unit_said or bool(unit)
+                out.append({"type": "heading", "no": "", "lead": section.label + unit, "text": ""})
+                if section.row == heading_of_considerations:
+                    out.append({"type": "note", "no": "", "lead": "", "text": _NOT_SUMMED["zh" if chinese else "en"]})
+                out.append({"type": "note", "no": "", "lead": "", "text": said, "italic": False, "remark": True})
+                opened = True
             continue
         if section is None or row.kind in ("blank", "check", "header"):
             continue
@@ -318,7 +329,7 @@ def _plan(model_lines: Sequence[str], schedule: Sequence[Dict[str, str]], chines
         if kind == "heading":
             plan.append({"kind": kind, "runs": [(part["lead"], True, False)], "marL": 0.0, "hang": 0.0, "name": part["lead"], "nobullet": True})
         elif kind == "note":
-            plan.append({"kind": kind, "runs": [(part["text"], False, True)], "marL": 0.0, "hang": 0.0, "name": part["text"][:24], "nobullet": True})
+            plan.append({"kind": kind, "runs": [(part["text"], False, part.get("italic", True))], "marL": 0.0, "hang": 0.0, "name": part["text"][:24], "nobullet": True})
         elif kind == "item":
             runs = [(_number_prefix(part["no"]) + part["lead"], True, False), (sep + part["text"], False, False)]
             if part.get("why"):
@@ -660,7 +671,7 @@ def append_bridge_slides(deck_path: str, template_path: str, bridges: Dict[str, 
         added.append({"kind": kind, "slide": slides[0], "slides": slides, "pages": len(pages), "rows": drawn["rows"], "hidden_with_figures": [r.label for r in hidden],
                       "hidden_drawn": [r.label for r in bridge.rows if r.row in also_drawn],
                       "commentary_pending": not lines, "too_many_rows": drawn["rows"] > MAX_ROWS_ON_A_PAGE,
-                      "schedule_items": sum(1 for part in schedule if part["type"] == "item"), "remark_items": sum(1 for part in schedule if part["type"] == "item" and part.get("remark")), "left_out": left_out})
+                      "schedule_items": sum(1 for part in schedule if part["type"] == "item"), "remark_items": sum(1 for part in schedule if part["type"] in ("item", "note") and part.get("remark")), "left_out": left_out})
     if added:
         deck.save(str(deck_path))
     return added

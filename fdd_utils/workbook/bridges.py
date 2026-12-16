@@ -473,8 +473,11 @@ def read_bridge(path: str, sheet: str, kind: str, top: Optional[int] = None, bot
         note = _text(rv[note_idx]) if 0 <= note_idx < len(rv) else ""
         row_styles = styles[i] if i < len(styles) else []
         style = dict(row_styles[label_idx]) if label_idx < len(row_styles) else {}
+        # A row with a label and no figures counts too (a real databook has a long remark beside a label-only row under its items, 2026-12-16), but only below the
+        # first row with figures: above it the text to the right is a column title, not a remark.
+        remarkable = kind_of in ("line", "subtotal") or (kind_of == "header" and i > first_numeric and bool(label))
         beside = " ".join(dict.fromkeys(_text(rv[c]) for c in range(max(value_idx) + 1, len(rv)) if c != note_idx and isinstance(rv[c], str) and len(_text(rv[c])) >= 4
-                                        and not _CHECK.search(_text(rv[c])))) if kind_of in ("line", "subtotal") else ""
+                                        and not _CHECK.search(_text(rv[c])))) if remarkable else ""
         out.append(BridgeRow(number, label, note, vals, fms, fmts, words, refs, kind_of, number in hidden, style, beside))
     while out and out[-1].kind == "blank":
         out.pop()

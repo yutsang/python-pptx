@@ -138,6 +138,14 @@ def _nav_with_a_listed_premium_and_small_items():
     return BC.build_bridge_contract(bridge("NAV", rows=rows, periods={"D": "2025-07-31"}), "NAV")
 
 
+def _nav_whose_lines_are_called_reductions():
+    """The same NAV with the lines named as the real databook names them: 调减固定资产账面价值, 调减长期待摊费用 (the page's schedule draws "2. 调减固定资产账面价值")."""
+    rows = [row(4, "Net assets per management", (313468,)), row(5, "Adjustments", (None,), "header"), row(6, "Impairment of receivables", (-4118,)),
+            row(7, "Cut-off of taxes", (-216,)), row(8, "Adjusted net assets", (309134,), "subtotal"), row(9, "Other considerations", (None,), "header"),
+            row(10, "目标物业的溢价", (278278,)), row(11, "调减固定资产账面价值", (-0.116,)), row(12, "调减长期待摊费用", (-962,))]
+    return BC.build_bridge_contract(bridge("NAV", rows=rows, periods={"D": "2025-07-31"}), "NAV")
+
+
 def _qoe_with_two_adjustments_of_one_size_and_opposite_signs():
     """The real QoE's: an impairment of 411.8万元 and the same sum added back, and a cut-off of 43.2万元, so that the amount alone does not say which line a word is on."""
     rows = [row(4, "报告EBITDA", (11117,)), row(5, "调整", (None,), "header"), row(6, "计提应收账款坏账减值", (-4118,)), row(7, "还原无法收回的租户租金及物管费", (4118,)),
@@ -158,6 +166,7 @@ FIXTURES = {
     "qoe_ratios": lambda: BC.build_bridge_contract(bridge(rows=interleaved_rows()), "QoE"),
     "qoe_named_total": lambda: BC.build_bridge_contract(bridge(rows=_qoe_with_a_named_total()), "QoE"),
     "nav_listed": _nav_with_a_listed_premium_and_small_items,
+    "nav_named_reductions": _nav_whose_lines_are_called_reductions,
     "qoe_opposite_twins": _qoe_with_two_adjustments_of_one_size_and_opposite_signs,
     "qoe_ratio_that_is_not_its_inputs": lambda: BC.build_bridge_contract(bridge(rows=_qoe_with_a_wrong_ratio()), "QoE"),
     "tax": _tax,
@@ -345,6 +354,14 @@ CASES = [
          (("fact", "2025-07-31", "固定资产账面价值"), ("fact", "2025-07-31", "长期待摊费用")), ["2025-07-31"], refused("DIRECTION_UNSUPPORTED")),
     case("a_reduction_word_with_no_line_named", R_PAGES, "nav_listed", "截至2025年7月31日，表末“其他考虑事项”列示的项目中，调减116元。",
          (("fact", "2025-07-31", "固定资产账面价值"),), ["2025-07-31"], refused("DIRECTION_UNSUPPORTED")),
+    # the lines are CALLED 调减固定资产账面价值 and 调减长期待摊费用: a sentence that only lists them by name (the NAV band's third sentence, refused DIRECTION_UNSUPPORTED on the
+    # company machine, 2026-12-15, and left out of the page) says no direction; a word that is not the start of a line's own name is a claim and is checked as before
+    case("lines_listed_by_names_that_begin_with_a_direction_word", R_PAGES, "nav_named_reductions",
+         "截至2025年7月31日，表末“其他考虑事项”包括目标物业的溢价、调减固定资产账面价值、调减长期待摊费用。",
+         (("fact", "2025-07-31", "目标物业的溢价"), ("fact", "2025-07-31", "调减固定资产账面价值"), ("fact", "2025-07-31", "调减长期待摊费用")), ["2025-07-31"], verified()),
+    case("a_name_whose_direction_word_is_the_other_one", R_PAGES, "nav_named_reductions",
+         "截至2025年7月31日，表末“其他考虑事项”包括目标物业的溢价、调增固定资产账面价值、调减长期待摊费用。",
+         (("fact", "2025-07-31", "目标物业的溢价"), ("fact", "2025-07-31", "调减固定资产账面价值"), ("fact", "2025-07-31", "调减长期待摊费用")), ["2025-07-31"], refused("DIRECTION_UNSUPPORTED")),
     case("adjustments_of_both_signs_each_word_on_its_line", R_PAGES, "qoe_ratios",
          "2024年度调增Impairment of receivables 1.0万元，调增Cut-off accruals 2.0万元，调减Other accounting adjustment 0.5万元。",
          (("fact", QP24, "Impairment of receivables"), ("fact", QP24, "Cut-off accruals"), ("fact", QP24, "Other accounting adjustment")), [QP24], verified()),

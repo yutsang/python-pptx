@@ -519,6 +519,25 @@ class Drawing(unittest.TestCase):
         self.assertIn("BRIDGE_ITEM_REMARKS_SHOWN", codes)
         self.assertIn("1 item(s)", codes["BRIDGE_ITEM_REMARKS_SHOWN"])
 
+    def test_a_remark_beside_a_label_with_no_figure_is_shown_under_its_label_but_a_column_title_is_not(self):
+        """2026-12-16, the paid run on a real databook: a label-only row below the items ("其他潜在截止性调整") has a long remark in a column to the right, which the trace probe
+        found and the page did not show, because only rows with figures were asked for a remark. Now the label is a heading and the remark is under it as written; text to the
+        right of a row above the first figures (a column title) is still not a remark."""
+        said = "Cut-off errors were identified from the ledger only, so their total effect on EBITDA cannot be estimated."
+        book = build(os.path.join(self.dir, "headremark.xlsx"), header_remark=said)
+        located = B.locate(book)
+        rows = {r.label: r for r in located.bridges["QoE"].rows}
+        self.assertEqual(rows["Other cut-off effects"].remark, said)
+        self.assertEqual(rows["Quality of earnings"].remark if "Quality of earnings" in rows else "", "")
+        schedule = BS.item_schedule(located.bridges["QoE"], "english")
+        at = next(i for i, p in enumerate(schedule) if p["type"] == "heading" and p["lead"].startswith("Other cut-off effects"))
+        self.assertEqual((schedule[at + 1]["type"], schedule[at + 1]["text"], schedule[at + 1].get("remark")), ("note", said, True))
+        self.assertFalse(any("Management comments" in str(p.get("text")) for p in schedule), "a column title is no remark")
+        shutil.copy(self.template, self.deck)
+        added = BS.append_bridge_slides(self.deck, self.template, located.bridges, language="english")
+        self.assertEqual(added[0]["remark_items"], 1)
+        self.assertIn(said, "\n".join(p.text for p in self.paragraphs(1)))
+
     def test_the_trace_probe_says_where_else_an_items_figure_and_words_are_and_what_stands_beside_the_table(self):
         """`probe_bridges.py <book> --trace` (2026-12-15, "原因我们能够从data内归因吗"): the free way to find out, on the machine that has the book, whether a cause of an item is in the
         databook: the text beside and under the table, the cell comments, the cells of other tabs that hold the item's figure (with the text of their row: a counterparty, an age), the
@@ -708,6 +727,20 @@ class Switches(unittest.TestCase):
         self.assertFalse(F.nav_qoe({"agent": {}}))
         self.assertTrue(F.nav_qoe({"agent": {"nav_qoe": True}}))
         self.assertRegex((ROOT / "fdd_utils" / "config.example.yml").read_text(encoding="utf-8"), r"(?m)^\s*nav_qoe:\s*false")
+
+    def test_what_the_page_says_in_words_includes_the_schedule_it_lists_itself(self):
+        """2026-12-16: the figures of the team's report were counted against the writer's sentences alone, so the page that quoted 11 of 19 (schedule included) was reported
+        as 8 of 19 once the band stopped repeating the table. `commentary_with_schedule` is what a reader finds on the page: the sentences that passed, then the schedule's
+        paragraphs, in the language of the run."""
+        session = self.session()
+        words = NQ.commentary_with_schedule(session, "english")
+        self.assertEqual(sorted(words), ["NAV", "QoE"], "no sentence of the writer, and the schedule is still the page's words")
+        self.assertTrue(any(line.startswith("1. Impairment of receivables: FY1: (40); FY2: 10; YTD: 5") for line in words["QoE"]), words["QoE"])
+        self.assertFalse(any(line == "Illustrative accounting adjustments" for line in words["QoE"]), "a heading says nothing a figure could be held against")
+        self.assertIn("3. Non-recurring revenue: FY1: (25); YTD: 10", words["QoE"])
+        session.contracts, session.candidates = {}, {}
+        session.candidates["__QoE__"] = SimpleNamespace(claims=[], outcome={}, source_version="v1")
+        self.assertEqual(NQ.commentary_with_schedule(session, "english")["QoE"], words["QoE"], "a draft with no sentence adds none")
 
     def test_both_switches_on_gives_two_pages_and_their_findings(self):
         added, decision = self.run_it(self.session())

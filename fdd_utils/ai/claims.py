@@ -1248,6 +1248,21 @@ def _adjustment_words_bound(text: str, bound: List[Tuple[Dict[str, Any], Dict[st
     return out
 
 
+def _mask_adjustment_names(text: str, labels: Iterable[Any]) -> str:
+    """The sentence with the 调增/调减 that begin the name of a line of the table written out as that name masked ("〇〇"), so they are read as the name they are. The NAV of a
+    real databook has lines called 调减固定资产账面价值 and 调减长期待摊费用, and a sentence that only lists the considerations by name ("包括目标物业的溢价、调减固定资产账面价值、
+    调减长期待摊费用") was refused DIRECTION_UNSUPPORTED: no movement backs a direction that is only in a name (company machine, 2026-12-15). A word that is not the start of a
+    line's own name stays: 调增固定资产账面价值, where the line is called 调减固定资产账面价值, is a claim and is checked as before. The amount is checked by its own rule."""
+    out = text
+    for label in sorted({_bare(x) for x in labels if x}, key=len, reverse=True):
+        lead = re.match(r"调增|调减", label)
+        if not lead or len(label) - len(lead.group(0)) < 2:
+            continue
+        for found in re.finditer(re.escape(label), out):
+            out = out[:found.start()] + "〇" * len(lead.group(0)) + out[found.start() + len(lead.group(0)):]
+    return out
+
+
 def verify_directions(text: str, line_names: List[str], amount_truths: List[Dict[str, Any]],
                       share_truths: List[Dict[str, Any]],
                       percent_kinds: Optional[List[Tuple[int, str]]] = None,
@@ -2564,7 +2579,10 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
                    for a in re.split(r"[、,，]", m.group(1)) if a.strip()}
         counter |= {str(f.get("from_account")) for f in contract.facts if f.get("from_account")}
         counter = sorted((a.strip() for a in counter if a.strip() and a.strip() != account), key=len, reverse=True)
-        for finding in verify_directions(text, line_names, amount_truths, direction_shares, percent_kinds, note_signs, counter):
+        direction_text = text
+        if str(contract.statement_type or "") in ("IS_BRIDGE", "BS_BRIDGE"):
+            direction_text = _mask_adjustment_names(text, [f.get("line") for f in contract.facts])
+        for finding in verify_directions(direction_text, line_names, amount_truths, direction_shares, percent_kinds, note_signs, counter):
             {"failed": fail, "review": review}[finding[0]](*finding[1:])
     for d in cited_derived:
         if d.get("kind") == KIND_MOVEMENT and not d.get("valid", True) and not any(f.code == "MOVEMENT_NOT_PERMITTED" for f in findings):

@@ -538,7 +538,7 @@ def _original_lines(args, work):
     if not getattr(args, "original", None):
         return []
     from fdd_utils.agent import nav_qoe as NQ, pages_compare as PC
-    sentences, _ = NQ.commentary_from(work.source)
+    sentences = NQ.commentary_with_schedule(work.source)        # the page's words in full: the writer's sentences and the schedule it lists itself
     return [RULE] + PC.compare_lines(args.original, sentences)
 
 
@@ -671,9 +671,10 @@ def _pages_runs(args, first, make_work) -> int:
         if bar is not None:
             bar.update(1)
         sentences, _findings = NQ.commentary_from(work.source)
+        page_words = NQ.commentary_with_schedule(work.source)
         books = work.shared.summary()
         left = [line for line in NQ.left_out_lines(work.source) if " not on the page: " in line]
-        found = [(kind, raw, quoted) for kind, raw, quoted in (PC.figure_hits(original, sentences) if original and os.path.isfile(original) else [])]
+        found = [(kind, raw, quoted) for kind, raw, quoted in (PC.figure_hits(original, page_words) if original and os.path.isfile(original) else [])]
         for kind, raw, quoted in found:
             hits.setdefault((kind, raw), [0, 0])
             hits[(kind, raw)][0] += 1 if quoted else 0

@@ -607,12 +607,36 @@ class Asked(unittest.TestCase):
         self.assertIn("每个期间", NQ.request_for("QoE", "Chi"))
         self.assertIn("in every period", NQ.request_for("QoE", "Eng"))
 
-    def test_the_qoe_brief_asks_for_the_stated_ratio_as_a_sentence_of_its_own_and_the_nav_brief_does_not(self):
-        """First real run (Flash, 2026-12-15): three sentences about the latest period and none about the margin the table states, because the brief only said to quote it."""
-        self.assertIn("每一行比率单独写一句", NQ.request_for("QoE", "Chi"))
-        self.assertIn("不要把两行比率写在同一句", NQ.request_for("QoE", "Chi"))
-        self.assertIn("write each ratio row in a sentence of its own", NQ.request_for("QoE", "Eng"))
-        self.assertIn("never put two ratio rows in one sentence", NQ.request_for("QoE", "Eng"))
+    def test_the_qoe_brief_asks_for_the_one_ratio_row_of_the_total_and_the_nav_brief_asks_for_none(self):
+        """First real run (Flash, 2026-12-15): three sentences about the latest period and none about the margin the table states, because the brief only said to quote it. It
+        then asked for every ratio row, one sentence each; the run of 2026-12-16 on the company's databook wrote three ratio sentences and the first two were the margins of
+        another basis (the band gave the margins of two other totals and not that of the total the first sentence names). Now one row: the one that carries
+        the total's name."""
+        zh, en = NQ.request_for("QoE", "Chi"), NQ.request_for("QoE", "Eng")
+        self.assertIn("第二句只写一行比率", zh)
+        self.assertIn("名称里带有第一句那个合计的名称", zh)
+        self.assertIn("其他口径的比率行", zh)
+        self.assertNotIn("每一行比率单独写一句", zh)
+        self.assertIn("write only the one ratio row whose name contains the name of the first sentence's total", en)
+        self.assertIn("never write another basis of ratio", en)
+        self.assertNotIn("a sentence of its own and never put two ratio rows", en)
+
+    def test_both_briefs_stop_at_three_sentences_and_do_not_call_the_other_considerations_adjustments(self):
+        """The same run: the box carried a structure sentence ("正常化调整在示意性调整基础上进一步考虑潜在税务风险") and one that called a consideration "正常化调整中的扣减项",
+        both false (the considerations are listed and are in no total), and the NAV said "经上述调整后得出" after naming two of the adjustments."""
+        zh, en = NQ.request_for("QoE", "Chi"), NQ.request_for("QoE", "Eng")
+        self.assertIn("只写这三句，到此为止", zh)
+        self.assertIn("不要把它们称作调整、调减或扣减项", zh)
+        self.assertIn("也不说哪个项目属于哪一部分", zh)
+        self.assertIn("Write those three sentences and stop", en)
+        self.assertIn("they are not adjustments and are in no total", en)
+        nav_zh, nav_en = NQ.request_for("NAV", "Chi"), NQ.request_for("NAV", "Eng")
+        self.assertIn("只写这三句，到此为止", nav_zh)
+        self.assertIn("经上述调整后得出", nav_zh)
+        self.assertIn("名称开头的“调减”“调增”也是名称的一部分", nav_zh)
+        self.assertIn("Write those three sentences and stop", nav_en)
+        self.assertIn("after the adjustments above", nav_en)
+        self.assertIn("主要调整包括", nav_zh, "the older rule stays")
 
     def test_the_qoe_brief_tells_the_writer_to_describe_a_change_and_not_to_give_a_reason_it_has_no_note_for(self):
         """Second real run (Flash): a sentence explaining the fall of adjusted EBITDA 'mainly because' of two items of the table was refused as a reason nothing supports
