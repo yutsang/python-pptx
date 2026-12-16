@@ -202,6 +202,7 @@ def commentary_from(session: Any) -> Tuple[Dict[str, List[str]], List[tuple]]:
             continue
         verdicts = (candidate.outcome or {}).get("verdicts") or []
         passed: List[str] = []
+        kinds: List[str] = []
         left_out: List[Tuple[str, List[str]]] = []
         needs: List[str] = []
         for claim, verdict in zip(candidate.claims, verdicts):
@@ -210,11 +211,17 @@ def commentary_from(session: Any) -> Tuple[Dict[str, List[str]], List[tuple]]:
                 continue
             if verdict.get("verdict") == "verified":
                 passed.append(text)
+                kinds.append(str(claim.get("kind") or ""))
                 continue
             codes = [f.get("code") for f in verdict.get("findings") or [] if f.get("severity") in ("failed", "review")]
             left_out.append((text, codes))
             if "CAUSE_UNSUPPORTED" in codes:
                 needs.append(text)
+        passed, repeated = without_repeats(session, kind, passed, kinds)
+        if repeated:
+            from ..pptx.bridge_slides import BAND_SENTENCES
+            findings.append(("BRIDGE_SENTENCES_REPEAT_PAGE", "info", f"the {kind} page: {len(repeated)} sentence(s) after the first {BAND_SENTENCES} say only figures that the band or the "
+                             "schedule beside the table already has, so they are left out of the page: " + " | ".join(t[:90] for t in repeated[:3])))
         if passed:
             commentary[kind] = passed
         if needs:
@@ -230,6 +237,34 @@ def commentary_from(session: Any) -> Tuple[Dict[str, List[str]], List[tuple]]:
         if passed and any(n.get("origin") == "person" for n in contract.notes):
             findings.append(("BRIDGE_PERSON_REMARK", "info", f"the {kind} page has a person's remark in its evidence: a sentence that cites it rests on the person's word, not on the databook"))
     return commentary, findings
+
+
+#: kinds of a sentence that state figures and nothing else: only these can be a repeat. A `cause` carries a reason and stays whatever figures it quotes.
+_FIGURE_KINDS = ("amount", "movement", "share", "sum", "difference", "annualized", "ratio")
+
+
+def without_repeats(session: Any, kind: str, passed: List[str], kinds: List[str]) -> Tuple[List[str], List[str]]:
+    """(the sentences to put on the page, the ones left out): a sentence after the band whose figures are all figures the band or the schedule already says, to the digits it
+    writes, says nothing the page does not. The run of 2026-12-16 on the real QoE put the writer's fourth sentence (the tax exposure of each period, "仅列示不计入合计")
+    above the schedule, whose seventh item says the same three figures: the brief asks for three sentences and a model wrote a fourth. A sentence with no figure, one with
+    a figure the page does not have, and a `cause` are kept. Only the amounts the page writes in the same unit match, so an English page is left as it is."""
+    from ..pptx.bridge_slides import BAND_SENTENCES, item_schedule
+    from .pages_compare import figures, same
+    bridge = (getattr(ensure_bridges(session), "bridges", None) or {}).get(kind)
+    if bridge is None or len(passed) <= BAND_SENTENCES:
+        return passed, []
+    language = str(getattr(session, "language", "") or "")
+    said = figures(" ".join(passed[:BAND_SENTENCES]))
+    for part in item_schedule(bridge, language, yi_from_of(session)):
+        said += figures(" ".join(str(part.get(key) or "") for key in ("lead", "text", "why")))
+    kept, repeated = list(passed[:BAND_SENTENCES]), []
+    for sentence, sort in zip(passed[BAND_SENTENCES:], kinds[BAND_SENTENCES:]):
+        mine = figures(sentence)
+        if sort in _FIGURE_KINDS and mine and all(any(same(m, s) for s in said) for m in mine):
+            repeated.append(sentence)
+        else:
+            kept.append(sentence)
+    return kept, repeated
 
 
 def left_out_lines(session: Any) -> List[str]:
@@ -376,6 +411,9 @@ def findings_for(located: Any, added: List[Dict[str, Any]], failed: str = "") ->
         if page.get("remark_items"):
             out.append(("BRIDGE_ITEM_REMARKS_SHOWN", "info", f"the {page['kind']} page shows the databook's own remark beside {page['remark_items']} item(s), as it is written in the sheet "
                         "(not checked: it is the databook's wording, not a sentence of the writer's)"))
+        if page.get("remarks_not_shown"):
+            out.append(("BRIDGE_REMARK_NOT_SHOWN", "info", f"the {page['kind']} sheet has a remark beside {len(page['remarks_not_shown'])} row(s) that the page does not show: "
+                        + "; ".join(f"row {n} ({label}): {why}" for n, label, why in page["remarks_not_shown"][:4])))
         if page.get("schedule_items"):
             out.append(("BRIDGE_ITEM_CAUSES_NOT_WRITTEN", "info", f"the {page['kind']} page lists {page['schedule_items']} item(s) with the databook's own figures; why each item is there "
                         "(management's explanation, the other tabs) is not in the table, so the page does not say it: a note from the person is what adds it"))

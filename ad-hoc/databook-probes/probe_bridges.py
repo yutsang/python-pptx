@@ -214,6 +214,8 @@ def layout(paths, language, template=None):
                 at += len(page)
             print(f"  the schedule alone: {len(pages)} page(s), {', '.join(f'{u:.0f} of {room:.0f} pt' for u in used)} (the model's sentences come before it and take room of their own)"
                   + (f"; left out: {left_out}" if left_out else ""))
+            for number, label, why in BS.unshown_remarks(bridge, schedule):            # 2026-12-16: a remark the sheet has and the page lacks is said here, free, with the row
+                print(f"  remark not shown: row {number} ({label}): {why}")
 
 
 def deck(paths, language, template=None):

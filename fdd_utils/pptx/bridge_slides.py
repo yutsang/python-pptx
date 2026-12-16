@@ -21,7 +21,7 @@ from __future__ import annotations
 import copy
 import re
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 #: the order the pages follow the deck's own; a kind that is not in `bridges` is skipped
 SLIDE_ORDER = ("QoE", "NAV")
@@ -162,12 +162,13 @@ def _yi(yuan: float) -> str:
 
 def _amount_text(yuan: float, yi_from: float = 0) -> str:
     """An amount as the page's sentences write it: 万元 to one decimal from 10,000 yuan up (half up from the exact value, as the evidence view's _wan), yuan below. From `yi_from`
-    yuan up (the team writes 4.27亿元 for 42,735万, config `agent.nav_qoe_yi_from`; 0 = never, as before) it is 亿元 to two decimals."""
+    yuan up (the team writes 4.27亿元 for 42,735万, config `agent.nav_qoe_yi_from`; 0 = never, as before) it is 亿元 to two decimals, and a figure below 10,000 yuan is whole yuan
+    (the team writes whole yuan for a small figure; the run of 2026-12-16 wrote the cents of the cell). The setting is the page written as the team writes it; without it nothing changes."""
     from fdd_utils.ai.claims import _wan
     if yi_from and abs(yuan) >= yi_from:
         return _yi(yuan)
     if abs(yuan) < 10000:
-        return f"{yuan:,.0f}元" if abs(yuan - round(yuan)) < 0.005 else f"{yuan:,.2f}元"
+        return f"{yuan:,.0f}元" if yi_from or abs(yuan - round(yuan)) < 0.005 else f"{yuan:,.2f}元"
     return f"{_wan(yuan):,.1f}万元"
 
 
@@ -244,6 +245,7 @@ def item_schedule(bridge: Any, language: str = "english", yi_from: float = 0) ->
     heading_of_considerations = bridge.consideration_heading()      # asked of the table: this module does not import the reader (test_bridges.TheFlag)
     by_row = {r.row: r for r in body}
     section, opened, used, unit_said = None, False, set(), False
+    adds = {leaf for r in body if r.kind == "subtotal" and r.note for leaf in (bridge.rows_adding_up_to(r.row) or [])}      # lines an item adds up from: its children, not items
     for row in body:
         if row.row in used:
             continue
@@ -264,9 +266,15 @@ def item_schedule(bridge: Any, language: str = "english", yi_from: float = 0) ->
         if section is None or row.kind in ("blank", "check", "header"):
             continue
         under_considerations = section.row == heading_of_considerations
-        if not row.note and not under_considerations:       # the old brief asked for every item of that list that has an amount, with or without a number
+        # a row the sheet hides is drawn for the sum only, and its remark with it is not shown; a ratio row has no amount to list
+        said = "" if getattr(row, "hidden", False) or any("%" in str(f) for f in (row.formats or {}).values()) else (getattr(row, "remark", "") or "").strip()
+        # A row the databook wrote a remark beside is listed whatever else it is: no note number, no figure in any period (a label-only row was first read as the only such
+        # case, 2026-12-16 morning; the same evening's run still did not show it, which can be a row of zeros). A line the item above adds up from stays its child.
+        if not row.note and not under_considerations and (not said or row.row in adds):       # the old brief asked for every item of that list that has an amount, with or without a number
             continue
         text = _item_text(row, bridge, language, yi_from)
+        if not text and said:
+            text = _NO_AMOUNT["zh" if chinese else "en"]
         if not text:
             continue
         if not opened:
@@ -285,12 +293,32 @@ def item_schedule(bridge: Any, language: str = "english", yi_from: float = 0) ->
                 child = by_row.get(leaf)
                 if child is None or child.note or child.row in used:
                     continue
-                child_text = _item_text(child, bridge, language, yi_from)
+                child_said = (getattr(child, "remark", "") or "").strip()
+                child_text = _item_text(child, bridge, language, yi_from) or (_NO_AMOUNT["zh" if chinese else "en"] if child_said else "")
                 if child_text:
                     used.add(child.row)
-                    out.append({"type": "child", "no": "", "lead": child.label, "text": child_text})
+                    out.append({"type": "child", "no": "", "lead": child.label, "text": child_text, "why": child_said, "remark": bool(child_said)})
     return out
 
+
+def unshown_remarks(bridge: Any, schedule: Sequence[Dict[str, Any]]) -> List[Tuple[int, str, str]]:
+    """[(row, label, why)] for every remark the databook has beside a row that the page does not show: the paragraphs of `schedule` are asked, so whatever the reader or the
+    schedule drops is said and not guessed. The reasons are the ones a row can fail on: the sheet hides it, it is not in the table at all (a blank or a CHECK row)."""
+    shown = " ".join(str(part.get(key) or "") for part in schedule for key in ("text", "why"))
+    drawn = {r.row for r in display_rows(bridge)}
+    out: List[Tuple[int, str, str]] = []
+    for row in bridge.rows:
+        said = (getattr(row, "remark", "") or "").strip()
+        if not said or said in shown:
+            continue
+        if getattr(row, "hidden", False):
+            why = "the sheet hides the row"
+        elif row.row not in drawn:
+            why = f"the row is a {row.kind} row, which the page does not draw"
+        else:
+            why = "the row is in the table but no paragraph of the page carries its remark"
+        out.append((row.row, row.label, why))
+    return out
 
 #: PowerPoint's own line breaks are not known here (CLAUDE.md: only real PowerPoint knows where lines break), so the room the box has is cut by this much before the
 #: page is judged full. One real sample decides it (a photo of the pages in PowerPoint on the company's template, 2026-12-15, Chinese): the schedule of the QoE with the
@@ -336,7 +364,8 @@ def _plan(model_lines: Sequence[str], schedule: Sequence[Dict[str, str]], chines
                 runs.append((("。" if chinese else ". ") + part["why"], False, False))
             plan.append({"kind": kind, "runs": runs, "marL": _ITEM_INDENT_IN, "hang": _ITEM_INDENT_IN, "name": part["lead"], "nobullet": True})
         else:
-            plan.append({"kind": "child", "runs": [("– " + part["lead"] + sep + part["text"], False, False)], "marL": _CHILD_INDENT_IN, "hang": _CHILD_HANG_IN,
+            plan.append({"kind": "child", "runs": [("– " + part["lead"] + sep + part["text"] + ((("。" if chinese else ". ") + part["why"]) if part.get("why") else ""), False, False)],
+                         "marL": _CHILD_INDENT_IN, "hang": _CHILD_HANG_IN,
                          "name": part["lead"], "nobullet": True})
     return plan
 
@@ -671,7 +700,8 @@ def append_bridge_slides(deck_path: str, template_path: str, bridges: Dict[str, 
         added.append({"kind": kind, "slide": slides[0], "slides": slides, "pages": len(pages), "rows": drawn["rows"], "hidden_with_figures": [r.label for r in hidden],
                       "hidden_drawn": [r.label for r in bridge.rows if r.row in also_drawn],
                       "commentary_pending": not lines, "too_many_rows": drawn["rows"] > MAX_ROWS_ON_A_PAGE,
-                      "schedule_items": sum(1 for part in schedule if part["type"] == "item"), "remark_items": sum(1 for part in schedule if part["type"] in ("item", "note") and part.get("remark")), "left_out": left_out})
+                      "schedule_items": sum(1 for part in schedule if part["type"] == "item"), "remark_items": sum(1 for part in schedule if part["type"] in ("item", "note", "child") and part.get("remark")),
+                      "remarks_not_shown": unshown_remarks(bridge, schedule), "left_out": left_out})
     if added:
         deck.save(str(deck_path))
     return added

@@ -126,8 +126,8 @@ class Written(Run):
         self.assertEqual(sorted(set(script.asked)), sorted(["__NAV__", "__QoE__"] + work.entity_accounts()))
         pages = self.pages(result)
         qoe, nav = pages[-2], pages[-1]
-        self.assertIn("123.0万元", qoe["textMainBullets"])
-        self.assertIn("88.5万元", qoe["textMainBullets"])
+        self.assertIn("123.0万元", qoe["coSummaryShape"] + qoe["textMainBullets"], "the first three sentences are the band, the rest the box (and a repeat of them is no longer in it)")
+        self.assertIn("88.5万元", qoe["coSummaryShape"] + qoe["textMainBullets"])
         self.assertNotIn("130.0", qoe["textMainBullets"], "the wrong figure never reaches the page")
         self.assertNotIn("破产", qoe["textMainBullets"])
         self.assertNotIn(CAUSE[:6], qoe["textMainBullets"], "a reason nothing supports is not on the page")
@@ -141,6 +141,26 @@ class Written(Run):
         needed = next(f for f in result.delivery["findings"] if f["code"] == "BRIDGE_CONTEXT_NEEDED")
         self.assertIn("supports, so they are left out of the page", needed["message"])
         self.assertNotIn("remark box", needed["message"], "the app has no remark box any more: the message must not send the reader to one")
+
+    def test_a_sentence_after_the_third_that_says_only_what_the_schedule_says_is_not_put_above_it_and_the_delivery_says_so(self):
+        """2026-12-16, a company run: the writer wrote a fourth sentence (the tax exposure of each period) and the page had it above the schedule, whose seventh item says the same
+        figures. The first three sentences are the band; one after them whose figures are all in the band or the schedule is left out and listed."""
+        repeat = "2024年度应收账款减值调整为1.0万元"
+
+        def plan(contract):
+            return [{"kind": "amount", "periods": [P24], "cites": [ref_of(contract, P24, "TOTAL")], "text": "2024年度正常化EBITDA为123.0万元"},
+                    {"kind": "amount", "periods": [P23], "cites": [ref_of(contract, P23, "TOTAL")], "text": "2023年度正常化EBITDA为88.5万元"},
+                    {"kind": "movement", "periods": [P23, P24], "cites": [ref_of(contract, P23, "TOTAL"), ref_of(contract, P24, "TOTAL"), derived_ref(contract, "movement", P24)],
+                     "text": "正常化EBITDA由2023年度的88.5万元增至2024年度的123.0万元"},
+                    {"kind": "amount", "periods": [P24], "cites": [ref_of(contract, P24, "Impairment of receivables")], "text": repeat}]
+        result, work = self.run_book(Script(plan, nav_claims))
+        qoe = self.qoe_text(self.pages(result))
+        self.assertNotIn(repeat, qoe, "it is the schedule's seventh item said again")
+        self.assertIn("1. Impairment of receivables", qoe, "the item itself is on the page, from its own cells")
+        self.assertIn("BRIDGE_SENTENCES_REPEAT_PAGE", self.codes(result))
+        said = next(f for f in result.delivery["findings"] if f["code"] == "BRIDGE_SENTENCES_REPEAT_PAGE")
+        self.assertIn(repeat, said["message"])
+        self.assertEqual(said["severity"], "info")
 
     def test_a_remark_the_person_pasted_is_a_note_the_reason_can_cite(self):
         def plan(contract):

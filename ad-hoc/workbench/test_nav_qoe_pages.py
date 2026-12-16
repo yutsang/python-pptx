@@ -538,6 +538,60 @@ class Drawing(unittest.TestCase):
         self.assertEqual(added[0]["remark_items"], 1)
         self.assertIn(said, "\n".join(p.text for p in self.paragraphs(1)))
 
+    def test_a_remark_beside_a_row_of_zeros_is_shown_as_an_item_with_no_number_and_a_remark_the_page_cannot_show_is_said(self):
+        """2026-12-16, the run on the same databook after the label-only fix: the remark of 其他潜在截止性调整 was still not on the page. A row of zeros is a line to the reader (it
+        has numbers), has no note number, and had no text to quote, so it was no item. Now a row the databook wrote a remark beside is listed whatever else it is, with
+        "no amount in any period" for its figures; the remark of a row the sheet hides is not shown and the delivery says which row and why."""
+        said = "Cut-off errors were identified from the ledger only, so their total effect on EBITDA cannot be estimated."
+        book = build(os.path.join(self.dir, "zeroremark.xlsx"), header_remark=said, zero_row=True, hidden_remark="Kept out of the table on purpose.")
+        located = B.locate(book)
+        bridge = located.bridges["QoE"]
+        row = next(r for r in bridge.rows if r.label == "Other cut-off effects")
+        self.assertEqual((row.kind, row.remark), ("line", said), "the reader sees a line with numbers: a row of zeros is no label-only row")
+        schedule = BS.item_schedule(bridge, "english")
+        item = next(p for p in schedule if p.get("lead") == "Other cut-off effects")
+        self.assertEqual((item["type"], item["no"], item["text"], item["why"], item["remark"]), ("item", "", "no amount in any period", said, True))
+        self.assertFalse(any(p.get("lead") == "Detail kept out of the table" for p in schedule), "the row the sheet hides is drawn for the sum and is no item")
+        self.assertEqual(BS.unshown_remarks(bridge, schedule), [(8, "Detail kept out of the table", "the sheet hides the row")])
+        shutil.copy(self.template, self.deck)
+        added = BS.append_bridge_slides(self.deck, self.template, located.bridges, language="english")
+        self.assertEqual((added[0]["remark_items"], added[0]["remarks_not_shown"]), (1, [(8, "Detail kept out of the table", "the sheet hides the row")]))
+        self.assertIn(said, "\n".join(p.text for p in self.paragraphs(1)))
+        decision = D.DeliveryDecision()
+        for code, severity, message in NQ.findings_for(located, added, ""):
+            decision.add(code, severity, message)
+        said_by_the_delivery = next(f for f in decision.findings if f.code == "BRIDGE_REMARK_NOT_SHOWN")
+        self.assertIn("row 8 (Detail kept out of the table): the sheet hides the row", said_by_the_delivery.message)
+        import contextlib
+        import io
+        sys.path.insert(0, str(HERE.parent / "databook-probes"))
+        import probe_bridges as P
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            P.layout([book], "english", self.template)
+        self.assertIn("remark not shown: row 8 (Detail kept out of the table): the sheet hides the row", out.getvalue(), "the free probe says it too, before a paid run")
+
+    def test_a_ratio_row_with_a_remark_beside_it_is_no_item_and_the_delivery_says_the_remark_is_not_shown(self):
+        bridge = self.located.bridges["QoE"]
+        ratio = next(r for r in bridge.rows if r.label == "Illustratively adjusted EBITDA")
+        ratio.formats, ratio.remark = {c: "0.0%" for c in bridge.value_cols}, "Margin as management defines it."
+        schedule = BS.item_schedule(bridge, "english")
+        self.assertFalse(any(p.get("lead") == "Illustratively adjusted EBITDA" for p in schedule), "a per cent row has no amount to list")
+        self.assertEqual([(n, w) for n, _l, w in BS.unshown_remarks(bridge, schedule)], [(ratio.row, "the row is in the table but no paragraph of the page carries its remark")])
+
+    def test_a_line_the_item_adds_up_from_shows_its_own_remark_under_it(self):
+        bridge = self.located.bridges["QoE"]
+        by_label = {r.label: r for r in bridge.rows}
+        item, child = by_label["Illustratively adjusted EBITDA"], by_label["Cut-off accruals"]
+        item.note, child.note, item.kind = "9", "", "subtotal"
+        child.remark = "Booked when paid, not when incurred."
+        schedule = BS.item_schedule(bridge, "english")
+        kid = next(p for p in schedule if p["type"] == "child" and p["lead"] == "Cut-off accruals")
+        self.assertEqual((kid["why"], kid["remark"]), ("Booked when paid, not when incurred.", True))
+        self.assertEqual([p["lead"] for p in schedule].count("Cut-off accruals"), 1, "once, as a child, and not again as an item of its own")
+        plan = BS._plan([], schedule, False)
+        self.assertTrue(any("Cut-off accruals" in "".join(r[0] for r in p["runs"]) and "Booked when paid" in "".join(r[0] for r in p["runs"]) for p in plan if p["kind"] == "child"))
+
     def test_the_trace_probe_says_where_else_an_items_figure_and_words_are_and_what_stands_beside_the_table(self):
         """`probe_bridges.py <book> --trace` (2026-12-15, "原因我们能够从data内归因吗"): the free way to find out, on the machine that has the book, whether a cause of an item is in the
         databook: the text beside and under the table, the cell comments, the cells of other tabs that hold the item's figure (with the text of their row: a counterparty, an age), the
@@ -637,6 +691,8 @@ class Drawing(unittest.TestCase):
         self.assertEqual(BS._amount_text(427500000, 1e8), "4.28亿元", "half up from the exact value, the way _wan rounds")
         self.assertEqual(BS._amount_text(427350000), "42,735.0万元")
         self.assertEqual(BS._amount_text(427350000, 0), BS._amount_text(427350000))
+        # 2026-12-16: the team writes whole yuan for a small figure; with the setting a figure below ten thousand yuan is whole yuan, without it the cents stay
+        self.assertEqual((BS._amount_text(-87.15, 1e8), BS._amount_text(7433.96, 1e8), BS._amount_text(-87.15)), ("-87元", "7,434元", "-87.15元"))
         bridge = self.located.bridges["NAV"]
         bridge.unit = "RMB'000"
         premium = next(r for r in bridge.rows if r.label == "Property valuation premium")
@@ -741,6 +797,29 @@ class Switches(unittest.TestCase):
         session.contracts, session.candidates = {}, {}
         session.candidates["__QoE__"] = SimpleNamespace(claims=[], outcome={}, source_version="v1")
         self.assertEqual(NQ.commentary_with_schedule(session, "english")["QoE"], words["QoE"], "a draft with no sentence adds none")
+
+    def test_a_sentence_after_the_band_that_says_only_figures_the_band_or_the_schedule_has_is_left_out(self):
+        """2026-12-16, the paid run on a real databook: the brief asks for three sentences, the writer wrote a fourth (the tax exposure of each period, "仅列示不计入合计") and it
+        stood above the schedule, whose seventh item says the same three figures. A sentence after the band whose figures are all figures the band or the schedule already
+        has says nothing the page does not; one with a figure the page lacks, one with no figure, and a cause are kept."""
+        session = self.session()
+        session.language = "Chinese"
+        NQ.ensure_bridges(session).bridges["QoE"].unit = "人民币千元"
+        said = ["调整后EBITDA为123.0万元。", "调整后EBITDA率为40.0%。", "调整包括减值。"]
+        repeat = "减值在FY1为-4.0万元，FY2为1.0万元，仅列示。"
+        fresh = "减值在FY1为-4.0万元，FY2为9.9万元。"
+        words = "以下项目仅列示。"
+        reason = "减值在FY1为-4.0万元，因为客户破产。"
+        passed = said + [repeat, fresh, words, reason]
+        kinds = ["amount", "ratio", "amount", "amount", "amount", "amount", "cause"]
+        kept, left = NQ.without_repeats(session, "QoE", passed, kinds)
+        self.assertEqual(left, [repeat])
+        self.assertEqual(kept, said + [fresh, words, reason])
+        self.assertEqual(NQ.without_repeats(session, "QoE", said, kinds[:3]), (said, []), "three sentences are the band, and the band is never cut")
+        again = NQ.without_repeats(session, "QoE", [repeat] * 4, ["amount"] * 4)
+        self.assertEqual((again[0], again[1]), ([repeat] * 3, [repeat]), "the first three are the band even when they repeat the schedule")
+        session.language = "english"
+        self.assertEqual(NQ.without_repeats(session, "QoE", passed, kinds), (passed, []), "an English page quotes the table's own figures, which no sentence of the model matches")
 
     def test_both_switches_on_gives_two_pages_and_their_findings(self):
         added, decision = self.run_it(self.session())
