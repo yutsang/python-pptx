@@ -92,6 +92,11 @@ def qoe_claims(contract, with_cause=False, remark_ref=""):
     return claims
 
 
+#: the pages as they were written until 2026-12-16: the writer's three sentences under the title. agent.nav_qoe_band is "python" by default now (the band from the table), and a test of what
+#: the writer's sentences go through (the verifier, the repeat rule, the causes) pins the old path the way test_workspace.PLAIN_AGENT does for the four flags.
+MODEL_BAND = {"nav_qoe": True, "nav_qoe_band": "model"}
+
+
 def nav_claims(contract):
     return [{"kind": "amount", "periods": [P25], "cites": [ref_of(contract, P25, "TOTAL")], "text": "2025年10月31日调整后的净资产为770.0万元"}]
 
@@ -101,7 +106,7 @@ class Run(unittest.TestCase):
         self.dir = tempfile.mkdtemp(prefix="nqw_")
 
     def run_book(self, script, *, tick=True, flag=True, bridges=None, guidance=None, agent=None, **kwargs):
-        config = {"agent": dict({"nav_qoe": True}, **(agent or {})) if flag else {}}
+        config = {"agent": dict(MODEL_BAND, **(agent or {})) if flag else {}}
         work = two_account_work(script, config=config)
         script.work = work
         work.source.include_bridges = tick
@@ -129,6 +134,51 @@ class Run(unittest.TestCase):
 
 
 @unittest.skipUnless((ROOT / "fdd_utils" / "template.pptx").exists(), "the real template is not in the repo; the deck is exported with it")
+class ThePythonBand(Run):
+    """agent.nav_qoe_band (2026-12-16, "python" unless "model"): the three sentences under a title come from the table, and the model is asked about a page only when a person's remark
+    for it is given."""
+
+    def test_without_a_remark_the_pages_are_not_asked_and_the_band_is_the_tables(self):
+        script = Script(lambda c: qoe_claims(c, with_cause=True), nav_claims)
+        result, work = self.run_book(script, agent={"nav_qoe_band": "python"})
+        self.assertNotIn("__QoE__", script.asked)
+        self.assertNotIn("__NAV__", script.asked)
+        qoe = self.qoe_all(self.pages(result))
+        self.assertIn("下表列示了目标公司经", qoe)
+        self.assertIn("示意性会计调整包括Impairment of receivables以及Cut-off accruals", qoe)
+        self.assertIn("BRIDGE_BAND_PYTHON", self.codes(result))
+        self.assertNotIn("BRIDGE_NOT_WRITTEN", self.codes(result), "a page with no draft is not a page with nothing to say")
+
+    def test_the_model_is_the_old_path_with_model(self):
+        script = Script(lambda c: qoe_claims(c), nav_claims)
+        result, _ = self.run_book(script, agent={"nav_qoe_band": "model"})
+        self.assertIn("__QoE__", script.asked)
+        self.assertIn("__NAV__", script.asked)
+        self.assertNotIn("BRIDGE_BAND_PYTHON", self.codes(result))
+        self.assertNotIn("下表列示了目标公司经", self.qoe_all(self.pages(result)))
+
+    def test_a_remark_asks_the_writer_about_that_page_only_and_its_band_sentences_are_not_on_the_page(self):
+        def plan(contract):
+            note = next((n for n in contract.notes if n["kind"] == "person_remark"), None)
+            return qoe_claims(contract, with_cause=True, remark_ref=note["ref"] if note else "")
+        script = Script(plan, nav_claims)
+        result, _ = self.run_book(script, agent={"nav_qoe_band": "python"}, guidance={"__QoE__": REMARK})
+        self.assertIn("__QoE__", script.asked)
+        self.assertNotIn("__NAV__", script.asked)
+        qoe = self.qoe_all(self.pages(result))
+        self.assertIn("下表列示了目标公司经", qoe, "the band is the table's")
+        self.assertNotIn("由2023年度的88.5万元增至2024年度的123万元", qoe, "the writer's own second sentence is not the band any more")
+        self.assertIn("无法收回", qoe, "the reason that rests on the person's remark is still on the page")
+
+    def test_the_default_is_python(self):
+        from fdd_utils.agent import flag
+        self.assertEqual(flag.nav_qoe_band({}), "python")
+        self.assertEqual(flag.nav_qoe_band({"agent": {"nav_qoe_band": ""}}), "python")
+        self.assertEqual(flag.nav_qoe_band({"agent": {"nav_qoe_band": "Model"}}), "model")
+        self.assertEqual(flag.nav_qoe_band({"agent": {"nav_qoe_band": "anything else"}}), "python")
+
+
+@unittest.skipUnless((ROOT / "fdd_utils" / "template.pptx").exists(), "the real template is not in the repo; the deck is exported with it")
 class Written(Run):
     def test_only_the_sentences_the_verifier_passed_are_on_the_pages_and_the_rest_is_listed(self):
         script = Script(lambda c: qoe_claims(c, with_cause=True), nav_claims)
@@ -136,12 +186,12 @@ class Written(Run):
         self.assertEqual(sorted(set(script.asked)), sorted(["__NAV__", "__QoE__"] + work.entity_accounts()))
         pages = self.pages(result)
         qoe, nav = pages[-2], pages[-1]
-        self.assertIn("123.0万元", qoe["coSummaryShape"] + qoe["textMainBullets"], "the first three sentences are the band, the rest the box (and a repeat of them is no longer in it)")
+        self.assertIn("123万元", qoe["coSummaryShape"] + qoe["textMainBullets"], "the first three sentences are the band, the rest the box (and a repeat of them is no longer in it)")
         self.assertIn("88.5万元", qoe["coSummaryShape"] + qoe["textMainBullets"])
         self.assertNotIn("130.0", qoe["textMainBullets"], "the wrong figure never reaches the page")
         self.assertNotIn("破产", qoe["textMainBullets"])
         self.assertNotIn(CAUSE[:6], qoe["textMainBullets"], "a reason nothing supports is not on the page")
-        self.assertIn("770.0万元", nav["coSummaryShape"] + nav["textMainBullets"], "the NAV sentence is the band when it is the only one")
+        self.assertIn("770万元", nav["coSummaryShape"] + nav["textMainBullets"], "the NAV sentence is the band when it is the only one")
         codes = set(self.codes(result))
         self.assertIn("BRIDGE_CONTEXT_NEEDED", codes)
         self.assertIn("BRIDGE_SENTENCES_LEFT_OUT", codes)
@@ -169,7 +219,7 @@ class Written(Run):
         self.assertIn("1. Impairment of receivables", qoe, "the item itself is on the page, from its own cells")
         self.assertIn("BRIDGE_SENTENCES_REPEAT_PAGE", self.codes(result))
         said = next(f for f in result.delivery["findings"] if f["code"] == "BRIDGE_SENTENCES_REPEAT_PAGE")
-        self.assertIn(repeat, said["message"])
+        self.assertIn("2024年度应收账款减值调整为1万元", said["message"], "the page writes its amounts without a .0 (the team writes 1万元)")
         self.assertEqual(said["severity"], "info")
 
     # -- agent.nav_qoe_research (2026-12-16): the writer of a page may look in the databook for the reason of an item --------------------------------------------------
@@ -240,7 +290,7 @@ class Written(Run):
         the page had no band at all; now it is told once that no lookups are left, and the page is written when it then does."""
         script = Script(self.band_then(lambda c: []), nav_claims, look=self.LOOK, looks=6)
         result, _ = self.run_book(script)
-        self.assertIn("123.0万元", self.qoe_all(self.pages(result)), "the band is on the page")
+        self.assertIn("123万元", self.qoe_all(self.pages(result)), "the band is on the page")
         self.assertTrue(any("no more lookups" in u for u in script.users["__QoE__"]), "the writer was told")
         self.assertNotIn("BRIDGE_NOT_WRITTEN", self.codes(result))
         stubborn = Script(self.band_then(lambda c: []), nav_claims, look=self.LOOK, looks=99)
@@ -489,7 +539,7 @@ class ThePagesAlone(unittest.TestCase):
     accounts whether the pages come out and, when one does not, why. No template is needed: no deck is made."""
 
     def work_with(self, script, *, flag=True, tick=True, bridges=None):
-        work = two_account_work(script, config={"agent": {"nav_qoe": True} if flag else {}})
+        work = two_account_work(script, config={"agent": dict(MODEL_BAND) if flag else {}})
         script.work = work
         work.source.include_bridges = tick
         work.source.bridge_located = B.Located(bridges={"QoE": bridge(), "NAV": nav_bridge()} if bridges is None else bridges)
@@ -502,7 +552,7 @@ class ThePagesAlone(unittest.TestCase):
         self.assertEqual(sorted(set(script.asked)), ["__NAV__", "__QoE__"], "no statement account is written")
         lines = NQ.report_lines(work)
         printed = [line for line in lines if line.startswith("  - ")]
-        self.assertTrue(any("123.0万元" in line for line in printed) and any("770.0万元" in line for line in printed), lines)
+        self.assertTrue(any("123万元" in line for line in printed) and any("770万元" in line for line in printed), lines)
         self.assertFalse(any("130.0" in line for line in printed), "the wrong figure is not printed as a sentence of the page")
         self.assertEqual(len(set(printed)), 3, "the two sentences of the QoE page and the one of the NAV page (the script's repair rounds say the same ones again)")
         self.assertTrue(any(line.startswith("QoE: ") and "would be on the page" in line for line in lines), lines)
@@ -582,7 +632,7 @@ class ThePagesAlone(unittest.TestCase):
             code = CLI._pages_only(argparse.Namespace(dry_run=False, ping=False, max_calls=None, max_tokens=None), work)
         self.assertEqual(code, 0, out.getvalue())
         self.assertIn("would be on the page", out.getvalue())
-        self.assertIn("123.0万元", out.getvalue())
+        self.assertIn("123万元", out.getvalue())
         self.assertIn("model calls", out.getvalue())
 
     def test_the_flag_is_on_the_book_command_and_implies_the_tick_and_the_switch(self):
@@ -598,7 +648,7 @@ class ThePagesAlone(unittest.TestCase):
         self.assertEqual(opened.call_args.kwargs["config"]["agent"]["nav_qoe"], True, "the switch is on for this run")
         self.assertTrue(work.source.include_bridges, "and so is the tick")
         self.assertEqual(sorted(set(script.asked)), ["__NAV__", "__QoE__"], "no statement account, and no deck: the model was asked about the two pages only")
-        self.assertIn("123.0万元", out.getvalue())
+        self.assertIn("123万元", out.getvalue())
         self.assertEqual(code, 0)
 
 
@@ -661,13 +711,13 @@ class ThePagesInADeck(unittest.TestCase):
     def test_the_text_of_the_pages_is_read_back_from_the_deck_and_written_to_a_file(self):
         folder, text, code = self.call(Script(lambda c: qoe_claims(c), nav_claims))
         self.assertEqual(code, 0, text)
-        self.assertIn("123.0万元", text)
-        self.assertIn("770.0万元", text)
+        self.assertIn("123万元", text)
+        self.assertIn("770万元", text)
         self.assertIn("0 of 2 page(s) still read 'not generated yet'", text)
         files = [f for f in os.listdir(folder) if f.endswith("_pages.txt")]
         self.assertEqual(len(files), 1, os.listdir(folder))
         with open(os.path.join(folder, files[0]), encoding="utf-8") as fh:
-            self.assertIn("123.0万元", fh.read())
+            self.assertIn("123万元", fh.read())
 
     def test_the_deck_run_lists_every_slide_and_says_it_holds_one_account_on_purpose(self):
         """A deck of one account looks like a broken deck (the other statements' pages are not in it); the first real try read it so (2026-12-15)."""
@@ -690,7 +740,7 @@ class ThePagesInADeck(unittest.TestCase):
             fdd_agent.main(["book", "wb.xlsx", "--nav-qoe", "--model", "dashscope", "--model-name", "m", "--out", os.path.join(folder, "all.pptx")])
         text = out.getvalue()
         self.assertIn("slides:", text)
-        self.assertIn("123.0万元", text)
+        self.assertIn("123万元", text)
         self.assertIn("page(s) still read 'not generated yet'", text)
         self.assertTrue([f for f in os.listdir(folder) if f.endswith("_pages.txt")], os.listdir(folder))
         plain = io.StringIO()
@@ -717,7 +767,7 @@ class ThePage(unittest.TestCase):
         from fdd_utils.ui import agent_run
         from test_app_book import page
         script = Script(lambda c: qoe_claims(c, with_cause=True), nav_claims)
-        work = two_account_work(script, config={"agent": {"nav_qoe": True}})
+        work = two_account_work(script, config={"agent": dict(MODEL_BAND)})
         script.work = work
         work.source.include_bridges = tick
         work.source.bridge_located = B.Located(bridges={"QoE": bridge(), "NAV": nav_bridge()})

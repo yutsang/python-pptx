@@ -202,10 +202,38 @@ def yi_from_of(session: Any) -> float:
     return F.nav_qoe_yi_from(getattr(getattr(session, "workspace", None), "config", None))
 
 
+def band_of(session: Any) -> str:
+    """agent.nav_qoe_band as the session was run with: "python" (the default) or "model"."""
+    session = session_of(session)
+    from . import flag as F
+    return F.nav_qoe_band(getattr(getattr(session, "workspace", None), "config", None))
+
+
+def python_band_of(session: Any, kind: str) -> List[str]:
+    """The band of a page written from its table (bridge_slides.python_band), or [] with agent.nav_qoe_band: model, without the table, or where the table lacks what a sentence needs."""
+    if band_of(session) != "python":
+        return []
+    session = session_of(session)
+    bridge = (getattr(ensure_bridges(session), "bridges", None) or {}).get(kind)
+    if bridge is None:
+        return []
+    from ..pptx.bridge_slides import python_band
+    try:
+        return python_band(bridge, kind, str(getattr(session, "language", "") or ""), yi_from_of(session))
+    except Exception:                                                  # noqa: BLE001 -- the page keeps the writer's sentences when its own band cannot be made
+        return []
+
+
 def write(work: Any, guidance: Optional[Dict[str, str]] = None, on_account: Any = None) -> Dict[str, Any]:
     """Write the pages' commentary: each bridge account once, by the agent, like any account. Nothing when either switch is off. A fault is a result, not raised."""
-    keys = prepare(work, guidance)
+    every = prepare(work, guidance)
+    if not every:
+        return {"accounts": [], "rows": [], "ok": [], "not_finished": []}
+    # agent.nav_qoe_band "python" (the default): the three sentences under a title are written from the table, so the model is asked about a page only when a person's remark for it
+    # is in the brief (what only a person knows). The pages that are not asked keep what they have: no draft, and the band alone.
+    keys = [key for key in every if band_of(work) == "model" or str((guidance or {}).get(key) or "").strip()]
     if not keys:
+        session_of(work).bridge_stops, session_of(work).bridge_lookups = {}, {}
         return {"accounts": [], "rows": [], "ok": [], "not_finished": []}
     language = getattr(session_of(work), "language", "")
     try:
@@ -234,7 +262,7 @@ def write(work: Any, guidance: Optional[Dict[str, str]] = None, on_account: Any 
 def commentary_from(session: Any) -> Tuple[Dict[str, List[str]], List[tuple]]:
     """({kind: the sentences the verifier passed}, findings) from the drafts the session holds. A sentence that did not pass is not on the page; the findings say how
     many, why, and (BRIDGE_CONTEXT_NEEDED) which of them were causes or outside facts that nothing in the databook supports."""
-    from ..pptx.bridge_slides import in_yi
+    from ..pptx.bridge_slides import BAND_SENTENCES, tidy_amounts
     session = session_of(session)
     commentary: Dict[str, List[str]] = {}
     findings: List[tuple] = []
@@ -247,12 +275,18 @@ def commentary_from(session: Any) -> Tuple[Dict[str, List[str]], List[tuple]]:
         if reason:
             findings.append(("BRIDGE_NOT_WRITTEN", "review", f"nothing was written for the {kind} page: {reason}"))
             continue
-        if candidate is None or not candidate.claims:
-            stop = str((getattr(session, "bridge_stops", None) or {}).get(account) or "")
-            findings.append(("BRIDGE_NOT_WRITTEN", "review", f"the agent produced no sentence for the {kind} page" + (f" (it stopped on: {stop})" if stop else "")))
-            continue
-        if candidate.source_version != session.source_version:
-            findings.append(("BRIDGE_DRAFT_STALE", "review", f"the {kind} draft was written against another reading of the workbook and is not used"))
+        band = python_band_of(session, kind)
+        none_written = candidate is None or not candidate.claims
+        stale = not none_written and candidate.source_version != session.source_version
+        if none_written or stale:
+            if stale:
+                findings.append(("BRIDGE_DRAFT_STALE", "review", f"the {kind} draft was written against another reading of the workbook and is not used"))
+            elif not band:
+                stop = str((getattr(session, "bridge_stops", None) or {}).get(account) or "")
+                findings.append(("BRIDGE_NOT_WRITTEN", "review", f"the agent produced no sentence for the {kind} page" + (f" (it stopped on: {stop})" if stop else "")))
+            if band:
+                commentary[kind] = band
+                findings.append(("BRIDGE_BAND_PYTHON", "info", _BAND_NOTE.format(kind=kind, n=len(band))))
             continue
         verdicts = (candidate.outcome or {}).get("verdicts") or []
         passed: List[str] = []
@@ -276,7 +310,7 @@ def commentary_from(session: Any) -> Tuple[Dict[str, List[str]], List[tuple]]:
         causes: Dict[str, str] = {}
         if research_of(session):
             passed, kinds, causes, sources = place_causes(session, kind, passed, kinds, cause_refs, contract)
-            causes = {lead: in_yi(text, yi_from_of(session)) for lead, text in causes.items()}
+            causes = {lead: tidy_amounts(text, yi_from_of(session)) for lead, text in causes.items()}
             session.bridge_causes = dict(getattr(session, "bridge_causes", None) or {}, **{kind: causes})
             if causes:
                 findings.append(("BRIDGE_CAUSES_FOUND", "info", f"the {kind} page: {len(causes)} item(s) have a reason the writer found in the databook and the verifier passed, written under the "
@@ -290,10 +324,19 @@ def commentary_from(session: Any) -> Tuple[Dict[str, List[str]], List[tuple]]:
             if bare:
                 findings.append(("BRIDGE_CAUSES_NOT_FOUND", "info", f"the {kind} page: no reason was found in the databook for {len(bare)} item(s), so none is written: " + "; ".join(bare[:8])
                                  + (f" (and {len(bare) - 8} more)" if len(bare) > 8 else "") + ". A remark in a column right of the table (as written) or a note from the person adds it"))
-        passed = [in_yi(text, yi_from_of(session)) for text in passed]          # the unit the schedule is in, before a sentence is compared with it
+        if band:
+            # the page's own band stands where the writer's three were; what the writer wrote after them (a reason resting on a person's remark) follows, unless the band is short
+            # and the writer's first sentence after it would be read as the band's last
+            rest, rest_kinds = passed[BAND_SENTENCES:], kinds[BAND_SENTENCES:]
+            findings.append(("BRIDGE_BAND_PYTHON", "info", _BAND_NOTE.format(kind=kind, n=len(band))))
+            if len(band) < BAND_SENTENCES and rest:
+                findings.append(("BRIDGE_SENTENCES_AFTER_SHORT_BAND", "info", f"the {kind} page's band has {len(band)} sentence(s), so {len(rest)} sentence(s) of the writer after it are left out of the "
+                                 "page, which would have read them as the band: " + " | ".join(t[:90] for t in rest[:3])))
+                rest, rest_kinds = [], []
+            passed, kinds = list(band) + rest, ["band"] * len(band) + rest_kinds
+        passed = [tidy_amounts(text, yi_from_of(session)) for text in passed]          # the unit the schedule is in, before a sentence is compared with it
         passed, repeated = without_repeats(session, kind, passed, kinds)
         if repeated:
-            from ..pptx.bridge_slides import BAND_SENTENCES
             findings.append(("BRIDGE_SENTENCES_REPEAT_PAGE", "info", f"the {kind} page: {len(repeated)} sentence(s) after the first {BAND_SENTENCES} say only what the band or the "
                              "schedule beside the table already says (or quote no figure and give no reason), so they are left out of the page: " + " | ".join(t[:90] for t in repeated[:3])))
         if passed:
@@ -312,6 +355,9 @@ def commentary_from(session: Any) -> Tuple[Dict[str, List[str]], List[tuple]]:
             findings.append(("BRIDGE_PERSON_REMARK", "info", f"the {kind} page has a person's remark in its evidence: a sentence that cites it rests on the person's word, not on the databook"))
     return commentary, findings
 
+
+_BAND_NOTE = ("the {kind} page: the {n} sentence(s) under the title are written from the table's cells, in the order the team's page has them, with no model "
+              "(agent.nav_qoe_band: model asks the writer instead); the model is asked about a page only when a person's remark for it is given")
 
 _LEAD_IN = re.compile(r"^[\s\"'“”‘’「」『』(（\[]*(?:\d{1,2}\s*[\.、)）]\s*)?[\s\"'“”‘’「」『』]*")
 _AFTER_LEAD = re.compile(r"^[\s\"'“”‘’「」『』)）\]：:，,、;；\-–—]+")
@@ -541,6 +587,8 @@ def findings_for(located: Any, added: List[Dict[str, Any]], failed: str = "") ->
         if page.get("schedule_items"):
             out.append(("BRIDGE_ITEM_CAUSES_NOT_WRITTEN", "info", f"the {page['kind']} page lists {page['schedule_items']} item(s) with the databook's own figures; why each item is there "
                         "(management's explanation, the other tabs) is not in the table, so the page does not say it: a note from the person is what adds it"))
+        if page.get("source_line") is False:
+            out.append(("BRIDGE_SOURCE_LINE_DROPPED", "review", f"the {page['kind']} table fills the room of the template's area (its rows with wrapped labels are tall), so the source line under it was not drawn"))
         if page["too_many_rows"]:
             out.append(("BRIDGE_TABLE_LONG", "review", f"the {page['kind']} table has {page['rows']} rows; check that it fits the page"))
     return out

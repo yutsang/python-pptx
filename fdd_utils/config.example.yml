@@ -295,6 +295,10 @@ agent:
   # nav_qoe_research: not set here either. The code's default is true: the writer of a page is told which items of its table have no reason and may look for one in the databook
   #   (search_notes files what it finds as a note a `cause` sentence may cite; map / grep / read / lookup show it where to look, in the tabs that break an item down), and a reason
   #   that begins with an item's name and passes the verifier is written under that item. Write false to turn it off. Only read when nav_qoe is true.
+  # nav_qoe_band: not set here either. The code's default is "python": the three sentences under a page's title are written from the table's own cells, in the order of the team's page
+  #   (QoE: the table / the EBITDA and its margin in every period / the illustrative adjustments it lists; NAV: the adjustments / the net assets before and after / the other
+  #   considerations), and the model is asked about a page only when a person's remark for it is given. Write "model" to have the writer write those three as before.
+  #   Only read when nav_qoe is true.
   # repair_inference: a draft that passes only as an inference (a reason such as "主要因X所致" with no note behind it) goes back to the
   # writer ONCE, before the deck colours the sentence orange, to cite the note or leave the reason out; what comes back is taken as
   # it is. On (the verifier colours only what the writer could not settle); false restores the colour without the extra call.

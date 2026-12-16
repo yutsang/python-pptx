@@ -199,7 +199,17 @@ def _amount_text(yuan: float, yi_from: float = 0) -> str:
         return _yi(yuan)
     if abs(yuan) < 10000:
         return f"{yuan:,.0f}元" if yi_from or abs(yuan - round(yuan)) < 0.005 else f"{yuan:,.2f}元"
-    return f"{_wan(yuan):,.1f}万元"
+    return _no_zero_decimal(f"{_wan(yuan):,.1f}万元")
+
+
+def _no_zero_decimal(text: str) -> str:
+    """`2,446.0万元` as the team writes it, `2,446万元` (and `1万元`, `116元`): a figure whose one decimal is 0 has none. The value is the same and so is what the verifier reads back."""
+    return re.sub(r"(?<![\d.])(\d[\d,]*)\.0万元", r"\1万元", text)
+
+
+def tidy_amounts(text: str, yi_from: float = 0) -> str:
+    """A sentence the verifier passed, with its amounts as the page writes them: 亿元 from `yi_from` (in_yi) and no `.0` on a 万元 figure."""
+    return _no_zero_decimal(in_yi(text, yi_from))
 
 
 def _item_text(row: Any, bridge: Any, language: str, yi_from: float = 0) -> str:
@@ -261,6 +271,190 @@ def _tax_note(row: Any, bridge: Any, language: str) -> str:
     return _TAX_NOTE["zh" if chinese else "en"].format(names=_joined(names, chinese))
 
 
+_RATIO_OPERANDS = re.compile(r"\$?[A-Z]{1,3}\$?(\d+)\s*/\s*\$?[A-Z]{1,3}\$?(\d+)")
+_CROSS_SHEET = re.compile(r"(?:'[^']+'|[A-Za-z0-9_.一-鿿]+)!\$?[A-Z]{1,3}\$?\d+")
+
+
+def _is_ratio(row: Any) -> bool:
+    return any("%" in str(f) for f in (getattr(row, "formats", None) or {}).values())
+
+
+def _band_rows(bridge: Any) -> Dict[str, Any]:
+    """The rows the band speaks of, found as the contract finds them: the table's total (the last subtotal above the 'other considerations' heading that names what the table is about),
+    the line it starts from and the lines it adds (by the sheet's own formulas), and the table's ratio row of that total. {} when the table has no total."""
+    rows = bridge.visible_rows()
+    heading = bridge.consideration_heading()
+    at = next((i for i, r in enumerate(rows) if r.row == heading), None) if heading is not None else None
+    subtotals = [i for i, r in enumerate(rows) if r.kind == "subtotal" and not _is_ratio(r) and any(v is not None for v in r.values.values())]
+    above = [i for i in subtotals if at is None or i < at] or subtotals
+    if not above:
+        return {}
+    total_at = ([i for i in above if bridge.names_the_measure(rows[i].label)] or above)[-1]
+    total = rows[total_at]
+    leaves = bridge.rows_adding_up_to(total.row)
+    by_row = {r.row: r for r in bridge.rows}
+    if leaves:
+        lines = [by_row[n] for n in leaves if n in by_row and by_row[n].kind != "header" and any(v is not None for v in by_row[n].values.values())]
+    else:
+        lines = [r for r in rows[:total_at] if r.kind == "line" and any(v is not None for v in r.values.values())]
+    ratio = None
+    for r in rows:
+        if not _is_ratio(r) or not r.label:
+            continue
+        for formula in (r.formulas or {}).values():
+            found = _RATIO_OPERANDS.search(_CROSS_SHEET.sub("", formula or ""))
+            if found and int(found.group(1)) == total.row:
+                ratio = r
+                break
+        if ratio is not None:
+            break
+    if ratio is None:
+        ratio = next((r for r in rows[total_at + 1:] if _is_ratio(r) and r.label and bridge.names_the_measure(r.label)), None)
+    return {"total": total, "start": lines[0] if lines else None, "lines": lines[1:], "ratio": ratio}
+
+
+def _first_heading_items(schedule: Sequence[Dict[str, str]]) -> List[str]:
+    """The names of the numbered items under the first heading of the schedule (QoE: 示意性会计调整), and no further."""
+    names: List[str] = []
+    seen_heading = False
+    for part in schedule:
+        if part["type"] == "heading":
+            if seen_heading:
+                break
+            seen_heading = True
+        elif part["type"] == "item" and seen_heading:
+            names.append(part["lead"])
+    return names
+
+
+def _consideration_names(bridge: Any, schedule: Sequence[Dict[str, str]]) -> List[str]:
+    """The items listed under 'other considerations', by name, and not the lines under an item."""
+    label = next((r.label for r in bridge.visible_rows() if r.row == bridge.consideration_heading()), "")
+    names: List[str] = []
+    inside = False
+    for part in schedule:
+        if part["type"] == "heading":
+            inside = bool(label) and part["lead"].startswith(label)
+        elif part["type"] == "item" and inside:
+            names.append(part["lead"])
+    return names
+
+
+def _in_words(items: Sequence[str], chinese: bool, last: str = "以及") -> str:
+    items = [str(i) for i in items if str(i)]
+    if len(items) <= 1:
+        return "".join(items)
+    return ("、".join(items[:-1]) + last + items[-1]) if chinese else (", ".join(items[:-1]) + " and " + items[-1])
+
+
+def _cells(row: Any, bridge: Any, chinese: bool, yi_from: float) -> List[str]:
+    """One row's figure in every period, as a sentence writes them: Chinese in 万元 / 亿元 from the table's unit, the per cent as the cell shows it; English the table's own figures."""
+    from fdd_utils.ai.bridge_contract import unit_multiplier
+    multiplier = unit_multiplier(getattr(bridge, "unit", "")) if chinese else None
+    out: List[str] = []
+    for col in bridge.value_cols:
+        value = row.values.get(col)
+        if value is None:
+            return []
+        out.append(_amount_text(value * multiplier, yi_from) if (multiplier and not _is_ratio(row)) else format_value(row, col))
+    return out
+
+
+def python_band(bridge: Any, kind: str, language: str = "english", yi_from: float = 0) -> List[str]:
+    """The three sentences under a page's title, written from the table's cells with no model (agent.nav_qoe_band, 2026-12-16). The team's page writes them one way
+    (QoE: the table is the normalised performance / the EBITDA and its margin in every period / the illustrative accounting adjustments it lists; NAV: the adjustments to the net
+    assets of the management accounts / the net assets of the date before and after / the other considerations), and a model wrote them three different ways in three runs, two of them
+    wrong in a way the verifier cannot see (a subtotal row and the tax exposure named as adjustments; the management figure dropped). The names are the databook's labels and the
+    figures its cells. [] where the table lacks what a sentence needs (no unit, no total): the page then has no band of its own and the model's sentences stand."""
+    from fdd_utils.ai.bridge_contract import unit_multiplier
+    chinese = _chinese(language)
+    if chinese and not unit_multiplier(getattr(bridge, "unit", "")):
+        return []
+    found = _band_rows(bridge)
+    if not found:
+        return []
+    total, start, lines, ratio = found["total"], found["start"], found["lines"], found["ratio"]
+    periods = [bridge.periods.get(col, "") for col in bridge.value_cols]
+    schedule = item_schedule(bridge, language, yi_from)
+    if kind == "QoE":
+        amounts = _cells(total, bridge, chinese, yi_from)
+        margins = _cells(ratio, bridge, chinese, yi_from) if ratio is not None else []
+        names = _first_heading_items(schedule)
+        if not amounts or not all(periods):
+            return []
+        if chinese:
+            label = "正常化调整后的EBITDA" if "正常化" in total.label else ("示意性会计调整后的EBITDA" if "示意性" in total.label else total.label)
+            when = _in_words(periods, True, last="和")
+            second = f"{when}，目标公司{label}为{_in_words(amounts, True)}" + (f"，EBITDA%为{_in_words(margins, True)}" if margins else "") + "。"
+            out = [f"下表列示了目标公司经{'正常化调整后' if '正常化' in total.label else '调整后'}的经营表现。", second]
+            if names:
+                out.append(f"示意性会计调整包括{_in_words(names, True)}。")
+        else:
+            unit = f" ({bridge.unit})" if getattr(bridge, "unit", "") else ""
+            second = f"In {_in_words(periods, False)}, {total.label} was {_in_words(amounts, False)}" + (f", and {ratio.label} was {_in_words(margins, False)}" if margins else "") + f"{unit}."
+            out = ["The table below presents the target's performance after adjustments.", second]
+            if names:
+                out.append(f"The adjustments listed include {_in_words(names, False)}.")
+        return out
+    if kind == "NAV":
+        if start is None:
+            return []
+        date = periods[-1] if periods else ""
+        before, after = _cells(start, bridge, chinese, yi_from)[-1:], _cells(total, bridge, chinese, yi_from)[-1:]
+        adjustments = [r.label.strip() for r in lines if any(v for v in r.values.values())]
+        others = _consideration_names(bridge, schedule)
+        if not (before and after and date):
+            return []
+        if chinese:
+            out = []
+            if adjustments:
+                out.append(f"我方基于管理层账面净资产，提出了{_in_words(adjustments, True)}的会计示意性调整。")
+            out.append(f"截至{date}，管理层账面净资产为{before[0]}，经示意性调整后的净资产为{after[0]}。")
+            if others:
+                out.append(f"建议贵方在净资产中考虑{'、'.join(others)}等其他考虑事项。")
+        else:
+            unit = f" ({bridge.unit})" if getattr(bridge, "unit", "") else ""
+            out = []
+            if adjustments:
+                out.append(f"Starting from the net assets of the management accounts, we propose illustrative adjustments for {_in_words(adjustments, False)}.")
+            out.append(f"As at {date}, the net assets of the management accounts were {before[0]} and the net assets after the illustrative adjustments {after[0]}{unit}.")
+            if others:
+                out.append(f"We suggest the buyer also consider {_in_words(others, False)} as other considerations.")
+        return out
+    return []
+
+
+def _adjustments_block(bridge: Any, language: str, yi_from: float) -> List[Dict[str, str]]:
+    """The box of the team's NAV page opens with the adjustments, before the other considerations (a photo of its page, 2026-12-16): the heading the table itself has over them
+    ("示意性调整") and one paragraph, "截至2025年7月31日，目标公司管理层账面净资产为3.13亿元，经示意性调整后的净资产为3.09亿元，我方识别出的影响2025年7月31日净资产金额的示意性调整包括：
+    1）…；2）…；3）…". The figures and the names are the table's. [] where the table does not have the lines or says no unit."""
+    from fdd_utils.ai.bridge_contract import unit_multiplier
+    chinese = _chinese(language)
+    if chinese and not unit_multiplier(getattr(bridge, "unit", "")):
+        return []
+    found = _band_rows(bridge)
+    if not found or found["start"] is None or not bridge.value_cols:
+        return []
+    names = [r.label.strip() for r in found["lines"] if any(v for v in r.values.values())]
+    before, after = _cells(found["start"], bridge, chinese, yi_from)[-1:], _cells(found["total"], bridge, chinese, yi_from)[-1:]
+    date = bridge.periods.get(bridge.value_cols[-1], "")
+    if not (names and before and after and date):
+        return []
+    rows = bridge.visible_rows()
+    start_at = next((i for i, r in enumerate(rows) if r.row == found["start"].row), 0)
+    heading = next((r.label for r in rows[start_at:] if r.kind == "header" and r.label and not any(v is not None for v in r.values.values())), "")
+    if chinese:
+        listed = "；".join(f"{i}）{name}" for i, name in enumerate(names, 1))
+        text = f"截至{date}，目标公司管理层账面净资产为{before[0]}，经示意性调整后的净资产为{after[0]}，我方识别出的影响{date}净资产金额的示意性调整包括：{listed}。"
+    else:
+        listed = "; ".join(f"{i}) {name}" for i, name in enumerate(names, 1))
+        text = f"As at {date}, the net assets of the management accounts were {before[0]} and the net assets after the illustrative adjustments {after[0]}; the adjustments we identified are: {listed}."
+    label = heading or ("示意性调整" if chinese else "Illustrative adjustments")
+    unit = "" if chinese or not getattr(bridge, "unit", "") else f" ({bridge.unit})"          # English quotes the table's own figures, so the unit is said at the first heading
+    return [{"type": "heading", "no": "", "lead": label + unit, "label": label, "text": ""},
+            {"type": "note", "no": "", "lead": "", "text": text, "italic": False}]
+
+
 def _with_cause(why: str, cause: str, chinese: bool) -> str:
     """The databook's own remark (or the fixed tax sentence) and then the reason the writer found. The remark ends in its own full stop, so the joint takes it off before it adds
     one (the run of 2026-12-16 on the real QoE drew '。。' where the tax sentence met a reason)."""
@@ -281,10 +475,11 @@ def item_schedule(bridge: Any, language: str = "english", yi_from: float = 0, ca
     body = display_rows(bridge)
     if body and body[0].kind == "header" and not any(v is not None for v in body[0].values.values()) and not body[0].texts and body[0].label:
         body = body[1:]
-    out: List[Dict[str, str]] = []
+    out: List[Dict[str, str]] = _adjustments_block(bridge, language, yi_from) if getattr(bridge, "kind", "") == "NAV" else []
     heading_of_considerations = bridge.consideration_heading()      # asked of the table: this module does not import the reader (test_bridges.TheFlag)
     by_row = {r.row: r for r in body}
-    section, opened, used, unit_said = None, False, set(), False
+    section, opened, used, unit_said = None, False, set(), bool(out) and out[0]["lead"] != out[0].get("label", out[0]["lead"])
+    lead_said = False
     adds = {leaf for r in body if r.kind == "subtotal" and r.note for leaf in (bridge.rows_adding_up_to(r.row) or [])}      # lines an item adds up from: its children, not items
     for row in body:
         if row.row in used:
@@ -321,7 +516,10 @@ def item_schedule(bridge: Any, language: str = "english", yi_from: float = 0, ca
             # English quotes the table's own figures, so the unit is said once, at the first heading; Chinese amounts carry their 万元
             unit = "" if chinese or unit_said or not getattr(bridge, "unit", "") else f" ({bridge.unit})"
             unit_said = unit_said or bool(unit)
-            out.append({"type": "heading", "no": "", "lead": section.label + unit, "text": ""})
+            if out and not lead_said and out[0]["type"] == "heading" and out[0].get("label") == section.label:
+                lead_said = True                         # the NAV block already opened this heading with its paragraph: the items follow it, the heading is not said twice
+            else:
+                out.append({"type": "heading", "no": "", "lead": section.label + unit, "text": ""})
             if under_considerations:
                 out.append({"type": "note", "no": "", "lead": "", "text": _NOT_SUMMED["zh" if chinese else "en"]})
             opened = True
@@ -631,26 +829,44 @@ def _table(slide: Any, bridge: Any, frame: Any, title: str, language: str) -> Di
     n_rows = 2 + len(body)
     size = 8.0 if n_rows <= 24 else 7.0
     narrow = len(cols) == 1
-    row_height = min(Inches(0.17) if narrow else Inches(0.24), int((height - SOURCE_ROOM) / max(n_rows, 1)))
-    shape = slide.shapes.add_table(n_rows, n_cols, left, top, width, row_height * n_rows)
-    shape.name = "BridgeTable"
-    table = shape.table
-    table.first_row, table.horz_banding = True, False
     # one period is a date ("2025年7月31日") and wrapped in 0.78 in; the figure column of a one-period table is wider
     value_w = Inches(1.0) if len(cols) == 1 else Inches(0.78) if len(cols) <= 3 else Inches(0.62)
     note_w = Inches(0.45) if note else 0
     label_w = max(int(width) - note_w - value_w * len(cols), Inches(1.2))
+    has_styles = _has_styles(body)
+    room = height - SOURCE_ROOM
+
+    def planned(pt: float) -> List[int]:
+        # A label that wraps makes its row two lines high, and PowerPoint grows the row whatever height it was given, so the height the page plans the lines under the table by is
+        # the sum of what each row needs (an estimate of the lines, not PowerPoint's own count). The narrow column of the NAV had this from the photo of 2026-12-16; the QoE's wide
+        # table did not, and the photo of its page the same evening had the source line over the last row, whose labels had wrapped. The rows that do not wrap give up the height
+        # the wrapped ones need (down to one line of text and the cell's margins), so a table keeps the room for its source line; a table that cannot even then is set one size
+        # smaller, down to 6.5 pt, before the line is left without room.
+        line = Inches(pt * 1.2 / 72)
+        usable = (label_w - Inches(0.08)) / 914400
+        wrapped: Dict[int, int] = {}
+        for r, row in enumerate(body, start=2):
+            lines = _lines_of(row.label, usable - 0.12 * _look(row, has_styles, True)["indent"], pt, _chinese(language))
+            if lines > 1:
+                wrapped[r] = Inches(0.02) + int(line * lines)
+        base = min(Inches(0.17) if narrow else Inches(0.24), int((room - sum(wrapped.values())) / max(n_rows - len(wrapped), 1)))
+        base = max(int(base), Inches(0.02) + int(line))
+        out = [base] * n_rows
+        for r, h in wrapped.items():
+            out[r] = max(base, int(h))
+        return out
+    heights = planned(size)
+    for step in (7.5, 7.0, 6.5):
+        if sum(heights) <= room or step >= size:
+            continue
+        size, heights = step, planned(step)
+    shape = slide.shapes.add_table(n_rows, n_cols, left, top, width, int(sum(heights)))
+    shape.name = "BridgeTable"
+    table = shape.table
+    table.first_row, table.horz_banding = True, False
     widths = [label_w] + ([note_w] if note else []) + [value_w] * len(cols)
     for i, w in enumerate(widths):
         table.columns[i].width = int(w)
-    heights = [int(row_height)] * n_rows
-    if narrow:
-        # the label column is narrow: a label that wraps makes its row two lines high, and PowerPoint grows the row whatever height it was given. The height the page plans the
-        # lines under the table by is the sum of what each row needs (an estimate of the lines, not PowerPoint's own count).
-        usable = (label_w - Inches(0.08)) / 914400
-        for r, row in enumerate(body, start=2):
-            lines = _lines_of(row.label, usable - 0.12 * _look(row, _has_styles(body), True)["indent"], size, _chinese(language))
-            heights[r] = max(heights[r], Inches(0.02) + int(Inches(size * 1.2 / 72) * lines))
     for r in range(n_rows):
         table.rows[r].height = int(heights[r])
     first = 2 if note else 1
@@ -664,7 +880,6 @@ def _table(slide: Any, bridge: Any, frame: Any, title: str, language: str) -> Di
                     align="center", size_pt=size)
     for j, col in enumerate(cols):
         _style_cell(table.cell(1, first + j), bridge.periods.get(col, ""), bold=True, color=(255, 255, 255), fill=HEADER_BLUE, align="right", size_pt=size)
-    has_styles = _has_styles(body)
     in_section = False
     for i, row in enumerate(body, start=2):
         in_section = True if row.kind == "header" else in_section
@@ -834,7 +1049,7 @@ def append_bridge_slides(deck_path: str, template_path: str, bridges: Dict[str, 
         added.append({"kind": kind, "slide": slides[0], "slides": slides, "pages": len(pages), "rows": drawn["rows"], "hidden_with_figures": [r.label for r in hidden],
                       "hidden_drawn": [r.label for r in bridge.rows if r.row in also_drawn],
                       "commentary_pending": not lines, "too_many_rows": drawn["rows"] > MAX_ROWS_ON_A_PAGE, "narrow": drawn["narrow"], "notice": under["notice"], "notice_fits": under["notice_fits"],
-                      "table_bottom": int(placeholder.top) + drawn["height"],
+                      "table_bottom": int(placeholder.top) + drawn["height"], "source_line": under["source_bottom"] is not None,
                       "schedule_items": sum(1 for part in schedule if part["type"] == "item"), "remark_items": sum(1 for part in schedule if part["type"] in ("item", "note", "child") and part.get("remark")),
                       "remarks_not_shown": unshown_remarks(bridge, schedule), "left_out": left_out})
     if added:

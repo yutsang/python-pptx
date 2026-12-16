@@ -410,7 +410,7 @@ class Drawing(unittest.TestCase):
         bridge = self.located.bridges["QoE"]
         bridge.unit = "人民币千元"
         by_label = {r.label: r for r in bridge.rows}
-        self.assertEqual(BS._item_text(by_label["Impairment of receivables"], bridge, "chinese"), "FY1为-4.0万元，FY2为1.0万元，YTD为5,000元", "-40千元 = -4.0万元; 5千元 is below ten thousand yuan")
+        self.assertEqual(BS._item_text(by_label["Impairment of receivables"], bridge, "chinese"), "FY1为-4万元，FY2为1万元，YTD为5,000元", "-40千元 = -4万元; 5千元 is below ten thousand yuan")
         by_label["Cut-off accruals"].values = {c: None for c in bridge.value_cols}
         by_label["Cut-off accruals"].texts = {"D": "[ - ]"}
         self.assertEqual(BS._item_text(by_label["Cut-off accruals"], bridge, "chinese"), "表中为“[ - ]”")
@@ -613,7 +613,7 @@ class Drawing(unittest.TestCase):
             P.trace([book], "english")
         text = out.getvalue()
         self.assertIn("cell comments: none", text)
-        self.assertIn("Property valuation premium  (latest 50.0万元)", text)
+        self.assertIn("Property valuation premium  (latest 50万元)", text)
         self.assertIn("figure also at Tab X!B2  | Tenant A | over 2 years", text)
         self.assertIn("wording also at Tab X!A3  | Property valuation premium, see the agreement", text)
         self.assertIn("nothing for", text)
@@ -689,7 +689,7 @@ class Drawing(unittest.TestCase):
         self.assertEqual(BS._amount_text(-153280000, 1e8), "-1.53亿元")
         self.assertEqual(BS._amount_text(99999000, 1e8), "9,999.9万元", "under the threshold it is 万元 as before")
         self.assertEqual(BS._amount_text(427500000, 1e8), "4.28亿元", "half up from the exact value, the way _wan rounds")
-        self.assertEqual(BS._amount_text(427350000), "42,735.0万元")
+        self.assertEqual(BS._amount_text(427350000), "42,735万元")
         self.assertEqual(BS._amount_text(427350000, 0), BS._amount_text(427350000))
         # 2026-12-16: the team writes whole yuan for a small figure; with the setting a figure below ten thousand yuan is whole yuan, without it the cents stay
         self.assertEqual((BS._amount_text(-87.15, 1e8), BS._amount_text(7433.96, 1e8), BS._amount_text(-87.15)), ("-87元", "7,434元", "-87.15元"))
@@ -699,7 +699,7 @@ class Drawing(unittest.TestCase):
         for col in bridge.value_cols:
             premium.values[col] = 500000.0                                  # 500,000 thousand yuan
         text = lambda yi: next(p["text"] for p in BS.item_schedule(bridge, "chinese", yi) if p["lead"] == "Property valuation premium")      # noqa: E731
-        self.assertEqual((text(0), text(1e8)), ("50,000.0万元", "5.00亿元"))
+        self.assertEqual((text(0), text(1e8)), ("50,000万元", "5.00亿元"))
         english = next(p["text"] for p in BS.item_schedule(bridge, "english", 1e8) if p["lead"] == "Property valuation premium")
         self.assertEqual(english, "500,000", "English quotes the table's own figures whatever the setting")
 
@@ -789,6 +789,41 @@ class Drawing(unittest.TestCase):
         self.assertLessEqual(source.top + source.height, BS.AREA_BOTTOM)
         self.assertEqual(added[0]["table_bottom"], table.top + sum(r.height for r in table.table.rows))
 
+    def test_a_label_that_wraps_in_the_wide_table_makes_its_row_taller_so_the_source_line_is_under_it(self):
+        """2026-12-16, a photo of the QoE page of 35c0719: the source line lay over the last row, because labels had wrapped in PowerPoint and grown their rows, and the wrap was only
+        planned for the NAV's narrow column. The wide table plans it too; a table that then does not fit the room with its source line is set a size smaller before the line is lost."""
+        bridge = self.located.bridges["QoE"]
+        long = "A very long adjustment label that the databook wrote out in full and that cannot stay on one line of the label column of a table of three periods " * 2
+        rows = [B.BridgeRow(**{**r.__dict__, "label": long}) if r.label == "Impairment of receivables" else r for r in bridge.rows]
+        wrapped = B.Bridge(**{**bridge.__dict__, "rows": rows})
+        BS.append_bridge_slides(self.deck, self.template, {"QoE": wrapped}, language="english")
+        slide = Presentation(self.deck).slides[1]
+        table, source = self.shape_of(slide, "BridgeTable"), self.shape_of(slide, "BridgeSource")
+        heights = {r.cells[0].text_frame.text: r.height for r in table.table.rows}
+        self.assertGreater(heights[long], heights["Cut-off accruals"] * 1.5, "the long label's row is planned as the lines it takes")
+        self.assertIsNotNone(source)
+        self.assertGreaterEqual(source.top, table.top + sum(r.height for r in table.table.rows))
+        # the 23-row table with three labels that wrap keeps the room for its line: the rows that do not wrap give up the height the wrapped ones need
+        extra = [B.BridgeRow(100 + i, f"Extra {i}", "", {"D": float(i), "E": float(i), "F": float(i)}, {}, {}, {}, [], "line", False) for i in range(23 - len(BS.display_rows(bridge)) - 2)]
+        mid = "Provision for impairment of trade receivables and other receivables recognised"       # three lines in the label column of the template's table
+        three = [B.BridgeRow(**{**r.__dict__, "label": mid}) if r.label in ("Impairment of receivables", "Cut-off accruals", "Non-recurring revenue") else r for r in bridge.rows]
+        shutil.copy(self.template, self.deck)
+        packed = B.Bridge(**{**bridge.__dict__, "rows": three + extra})
+        self.assertEqual(len(BS.display_rows(packed)) + 2, 23)
+        BS.append_bridge_slides(self.deck, self.template, {"QoE": packed}, language="english")
+        slide = Presentation(self.deck).slides[1]
+        table, source = self.shape_of(slide, "BridgeTable"), self.shape_of(slide, "BridgeSource")
+        self.assertIsNotNone(source, "the source line is not dropped for want of room")
+        self.assertGreaterEqual(source.top, table.top + sum(r.height for r in table.table.rows))
+        self.assertLessEqual(source.top + source.height, BS.AREA_BOTTOM)
+        # a table that cannot keep the room even so says the line was not drawn, and the delivery says it (it was dropped without a word before)
+        shutil.copy(self.template, self.deck)
+        crowded = B.Bridge(**{**bridge.__dict__, "rows": [B.BridgeRow(**{**r.__dict__, "label": long}) if r.kind == "line" else r for r in three + extra]})
+        added = BS.append_bridge_slides(self.deck, self.template, {"QoE": crowded}, language="english")
+        self.assertIs(added[0]["source_line"], False)
+        said = {code for code, _sev, _msg in NQ.findings_for(SimpleNamespace(ambiguous={}, bridges={"QoE": crowded}, candidates=[]), added)}
+        self.assertIn("BRIDGE_SOURCE_LINE_DROPPED", said)
+
     def test_the_pages_take_their_source_and_notice_from_the_config(self):
         from fdd_utils.agent import nav_qoe as NQ
         ns = lambda config: SimpleNamespace(workspace=SimpleNamespace(config=config))      # noqa: E731
@@ -855,6 +890,64 @@ class Drawing(unittest.TestCase):
         added = self.add(language="english", commentary={"QoE": ["Headline.", "One sentence."]})
         self.assertEqual([a["left_out"] for a in added], [[], []])
         self.assertEqual([a["schedule_items"] for a in added], [3, 3])
+
+
+class TheBand(unittest.TestCase):
+    """agent.nav_qoe_band (2026-12-16): the three sentences under a page's title written from the table's cells, with no model, in the order of the team's own page. A model wrote
+    three different third sentences in three runs (a subtotal and the tax exposure called adjustments; the management figure dropped), and the verifier cannot see either."""
+
+    def setUp(self):
+        self.dir = tmp()
+        self.located = B.locate(build(os.path.join(self.dir, "book.xlsx")))
+        for bridge in self.located.bridges.values():
+            bridge.unit = "RMB'000"
+
+    def band(self, kind, language="chinese", yi_from=1e8):
+        return BS.python_band(self.located.bridges[kind], kind, language, yi_from)
+
+    def test_the_qoe_band_is_the_table_then_the_ebitda_of_every_period_then_the_adjustments_it_lists(self):
+        self.assertEqual(self.band("QoE"), ["下表列示了目标公司经调整后的经营表现。",
+                                            "FY1、FY2和YTD，目标公司Normalised EBITDA为95万元、117.5万元以及68.5万元。",
+                                            "示意性会计调整包括Impairment of receivables以及Cut-off accruals。"])
+
+    def test_the_adjustments_named_are_the_first_heading_of_the_schedule_and_no_subtotal(self):
+        third = self.band("QoE")[2]
+        for name in ("Illustratively adjusted EBITDA", "Normalised EBITDA", "Reported EBITDA", "Non-recurring revenue"):
+            self.assertNotIn(name, third, "a subtotal (or an item of the second heading) is not one of the illustrative accounting adjustments")
+
+    def test_the_nav_band_is_the_adjustments_then_the_net_assets_before_and_after_then_the_other_considerations(self):
+        band = self.band("NAV")
+        self.assertEqual(band, ["我方基于管理层账面净资产，提出了Write-down of equipment以及Deferred expenses的会计示意性调整。",
+                                "截至Latest balance sheet date，管理层账面净资产为800万元，经示意性调整后的净资产为760万元。",
+                                "建议贵方在净资产中考虑Property valuation premium等其他考虑事项。"])
+        self.assertNotIn("Property valuation premium", band[0], "the other considerations are not adjustments")
+
+    def test_a_figure_is_the_cells_and_a_zero_decimal_is_not_written(self):
+        self.assertIn("管理层账面净资产为800万元", self.band("NAV")[1], "no 800.0万元")
+        self.assertIn("95万元、117.5万元", self.band("QoE")[1])
+
+    def test_english_quotes_the_tables_own_figures_with_the_unit_once(self):
+        english = self.band("QoE", "english")
+        self.assertEqual(english[0], "The table below presents the target's performance after adjustments.")
+        self.assertIn("Normalised EBITDA was 950, 1,175 and 685 (RMB'000).", english[1])
+        self.assertEqual(english[2], "The adjustments listed include Impairment of receivables and Cut-off accruals.")
+
+    def test_a_table_with_no_unit_has_no_chinese_band_and_the_writers_sentences_stand(self):
+        self.located.bridges["QoE"].unit = ""
+        self.assertEqual(self.band("QoE"), [])
+        self.assertTrue(self.band("QoE", "english"), "English quotes the table's figures and needs no unit")
+
+    def test_the_nav_schedule_opens_with_the_adjustments_paragraph_under_the_one_heading(self):
+        schedule = BS.item_schedule(self.located.bridges["NAV"], "chinese", 1e8)
+        self.assertEqual([p["type"] for p in schedule[:4]], ["heading", "note", "item", "item"])
+        self.assertEqual(schedule[1]["text"], "截至Latest balance sheet date，目标公司管理层账面净资产为800万元，经示意性调整后的净资产为760万元，我方识别出的影响Latest balance sheet date净资产金额的示意性调整包括："
+                                              "1）Write-down of equipment；2）Deferred expenses。")
+        self.assertIs(schedule[1].get("italic"), False)
+        self.assertEqual([p["lead"] for p in schedule if p["type"] == "heading"].count("Illustrative accounting adjustments"), 1, "the heading is not said twice")
+
+    def test_the_qoe_schedule_has_no_such_paragraph(self):
+        schedule = BS.item_schedule(self.located.bridges["QoE"], "chinese", 1e8)
+        self.assertEqual([p["type"] for p in schedule[:3]], ["heading", "item", "item"])
 
 
 class Switches(unittest.TestCase):

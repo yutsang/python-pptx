@@ -333,6 +333,17 @@ def nav_qoe_yi_from(config: Optional[Dict[str, Any]] = None) -> float:
     return value if value > 0 else 0.0
 
 
+def nav_qoe_band(config: Optional[Dict[str, Any]] = None) -> str:
+    """agent.nav_qoe_band ("python" by default, "model" = the pages as they were): who writes the three sentences under a page's title. "python" writes them from the table's cells,
+    in the order the team's own page has them (bridge_slides.python_band: QoE the table / EBITDA and its margin in every period / the illustrative adjustments it lists; NAV the
+    adjustments / the net assets before and after / the other considerations), and asks the model about a page only when a person's remark for it is in the brief (the remark is what
+    only a person knows). The owner's decision of 2026-12-16 was open; this is the recommendation, taken after three runs gave three different third sentences (a subtotal and the tax
+    exposure called adjustments, the management figure dropped) and a model that never looked anything up (0 lookups in every run). "model" writes the pages as before. Only the two
+    pages read it, and they exist only with agent.nav_qoe and the tick. Anything but "model" is "python"."""
+    value = _agent_block(config).get("nav_qoe_band")
+    return "model" if isinstance(value, str) and value.strip().lower() == "model" else "python"
+
+
 def parallel(config: Optional[Dict[str, Any]] = None) -> int:
     """agent.parallel (default 1 = one account after another, at most 8): how many accounts of a book are written at the same time. Each account is
     its own task (a fresh memory, its own contract); the model-call budget is shared and counted under a lock, the results are put in the order of

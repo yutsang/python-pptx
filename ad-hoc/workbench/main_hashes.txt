@@ -126,9 +126,9 @@ d34e1d085fb1f4f0  ad-hoc/workbench/test_import_audit.py
 1d7fff9d9c216fb7  ad-hoc/workbench/test_issue_cases.py
 af78c5a2d4947a16  ad-hoc/workbench/test_label_normalization.py
 95ae11f5df47ba68  ad-hoc/workbench/test_layout.py
-289c0d730a862bab  ad-hoc/workbench/test_nav_qoe_pages.py
+25a25c593ce7d932  ad-hoc/workbench/test_nav_qoe_pages.py
 37d41039a1cd3ca0  ad-hoc/workbench/test_nav_qoe_toggle.py
-44fa57bfcda3b0d0  ad-hoc/workbench/test_nav_qoe_write.py
+e99ae26de4ff3a55  ad-hoc/workbench/test_nav_qoe_write.py
 4e2494cfea341188  ad-hoc/workbench/test_overview_unit.py
 8559748cbecc9904  ad-hoc/workbench/test_pages_compare.py
 1bedbbdb28031d4e  ad-hoc/workbench/test_privacy_check.py
@@ -180,7 +180,7 @@ f3ca1dfbc0703956  fdd_utils/agent/codemap.py
 53af1e4939445d48  fdd_utils/agent/export.py
 0b6075236faea609  fdd_utils/agent/findings.py
 a3d9a0d40e7344bd  fdd_utils/agent/findings_metrics.py
-dd120ca976e3636f  fdd_utils/agent/flag.py
+c46f1d15adebb441  fdd_utils/agent/flag.py
 01d17f4cbdefc12d  fdd_utils/agent/grading.py
 20d11ab441b74777  fdd_utils/agent/graph.py
 881dbd26d06e4543  fdd_utils/agent/harness.py
@@ -191,7 +191,7 @@ a84abc305c47f663  fdd_utils/agent/issues.py
 5304d9a04a1576cb  fdd_utils/agent/layout.py
 f2d44aa664d79241  fdd_utils/agent/layout_pass.py
 4430d127323d844d  fdd_utils/agent/lengths.py
-93af0e91cc9b590e  fdd_utils/agent/nav_qoe.py
+91a0f035c6a2a33d  fdd_utils/agent/nav_qoe.py
 5daf4cdc4fa1e8c2  fdd_utils/agent/overview.py
 6338bc8c012670c8  fdd_utils/agent/overview_fit.py
 27515e486a1b488f  fdd_utils/agent/pages_compare.py
@@ -214,14 +214,14 @@ de7f97be9c49889f  fdd_utils/ai/claims.py
 6293b58d622ed656  fdd_utils/ai/facts.py
 d27c5fb6bc59717b  fdd_utils/ai/response_cache.py
 2cc9dff99b08680c  fdd_utils/ai/validator.py
-cca0e7a2b76d12f6  fdd_utils/config.example.yml
+a71badc4245310ed  fdd_utils/config.example.yml
 33d3377930577eb7  fdd_utils/delivery.py
 84fd6d8951348874  fdd_utils/financial_common.py
 4c1139840f4a6dd3  fdd_utils/financial_display_format.py
 6d2f95bd7120fdcf  fdd_utils/keyword_registry.py
 fde28f980532695e  fdd_utils/mappings.yml
 317649501c10ada5  fdd_utils/pptx/__init__.py
-18f09e9f709181c1  fdd_utils/pptx/bridge_slides.py
+8985ef26a5515c6a  fdd_utils/pptx/bridge_slides.py
 b71afb9526021d8e  fdd_utils/pptx/exporters.py
 cc2fcd0decbee43b  fdd_utils/pptx/gen_measurement.py
 9d88dd2ca18ec915  fdd_utils/pptx/gen_packing.py
