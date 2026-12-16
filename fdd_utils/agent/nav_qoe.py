@@ -210,12 +210,18 @@ def write(work: Any, guidance: Optional[Dict[str, str]] = None, on_account: Any 
         if done.get("error"):
             stops.setdefault(key, str(done["error"])[:120])
     session_of(work).bridge_stops = stops
+    looked: Dict[str, List[Dict[str, Any]]] = {key: [] for key in keys}
+    for row in done.get("rows", []):
+        if row.get("account") in keys:
+            looked[row["account"]].extend((getattr(turns.get(row.get("turn")), "report", None) or {}).get("research") or [])
+    session_of(work).bridge_lookups = looked
     return done
 
 
 def commentary_from(session: Any) -> Tuple[Dict[str, List[str]], List[tuple]]:
     """({kind: the sentences the verifier passed}, findings) from the drafts the session holds. A sentence that did not pass is not on the page; the findings say how
     many, why, and (BRIDGE_CONTEXT_NEEDED) which of them were causes or outside facts that nothing in the databook supports."""
+    from ..pptx.bridge_slides import in_yi
     session = session_of(session)
     commentary: Dict[str, List[str]] = {}
     findings: List[tuple] = []
@@ -257,14 +263,21 @@ def commentary_from(session: Any) -> Tuple[Dict[str, List[str]], List[tuple]]:
         causes: Dict[str, str] = {}
         if research_of(session):
             passed, kinds, causes, sources = place_causes(session, kind, passed, kinds, cause_refs, contract)
+            causes = {lead: in_yi(text, yi_from_of(session)) for lead, text in causes.items()}
             session.bridge_causes = dict(getattr(session, "bridge_causes", None) or {}, **{kind: causes})
             if causes:
                 findings.append(("BRIDGE_CAUSES_FOUND", "info", f"the {kind} page: {len(causes)} item(s) have a reason the writer found in the databook and the verifier passed, written under the "
                                  "item (the cell each rests on): " + "; ".join(f"{lead} ({sources.get(lead) or 'the table'})" for lead in causes)))
+            looked = (getattr(session, "bridge_lookups", None) or {}).get(account)
+            if looked is not None:
+                findings.append(("BRIDGE_LOOKUPS", "info", f"the {kind} page: the writer looked in the databook {len(looked)} time(s)" + (": " + " | ".join(
+                    f"{x.get('tool')}({x.get('args') or ''}) " + (f"{x.get('hits')} hit(s)" if x.get("ok") else f"refused {x.get('error') or ''}".strip()) for x in looked[:8]) if looked else
+                    " (it asked for none, so a reason it did not look for cannot be in the page)")))
             bare = items_without_reason(session, kind, causes)
             if bare:
                 findings.append(("BRIDGE_CAUSES_NOT_FOUND", "info", f"the {kind} page: no reason was found in the databook for {len(bare)} item(s), so none is written: " + "; ".join(bare[:8])
                                  + (f" (and {len(bare) - 8} more)" if len(bare) > 8 else "") + ". A remark in a column right of the table (as written) or a note from the person adds it"))
+        passed = [in_yi(text, yi_from_of(session)) for text in passed]          # the unit the schedule is in, before a sentence is compared with it
         passed, repeated = without_repeats(session, kind, passed, kinds)
         if repeated:
             from ..pptx.bridge_slides import BAND_SENTENCES
@@ -300,17 +313,22 @@ def place_causes(session: Any, kind: str, passed: List[str], kinds: List[str], c
     bridge = (getattr(ensure_bridges(session), "bridges", None) or {}).get(kind)
     if bridge is None or len(passed) <= BAND_SENTENCES:
         return passed, kinds, {}, {}
-    leads = sorted({p["lead"] for p in item_schedule(bridge, str(getattr(session, "language", "") or ""), yi_from_of(session)) if p["type"] in ("item", "child") and p["lead"]},
-                   key=len, reverse=True)
+    parts = [p for p in item_schedule(bridge, str(getattr(session, "language", "") or ""), yi_from_of(session)) if p["type"] in ("item", "child") and p["lead"]]
+    leads = sorted({p["lead"] for p in parts}, key=len, reverse=True)
+    has_reason = {p["lead"] for p in parts if p.get("why")}                    # the databook's own remark or the fixed tax sentence is already beside the item
     notes = {str(n.get("ref")): n for n in getattr(contract, "notes", []) or []}
     kept, kept_kinds, placed, sources = list(passed[:BAND_SENTENCES]), list(kinds[:BAND_SENTENCES]), {}, {}
     for sentence, sort in zip(passed[BAND_SENTENCES:], kinds[BAND_SENTENCES:]):
         body = sentence[_LEAD_IN.match(sentence).end():] if sort == "cause" else ""
         lead = next((name for name in leads if body.casefold().startswith(name.casefold())), None)
         reason = _AFTER_LEAD.sub("", body[len(lead):]).rstrip("。.; ") if lead else ""
-        if not reason:
+        # a reason goes under an item only when it rests on a cell that can be named (a note with its sheet and address) or on the person's word, and only when the item has no
+        # reason yet. The run of 2026-12-16 on the real QoE placed a sentence on the item that already had the fixed tax sentence, resting on a note with no address
+        # ("QoE!None"), which is the page's own table read back and explains nothing.
+        grounded = any(_grounded(notes[r]) for r in cause_refs.get(sentence, []) if r in notes)
+        if not reason or lead in has_reason or not grounded:
             kept.append(sentence)
-            kept_kinds.append(sort)
+            kept_kinds.append(sort if grounded or not reason else "fact")        # a cause with no ground is not kept for being one: it is held to the repeat rule
             continue
         if lead not in placed:
             placed[lead] = reason
@@ -319,6 +337,11 @@ def place_causes(session: Any, kind: str, passed: List[str], kinds: List[str], c
         cells = [f"{notes[r].get('sheet')}!{notes[r].get('address')}" for r in cause_refs.get(sentence, []) if r in notes and notes[r].get("sheet")]
         sources[lead] = ", ".join(cells) if cells else sources.get(lead, "")
     return kept, kept_kinds, placed, sources
+
+
+def _grounded(note: Dict[str, Any]) -> bool:
+    """A note a reason may rest on: a cell of the databook that can be named (sheet and address), or the person's own word."""
+    return note.get("origin") == "person" or bool(note.get("sheet") and note.get("address"))
 
 
 def items_without_reason(session: Any, kind: str, causes: Dict[str, str]) -> List[str]:

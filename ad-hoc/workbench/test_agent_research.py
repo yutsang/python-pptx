@@ -111,7 +111,8 @@ class Round(unittest.TestCase):
         self.assertIn("审计调整 4 号", writer.users[1])
         filed = [n for n in writer_view(writer.users[1])["notes"] if "审计调整 4 号" in n["text"]]
         self.assertEqual(len(filed), 1, "the hit is a note in the evidence the second draft cites from")
-        self.assertEqual(turn.report["research"], [{"tool": "search_notes", "ok": True, "hits": 1}])
+        self.assertEqual([{k: v for k, v in x.items() if k != "args"} for x in turn.report["research"]], [{"tool": "search_notes", "ok": True, "hits": 1}])
+        self.assertIn("query=审计调整", turn.report["research"][0]["args"], "the record says what was asked (2026-12-16: a page's delivery printed that the writer looked, and for what)")
 
     def test_a_hidden_sheet_is_not_found_by_a_lookup(self):
         def fn(system, user, n):
@@ -122,7 +123,7 @@ class Round(unittest.TestCase):
         turn = self._work(writer, config=RESEARCH).edit("撰写应收账款的段落", ACCOUNT)
         self.assertTrue(turn.ok, turn.report)
         self.assertNotIn("隐藏页", writer.users[1])
-        self.assertEqual(turn.report["research"], [{"tool": "search_notes", "ok": True, "hits": 0}])
+        self.assertEqual([{k: v for k, v in x.items() if k != "args"} for x in turn.report["research"]], [{"tool": "search_notes", "ok": True, "hits": 0}])
 
     def test_the_lookups_are_capped_and_a_tool_that_is_not_a_lookup_is_refused_and_counted(self):
         def fn(system, user, n):
@@ -190,7 +191,7 @@ class Round(unittest.TestCase):
         writer = Writer(fn)
         turn = self._work(writer, config=RESEARCH).edit("撰写应收账款的段落", ACCOUNT)
         self.assertTrue(turn.ok, turn.report)
-        self.assertEqual(turn.report["research"], [{"tool": "search_notes", "ok": True, "hits": 1}])
+        self.assertEqual([{k: v for k, v in x.items() if k != "args"} for x in turn.report["research"]], [{"tool": "search_notes", "ok": True, "hits": 1}])
         self.assertIsNone(turn.report.get("prepared_fallback"))
 
     def test_with_the_switch_off_a_writer_that_asks_still_gets_the_tool_loop(self):

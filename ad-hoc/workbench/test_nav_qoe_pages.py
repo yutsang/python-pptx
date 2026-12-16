@@ -703,6 +703,25 @@ class Drawing(unittest.TestCase):
         english = next(p["text"] for p in BS.item_schedule(bridge, "english", 1e8) if p["lead"] == "Property valuation premium")
         self.assertEqual(english, "500,000", "English quotes the table's own figures whatever the setting")
 
+    def test_a_sentence_the_verifier_passed_is_written_in_yi_where_the_schedule_is_and_only_there(self):
+        """The company's run of dfefced: the NAV band said 30,912.9万元 above a schedule in 亿元. The brief had asked for 亿元 and the model did not write it, so Python writes the unit of
+        a figure the verifier already passed (the same rounding the schedule has)."""
+        self.assertEqual(BS.in_yi("调整后的净资产为30,912.9万元，较上期增加1,250.0万元", 1e8), "调整后的净资产为3.09亿元，较上期增加1,250.0万元", "only the amount that reaches the threshold")
+        self.assertEqual(BS.in_yi("净资产减少15,328.0万元", 1e7), "净资产减少1.53亿元", "a decrease keeps its words")
+        self.assertEqual(BS.in_yi("净资产为-15,328.0万元", 1e7), "净资产为-1.53亿元")
+        self.assertEqual(BS.in_yi("净资产为30,912.9万元", 0), "净资产为30,912.9万元", "0 = never, the page as it was")
+        self.assertEqual(BS.in_yi("net assets were 30,912.9万元", 1e8), "net assets were 3.09亿元")
+        self.assertEqual(BS.in_yi("增长率为30,912.9%，金额9,999.9万元", 1e8), "增长率为30,912.9%，金额9,999.9万元", "a per cent is not an amount, and under the threshold nothing changes")
+        self.assertEqual(BS.in_yi("EBITDA of CNY30.9 million", 1e8), "EBITDA of CNY30.9 million", "English amounts are not 万元")
+        self.assertEqual(BS.in_yi("2024年度为42,735.0万元，2023年度为8,800.0万元", 1e8), "2024年度为4.27亿元，2023年度为8,800.0万元")
+
+    def test_a_reason_joins_the_remark_with_one_full_stop(self):
+        """2026-12-16, the company's run: the fixed tax sentence ends in 。 and a reason was joined with another, '。。'."""
+        self.assertEqual(BS._with_cause("系税务风险。", "原因是甲", True), "系税务风险。原因是甲")
+        self.assertEqual(BS._with_cause("Tax risk.", "caused by A", False), "Tax risk. caused by A")
+        self.assertEqual(BS._with_cause("系税务风险", "原因是甲", True), "系税务风险。原因是甲")
+        self.assertEqual((BS._with_cause("系税务风险。", "", True), BS._with_cause("", "原因是甲", True)), ("系税务风险。", "原因是甲"), "one of them alone is as it was")
+
     def test_the_yi_setting_of_the_config_reaches_the_pages_and_the_brief(self):
         from fdd_utils.agent import nav_qoe as NQ
         on = SimpleNamespace(workspace=SimpleNamespace(config={"agent": {"nav_qoe": True, "nav_qoe_yi_from": 100000000}}))

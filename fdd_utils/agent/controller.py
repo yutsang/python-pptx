@@ -2672,7 +2672,8 @@ class AgentController:
                     text = IQ.run_action(self.session, account, {"action": name, **args}, IQ.line_name(self.session, account), [])
                     self._research_log.append(f"- {name}: " + text[:RESEARCH_RESULT_CHARS])
                     self.transcript.append({"tool": name, "args": args, "by": "writer_hands"})
-                    looked.append({"tool": name, "ok": " refused" not in text[:60].lower() and " sent back" not in text[:120].lower(), "hands": True})
+                    looked.append({"tool": name, "ok": " refused" not in text[:60].lower() and " sent back" not in text[:120].lower(), "hands": True,
+                                   "args": ", ".join(f"{k}={str(v)[:40]}" for k, v in args.items())[:90]})
                     continue
                 if name not in RESEARCH_TOOLS:
                     self._research_log.append(f"- {name or '(no tool)'}: not a lookup you may ask for ({', '.join(RESEARCH_TOOLS + (IQ.HANDS if self._hands_of(account) else ()))})")
@@ -2688,11 +2689,11 @@ class AgentController:
                 if result.ok:
                     hits = (result.data or {}).get("hits")
                     self._research_log.append(f"- {name}({shown}): " + _truncate(result.data, RESEARCH_RESULT_CHARS))
-                    looked.append({"tool": name, "ok": True, "hits": len(hits) if isinstance(hits, list) else None})
+                    looked.append({"tool": name, "ok": True, "hits": len(hits) if isinstance(hits, list) else None, "args": shown[:90]})
                 else:
                     err = result.error or {}
                     self._research_log.append(f"- {name}({shown}): refused, {err.get('code')}: {str(err.get('message'))[:200]}")
-                    looked.append({"tool": name, "ok": False, "error": err.get("code")})
+                    looked.append({"tool": name, "ok": False, "error": err.get("code"), "args": shown[:90]})
             record["looked"] = looked
             run.report.setdefault("research", []).extend(looked)
             fresh = self._prepare_evidence(account)          # the notes a search filed are now part of what may be cited

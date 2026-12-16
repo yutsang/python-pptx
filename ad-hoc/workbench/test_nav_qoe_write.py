@@ -265,6 +265,47 @@ class Written(Run):
         self.assertNotIn("破产", self.qoe_text(self.pages(result)))
         self.assertIn("BRIDGE_CONTEXT_NEEDED", self.codes(result))
 
+    def test_a_reason_resting_on_a_note_with_no_cell_is_not_placed_under_an_item(self):
+        """The run of 2026-12-16 on the real QoE wrote a reason under '潜在税务风险' that rested on the page's own table read back (a note with its sheet and no address, 'QoE!None').
+        A reason goes under an item only when a cell can be named or the person said it."""
+        def extra(contract):
+            note = next(n for n in contract.notes if n["kind"] == "other_consideration")
+            self.assertFalse(note.get("address"), "the fixture's own note has a row and no address")
+            return [{"kind": "cause", "periods": [P24], "cites": [ref_of(contract, P24, "Impairment of receivables")], "cause_cites": [note["ref"]],
+                     "text": "Impairment of receivables：Tax exposure not provided"}]
+        result, _ = self.run_book(Script(self.band_then(extra), nav_claims, look=self.LOOK))
+        self.assertNotIn("BRIDGE_CAUSES_FOUND", self.codes(result))
+        self.assertNotIn("Tax exposure not provided", "\n".join(l for l in self.qoe_text(self.pages(result)).splitlines() if l.startswith("1. ")))
+
+    def test_an_item_that_has_the_databooks_own_remark_is_not_given_a_second_reason(self):
+        rows = qoe_rows()
+        next(r for r in rows if r.label == "Impairment of receivables").remark = "Management expects the receivable to be recovered in full."
+        script = Script(self.band_then(self.found_cause(f"Impairment of receivables：{self.FOUND}")), nav_claims, look=self.LOOK)
+        result, _ = self.run_book(script, bridges={"QoE": bridge(rows=rows), "NAV": nav_bridge()})
+        qoe = self.qoe_text(self.pages(result))
+        self.assertIn("recovered in full", qoe, "the databook's own remark is written")
+        line = next(l for l in qoe.splitlines() if l.startswith("1. "))
+        self.assertNotIn(self.FOUND, line, "and nothing the writer found is added to it")
+        self.assertNotIn("BRIDGE_CAUSES_FOUND", self.codes(result))
+
+    def test_the_delivery_says_what_the_writer_of_a_page_looked_for_and_what_it_found(self):
+        result, _ = self.run_book(Script(self.band_then(self.found_cause(f"Impairment of receivables：{self.FOUND}")), nav_claims, look=self.LOOK))
+        said = next(f for f in result.delivery["findings"] if f["code"] == "BRIDGE_LOOKUPS" and "QoE" in f["message"])
+        self.assertIn("search_notes(", said["message"])
+        self.assertIn("免租期", said["message"], "the query it asked")
+        self.assertRegex(said["message"], r"\d+ hit\(s\)")
+        self.assertEqual(said["severity"], "info")
+        silent = next(f for f in self.run_book(Script(self.band_then(lambda c: []), nav_claims))[0].delivery["findings"] if f["code"] == "BRIDGE_LOOKUPS" and "QoE" in f["message"])
+        self.assertIn("asked for none", silent["message"], "a writer that never looked is said to have not looked, not left unreported")
+
+    def test_the_band_is_written_in_yi_where_the_threshold_is_reached_and_the_schedule_agrees(self):
+        script = Script(lambda c: qoe_claims(c), nav_claims)
+        result, _ = self.run_book(script, agent={"nav_qoe_yi_from": 1200000})            # 1.2 million yuan, so the fixture's 123.0万元 reaches it and its 88.5万元 does not
+        band = self.qoe_all(self.pages(result))
+        self.assertIn("2024年度正常化EBITDA为0.01亿元", band)
+        self.assertIn("2023年度的88.5万元", band, "a figure under the threshold is as the writer wrote it")
+        self.assertNotIn("2024年度正常化EBITDA为123.0万元", band)
+
     def test_the_gaps_of_a_page_are_its_items_with_no_reason_and_an_account_has_none_of_them(self):
         result, work = self.run_book(Script(lambda c: qoe_claims(c), nav_claims))
         gaps = NQ.page_gaps(work.source, "__QoE__")

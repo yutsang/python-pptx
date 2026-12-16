@@ -89,6 +89,96 @@ def yaml_text(obj) -> str:
     return yaml.safe_dump(obj, allow_unicode=True, sort_keys=False)
 
 
+class Prune(unittest.TestCase):
+    """2026-12-16, the owner: what is settled goes in the code, what is out of date goes. `--prune` takes out the settings no .py names (that the example does not carry) and the agent
+    keys that are the code's own default, and nothing else; the file is read back and put back when anything else moved."""
+    TEXT = '''# kept comment
+default:
+  ai_provider: "dashscope"
+  model: "dashscope_deepseek-v4-flash-0731"
+dashscope:
+  api_key: "synthetic-cred-0001"
+  api_base: "https://gw.invalid/v1"
+  kIdentity_Id: "synthetic-identity"
+  available_models:
+    - id: "dashscope_deepseek-v4-flash-0731"
+      kind: chat
+      label: "Flash"
+agents:
+  1_Generator:
+    temperature: 0.7
+    max_tokens: 1400
+  agent_1: 1_Generator
+embedding:
+  size: 1536
+logging:
+  level: INFO
+  max_log_files: 30
+agent:
+  max_steps: 12
+  max_tokens: 80000     # this machine's own choice
+  survey: true
+  prepared_write: true
+  seed_facts: false
+  research_lookups: 3
+  models:
+    primary:
+      provider: ''
+'''
+    EXAMPLE = ROOT / "fdd_utils" / "config.example.yml"
+
+    def run_prune(self, tmp, text=None):
+        path = Path(tmp) / "config.yml"
+        path.write_text(text or self.TEXT, encoding="utf-8")
+        return path, cr.prune(path, self.EXAMPLE)
+
+    def test_it_takes_out_what_nothing_reads_and_what_is_the_codes_default_and_nothing_else(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path, said = self.run_prune(tmp)
+            self.assertTrue(said.startswith("TAKEN OUT"), said)
+            after, _ = cr.load(path)
+            text = path.read_text(encoding="utf-8")
+            self.assertEqual(sorted(p.name for p in Path(tmp).iterdir() if ".bak-" in p.name).__len__(), 1, "a copy of the original is kept")
+            self.assertEqual(next(p for p in Path(tmp).iterdir() if ".bak-" in p.name).read_text(encoding="utf-8"), self.TEXT)
+        self.assertNotIn("temperature", text)
+        self.assertNotIn("embedding", after)
+        self.assertEqual(after["logging"], {"level": "INFO"})
+        self.assertEqual(sorted(after["agent"]), ["max_tokens", "models", "survey"], "max_tokens differs from the code's, survey is on where the code has it off: this machine's choices stay")
+        self.assertEqual(after["agents"], {"agent_1": "1_Generator"}, "a key the code names is not taken out, even when what it points to is gone")
+        self.assertEqual(after["dashscope"]["kIdentity_Id"], "synthetic-identity", "the gateway's identity is read by the client under another spelling of its name")
+        self.assertIn("# kept comment", text)
+        self.assertIn("# this machine's own choice", text)
+        for line in ("agent.max_steps", "agent.prepared_write", "agent.seed_facts", "agent.research_lookups", "agents.1_Generator", "embedding", "logging.max_log_files"):
+            self.assertIn(line, said)
+
+    def test_a_second_run_has_nothing_to_take_out(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path, _ = self.run_prune(tmp)
+            self.assertTrue(cr.prune(path, self.EXAMPLE).startswith("nothing to take out"))
+
+    def test_the_file_is_put_back_when_what_the_app_would_do_differs_after_it(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.yml"
+            path.write_text(self.TEXT, encoding="utf-8")
+            with mock.patch.object(cr, "effective", side_effect=[["before"], ["after"]]):
+                said = cr.prune(path, self.EXAMPLE)
+            self.assertTrue(said.startswith("RESTORED"), said)
+            self.assertEqual(path.read_text(encoding="utf-8"), self.TEXT)
+
+    def test_a_file_with_a_block_written_twice_is_left_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path, said = self.run_prune(tmp, self.TEXT + "embedding:\n  size: 1\n")
+            self.assertTrue(said.startswith("NOT CHANGED"), said)
+            self.assertIn("embedding:\n  size: 1\n", path.read_text(encoding="utf-8"))
+
+    def test_the_identity_of_a_gateway_is_never_shown(self):
+        self.assertTrue(cr.secret("dashscope.kIdentity_Id", "TRNS_someone"))
+        text = yaml_text(cr.redact({"dashscope": {"kIdentity_Id": "TRNS_someone", "chat_model": "dashscope_qwen3.7-max"}}))
+        self.assertNotIn("TRNS_someone", text)
+        self.assertIn("dashscope_qwen3.7-max", text)
+
+
 class Masking(unittest.TestCase):
     def test_no_secret_host_or_code_reaches_the_report(self):
         with tempfile.TemporaryDirectory() as tmp:

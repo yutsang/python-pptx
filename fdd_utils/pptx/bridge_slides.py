@@ -160,6 +160,25 @@ def _yi(yuan: float) -> str:
     return f"{(Decimal(str(float(yuan))) / Decimal(100000000)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP):,.2f}亿元"
 
 
+_WAN_AMOUNT = re.compile(r"(?<![\d.,])(-?\d[\d,]*(?:\.\d+)?)\s*万元")
+
+
+def in_yi(text: str, yi_from: float = 0) -> str:
+    """A sentence the verifier passed, with each amount written in 万元 that is `yi_from` yuan or more written in 亿元 as the schedule writes it (agent.nav_qoe_yi_from; 0 = nothing
+    changes). The brief tells the writer where 亿元 begins and the company's run of dfefced still wrote 30,912.9万元 in the NAV band beside a schedule in 亿元. The figure is the one the
+    verifier passed, only in the unit the page uses: the same rounding the schedule uses (`_yi`), which is the one the verifier reads 亿元 back with."""
+    if not yi_from or "万元" not in text:
+        return text
+
+    def one(found: Any) -> str:
+        try:
+            yuan = float(found.group(1).replace(",", "")) * 10000
+        except ValueError:
+            return found.group(0)
+        return _yi(yuan) if abs(yuan) >= yi_from else found.group(0)
+    return _WAN_AMOUNT.sub(one, text)
+
+
 def _amount_text(yuan: float, yi_from: float = 0) -> str:
     """An amount as the page's sentences write it: 万元 to one decimal from 10,000 yuan up (half up from the exact value, as the evidence view's _wan), yuan below. From `yi_from`
     yuan up (the team writes 4.27亿元 for 42,735万, config `agent.nav_qoe_yi_from`; 0 = never, as before) it is 亿元 to two decimals, and a figure below 10,000 yuan is whole yuan
@@ -232,7 +251,11 @@ def _tax_note(row: Any, bridge: Any, language: str) -> str:
 
 
 def _with_cause(why: str, cause: str, chinese: bool) -> str:
-    return (why + ("。" if chinese else ". ") + cause) if (why and cause) else (why or cause)
+    """The databook's own remark (or the fixed tax sentence) and then the reason the writer found. The remark ends in its own full stop, so the joint takes it off before it adds
+    one (the run of 2026-12-16 on the real QoE drew '。。' where the tax sentence met a reason)."""
+    if not (why and cause):
+        return why or cause
+    return why.rstrip("。.；; ") + ("。" if chinese else ". ") + cause
 
 
 def item_schedule(bridge: Any, language: str = "english", yi_from: float = 0, causes: Optional[Dict[str, str]] = None) -> List[Dict[str, str]]:

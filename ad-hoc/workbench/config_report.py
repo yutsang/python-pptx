@@ -6,6 +6,7 @@ aligned by reading one short report from each.
     python ad-hoc/workbench/config_report.py --drop-ignored-blocks  delete the earlier copy of a top-level key written twice (backs up first)
     python ad-hoc/workbench/config_report.py --add-section agent  append that block from the example to a file that lacks it (backs up first)
     python ad-hoc/workbench/config_report.py --set processing.read_cell_styles=true  change one existing setting by its one line (backs up first)
+    python ad-hoc/workbench/config_report.py --prune               take out what the code makes unnecessary: the settings no .py names (and the example lacks) and the agent keys equal to the code's default (backs up first, reads back)
     python ad-hoc/workbench/config_report.py --section agent pptx also every value of those sections (--verbose: every difference)
     python ad-hoc/workbench/config_report.py --redacted-copy fdd_utils/output/config_redacted.yml   the whole file with keys, links, hosts, file names and folders taken out
 
@@ -90,6 +91,8 @@ def secret(path: str, value: Any) -> bool:
     last = path.rsplit(".", 1)[-1].lower()
     if last in SECRET_KEYS or any(part.lower() in ("header_names",) for part in path.split(".")):
         return True
+    if "identity" in last:
+        return True                                    # kIdentity_Id of a gateway names a person; the company's first report showed it (2026-12-16)
     if isinstance(value, str) and any(p.search(value) for p in (_FILE, _EMAIL, _PATH, _HOST)):
         return True                                    # whatever the key is called: a file, a folder, an address, a host
     if last in {"model", "chat_model", "id", "label", "name", "provider", "ai_provider", "api_version"}:
@@ -151,12 +154,14 @@ def unnamed(paths: Any, text: str) -> Dict[str, int]:
     2026-11-19 left its blocks (`agents.1_Generator`) in the files of machines that had them. A key the code builds from data (a model id) is not in the code either, so the
     brackets of a list of models are cut off first and the key after them is what is looked for."""
     out: Dict[str, int] = {}
+    compact = text.casefold().replace("_", "")
     for path in paths:
         if path.endswith("#ids"):
             continue
         keys = re.sub(r"\[[^\]]*\]", "", path).split(".")
         for i, key in enumerate(keys):
-            if key and f'"{key}"' not in text and f"'{key}'" not in text:
+            bare = key.casefold().replace("_", "")
+            if key and f'"{key}"' not in text and f"'{key}'" not in text and f'"{bare}"' not in compact and f"'{bare}'" not in compact:
                 where = ".".join(keys[:i + 1])
                 out[where] = out.get(where, 0) + 1
                 break
@@ -372,6 +377,105 @@ def top_blocks(lines: List[str]) -> List[Tuple[str, int, int]]:
             end -= 1
         blocks.append((key, s, end))
     return blocks
+
+
+def span_of(lines: List[str], path: List[str]) -> Optional[Tuple[int, int]]:
+    """(first line, end) of the setting at <path> and everything under it, walking the indentation as _replace_in_block does; the blank and comment lines at the end of
+    the span belong to what follows and are not in it. None when the path is not one plain mapping key of the last copy of its top-level block."""
+    blocks = [blk for blk in top_blocks(lines) if blk[0] == path[0]]
+    if not blocks:
+        return None
+    _k, lo, hi = blocks[-1]
+    child = ""
+    for key in path[1:]:
+        child = next((re.match(r"^(\s+)", lines[i]).group(1) for i in range(lo + 1, hi)
+                      if lines[i].strip() and lines[i][0] in " \t" and not lines[i].lstrip().startswith("#")), None)
+        if child is None:
+            return None
+        found = [i for i in range(lo + 1, hi) if re.match(rf"^{re.escape(child)}{re.escape(key)}:(\s|$)", lines[i])]
+        if len(found) != 1:
+            return None
+        end = next((j for j in range(found[0] + 1, hi) if lines[j].strip() and not lines[j].lstrip().startswith("#")
+                    and len(lines[j]) - len(lines[j].lstrip()) <= len(child)), hi)
+        lo, hi = found[0], end
+    while hi > lo + 1 and (not lines[hi - 1].strip() or lines[hi - 1].lstrip().startswith("#")):
+        hi -= 1
+    return lo, hi
+
+
+def equal_to_code(config: Dict[str, Any]) -> Dict[str, Any]:
+    """{agent key: the value} for each plain agent.<key> of the file that is what the code does without the key (the flag function of that name, or the budget's own default,
+    answers the same for an empty config). Only a key with a function that says its default is judged; a list or a mapping is not."""
+    import inspect
+    from fdd_utils.agent import flag
+    budget = flag.agent_budget({})
+    known = {"max_steps": budget.max_steps, "max_seconds": budget.max_seconds, "max_tokens": budget.max_tokens, "max_no_progress": budget.max_no_progress,
+             "max_rejections": budget.max_rejections, "max_model_calls": flag.agent_max_model_calls({}), "max_calls_per_account": flag.max_calls_per_account({}),
+             "max_tokens_per_account": flag.max_tokens_per_account({})}
+    out: Dict[str, Any] = {}
+    for key, value in (config.get("agent") or {}).items():
+        if isinstance(value, (dict, list)):
+            continue
+        if key in known:
+            default = known[key]
+        else:
+            fn = getattr(flag, str(key), None)
+            if not (inspect.isfunction(fn) and fn.__module__ == flag.__name__):
+                continue
+            try:
+                default = fn({})
+            except Exception:                                          # noqa: BLE001 -- a function that wants more than a config is not a key's default
+                continue
+        if isinstance(default, (bool, int, float)) and type(value) in (bool, int, float) and value == default and isinstance(value, bool) == isinstance(default, bool):
+            out[str(key)] = value
+    return out
+
+
+def prune(path: Path, example_path: Path) -> str:
+    """Take out of the file what the code makes unnecessary, after copying it to config.yml.bak-<time>: every setting no .py names that the example does not carry either
+    (the blocks of the pipeline removed on 2026-11-19), and every agent.<key> whose value is the code's own default. Read back: the file reads, exactly those paths are gone,
+    nothing else moved, and the report's EFFECTIVE section (the dropdown, the flags, the budget) is the same; otherwise the copy is put back."""
+    before, dups = load(path)
+    if dups:
+        return "NOT CHANGED: a top-level key is written twice: run --drop-ignored-blocks first"
+    example, _ = load(example_path)
+    flat, ex_flat = flatten(before), flatten(example)
+    carried = lambda where: any(p == where or p.startswith(where + ".") or p.startswith(where + "[") for p in ex_flat)       # noqa: E731
+    wanted: Dict[str, str] = {}
+    for where, n in unnamed(flat, code_text()).items():
+        if not carried(where):
+            wanted[where] = f"no .py names it ({n} setting(s))"
+    for key in equal_to_code(before):
+        wanted.setdefault(f"agent.{key}", "the code's own default")
+    wanted = {w: why for w, why in wanted.items() if not any(w.startswith(o + ".") for o in wanted)}
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    spans, left = [], []
+    for where in sorted(wanted):
+        span = span_of(lines, where.split("."))
+        (spans.append((span, where)) if span else left.append(where))
+    if not spans:
+        return "nothing to take out" + (f" (not plain keys, left: {', '.join(left)})" if left else "")
+    effective_before = effective(before)
+    backup = _backup(path)
+    for (lo, hi), _where in sorted(spans, reverse=True):
+        del lines[lo:hi]
+    path.write_text("".join(lines), encoding="utf-8")
+    try:
+        after, _ = load(path)
+        flat_after = flatten(after)
+        gone = sorted(k for k in flat if k not in flat_after)
+        moved = sorted(k for k in flat_after if k not in flat or flat[k] != flat_after[k])
+        wrong = [k for k in gone if not any(k == w or k.startswith(w + ".") or k.startswith(w + "[") for _s, w in spans)]
+        same = effective(after) == effective_before
+    except Exception as exc:                                           # noqa: BLE001
+        shutil.copyfile(backup, path)
+        return f"RESTORED from {backup.name}: the file did not read after the edit ({type(exc).__name__})"
+    if moved or wrong or not same:
+        shutil.copyfile(backup, path)
+        return f"RESTORED from {backup.name}: the read-back differed (moved {moved[:5]}, unexpected {wrong[:5]}, effective settings the same: {same})"
+    return (f"TAKEN OUT {len(spans)} setting(s) or block(s), {len(gone)} value(s) in all; the file reads, nothing else moved, and what the app will do (the dropdown, the flags, the budget) is the same; "
+            f"copy kept as {backup.name}\n" + "\n".join(f"  {w}: {wanted[w]}" for _s, w in sorted(spans, key=lambda x: x[1]))
+            + (f"\n  left, not a plain key: {', '.join(left)}" if left else ""))
 
 
 def ignored_blocks(path: Path) -> List[Tuple[str, int, int, Dict[str, Any]]]:
@@ -597,6 +701,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--drop-ignored-blocks", action="store_true", help="delete the earlier copy of a top-level key written twice")
     ap.add_argument("--add-section", nargs="+", default=[], metavar="NAME", help="append these top-level blocks from the example to a file that lacks them (agent, analysis)")
     ap.add_argument("--set", dest="assignments", nargs="+", default=[], metavar="SECTION.KEY=VALUE", help="change one existing setting by its one line")
+    ap.add_argument("--prune", action="store_true", help="take out the settings no .py names (and the example does not carry) and the agent keys that are the code's own default (backs up first, reads back)")
     ap.add_argument("--verbose", action="store_true", help="list every missing / different / only-here setting")
     ap.add_argument("--section", nargs="*", default=[], help="list every value of these top-level sections (agent, dashscope, processing, ...)")
     ap.add_argument("--redacted-copy", default="", metavar="FILE", help="also write the whole config as YAML with every key, link, host, file and folder value taken out (to send)")
@@ -607,6 +712,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 1
     if args.drop_ignored_blocks:
         print(drop_ignored_blocks(path) + "\n")
+    if args.prune:
+        print(prune(path, Path(args.example)) + "\n")
     if args.set_flash_default:
         print(set_flash_default(path) + "\n")
     if args.add_section:
