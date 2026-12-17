@@ -609,7 +609,8 @@ class Comments(unittest.TestCase):
         self.assertTrue(last["text"].startswith("I've made the deck"), last["text"])
         self.assertEqual([e.value for e in at.error], [], "no red box: a draft is a message, and the person may take it and correct it in PowerPoint")
         buttons = at.get("download_button")
-        self.assertEqual(len(buttons), 2, "the deck can be downloaded from the agent's window and from the right end of the bar of steps")
+        self.assertEqual(len(buttons), 3, "the deck can be downloaded from the agent's window, and from the right end of the bar of steps (Download, and the red one that makes it first)")
+        self.assertEqual(sorted(b.proto.label for b in buttons if b.proto.type == "primary"), ["Make + download"], "the red one is the only primary button the bar adds")
         self.assertEqual([b.proto.disabled for b in buttons if b.proto.label == "Download"], [False], "the bar's Download is live once a deck was made")
 
     def test_a_closed_box_is_the_last_thing_on_the_page_and_the_bar_has_its_download(self):

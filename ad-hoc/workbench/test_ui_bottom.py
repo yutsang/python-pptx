@@ -54,6 +54,33 @@ def bar(deck=""):
     _bar_download(st.session_state)
 
 
+def whole_bar(deck=""):
+    import streamlit as st
+    from fdd_utils.ui.review_flow import EXPORT_KEY, _draw_bar
+    if deck:
+        st.session_state[EXPORT_KEY] = {"data": {"path": deck}}
+    st.session_state.setdefault("ws_step", "3")
+    _draw_bar(st.session_state, object())
+
+
+def bar_on_a_streamlit_without_deferred_files():
+    """An older Streamlit takes the bytes of a download only: a callable raises when the widget is made."""
+    import streamlit as st
+    from fdd_utils.ui.review_flow import _draw_bar
+    real = st.download_button
+
+    def bytes_only(label, data, *a, **kw):
+        if callable(data):
+            raise TypeError("Invalid binary data format")
+        return real(label, data, *a, **kw)
+    st.download_button = bytes_only
+    try:
+        st.session_state.setdefault("ws_step", "3")
+        _draw_bar(st.session_state, object())
+    finally:
+        st.download_button = real
+
+
 def order(at):
     out = []
     for child in at.main.children.values():
@@ -110,6 +137,73 @@ class TheBottom(unittest.TestCase):
             self.assertEqual([(b.proto.label, b.proto.disabled) for b in made.get("download_button")], [("Download", False)])
             gone = AppTest.from_function(bar, kwargs={"deck": str(Path(tmp) / "missing.pptx")}, default_timeout=30).run()
             self.assertTrue(gone.get("download_button")[0].proto.disabled, "a deck whose file is gone is not offered")
+
+    def test_the_bar_is_one_row_of_the_steps_then_download_then_the_red_button(self):
+        """The owner, 2026-12-17: Download in the same row as Financials / Supporting / Comments, and one more button, red, that makes the deck and downloads it.
+        The height of the two buttons is the height of a tab (CSS, measured in Chrome: both 32px, top and bottom equal)."""
+        from fdd_utils.ui import review_flow as rf
+        at = AppTest.from_function(whole_bar, default_timeout=30).run()
+        self.assertFalse(at.exception, at.exception)
+        self.assertEqual(len(at.columns), 3, "the steps, Download and the red button are the three columns of one row")
+        steps, download, make = at.columns
+        self.assertEqual([c.type for c in steps.children.values()], ["radio"])
+        self.assertEqual([(b.proto.label, b.proto.disabled) for b in download.get("download_button")], [("Download", True)])
+        red = make.get("download_button")
+        self.assertEqual([(b.proto.label, b.proto.disabled) for b in red], [("Make + download", False)], "the red button is live before any deck was made")
+        self.assertIn("2rem", rf._BAR_CSS, "the buttons are as tall as a tab")
+        self.assertIn("ws_bar_", rf._BAR_CSS)
+
+    def test_the_red_button_makes_the_deck_and_hands_it_over_in_one_call(self):
+        from fdd_utils.ui import review_flow as rf
+        with tempfile.TemporaryDirectory() as tmp:
+            deck = Path(tmp) / "made.pptx"
+            deck.write_bytes(b"PK-made-on-the-click")
+
+            class Work:
+                calls = 0
+                def export(self):
+                    Work.calls += 1
+                    return {"ok": True, "data": {"path": str(deck)}}
+            holder = {}
+            self.assertEqual(rf._made_on_click(Work(), holder)(), b"PK-made-on-the-click")
+            self.assertEqual(Work.calls, 1)
+            self.assertEqual(holder["result"]["data"]["path"], str(deck), "the page reads the result on its next run")
+
+    def test_a_deck_that_could_not_be_made_is_never_handed_over_as_an_empty_file(self):
+        from fdd_utils.ui import review_flow as rf
+
+        class Work:
+            def export(self):
+                return {"ok": False, "data": {}, "error": {"message": "no base run"}}
+        holder = {}
+        with self.assertRaises(RuntimeError) as why:
+            rf._made_on_click(Work(), holder)()
+        self.assertIn("no base run", str(why.exception))
+        self.assertFalse(holder["result"]["ok"], "the reason stays for the page to say in the chat")
+
+    def test_the_next_run_takes_the_result_the_click_left_and_says_it_once(self):
+        from unittest import mock
+        from fdd_utils.ui import review_flow as rf
+        with tempfile.TemporaryDirectory() as tmp:
+            deck = Path(tmp) / "made.pptx"
+            deck.write_bytes(b"PK")
+            state = {rf._MADE: {"result": {"ok": True, "data": {"path": str(deck)}}}}
+            with mock.patch.object(rf, "_say") as say:
+                rf._take_made(state)
+                rf._take_made(state)
+            self.assertEqual(state[rf.EXPORT_KEY]["data"]["path"], str(deck), "Download in the bar offers this deck now")
+            self.assertEqual(say.call_count, 1, "the message is said once, not on every run")
+            self.assertEqual(say.call_args.kwargs.get("deck"), str(deck))
+            self.assertEqual(state[rf._MADE], {})
+        with mock.patch.object(rf, "_say") as say:
+            rf._take_made({})
+            say.assert_not_called()
+
+    def test_a_streamlit_without_deferred_files_gets_a_plain_red_button_that_makes_the_deck(self):
+        at = AppTest.from_function(bar_on_a_streamlit_without_deferred_files, default_timeout=30).run()
+        self.assertFalse(at.exception, at.exception)
+        self.assertEqual([(b.label, b.proto.type) for b in at.button], [("Make the deck", "primary")])
+        self.assertEqual([b.proto.label for b in at.get("download_button")], ["Download"], "Download beside it is still there")
 
     def test_review_flow_and_the_evidence_view_make_no_closed_box_where_they_stand(self):
         """A closed box is made through bottom.expander (or bottom.later): an `st.expander(` left in the review's own code would be drawn in the middle of the page again.

@@ -869,17 +869,96 @@ def newest_deck(session_state: Any) -> str:
     return path if path and os.path.exists(path) else ""
 
 
+_PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+#: where a deck made by the bar's red button leaves its result until the page runs again (the file is made on the click, on a thread of its own, where the page's own
+#: state cannot be written); _take_made reads it at the top of the next run
+_MADE = "ws_bar_made"
+#: when the red button was clicked, until its deck has come back to the page
+_WAITING = "ws_bar_waiting"
+
+
 def _bar_download(session_state: Any) -> None:
-    """Download, at the far right of the bar of steps: the newest deck. Nothing to take until the deck is made (Make the deck, in the chat), and the button says so."""
+    """Download, at the far right of the bar of steps: the newest deck. Nothing to take until the deck is made (the red button beside it, or Make the deck in the chat),
+    and the button says so."""
     path = newest_deck(session_state)
     data = b""
     if path:
         with open(path, "rb") as fh:
             data = fh.read()
     st.download_button("Download", data, file_name=os.path.basename(path) if path else "deck.pptx", key="ws_bar_download", use_container_width=True, disabled=not path,
-                       mime="application/vnd.openxmlformats-officedocument.presentationml.presentation",
-                       help="The deck made last, as it was made. Make the deck first (the button in the chat) if this is greyed out, or after a change to a comment." if not path
+                       mime=_PPTX,
+                       help="The deck made last, as it was made. Make it first (the red button, or the one in the chat) if this is greyed out, or after a change to a comment." if not path
                        else "The deck made last: " + os.path.basename(path))
+
+
+def _made_on_click(work: Any, holder: Dict[str, Any]) -> Callable[[], bytes]:
+    """What the red button hands the browser: on the click the deck is made from the accepted comments (the same call as Make the deck) and its file is the download.
+    The result goes to `holder`, the page reads it on its next run (_take_made); a deck that could not be made leaves the reason there and raises, so nothing empty is saved
+    as a deck."""
+    def make() -> bytes:
+        result = work.export()
+        holder["result"] = result
+        path = str((((result or {}).get("data")) or {}).get("path") or "")
+        if not (path and os.path.exists(path)):
+            raise RuntimeError("the deck was not made: " + str(((result or {}).get("error") or {}).get("message") or "see the message in the chat"))
+        with open(path, "rb") as fh:
+            return fh.read()
+    return make
+
+
+def _take_made(session_state: Any) -> None:
+    """A deck made by the red button: what Make the deck does after its call (the result for the page, the message in the chat) at the start of the run that follows."""
+    result = session_state.setdefault(_MADE, {}).pop("result", None)
+    if result is None:
+        return
+    session_state[EXPORT_KEY] = result
+    path = str((((result or {}).get("data")) or {}).get("path") or "")
+    _say("assistant", _deck_text(result), "", deck=path if path and os.path.exists(path) else "")
+
+
+def _bar_make(work: Any, session_state: Any) -> None:
+    """The red button of the bar: make the deck and take it, one click (the owner, 2026-12-17: "gen + download"). A Streamlit that cannot hand over a file made on the
+    click (it takes the bytes only) gets the same button as a plain one that makes the deck; Download beside it is then live."""
+    holder = session_state.setdefault(_MADE, {})
+    path = newest_deck(session_state)
+    help_text = "Make the deck from the accepted comments and download it, in one click."
+    try:
+        clicked = st.download_button("Make + download", _made_on_click(work, holder), file_name=os.path.basename(path) if path else "deck.pptx", key="ws_bar_make",
+                                     use_container_width=True, type="primary", mime=_PPTX, help=help_text)
+    except Exception:                                                       # noqa: BLE001 -- an older Streamlit: no deferred file
+        if st.button("Make the deck", key="ws_bar_make", use_container_width=True, type="primary", help=help_text):
+            _make_deck(work, session_state)
+        return
+    if clicked:                                                             # the page runs again AT the click; the deck is made after it (measured in Chrome, 2026-12-17)
+        session_state[_WAITING] = time.time()
+    if session_state.get(_WAITING):
+        _await_made(session_state)
+
+
+def _await_made(session_state: Any) -> None:
+    """Poll, once a second, for the deck the red button is making, then run the page again so Download, the chat and the findings show it. Nothing else would: the file is
+    made after the click's own run has ended, and the page only runs again on the next thing the person does. Gives up after three minutes (a click that never fetched
+    the file). A Streamlit without fragments leaves it to the next thing the person does."""
+    def poll() -> None:
+        waited = time.time() - float(session_state.get(_WAITING) or 0)
+        if "result" in (session_state.get(_MADE) or {}) or waited > 180:
+            session_state.pop(_WAITING, None)
+            st.rerun()
+    fragment = getattr(st, "fragment", None)
+    if fragment is not None:
+        fragment(run_every="1s")(poll)()
+
+
+def _draw_bar(session_state: Any, work: Any) -> None:
+    """The bar of steps with its two buttons at the right end, in one row and at the height of the tabs: Download (the newest deck) and the red one that makes it first."""
+    st.markdown("<style>" + _BAR_CSS + "</style>", unsafe_allow_html=True)
+    steps_bar, download_slot, make_slot = st.columns([5, 1.2, 1.9])
+    with steps_bar:
+        st.radio("Step", list(STEPS), horizontal=True, key="ws_step", label_visibility="collapsed", format_func=lambda k: STEPS[k])
+    with download_slot:
+        _bar_download(session_state)
+    with make_slot:
+        _bar_make(work, session_state)
 
 
 def _chat(work: Any, accounts: List[str], current: str, session_state: Any, height: int = GRID_CHAT_HEIGHT) -> None:
@@ -1351,6 +1430,10 @@ _TABS_CSS = f"""<style>
 {_TABS.replace(", ", " label:has(input:checked), ")} label:has(input:checked) {{border-bottom-color: #ff4b4b; background: rgba(255, 75, 75, 0.10); font-weight: 600;}}
 {_COMPACT}
 """
+#: the two buttons at the right end of the bar of steps, at the height of a tab (the owner, 2026-12-17: "the same row and height as Financials, Supporting")
+_BAR_CSS = """div[class*="st-key-ws_bar_"] {margin-top: 0.25rem;}
+div[class*="st-key-ws_bar_"] button {height: 2rem; min-height: 2rem; padding: 0 0.7rem; line-height: 1.6; border-radius: 0.4rem;}
+"""
 #: the accounts of a statement on one line: the row scrolls sideways instead of wrapping, and no button is squeezed or broken over two lines
 _ONE_LINE = """div[class*="st-key-ws_acct"] [role='radiogroup'] {flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; padding-bottom: 2px;}
 div[class*="st-key-ws_acct"] [role='radiogroup'] > * {flex: 0 0 auto;}
@@ -1748,6 +1831,7 @@ def _render_workspace(session_state: Any, factory: Optional[Callable[[Any], Any]
             session_state["workspace_error"] = f"{type(exc).__name__}: {exc}"
             st.rerun()
             return
+    _take_made(session_state)                               # a deck the bar's red button made on the click: its result and its message, before the thread is drawn
     work.source.prefetch_readings = True                    # a person is waiting here: a proposed reading is read ahead (SourceSession.prepare_reading)
     accounts = [k for k in work.source.contracts if k in work.source.dfs]
     if not accounts:
@@ -1771,11 +1855,7 @@ def _render_workspace(session_state: Any, factory: Optional[Callable[[Any], Any]
         if session_state.get("ws_step") not in STEPS:
             session_state["ws_step"] = "3"
         st.markdown(_TABS_CSS + "</style>", unsafe_allow_html=True)
-        steps_bar, download_slot = st.columns([6, 1])           # the owner, 2026-12-17: the newest deck can be taken from the far right of the bar, whatever step is open
-        with steps_bar:
-            st.radio("Step", list(STEPS), horizontal=True, key="ws_step", label_visibility="collapsed", format_func=lambda k: STEPS[k])
-        with download_slot:
-            _bar_download(session_state)
+        _draw_bar(session_state, work)                          # the owner, 2026-12-17: the newest deck can be taken from the far right of the bar, whatever step is open
         if findings_job is not None and session_state["ws_step"] != "4":
             _activity_box(findings_job, work, session_state)
         if session_state["ws_step"] in ("1", "2"):
