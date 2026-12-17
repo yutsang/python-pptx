@@ -334,7 +334,9 @@ def _bridge_sheets(session: Any) -> set:
 #: and searched by it the item met an unrelated tenant's row): at most this many lines, one lead each
 LEAD_CHILDREN = 6
 #: a row of another tab whose name says it adds up others is not where an amount comes from
-_TOTAL_ROW = re.compile(r"合计|合計|总计|總計|小计|小計|总额|总数|subtotal|\btotal\b", re.I)
+#: a row that only checks another (the 'Check' row of a schedule that must read 0, 勾稽, 核对) holds the figure because the schedule has it, not because anything was written there; 差异 is not here on
+#: purpose: a variance table has a row of that name and so does a real adjustment (汇兑差异)
+_TOTAL_ROW = re.compile(r"合计|合計|总计|總計|小计|小計|总额|总数|subtotal|\btotal\b|\bcheck\b|勾稽|核对|核對|校验|校驗|对账|對賬|reconcil", re.I)
 
 
 def _schedule_sheets(session: Any) -> set:
@@ -343,19 +345,34 @@ def _schedule_sheets(session: Any) -> set:
     return {str((getattr(df, "attrs", None) or {}).get("source_sheet_name") or "") for df in (getattr(session, "dfs", None) or {}).values()} - {""}
 
 
+#: words that every item's name and every tab's name has, so that sharing one says nothing (2026-12-17: the sheet 其他应付款 met the item 成本费用截止性调整 on 调整/其他/款项)
+_GENERIC = re.compile(r"调整|調整|截止性?|其他|其它|公司|有限|款项|款項|项目|項目|金额|余额|影响|事项|计提|adjustments?|others?|company|limited|ltd|\bco\b", re.I)
+
+
 def _grams(text: Any) -> set:
-    plain = re.sub(r"[\s*＊()（）:：,，、\-]+", "", str(text or "")).casefold()
-    return {plain[i:i + 2] for i in range(len(plain) - 1)}
+    """What a name is about: the pairs of characters inside each run of Chinese, and the words of three letters or more (a trailing s cut), once the words every name has are taken out."""
+    plain = _GENERIC.sub(" ", str(text or "").casefold())
+    out = set()
+    for run in re.findall(r"[\u4e00-\u9fff]+", plain):
+        out |= {run[i:i + 2] for i in range(len(run) - 1)}
+    for word in re.findall(r"[a-z]{3,}", plain):
+        out.add(word[:-1] if word.endswith("s") and len(word) > 3 else word)
+    return out
 
 
 def _number_leads(session: Any, row: Any, multiplier: float, skip: set, name: str) -> List[Dict[str, Any]]:
-    """The rows of other tabs that hold one of the row's amounts to the yuan (explore.grep exact), the least ambiguous amount first, each row once. Rows of the account schedules come first and, when
-    there are any, are the only ones counted: a summary tab that carries the figure on as a subtotal is not a second place it was written. A row whose name says it is a total is no source. The rows
-    that share words with the item's name come before the others."""
+    """The rows of other tabs that hold one of the row's amounts to the yuan (explore.grep exact), each row once. Rows of the account schedules come first and, when there are any, are the only
+    ones counted: a summary tab that carries the figure on as a subtotal is not a second place it was written. A row whose name says it is a total or a check is no source.
+    A row is kept only when it is about the item: the tab's name or the row's name shares a word with the item's name (`_grams`), or the row holds TWO of the item's amounts (the same row across
+    two periods is no coincidence). Of those only the best are kept (a row that holds two amounts before one that holds one, then the most words in common, so 应收账款 before 其他应收款), the least
+    ambiguous amount first. 2026-12-17, the reviewer's reading of the company's deck: an amount that happened to be a vendor's balance in 其他应付款 was given as the source of a cost cut-off
+    adjustment; no lead is better than a wrong one."""
     from . import explore as X
     schedules = _schedule_sheets(session)
     amounts = sorted({abs(round(float(v) * multiplier, 2)) for v in (row.values or {}).values() if isinstance(v, (int, float)) and v}, reverse=True)
-    found: List[Tuple[int, List[Dict[str, Any]]]] = []
+    held: Dict[Tuple[str, Any], set] = {}                                     # (tab, row) -> the amounts of the item it holds
+    ambiguity: Dict[Tuple[str, Any], int] = {}                                # (tab, row) -> in how many rows its least ambiguous amount is written
+    hits_of: Dict[Tuple[str, Any], Dict[str, Any]] = {}
     for amount in amounts[:4]:
         if amount < X.MIN_NUMBER:
             continue
@@ -367,9 +384,27 @@ def _number_leads(session: Any, row: Any, multiplier: float, skip: set, name: st
         detail = {k: h for k, h in by_row.items() if k[0] in schedules}
         rows = detail or by_row
         if rows and not result["truncated"] and len(rows) <= LEAD_COINCIDENCE:
-            found.append((len(rows), sorted(rows.values(), key=lambda h: -len(_grams(name) & _grams(f"{h['sheet']}{h.get('row_label') or ''}")))))
+            for k, h in rows.items():
+                held.setdefault(k, set()).add(amount)
+                ambiguity[k] = min(ambiguity.get(k, len(rows)), len(rows))
+                hits_of.setdefault(k, h)
+    mine = _grams(name)
+    ranked = []
+    for k, h in hits_of.items():
+        words = len(mine & _grams(f"{h['sheet']} {h.get('row_label') or ''}"))
+        if words or len(held[k]) >= 2:
+            ranked.append(((len(held[k]) >= 2, words), ambiguity[k], h))
+    if not ranked:
+        return []
+    best = max(r[0] for r in ranked)
     return [{"where": f"{h['sheet']}!{h['cell']}", "sheet": h["sheet"], "cell": h["cell"], "row_label": str(h.get("row_label") or ""), "period": str(h.get("period") or ""),
-             "row": h.get("row"), "scale": h.get("scale") or 1.0, "stage": h.get("stage")} for _n, hits in sorted(found, key=lambda x: x[0]) for h in hits]
+             "row": h.get("row"), "scale": h.get("scale") or 1.0, "stage": h.get("stage")} for tier, _n, h in sorted(ranked, key=lambda r: r[1]) if tier == best]
+
+
+def _leads_of(session: Any, bridge: Any, row: Any, multiplier: float, skip: set, name: str) -> List[Dict[str, Any]]:
+    """Where a row's amount comes from: the cell its own formula reads in another tab when it has one (the databook says so itself, and a search by number is then only a chance to find a
+    wrong one), else the rows that hold the amount (`_number_leads`)."""
+    return formula_leads(session, bridge, row, multiplier) or _number_leads(session, row, multiplier, skip, name)
 
 
 def amount_leads(session: Any, kind: str, lead: str) -> List[Dict[str, str]]:
@@ -399,11 +434,11 @@ def amount_leads(session: Any, kind: str, lead: str) -> List[Dict[str, str]]:
             leads: List[Dict[str, Any]] = []
             if lines:
                 for line in lines[:LEAD_CHILDREN]:
-                    mine = (formula_leads(session, bridge, line, multiplier) + _number_leads(session, line, multiplier, skip, line.label))[:1]
+                    mine = _leads_of(session, bridge, line, multiplier, skip, f"{lead} {line.label}")[:1]
                     leads += [dict(entry, child=line.label) for entry in mine if entry["row_label"]]
                 cap = LEAD_CHILDREN
             else:
-                leads = formula_leads(session, bridge, row, multiplier) + _number_leads(session, row, multiplier, skip, lead)
+                leads = _leads_of(session, bridge, row, multiplier, skip, lead)
                 cap = LEAD_PER_ITEM
             seen: set = set()
             for entry in leads:
@@ -879,6 +914,13 @@ def research_record(session: Any) -> Dict[str, Any]:
                 entry["lookups"] = [_lookup_line(x) for x in own]
             if filed.get(lead):
                 entry["traced"] = [{"where": r["where"], "row_label": r["row_label"], "written": lead in traced} for r in filed[lead]]
+            found_at = [dict({"where": x["where"], "row_label": x["row_label"]}, **({"child": x["child"]} if x.get("child") else {}), **({"formula": True} if x.get("formula") else {}))
+                        for x in amount_leads(session, kind, lead)]
+            if found_at:                                               # what Python found, whether or not the writer used it (the sidecar is read without the databook)
+                entry["leads"] = found_at
+            mine = next((r for r in bridge.rows if r.label == lead), None)
+            if mine is not None and getattr(mine, "formulas", None):  # the formulas of the item's own cells, which say where the databook itself takes it from (and why a lead may be missing: a statement's cell is none)
+                entry["formulas"] = list(dict.fromkeys(str(f) for f in mine.formulas.values()))[:3]
             items.append(entry)
         out[kind] = {"asked": bool(mark), "why": mark.get("why") or "", "result": mark.get("result") or ("" if not mark else (RESULT_SEARCHED if mark.get("ok") else RESULT_NOT_SETTLED)),
                      "stop": mark.get("stop") or "", "stop_detail": str((getattr(session, "bridge_stops", None) or {}).get(account) or ""), "budget": bool(mark.get("budget")),
@@ -926,6 +968,20 @@ def research_findings(session: Any, kind: str, account: str, causes: Dict[str, s
     return out
 
 
+_STAR_NAME = re.compile(r"[*＊](?=[A-Za-z\u4e00-\u9fff])")
+_SMALL_YUAN = re.compile(r"(?<![\d.,])(-?)(\d{1,4}(?:,\d{3})?)\.(\d+)(?=元)")
+
+
+def clean_trace(text: str) -> str:
+    """A source line as the page writes it: a name without the workpaper's `*` in front of it (the mark of a name that has been anonymised or flagged in the databook, which the verifier needs to
+    find the name in the cell and a reader should not see), and an amount under 10,000 yuan in whole yuan (-9,433.96元 -> -9,434元; 万元 and 亿元 figures are not touched). 2026-12-17, the reviewer:
+    both were in the company's deck although the brief asks for neither. Python does it after the verifier has passed the sentence, as `tidy_amounts` does."""
+    def whole(m: "re.Match[str]") -> str:
+        value = float(m.group(2).replace(",", "") + "." + m.group(3))
+        return f"{m.group(1)}{round(value):,}" if value < 10000 else m.group(0)
+    return _SMALL_YUAN.sub(whole, _STAR_NAME.sub("", text))
+
+
 _LEAD_IN = re.compile(r"^[\s\"'“”‘’「」『』(（\[]*(?:\d{1,2}\s*[\.、)）]\s*)?[\s\"'“”‘’「」『』]*")
 _AFTER_LEAD = re.compile(r"^[\s\"'“”‘’「」『』)）\]：:，,、;；\-–—]+")
 
@@ -957,6 +1013,7 @@ def place_causes(session: Any, kind: str, passed: List[str], kinds: List[str], c
         if item in leads and item not in has_reason:
             body = sentence[_LEAD_IN.match(sentence).end():]
             text = (_AFTER_LEAD.sub("", body[len(item):]) if body.casefold().startswith(item.casefold()) else sentence).rstrip("。.; ")
+            text = clean_trace(text)
             if text:
                 # a source line is not a reason: it is kept apart from `placed` (the reasons), so the item still says it lacks one and the delivery still lists it
                 if text not in trace_lines.setdefault(item, []):

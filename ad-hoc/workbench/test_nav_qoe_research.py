@@ -347,11 +347,11 @@ class WhereAnAmountIsWrittenElsewhere(Run):
         return work
 
     def test_the_amount_of_an_item_is_found_in_another_tab_and_named_in_its_gap(self):
-        work = self.session_with_digest(digest_with("AR2", "*Tenant A", 40))
+        work = self.session_with_digest(digest_with("Receivables", "*Tenant A", 40))
         leads = NQ.amount_leads(work.source, "QoE", "Impairment of receivables")
-        self.assertEqual([(x["where"], x["row_label"]) for x in leads], [("AR2!C6", "*Tenant A")], "-40 in 千元 is 40,000 yuan: the cell holds 40 in 千元")
+        self.assertEqual([(x["where"], x["row_label"]) for x in leads], [("Receivables!C6", "*Tenant A")], "-40 in 千元 is 40,000 yuan: the cell holds 40 in 千元")
         gap = next(g for g in NQ.page_gaps(work.source, "__QoE__") if g["need"].endswith("Impairment of receivables"))
-        self.assertIn("AR2!C6 (row '*Tenant A'", gap["label"])
+        self.assertIn("Receivables!C6 (row '*Tenant A'", gap["label"])
         self.assertIn("ask search_notes for that row's name", gap["label"])
 
     def test_an_amount_written_in_many_cells_or_nowhere_gives_no_lead_and_the_page_s_own_tab_and_a_digest_less_session_give_none(self):
@@ -362,34 +362,34 @@ class WhereAnAmountIsWrittenElsewhere(Run):
         self.assertEqual(NQ.amount_leads(work.source, "QoE", "Impairment of receivables"), [], "the page's own tab is the table itself")
         work = self.session_with_digest(None)
         self.assertEqual(NQ.amount_leads(work.source, "QoE", "Impairment of receivables"), [])
-        work = self.session_with_digest(digest_with("AR2", "*Tenant A", 40))
+        work = self.session_with_digest(digest_with("Receivables", "*Tenant A", 40))
         self.assertEqual(NQ.amount_leads(work.source, "QoE", "Cut-off accruals"), [], "its amounts (50, 20, 5) are nowhere")
 
     def test_a_cell_that_is_only_near_the_amount_is_not_a_lead(self):
         """grep reads a 万元 cell of 3 as anything from 25,000 to 35,000 yuan (a figure rounded in a table), so it "found" the item of 25,000 and filed an unrelated row for it. Two cells hold the
         same amount when the cell scaled is the amount to the yuan."""
-        work = self.session_with_digest(digest_with("AR2", "*Tenant A", 3))
+        work = self.session_with_digest(digest_with("Revenue", "*Tenant A", 3))
         self.assertEqual(NQ.amount_leads(work.source, "QoE", "Non-recurring revenue"), [], "3 万元 is 30,000 yuan, not the item's 25,000")
-        work = self.session_with_digest(digest_with("AR2", "*Tenant A", 2.5))
-        self.assertEqual([x["where"] for x in NQ.amount_leads(work.source, "QoE", "Non-recurring revenue")], ["AR2!C6"], "2.5 万元 is the item's 25,000 exactly")
+        work = self.session_with_digest(digest_with("Revenue", "*Tenant A", 2.5))
+        self.assertEqual([x["where"] for x in NQ.amount_leads(work.source, "QoE", "Non-recurring revenue")], ["Revenue!C6"], "2.5 万元 is the item's 25,000 exactly")
 
     def test_an_amount_written_on_nine_cells_of_one_row_is_one_row_and_a_lead(self):
         """A line of a schedule has the management, audited and adjusted columns of three periods: the amount of one line is nine cells of ONE row. Counted in cells (more than six) it was thrown
         out as a coincidence, which is every line of every real schedule (2026-12-17, the reviewer's reading of the company's deck: five items, five without a lead)."""
-        work = self.session_with_digest(digest_cells("AR2", {5: "*Tenant A"}, [(5, c, 40.0) for c in range(2, 11)]))
-        self.assertEqual([(x["where"], x["row_label"]) for x in NQ.amount_leads(work.source, "QoE", "Impairment of receivables")], [("AR2!C6", "*Tenant A")])
+        work = self.session_with_digest(digest_cells("Receivables", {5: "*Tenant A"}, [(5, c, 40.0) for c in range(2, 11)]))
+        self.assertEqual([(x["where"], x["row_label"]) for x in NQ.amount_leads(work.source, "QoE", "Impairment of receivables")], [("Receivables!C6", "*Tenant A")])
 
     def test_cells_that_are_only_near_the_amount_do_not_cut_the_search_short_and_hide_the_exact_row(self):
         """The search stopped at ten cells and called itself truncated, so an item whose amount a dozen cells came near (a 万元 cell of 4.4 is within half a unit of 40,000 yuan) had no lead at
         all, the row that holds it to the yuan included."""
         cells = [(20 + i, 2, 4.4) for i in range(12)] + [(5, 2, 40.0)]
-        work = self.session_with_digest(digest_cells("AR2", {5: "*Tenant A", **{20 + i: f"row {i}" for i in range(12)}}, cells))
-        self.assertEqual([x["where"] for x in NQ.amount_leads(work.source, "QoE", "Impairment of receivables")], ["AR2!C6"])
+        work = self.session_with_digest(digest_cells("Receivables", {5: "*Tenant A", **{20 + i: f"row {i}" for i in range(12)}}, cells))
+        self.assertEqual([x["where"] for x in NQ.amount_leads(work.source, "QoE", "Impairment of receivables")], ["Receivables!C6"])
 
     def test_an_amount_on_seven_rows_is_still_a_coincidence_and_the_other_page_s_tab_is_not_a_source(self):
-        many = digest_cells("AR2", {n: f"row {n}" for n in range(7)}, [(n, 2, 40.0) for n in range(7)])
+        many = digest_cells("Receivables", {n: f"row {n}" for n in range(7)}, [(n, 2, 40.0) for n in range(7)])
         self.assertEqual(NQ.amount_leads(self.session_with_digest(many).source, "QoE", "Impairment of receivables"), [], "seven rows hold it")
-        six = digest_cells("AR2", {n: f"row {n}" for n in range(6)}, [(n, 2, 40.0) for n in range(6)])
+        six = digest_cells("Receivables", {n: f"row {n}" for n in range(6)}, [(n, 2, 40.0) for n in range(6)])
         self.assertEqual(len(NQ.amount_leads(self.session_with_digest(six).source, "QoE", "Impairment of receivables")), NQ.LEAD_PER_ITEM, "six rows still say something: three of them are given")
         self.assertEqual(NQ.amount_leads(self.session_with_digest(digest_with("NAV", "Write-down of equipment", 40)).source, "QoE", "Impairment of receivables"), [],
                          "the NAV page's own table is not where a QoE amount comes from")
@@ -418,21 +418,59 @@ class WhereAnAmountIsWrittenElsewhere(Run):
     def test_the_schedule_that_holds_the_amount_is_the_lead_when_period_tabs_carry_it_on_as_subtotals(self):
         """2026-12-17, the reviewer: an adjustment rolls up into a dozen subtotals of the period tabs (2023, 2024, 7M25), so its amount stood in more than six rows and every item whose breakdown is
         in a schedule was thrown out as a coincidence. A row of an account's schedule is where it was written, and the rows of the other tabs are then not counted."""
-        digest = {"sheets": {**digest_cells("AR2", {5: "*Tenant A"}, [(5, 2, 40.0)])["sheets"], **digest_cells("P2024", {n: f"item {n}" for n in range(9)}, [(n, 2, 40.0) for n in range(9)])["sheets"]}}
+        digest = {"sheets": {**digest_cells("Receivables", {5: "*Tenant A"}, [(5, 2, 40.0)])["sheets"], **digest_cells("P2024", {n: f"item {n}" for n in range(9)}, [(n, 2, 40.0) for n in range(9)])["sheets"]}}
         work = self.session_with_digest(digest)
         self.assertEqual(NQ.amount_leads(work.source, "QoE", "Impairment of receivables"), [], "with no schedule known, ten rows hold it: a coincidence, as before")
-        self.as_schedules(work, "AR2")
-        self.assertEqual([x["where"] for x in NQ.amount_leads(work.source, "QoE", "Impairment of receivables")], ["AR2!C6"])
-        self.as_schedules(work, "AR2", "P2024")
+        self.as_schedules(work, "Receivables")
+        self.assertEqual([x["where"] for x in NQ.amount_leads(work.source, "QoE", "Impairment of receivables")], ["Receivables!C6"])
+        self.as_schedules(work, "Receivables", "P2024")
         self.assertEqual(NQ.amount_leads(work.source, "QoE", "Impairment of receivables"), [], "nine more schedule rows: a coincidence again")
 
     def test_a_row_that_is_a_total_is_no_source_and_the_row_named_like_the_item_comes_first(self):
-        total = digest_cells("AR2", {5: "合计"}, [(5, 2, 40.0)])
+        total = digest_cells("Receivables", {5: "合计"}, [(5, 2, 40.0)])
         self.assertEqual(NQ.amount_leads(self.session_with_digest(total).source, "QoE", "Impairment of receivables"), [], "the total of a schedule is not where an amount comes from")
-        self.assertEqual(NQ.amount_leads(self.session_with_digest(digest_cells("AR2", {5: "Total receivables"}, [(5, 2, 40.0)])).source, "QoE", "Impairment of receivables"), [])
-        two = {"sheets": {**digest_cells("Other", {2: "Something else"}, [(2, 2, 40.0)])["sheets"], **digest_cells("Receivables", {8: "Impairment provision"}, [(8, 2, 40.0)])["sheets"]}}
+        self.assertEqual(NQ.amount_leads(self.session_with_digest(digest_cells("Receivables", {5: "Total receivables"}, [(5, 2, 40.0)])).source, "QoE", "Impairment of receivables"), [])
+        two = {"sheets": {**digest_cells("Notes", {2: "Impairment"}, [(2, 2, 40.0)])["sheets"], **digest_cells("Receivables", {8: "Impairment provision"}, [(8, 2, 40.0)])["sheets"]}}
         leads = NQ.amount_leads(self.session_with_digest(two).source, "QoE", "Impairment of receivables")
-        self.assertEqual([x["sheet"] for x in leads], ["Receivables", "Other"], "the row whose words the item shares is the first lead")
+        self.assertEqual([x["sheet"] for x in leads], ["Receivables"], "the row whose words the item shares most is the lead, and the one that shares fewer is not a second")
+
+    def test_a_row_that_is_only_a_check_is_no_source(self):
+        """2026-12-17, the reviewer's reading of the company's deck: the item's amount was given as written in the 'Check' row of the receivables schedule (a row that must read 0 against another),
+        and not in the row of the line that holds it."""
+        for label in ("Check", "check - difference to Financials", "勾稽", "核对", "应收账款 Check"):
+            work = self.session_with_digest(digest_cells("Receivables", {5: label}, [(5, 2, 40.0)]))
+            self.assertEqual(NQ.amount_leads(work.source, "QoE", "Impairment of receivables"), [], label)
+
+    def test_a_row_of_a_tab_that_has_nothing_to_do_with_the_item_is_no_lead_but_two_of_its_amounts_on_one_row_are(self):
+        """2026-12-17, the reviewer: a vendor's balance in the other payables tab held the same 62.2万元 as a cost cut-off adjustment and was given as its source. A figure alone is a coincidence
+        until the row is about the item (the tab's or the row's name shares a word with the item's) or holds two of the item's amounts (the same row in two periods is not one)."""
+        work = self.session_with_digest(digest_with("Payables", "Vendor X", 40))
+        self.assertEqual(NQ.amount_leads(work.source, "QoE", "Impairment of receivables"), [], "one amount, and nothing in the names in common")
+        work = self.session_with_digest(digest_cells("Payables", {5: "Vendor X"}, [(5, 2, 40.0), (5, 3, 10.0)]))
+        self.assertEqual([x["where"] for x in NQ.amount_leads(work.source, "QoE", "Impairment of receivables")], ["Payables!C6"], "-40 and 10 are both on the row: no coincidence")
+        work = self.session_with_digest(digest_with("Other payables", "Vendor X", 50))
+        self.assertEqual(NQ.amount_leads(work.source, "QoE", "Cut-off accruals"), [], "the words every name has (other, adjustments, company) are no words in common")
+
+    def test_only_the_rows_most_about_the_item_are_leads(self):
+        """The reviewer: the receivable of one tenant was found in the receivables tab and in the other receivables tab; the first is the item's, so the second is no lead (a wrong lead costs
+        more than none)."""
+        digest = {"sheets": {**digest_cells("Notes", {2: "Impairment"}, [(2, 2, 40.0)])["sheets"], **digest_cells("Receivables", {8: "Impairment provision"}, [(8, 2, 40.0)])["sheets"],
+                             **digest_cells("Other", {3: "Tenant A"}, [(3, 2, 40.0), (3, 3, 10.0)])["sheets"]}}
+        leads = NQ.amount_leads(self.session_with_digest(digest).source, "QoE", "Impairment of receivables")
+        self.assertEqual([x["sheet"] for x in leads], ["Other"], "a row that holds two of the item's amounts comes before one that holds one, whatever its name")
+        digest["sheets"].pop("Other")
+        self.assertEqual([x["sheet"] for x in NQ.amount_leads(self.session_with_digest(digest).source, "QoE", "Impairment of receivables")], ["Receivables"])
+
+    def test_a_formula_that_names_the_cell_is_the_lead_and_the_search_by_number_is_not_made(self):
+        """2026-12-17, the reviewer: NAV item 2 reads a cell of 固定资产 and still got the rows of other tabs that hold the same figure, among them a gas bill and a valuation fee. The databook
+        says where the item comes from; a second opinion by number can only be wrong."""
+        rows = [row(4, "Reported EBITDA", (1000, 1200, 700)), row(5, "Illustrative accounting adjustments", (None, None, None), "header"),
+                B.BridgeRow(6, "Impairment of receivables", "1", {"D": -40, "E": 10, "F": 5}, {"D": "=-FA!Q21"}, {}, {}, ["FA"], "line", False),
+                row(7, "Illustratively adjusted EBITDA", (960, 1210, 705), "subtotal"), row(8, "Normalised EBITDA", (960, 1210, 705), "subtotal")]
+        digest = {"sheets": {"FA": digest_cells("FA", {20: "Electronic equipment"}, [(20, 16, 40.0)])["sheets"]["FA"],
+                             "Receivables": digest_cells("Receivables", {5: "Impairment provision"}, [(5, 2, 40.0)])["sheets"]["Receivables"]}}
+        work = self.session_with_digest(digest, bridges={"QoE": bridge(rows=rows), "NAV": nav_bridge()})
+        self.assertEqual([x["where"] for x in NQ.amount_leads(work.source, "QoE", "Impairment of receivables")], ["FA!Q21"])
 
     def test_an_item_that_adds_up_lines_is_looked_for_by_its_lines_and_not_by_its_total(self):
         """QoE item 2 (the cut-off adjustment) is the sum of three lines. Searched by its total it met a tenant's row of a rent roll; the lines, each written in a schedule, were never searched."""
@@ -485,7 +523,7 @@ class WhereAnAmountIsWrittenElsewhere(Run):
         rows += [row(15, "Illustratively adjusted EBITDA", (910, 1230, 710), "subtotal"), row(16, "Normalised EBITDA", (885, 1230, 720), "subtotal")]
         script = Stepper(reason_only(REASON), nav_claims)
         result, work = self.run_book(script, agent=PYTHON, bridges={"QoE": bridge(rows=rows), "NAV": nav_bridge()},
-                                     before=lambda w: setattr(w.source, "digest", digest_with("AR2", "*Tenant A", 40)))
+                                     before=lambda w: setattr(w.source, "digest", digest_with("Receivables", "*Tenant A", 40)))
         looked = work.source.bridge_lookups["__QoE__"]
         by_python = [x for x in looked if x.get("seeded")]
         self.assertGreater(len(by_python), CT.PAGE_LOOKUPS, "Python searched more than a page may ask for")
@@ -545,8 +583,8 @@ class AReasonThatSaysTheItemsNameAgain(unittest.TestCase):
 
 
 #: the row of another tab that holds the amount of "Impairment of receivables" (40 in 千元 in the 2023 column) and two figures of its own in the next columns (nothing else in the book is 7 or 3)
-TRACE_DIGEST = {"sheets": {"AR2": {"cells": {"r": [5, 5, 5], "c": [2, 3, 4], "v": [40.0, 7.0, 3.0], "block": [0, 0, 0]}, "row_labels": {"5": "*Tenant A"}, "col_labels": {}, "texts": []}}}
-TRACE_ROW = "同一金额也写在AR2表“*Tenant A”一行：2023年12月31日为4.0万元，2024年12月31日为0.7万元，2025年10月31日为0.3万元"
+TRACE_DIGEST = {"sheets": {"Receivables": {"cells": {"r": [5, 5, 5], "c": [2, 3, 4], "v": [40.0, 7.0, 3.0], "block": [0, 0, 0]}, "row_labels": {"5": "*Tenant A"}, "col_labels": {}, "texts": []}}}
+TRACE_ROW = "同一金额也写在Receivables表“*Tenant A”一行：2023年12月31日为4.0万元，2024年12月31日为0.7万元，2025年10月31日为0.3万元"
 
 
 def fake_stage_columns(source, sheet):
@@ -589,7 +627,7 @@ class AnAmountTracedAcrossTheTabs(Run):
         script, _result, work = self.run_traced(the_traced_row())
         filed = NQ.traces_of(work.source, "__QoE__")
         self.assertEqual(list(filed), ["Impairment of receivables"], "only the item whose amount is written in another tab")
-        self.assertEqual([(r["where"], r["row_label"], len(r["refs"])) for r in filed["Impairment of receivables"]], [("AR2!C6:E6", "*Tenant A", 3)])
+        self.assertEqual([(r["where"], r["row_label"], len(r["refs"])) for r in filed["Impairment of receivables"]], [("Receivables!C6:E6", "*Tenant A", 3)])
         facts = [f for f in work.source.contracts["__QoE__"].facts if f.get("trace")]
         self.assertEqual([(f["period"], f["value"], f["tie"], f["basis"]) for f in facts],
                          [("2023-12-31", 40000.0, "not_comparable", "located_support"), ("2024-12-31", 7000.0, "not_comparable", "located_support"), ("2025-10-31", 3000.0, "not_comparable", "located_support")],
@@ -604,37 +642,47 @@ class AnAmountTracedAcrossTheTabs(Run):
     def test_with_no_note_the_item_says_where_its_amount_is_also_written_and_the_delivery_says_so(self):
         script, result, work = self.run_traced(the_traced_row())
         line = self.item_line(result)
-        self.assertIn("AR2表“*Tenant A”一行", line, "the item has the tab and the row under it")
+        self.assertIn("Receivables表“Tenant A”一行", line, "the item has the tab and the row under it, without the workpaper's * in front of the name")
         self.assertIn("待补充：调整原因、处理方式及影响", line, "and still says its reason is to be added: the row is where the amount is, not why it is there (the pages were eleven markers and nothing else)")
-        self.assertLess(line.index("AR2表"), line.index("待补充"), "the source first, then what is missing")
+        self.assertLess(line.index("Receivables表"), line.index("待补充"), "the source first, then what is missing")
         finding = next(f for f in result.delivery["findings"] if f["code"] == "BRIDGE_SOURCES_TRACED" and "QoE" in f["message"])
-        self.assertIn("Impairment of receivables (AR2!C6:E6)", finding["message"])
+        self.assertIn("Impairment of receivables (Receivables!C6:E6)", finding["message"])
         codes = [f["code"] for f in result.delivery["findings"] if "QoE" in f["message"]]
         self.assertNotIn("BRIDGE_CAUSES_FOUND", codes, "it is a source, not a reason: the delivery does not call it one")
         self.assertIn("Impairment of receivables", next(f for f in result.delivery["findings"] if f["code"] == "BRIDGE_ITEM_CAUSES_NOT_WRITTEN" and "QoE" in f["message"])["message"],
                       "and the delivery still lists the item as lacking its reason")
         record = NQ.research_record(work.source)["QoE"]
-        self.assertEqual(sidecar_of(result.deck_path)["bridge_research"]["QoE"]["items"][0]["traced"][0]["where"], "AR2!C6:E6", "and the sidecar the company reads has it")
+        self.assertEqual(sidecar_of(result.deck_path)["bridge_research"]["QoE"]["items"][0]["traced"][0]["where"], "Receivables!C6:E6", "and the sidecar the company reads has it")
         item = next(i for i in record["items"] if i["item"] == "Impairment of receivables")
         self.assertEqual(item["status"], "traced")
-        self.assertEqual(item["cell"], "AR2!C6:E6")
-        self.assertEqual(item["traced"], [{"where": "AR2!C6:E6", "row_label": "*Tenant A", "written": True}])
+        self.assertEqual(item["cell"], "Receivables!C6:E6")
+        self.assertEqual(item["traced"], [{"where": "Receivables!C6:E6", "row_label": "*Tenant A", "written": True}])
+        self.assertEqual(item["leads"], [{"where": "Receivables!C6", "row_label": "*Tenant A"}], "and what Python found is in the sidecar whether or not the writer used it")
+        self.assertNotIn("formulas", item, "typed in, not calculated: no formula to show")
         other = next(i for i in record["items"] if i["item"] == "Cut-off accruals")
         self.assertNotIn("traced", other)
         self.assertNotEqual(other["status"], "traced")
+
+    def test_the_sidecar_shows_the_formula_of_an_item_that_has_one(self):
+        """2026-12-17, the reviewer: NAV items 2 and 3 were written one version and bare the next, and the sidecar could not say whether their formulas, their leads or the writer changed. An item
+        whose own cells are calculated shows the formulas (up to three), so that the company's paste says where the databook takes it from."""
+        _script, _result, work = self.run_traced(the_traced_row())
+        work.source.bridge_located.bridges["QoE"].rows[2].formulas = {"D": "=-FA!Q21", "E": "=-FA!R21", "F": "=-FA!Q21"}
+        item = next(i for i in NQ.research_record(work.source)["QoE"]["items"] if i["item"] == "Impairment of receivables")
+        self.assertEqual(item["formulas"], ["=-FA!Q21", "=-FA!R21"])
 
     def test_a_figure_the_cells_do_not_have_is_refused_and_the_item_is_still_to_be_added(self):
         wrong = TRACE_ROW.replace("0.7万元", "0.9万元")
         script, result, work = self.run_traced(the_traced_row(wrong))
         line = self.item_line(result)
         self.assertNotIn("0.9万元", line)
-        self.assertNotIn("AR2表", line)
+        self.assertNotIn("Receivables表", line)
         finding = next(f for f in result.delivery["findings"] if f["code"] == "BRIDGE_SOURCES_TRACED" and "QoE" in f["message"])
         self.assertIn("none was written under its item", finding["message"])
-        self.assertIn("not written: Impairment of receivables (AR2!C6:E6)", finding["message"])
+        self.assertIn("not written: Impairment of receivables (Receivables!C6:E6)", finding["message"])
         record = NQ.research_record(work.source)["QoE"]
         item = next(i for i in record["items"] if i["item"] == "Impairment of receivables")
-        self.assertEqual(item["traced"], [{"where": "AR2!C6:E6", "row_label": "*Tenant A", "written": False}], "the row was found and filed; the sentence about it did not pass")
+        self.assertEqual(item["traced"], [{"where": "Receivables!C6:E6", "row_label": "*Tenant A", "written": False}], "the row was found and filed; the sentence about it did not pass")
         self.assertNotEqual(item["status"], "traced")
 
     def test_a_second_write_and_a_session_opened_again_keep_the_source_line_and_ask_nobody(self):
@@ -646,7 +694,7 @@ class AnAmountTracedAcrossTheTabs(Run):
         self.assertEqual(NQ.traces_of(work.source, "__QoE__"), refs_before, "the same cells under the same refs")
         second = work.export(out_path=os.path.join(self.dir, "again.pptx"), first_generation=True)["data"]
         slides = [texts_of(s) for s in Presentation(second["path"]).slides]
-        self.assertIn("AR2表“*Tenant A”一行", self.qoe_text(slides))
+        self.assertIn("Receivables表“Tenant A”一行", self.qoe_text(slides))
         self.assertEqual(script.asked, before)
         path = os.path.join(self.dir, "s.agent-session.json")
         work.save(path)
@@ -659,7 +707,7 @@ class AnAmountTracedAcrossTheTabs(Run):
         script.work = reopened
         out = reopened.export(out_path=os.path.join(self.dir, "reopened.pptx"), first_generation=True)["data"]
         slides = [texts_of(s) for s in Presentation(out["path"]).slides]
-        self.assertIn("AR2表“*Tenant A”一行", self.qoe_text(slides), "the offline export has the source line too")
+        self.assertIn("Receivables表“Tenant A”一行", self.qoe_text(slides), "the offline export has the source line too")
         self.assertEqual(script.asked, before, "and asked nobody")
 
     def test_a_run_with_the_research_off_files_nothing(self):
@@ -670,7 +718,7 @@ class AnAmountTracedAcrossTheTabs(Run):
     def test_a_row_found_by_two_of_an_item_s_amounts_is_filed_once_and_a_row_with_no_period_is_not_filed(self):
         import copy
         two = copy.deepcopy(TRACE_DIGEST)
-        two["sheets"]["AR2"]["cells"]["v"] = [40.0, 5.0, 3.0]                  # 40 (2023) and 5 (2025) are both amounts of the item
+        two["sheets"]["Receivables"]["cells"]["v"] = [40.0, 5.0, 3.0]                  # 40 (2023) and 5 (2025) are both amounts of the item
         script, _result, work = self.run_traced(the_traced_row(), digest=two)
         rows = NQ.traces_of(work.source, "__QoE__")["Impairment of receivables"]
         self.assertEqual(len(rows), 1, "the same row, found twice, is one table of cells")
@@ -690,7 +738,7 @@ class ATraceOnlyBelongsToItsItem(unittest.TestCase):
         last = max(int(f["ref"][1:]) for f in contract.facts)
         for n, item in enumerate(("Impairment of receivables", "Cut-off accruals"), 1):
             contract.facts.append({"id": f"t{n}", "ref": f"F{last + n}", "account": contract.account, "period": P24, "basis": "located_support", "role": "supporting", "line": "*Tenant A",
-                                   "value": 1.0, "unit": "yuan", "sheet": "AR2", "table": f"t{n}", "where": f"AR2!C{n}", "trace": item})
+                                   "value": 1.0, "unit": "yuan", "sheet": "Receivables", "table": f"t{n}", "where": f"Receivables!C{n}", "trace": item})
         return contract, b, last
 
     def place(self, sentence, refs, sort="amount"):
@@ -705,15 +753,24 @@ class ATraceOnlyBelongsToItsItem(unittest.TestCase):
 
     def test_the_sentence_is_the_source_line_of_the_item_its_cells_were_found_for_and_is_not_a_reason(self):
         _l, _b, last = self.contract_with_traces()
-        (kept, _k, placed, sources), session = self.place("The amount is also written in the AR2 tab, row *Tenant A", [f"F{last + 1}"])
+        (kept, _k, placed, sources), session = self.place("The amount is also written in the Receivables tab, row *Tenant A", [f"F{last + 1}"])
         self.assertEqual((placed, sources, kept), ({}, {}, []), "no reason was found: the item still lacks one")
-        self.assertEqual(session.bridge_trace_text, {"QoE": {"Impairment of receivables": "The amount is also written in the AR2 tab, row *Tenant A"}})
-        self.assertEqual(session.bridge_traced, {"QoE": {"Impairment of receivables": "AR2!C1"}})
+        self.assertEqual(session.bridge_trace_text, {"QoE": {"Impairment of receivables": "The amount is also written in the Receivables tab, row Tenant A"}})
+        self.assertEqual(session.bridge_traced, {"QoE": {"Impairment of receivables": "Receivables!C1"}})
+
+    def test_the_source_line_has_no_star_before_a_name_and_a_small_amount_in_whole_yuan(self):
+        """2026-12-17, the reviewer: the company's deck had 'x *Tenant A' and '-9,433.96元' in the source lines, though the brief asks for neither. Python does both after the verifier has
+        passed the sentence; a figure of 万元 and one of 10,000 yuan or more are left as they are."""
+        self.assertEqual(NQ.clean_trace("对应*Tenant A的款项，2024年为-9,433.96元，2025年为116.15元，2023年为12,345.67元，411.8万元，3*4"),
+                         "对应Tenant A的款项，2024年为-9,434元，2025年为116元，2023年为12,345.67元，411.8万元，3*4")
+        _l, _b, last = self.contract_with_traces()
+        (_kept, _k, _placed, _s), session = self.place("Matches the *Tenant A balance, -9,433.96元 in 2024", [f"F{last + 1}"])
+        self.assertEqual(session.bridge_trace_text["QoE"], {"Impairment of receivables": "Matches the Tenant A balance, -9,434元 in 2024"})
 
     def test_a_name_in_front_is_cut_and_cells_of_two_items_or_none_place_nothing(self):
         _l, _b, last = self.contract_with_traces()
-        (_kept, _k, _placed, _s), session = self.place("Impairment of receivables: also written in the AR2 tab, row *Tenant A", [f"F{last + 1}"])
-        self.assertEqual(session.bridge_trace_text["QoE"], {"Impairment of receivables": "also written in the AR2 tab, row *Tenant A"})
+        (_kept, _k, _placed, _s), session = self.place("Impairment of receivables: also written in the Receivables tab, row *Tenant A", [f"F{last + 1}"])
+        self.assertEqual(session.bridge_trace_text["QoE"], {"Impairment of receivables": "also written in the Receivables tab, row Tenant A"})
         (kept, _k, _placed, _s), session = self.place("also written in two tabs", [f"F{last + 1}", f"F{last + 2}"])
         self.assertEqual((session.bridge_trace_text["QoE"], len(kept)), ({}, 1), "cells found for two items belong to neither")
         (kept, _k, _placed, _s), session = self.place("something else", [])
