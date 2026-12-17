@@ -22,13 +22,13 @@ ACCOUNT_OF = {"QoE": "__QoE__", "NAV": "__NAV__"}
 #: added to the writer's brief of the research pages (2026-12-17, the owner: with no note the agent still traces the source across the tabs and writes it, as far as the databook goes)
 _TRACE = {
     "Chi": ("项目的金额也可能写在databook其他tab的某一行：证据的supporting_tables里标题为found for '项目名称'的表，就是Python按该项目的金额找到的行（where是它的位置，每一列是一个期间的金额；"
-            "项目由几个子项加总时，每个子项各有一张表）。没有note说明原因时，可以为这样的项目另写一句来源说明：用报告正文的写法说这一行是什么、各期金额是多少（行名照databook原样写，每个金额紧跟它自己的期间），"
-            "例如“对应应收*某公司的款项，2023年末至2025年7月末均为411.8万元”，kind写amount，cites引用那张（或那几张）表的ref，不写cause_cites。"
+            "项目由几个子项加总时，每个子项各有一张表）。没有note说明原因时，为每个有这样的表的项目各另写一句来源说明（每一张found for的表都要有一句引用它，同一项目的几个子项可以写在一句里）：用报告正文的写法说这一行是什么、各期金额是多少（行名照databook原样写，每个金额紧跟它自己的期间），"
+            "例如“对应应收账款中某公司的款项，2023年末至2025年7月末均为411.8万元”（tab名后面直接接“中的”，不加“表”字，不写“应收账款表中的”），kind写amount，cites引用那张（或那几张）表的ref，不写cause_cites。"
             "不要写“该金额同时写在某某表的某某行”这类对账用语，不要写行号，也不要写Financials这张表；不满1万元的金额写整数元（116元，不写116.15元）；"
             "只写这一行是什么和它的金额，不写它为什么在那里，也不推测它与该项目有什么关系（同一个数字也可能只是巧合）；这句不要以项目的名称开头。"),
     "Eng": ("The amount of an item may also be written in a row of another tab: a table of EVIDENCE's supporting_tables titled found for '<the item>' is the row Python found by that item's amount "
-            "(`where` is its place, each column is a period's amount; an item that adds up several lines has one table for each line). When no note gives an item's reason, you may write one more sentence "
-            "for it that says where its source is, as a report would write it: what that row is and its amount for each period (the row's name as the databook writes it, each amount right after its own "
+            "(`where` is its place, each column is a period's amount; an item that adds up several lines has one table for each line). When no note gives an item's reason, write one more sentence "
+            "for each such item (every table found for an item is cited by one; the lines of one item may share a sentence) that says where its source is, as a report would write it: what that row is and its amount for each period (the row's name as the databook writes it, each amount right after its own "
             "period), for example 'corresponds to the receivable from X, 4.1 million at the end of every period', with kind amount, the refs of that table (or those tables) in cites and no cause_cites. "
             "Do not write 'this amount is also written in tab X, row Y' or any such reconciliation talk, no row number and not the Financials tab; an amount under 10 thousand yuan is written in whole "
             "yuan (116, not 116.15); say only what the row is and what it holds, never why it is there or what it has to do with the item (the same number can be a coincidence); the sentence does "
@@ -360,51 +360,69 @@ def _grams(text: Any) -> set:
     return out
 
 
-def _number_leads(session: Any, row: Any, multiplier: float, skip: set, name: str) -> List[Dict[str, Any]]:
-    """The rows of other tabs that hold one of the row's amounts to the yuan (explore.grep exact), each row once. Rows of the account schedules come first and, when there are any, are the only
-    ones counted: a summary tab that carries the figure on as a subtotal is not a second place it was written. A row whose name says it is a total or a check is no source.
-    A row is kept only when it is about the item: the tab's name or the row's name shares a word with the item's name (`_grams`), or the row holds TWO of the item's amounts (the same row across
-    two periods is no coincidence). Of those only the best are kept (a row that holds two amounts before one that holds one, then the most words in common, so 应收账款 before 其他应收款), the least
-    ambiguous amount first. 2026-12-17, the reviewer's reading of the company's deck: an amount that happened to be a vendor's balance in 其他应付款 was given as the source of a cost cut-off
-    adjustment; no lead is better than a wrong one."""
+def _number_leads(session: Any, row: Any, multiplier: float, skip: set, name: str, why: Optional[List[str]] = None) -> List[Dict[str, Any]]:
+    """The rows of other tabs that hold one of the row's amounts to the yuan (explore.grep exact), each row once. A row whose name says it is a total or a check is no source, and neither is a row
+    of the two pages' own tabs. A row is kept only when it is about the item: the tab's name or the row's name shares a word with the item's name (`_grams`), or the row holds TWO of the item's
+    amounts (the same row across two periods is no coincidence). Of those only the best are kept (a row that holds two amounts first, then the most words in common, then a row of an account's
+    schedule before another tab's, so 应收账款 before 其他应收款), and when more than LEAD_COINCIDENCE rows are as good the amount says nothing. How many other rows hold the same amount does not
+    matter: 2026-12-17, the company's run, an adjustment whose amount is also on a dozen subtotal rows of the period tabs had the one row called after it ignored. And the other way round, the
+    reviewer's reading of the same deck: an amount that happened to be a vendor's balance in 其他应付款 was given as the source of a cost cut-off adjustment; no lead is better than a wrong one.
+    `why`, when given, is filled with what became of each amount (the sidecar says it for an item that has no lead)."""
     from . import explore as X
     schedules = _schedule_sheets(session)
     amounts = sorted({abs(round(float(v) * multiplier, 2)) for v in (row.values or {}).values() if isinstance(v, (int, float)) and v}, reverse=True)
     held: Dict[Tuple[str, Any], set] = {}                                     # (tab, row) -> the amounts of the item it holds
-    ambiguity: Dict[Tuple[str, Any], int] = {}                                # (tab, row) -> in how many rows its least ambiguous amount is written
+    crowd: Dict[Tuple[str, Any], int] = {}                                    # (tab, row) -> in how many rows its least ambiguous amount is written
     hits_of: Dict[Tuple[str, Any], Dict[str, Any]] = {}
     for amount in amounts[:4]:
         if amount < X.MIN_NUMBER:
+            if why is not None:
+                why.append(f"{amount:,.2f}: under {X.MIN_NUMBER:g} yuan, too small to say where it is")
             continue
         result = X.grep(session, number=amount, unit="yuan", max_hits=X.EXACT_MAX_HITS, exact=True)
+        if result["truncated"]:
+            if why is not None:
+                why.append(f"{amount:,.2f}: written in more than {X.EXACT_MAX_HITS} cells")
+            continue
         by_row: Dict[Tuple[str, Any], Dict[str, Any]] = {}
+        totals = bridges = 0
         for h in result["hits"]:
-            if h["sheet"] not in skip and not _TOTAL_ROW.search(str(h.get("row_label") or "")):
+            if h["sheet"] in skip:
+                bridges += 1
+            elif _TOTAL_ROW.search(str(h.get("row_label") or "")):
+                totals += 1
+            else:
                 by_row.setdefault((h["sheet"], h.get("row")), h)               # the first of a row is the one of the preferred stage, then the nearest
-        detail = {k: h for k, h in by_row.items() if k[0] in schedules}
-        rows = detail or by_row
-        if rows and not result["truncated"] and len(rows) <= LEAD_COINCIDENCE:
-            for k, h in rows.items():
-                held.setdefault(k, set()).add(amount)
-                ambiguity[k] = min(ambiguity.get(k, len(rows)), len(rows))
-                hits_of.setdefault(k, h)
+        if why is not None:
+            why.append(f"{amount:,.2f}: {result['total']} cell(s), {len(by_row)} row(s) of other tabs" + (f", {totals} total/check cell(s) left out" if totals else "") + (f", {bridges} on the pages' own tabs" if bridges else ""))
+        for k, h in by_row.items():
+            held.setdefault(k, set()).add(amount)
+            crowd[k] = min(crowd.get(k, len(by_row)), len(by_row))
+            hits_of.setdefault(k, h)
     mine = _grams(name)
     ranked = []
     for k, h in hits_of.items():
         words = len(mine & _grams(f"{h['sheet']} {h.get('row_label') or ''}"))
         if words or len(held[k]) >= 2:
-            ranked.append(((len(held[k]) >= 2, words), ambiguity[k], h))
+            ranked.append(((len(held[k]) >= 2, words, k[0] in schedules), crowd[k], h))
     if not ranked:
+        if why is not None and hits_of:
+            why.append(f"{len(hits_of)} row(s) hold an amount, none has a word in common with the item or holds two of its amounts, e.g. " + "; ".join(f"{k[0]}: {h.get('row_label') or ''}" for k, h in list(hits_of.items())[:3]))
         return []
     best = max(r[0] for r in ranked)
+    top = sorted((r for r in ranked if r[0] == best), key=lambda r: r[1])
+    if len(top) > LEAD_COINCIDENCE:
+        if why is not None:
+            why.append(f"{len(top)} rows are about the item and hold its amount: it says nothing of where it comes from")
+        return []
     return [{"where": f"{h['sheet']}!{h['cell']}", "sheet": h["sheet"], "cell": h["cell"], "row_label": str(h.get("row_label") or ""), "period": str(h.get("period") or ""),
-             "row": h.get("row"), "scale": h.get("scale") or 1.0, "stage": h.get("stage")} for tier, _n, h in sorted(ranked, key=lambda r: r[1]) if tier == best]
+             "row": h.get("row"), "scale": h.get("scale") or 1.0, "stage": h.get("stage")} for _tier, _n, h in top]
 
 
-def _leads_of(session: Any, bridge: Any, row: Any, multiplier: float, skip: set, name: str) -> List[Dict[str, Any]]:
+def _leads_of(session: Any, bridge: Any, row: Any, multiplier: float, skip: set, name: str, why: Optional[List[str]] = None) -> List[Dict[str, Any]]:
     """Where a row's amount comes from: the cell its own formula reads in another tab when it has one (the databook says so itself, and a search by number is then only a chance to find a
     wrong one), else the rows that hold the amount (`_number_leads`)."""
-    return formula_leads(session, bridge, row, multiplier) or _number_leads(session, row, multiplier, skip, name)
+    return formula_leads(session, bridge, row, multiplier) or _number_leads(session, row, multiplier, skip, name, why)
 
 
 def amount_leads(session: Any, kind: str, lead: str) -> List[Dict[str, str]]:
@@ -423,6 +441,7 @@ def amount_leads(session: Any, kind: str, lead: str) -> List[Dict[str, str]]:
     if cache is not None and key in cache:
         return cache[key]
     out: List[Dict[str, str]] = []
+    why: List[str] = []
     try:
         from ..ai.bridge_contract import unit_multiplier
         row = next((r for r in getattr(bridge, "rows", []) if r.label == lead), None)
@@ -434,11 +453,14 @@ def amount_leads(session: Any, kind: str, lead: str) -> List[Dict[str, str]]:
             leads: List[Dict[str, Any]] = []
             if lines:
                 for line in lines[:LEAD_CHILDREN]:
-                    mine = _leads_of(session, bridge, line, multiplier, skip, f"{lead} {line.label}")[:1]
+                    note: List[str] = []
+                    mine = _leads_of(session, bridge, line, multiplier, skip, f"{lead} {line.label}", note)[:1]
                     leads += [dict(entry, child=line.label) for entry in mine if entry["row_label"]]
+                    if not mine:
+                        why += [f"line '{line.label}': {x}" for x in note] or [f"line '{line.label}': no amount"]
                 cap = LEAD_CHILDREN
             else:
-                leads = _leads_of(session, bridge, row, multiplier, skip, lead)
+                leads = _leads_of(session, bridge, row, multiplier, skip, lead, why)
                 cap = LEAD_PER_ITEM
             seen: set = set()
             for entry in leads:
@@ -446,11 +468,21 @@ def amount_leads(session: Any, kind: str, lead: str) -> List[Dict[str, str]]:
                     seen.add((entry["sheet"], entry["row"]))
                     out.append(entry)
             out = out[:cap]
-    except Exception:                                                  # noqa: BLE001 -- a lead is a help, never a reason to stop: the search by words goes on without it
+    except Exception as error:                                         # noqa: BLE001 -- a lead is a help, never a reason to stop: the search by words goes on without it
         out = []
+        why.append(f"the search failed: {type(error).__name__}: {error}"[:200])
     if cache is not None:
         cache[key] = out
+        cache[("leads_why",) + key[1:]] = why
     return out
+
+
+def lead_misses(session: Any, kind: str, lead: str) -> List[str]:
+    """Why an item has no lead, as `amount_leads` found it (what each of its amounts met), for the sidecar: the company's paste is all there is to read when a row that should be a lead is not."""
+    session = session_of(session)
+    amount_leads(session, kind, lead)
+    cache = getattr(session, "text_cache", None) or {}
+    return list(cache.get(("leads_why", getattr(session, "source_version", ""), kind, lead)) or [])
 
 
 def file_traces(session: Any, kind: str, contract: Any) -> int:
@@ -914,10 +946,18 @@ def research_record(session: Any) -> Dict[str, Any]:
                 entry["lookups"] = [_lookup_line(x) for x in own]
             if filed.get(lead):
                 entry["traced"] = [{"where": r["where"], "row_label": r["row_label"], "written": lead in traced} for r in filed[lead]]
-            found_at = [dict({"where": x["where"], "row_label": x["row_label"]}, **({"child": x["child"]} if x.get("child") else {}), **({"formula": True} if x.get("formula") else {}))
-                        for x in amount_leads(session, kind, lead)]
+            raw = amount_leads(session, kind, lead)
+            found_at = [dict({"where": x["where"], "row_label": x["row_label"]}, **({"child": x["child"]} if x.get("child") else {}), **({"formula": True} if x.get("formula") else {})) for x in raw]
             if found_at:                                               # what Python found, whether or not the writer used it (the sidecar is read without the databook)
                 entry["leads"] = found_at
+                filed_rows = {(r["sheet"], int(m.group(0)) - 1) for r in filed.get(lead, []) for m in [re.search(r"\d+", str(r["where"]).split("!")[-1])] if m}
+                left = [x["where"] for x in raw if (x["sheet"], x.get("row")) not in filed_rows]
+                if left and not part.get("why"):                       # a lead whose row gave no figure in the page's periods (a tab with no stage or date row) is not filed, and nothing else says so
+                    entry["unfiled"] = left
+            elif status != "databook_remark":
+                missed = lead_misses(session, kind, lead)
+                if missed:
+                    entry["no_lead"] = missed[:6]
             mine = next((r for r in bridge.rows if r.label == lead), None)
             if mine is not None and getattr(mine, "formulas", None):  # the formulas of the item's own cells, which say where the databook itself takes it from (and why a lead may be missing: a statement's cell is none)
                 entry["formulas"] = list(dict.fromkeys(str(f) for f in mine.formulas.values()))[:3]
@@ -979,7 +1019,7 @@ def clean_trace(text: str) -> str:
     def whole(m: "re.Match[str]") -> str:
         value = float(m.group(2).replace(",", "") + "." + m.group(3))
         return f"{m.group(1)}{round(value):,}" if value < 10000 else m.group(0)
-    return _SMALL_YUAN.sub(whole, _STAR_NAME.sub("", text))
+    return re.sub(r"(?<![\d.])(\d[\d,]*)\.0(万元|亿元)", r"\1\2", _SMALL_YUAN.sub(whole, _STAR_NAME.sub("", text)))
 
 
 _LEAD_IN = re.compile(r"^[\s\"'“”‘’「」『』(（\[]*(?:\d{1,2}\s*[\.、)）]\s*)?[\s\"'“”‘’「」『』]*")
