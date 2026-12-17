@@ -370,9 +370,10 @@ class Drawing(unittest.TestCase):
         box = next(s for s in Presentation(self.deck).slides[index].shapes if s.name == "textMainBullets")
         return box.text_frame.paragraphs
 
-    def test_the_schedule_lists_every_item_under_its_heading_with_the_databooks_own_figures(self):
-        """2026-12-15, "内文也远远不够": the team's right panel is a heading, then 1. name: figures..., 2. ...; the page had only the model's two or three sentences. The schedule is
-        written from the cells (no sentence of a model in it), so every figure of it is a figure of the table as the table shows it."""
+    def test_the_schedule_lists_every_item_under_its_heading_and_keeps_the_databooks_figures_as_data(self):
+        """2026-12-15, "内文也远远不够": the team's right panel is a heading, then 1. name: ..., 2. ...; the page had only the model's two or three sentences. The schedule is
+        written from the cells (no sentence of a model in it), so every figure it holds is a figure of the table as the table shows it. 2026-12-17: it holds them as data (the
+        comparison with a writer's sentence reads them); the box does not draw them (test_the_box_says_why_and_not_the_figures_of_the_table)."""
         schedule = BS.item_schedule(self.located.bridges["QoE"], "english")
         self.assertEqual([(p["type"], p["lead"]) for p in schedule],
                          [("heading", "Illustrative accounting adjustments"), ("item", "Impairment of receivables"),
@@ -388,23 +389,25 @@ class Drawing(unittest.TestCase):
         heading = next(p for p in paragraphs if p.text == "Illustrative accounting adjustments")
         self.assertTrue(heading.runs[0].font.bold)
         item = next(p for p in paragraphs if p.text.startswith("1. Impairment of receivables"))
-        self.assertEqual(item.text, "1. Impairment of receivables: FY1: (40); FY2: 10; YTD: 5")
+        self.assertEqual(item.text, "1. Impairment of receivables: (to be added: why it was adjusted, how it was treated and its effect)")
         self.assertTrue(item.runs[0].font.bold, "the number and the name are bold")
-        self.assertFalse(item.runs[1].font.bold, "the figures are not")
+        self.assertFalse(item.runs[1].font.bold, "what follows the name is not")
         pPr = item._p.pPr
         self.assertEqual((pPr.get("marL"), pPr.get("indent")), (str(int(Inches(0.2))), str(int(-Inches(0.2)))), "a wrapped line hangs under the name")
         for paragraph in paragraphs:
             for run in paragraph.runs:
                 self.assertEqual((run.font.size.pt, run.font.name, str(run.font.color.rgb)), (9.0, "Arial", "000000"))
 
-    def test_the_lines_under_other_considerations_are_listed_with_or_without_a_note_number_and_said_not_to_be_in_the_total(self):
+    def test_the_lines_under_other_considerations_are_listed_with_or_without_a_note_number_and_no_line_says_they_are_not_in_the_total(self):
         schedule = BS.item_schedule(self.located.bridges["NAV"], "english")
         types = [p["type"] for p in schedule]
-        self.assertEqual(types[-3:], ["heading", "note", "item"])
+        self.assertEqual(types[-2:], ["heading", "item"])
         self.assertEqual((schedule[-1]["lead"], schedule[-1]["no"], schedule[-1]["text"]), ("Property valuation premium", "", "500"), "one period: the header says which")
-        self.assertIn("not included", schedule[-2]["text"])
         chinese = BS.item_schedule(self.located.bridges["NAV"], "chinese")
-        self.assertEqual(chinese[-2]["text"], "以下项目仅列示，不计入上述合计。")
+        for part in schedule + chinese:
+            self.assertNotIn("not included", part["text"])
+            self.assertNotIn("不计入上述合计", part["text"], "the team's page does not say it (2026-12-17)")
+        self.assertNotIn("note", types[-3:], "no italic line under the heading of the other considerations")
 
     def test_a_chinese_amount_is_in_wan_yuan_from_the_tables_unit_and_a_text_cell_is_quoted(self):
         bridge = self.located.bridges["QoE"]
@@ -426,8 +429,13 @@ class Drawing(unittest.TestCase):
         schedule = BS.item_schedule(bridge, "english")
         names = [(p["type"], p["lead"]) for p in schedule]
         self.assertIn(("item", "Illustratively adjusted EBITDA"), names)
+        self.assertNotIn(("child", "Cut-off accruals"), names, "a line with no reason of its own is not repeated under the item: its figure is in the table")
+        self.assertNotIn(("item", "Cut-off accruals"), names, "and it does not become an item of its own either")
+        child.remark = "Cut-off of December accruals, reversed in January."
+        schedule = BS.item_schedule(bridge, "english")
+        names = [(p["type"], p["lead"]) for p in schedule]
         at = names.index(("item", "Illustratively adjusted EBITDA"))
-        self.assertEqual(names[at + 1][0], "child")
+        self.assertEqual(names[at + 1], ("child", "Cut-off accruals"), "with a reason of its own it follows the item")
 
     def long_commentary(self, n):
         return ["Headline.", "Second.", "Third."] + [f"Sentence {k} of the model, long enough to take a line or two of the box when it is set in nine point type." for k in range(n)]
@@ -494,8 +502,9 @@ class Drawing(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             P.layout([os.path.join(self.dir, "book.xlsx")], "english", self.template)
         text = out.getvalue()
-        self.assertIn("[item] 1. Impairment of receivables: FY1: (40); FY2: 10; YTD: 5", text)
-        self.assertIn("[note] The items below are listed only", text)
+        self.assertIn("[item] 1. Impairment of receivables: " + "(to be added: why it was adjusted, how it was treated and its effect)", text, "the probe prints what the page draws")
+        self.assertNotIn("[note] The items below are listed only", text)
+        self.assertIn("reasons to add (3): Impairment of receivables; Cut-off accruals; Non-recurring revenue", text, "and what the databook gives no reason for")
         self.assertEqual(text.count("the schedule alone: 1 page(s)"), 2, "one line a table, with the points it takes of the box's room")
 
     def test_a_remark_the_databook_has_beside_a_row_is_shown_under_that_item_as_written_and_said_in_the_delivery(self):
@@ -513,7 +522,8 @@ class Drawing(unittest.TestCase):
         added = BS.append_bridge_slides(self.deck, self.template, located.bridges, language="english")
         self.assertEqual(added[0]["remark_items"], 1)
         text = "\n".join(p.text for p in self.paragraphs(1))
-        self.assertIn("1. Impairment of receivables: FY1: (40); FY2: 10; YTD: 5. Management says the receivable cannot be recovered.", text)
+        self.assertIn("1. Impairment of receivables: Management says the receivable cannot be recovered.", text, "the remark, as written, and not the table's figures before it")
+        self.assertNotIn("FY1: (40)", text)
         from fdd_utils.agent import nav_qoe as NQ
         codes = {c: m for c, _s, m in NQ.findings_for(located, added, "")}
         self.assertIn("BRIDGE_ITEM_REMARKS_SHOWN", codes)
@@ -637,7 +647,7 @@ class Drawing(unittest.TestCase):
         self.assertEqual([texts_of(s).get("projTitle") for s in slides[1:]], ["Quality of Earnings", "Net Assets"])
         nav = texts_of(slides[2])["textMainBullets"]
         self.assertIn("not been generated", nav)
-        self.assertIn("Property valuation premium: 500", nav, "the schedule is on the page without a sentence of a model")
+        self.assertIn("Property valuation premium: " + "(to be added: why it was adjusted, how it was treated and its effect)", nav, "the schedule is on the page without a sentence of a model; the item says what is missing")
 
     def test_the_schedules_lines_have_no_bullet_and_the_models_sentences_keep_the_templates_with_a_hanging_indent(self):
         """The company's template puts a square bullet on every paragraph of the commentary box (photos of the pages in PowerPoint, 2026-12-15: "■ 1. 计提应收账款..."), the local
@@ -867,7 +877,8 @@ class Drawing(unittest.TestCase):
         with mock.patch.object(bridge, "rows_adding_up_to", side_effect=lambda total_row: [6, 7, 8] if total_row == 11 else original(total_row)):
             self.add(language="english", commentary={"QoE": ["Headline.", "A sentence."]})
         item = next(p for p in self.paragraphs(1) if p.text.startswith("3. Potential tax risk"))
-        self.assertIn("FY1: (25); YTD: 10. During the due diligence period", item.text, "in the same paragraph, after the figures")
+        self.assertTrue(item.text.startswith("3. Potential tax risk: During the due diligence period"), "the fixed sentence follows the name, with no figure of the table before it")
+        self.assertNotIn("FY1: (25)", item.text)
 
     def test_an_item_with_no_line_under_it_that_holds_a_figure_gets_no_sentence(self):
         bridge = self.located.bridges["QoE"]
@@ -918,7 +929,7 @@ class TheBand(unittest.TestCase):
     def test_the_nav_band_is_the_adjustments_then_the_net_assets_before_and_after_then_the_other_considerations(self):
         band = self.band("NAV")
         self.assertEqual(band, ["我方基于管理层账面净资产，提出了Write-down of equipment以及Deferred expenses的会计示意性调整。",
-                                "截至Latest balance sheet date，管理层账面净资产为800万元，经示意性调整后的净资产为760万元。",
+                                "截至Latest balance sheet date，管理层账面净资产为800万元，经示意性调整后的净资产为760万元（未考虑目标物业的商定资产价格）。",
                                 "建议贵方在净资产中考虑Property valuation premium等其他考虑事项。"])
         self.assertNotIn("Property valuation premium", band[0], "the other considerations are not adjustments")
 
@@ -985,9 +996,9 @@ class Switches(unittest.TestCase):
         session = self.session()
         words = NQ.commentary_with_schedule(session, "english")
         self.assertEqual(sorted(words), ["NAV", "QoE"], "no sentence of the writer, and the schedule is still the page's words")
-        self.assertTrue(any(line.startswith("1. Impairment of receivables: FY1: (40); FY2: 10; YTD: 5") for line in words["QoE"]), words["QoE"])
+        self.assertTrue(any(line.startswith("1. Impairment of receivables: ") for line in words["QoE"]), words["QoE"])
         self.assertFalse(any(line == "Illustrative accounting adjustments" for line in words["QoE"]), "a heading says nothing a figure could be held against")
-        self.assertIn("3. Non-recurring revenue: FY1: (25); YTD: 10", words["QoE"])
+        self.assertIn("3. Non-recurring revenue: " + "(to be added: why it was adjusted, how it was treated and its effect)", words["QoE"])
         session.contracts, session.candidates = {}, {}
         session.candidates["__QoE__"] = SimpleNamespace(claims=[], outcome={}, source_version="v1")
         self.assertEqual(NQ.commentary_with_schedule(session, "english")["QoE"], words["QoE"], "a draft with no sentence adds none")

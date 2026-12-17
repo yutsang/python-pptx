@@ -66,22 +66,38 @@ def _repeats_the_header(row: Any, bridge: Any) -> bool:
     return all(text == bridge.periods.get(col) for col, text in texts.items())
 
 
+#: what a cell holds where the figure would be and says "nothing here" (a dash, with or without the brackets the team's pages put round it)
+_DASH_TEXT = re.compile(r"^\s*[\[(]?\s*[-\u2013\u2014]+\s*[\])]?\s*$")
+
+
+def _placeholder(row: Any) -> bool:
+    """A row that holds a dash where the figure would be ("-", "[ - ]"): no number, and not nothing."""
+    return any(_DASH_TEXT.match(str(t or "")) for t in (getattr(row, "texts", None) or {}).values())
+
+
 def hidden_rows_the_totals_add(bridge: Any) -> set:
-    """The sheet rows the sheet hides, that hold a figure (a zero is one: the team's NAV draws 补计提总包工程质保金 as a dash), and that a total above the "other considerations" heading is worked out from (by its own formulas, down to the
-    lines). A table that leaves them out does not foot: the NAV of the team's report has a hidden row of (5) between 313,468 less 4,339 and 309,129, and the page drew
-    313,468, (4,118), (216) and 309,129, five off (a deck with the pages, 2026-12-15). The team's own page draws that row. A hidden row that no total adds (the tax
-    items under the exposure, which the team's page leaves out) stays out. Ratio rows are not totals of lines. The contract is not touched: it reads bridge.visible_rows(),
-    so no sentence rests on these rows, and the delivery says which were drawn."""
+    """The sheet rows the sheet hides and that a total above the "other considerations" heading is worked out from (by its own formulas, down to the lines), and that hold
+    something the table can show: a figure (a zero is one: the team's NAV draws 补计提总包工程质保金 as a dash), a dash the cell holds as text, or (2026-12-17) a label and a note
+    number over cells that are empty, which the total's formula reads all the same. A table that leaves the first out does not foot: the NAV of the team's report has a hidden row
+    of (5) between 313,468 less 4,339 and 309,129, and the page drew 313,468, (4,118), (216) and 309,129, five off (a deck with the pages, 2026-12-15). The other two are shown
+    because the formula is the evidence that the row is one of the total's lines, and the page can say so (a note number with nothing beside it is the row of the team's page that
+    has no figure); a hidden row with no note number and no figure stays out, as a spacer is. A hidden row that no total adds (the tax items under the exposure, which the team's
+    page leaves out) stays out. Ratio rows are not totals of lines. The contract is not touched: it reads bridge.visible_rows(), so no sentence rests on these rows, and the delivery
+    says which were drawn."""
     heading = bridge.consideration_heading()
     leaves: set = set()
+    read: set = set()
     for row in bridge.visible_rows():
         if row.kind != "subtotal" or (heading is not None and row.row > heading):
             continue
         if any("%" in str(v) for v in (row.formats or {}).values()) or any("/" in str(v) for v in (row.formulas or {}).values()):
             continue
         leaves.update(bridge.rows_adding_up_to(row.row) or [])
-    return {r.row for r in bridge.rows if r.hidden and r.row in leaves and r.kind not in ("blank", "check", "header")
-            and any(v is not None for v in r.values.values())}
+        read.update(bridge.rows_read_by(row.row) if hasattr(bridge, "rows_read_by") else [])
+    drawn = {r.row for r in bridge.rows if r.hidden and r.row in leaves and r.kind not in ("blank", "check", "header")
+             and (any(v is not None for v in r.values.values()) or _placeholder(r))}
+    drawn |= {r.row for r in bridge.rows if r.hidden and r.row in read and r.kind == "header" and (r.label or "").strip() and (r.note or "").strip()}
+    return drawn
 
 
 def display_rows(bridge: Any) -> List[Any]:
@@ -89,6 +105,26 @@ def display_rows(bridge: Any) -> List[Any]:
     repeated under the page's."""
     shown = {r.row for r in bridge.visible_rows()} | hidden_rows_the_totals_add(bridge)
     return [r for r in bridge.rows if r.row in shown and not _repeats_the_header(r, bridge)]
+
+
+def rows_not_drawn(bridge: Any) -> List[Tuple[int, str, str, str]]:
+    """[(sheet row, label, note number, why)] for every row of the sheet that carries a note number, a zero, a dash or a label over empty cells and that the page does not draw, with
+    the reason (2026-12-17: the real NAV's 补计提总包工程质保金 is on the team's page with note 1 and a dash and was not on ours, and nothing said why). Rows that hold a figure other
+    than zero are not here: the delivery already lists those (bridge.hidden_with_values). Only a hidden row can be left out, so the reason is always the sheet's own: it hides the row and
+    no total above the "other considerations" heading reads it; a row a total reads is drawn (hidden_rows_the_totals_add)."""
+    drawn = {r.row for r in display_rows(bridge)}
+    with_figures = {r.row for r in bridge.hidden_with_values()}
+    out: List[Tuple[int, str, str, str]] = []
+    for row in bridge.rows:
+        if row.row in drawn or row.row in with_figures or row.kind in ("blank", "check") or _repeats_the_header(row, bridge):
+            continue
+        has_value = any(v is not None for v in row.values.values())
+        if not ((row.note or "").strip() or has_value or _placeholder(row)):
+            continue                                    # a label-only heading with no note is not an item
+        what = "a zero" if has_value else ("a dash" if _placeholder(row) else "empty value cells")
+        out.append((row.row, row.label, (row.note or "").strip(),
+                    ("the sheet hides the row" if row.hidden else "the row is not drawn") + f", its cells hold {what}, and no total above the 'other considerations' heading reads it"))
+    return out
 
 
 def format_value(row: Any, col: str) -> str:
@@ -161,8 +197,11 @@ def _set_runs(shape: Any, lines: Sequence[str]) -> None:
 
 _A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 _BULLET_CHOICE = {_A + name for name in ("buNone", "buAutoNum", "buChar", "buBlip")}
-_NOT_SUMMED = {"zh": "以下项目仅列示，不计入上述合计。", "en": "The items below are listed only and are not included in the total above."}
 _NO_AMOUNT = {"zh": "各期均无金额", "en": "no amount in any period"}
+#: what a numbered item says when the databook has no remark for it and the writer found no reason (2026-12-17). The team's page says, for every item, why it was adjusted, how it was
+#: treated and what it does to the figure, which is management's word and is not in the table; the page used to copy the table's figures there instead ("2023年为-37.8万元"), which the
+#: table beside it already shows. A line that says what is missing, and a delivery finding that lists it, is what a person can act on.
+_REASON_PENDING = {"zh": "（待补充：调整原因、处理方式及影响）", "en": "(to be added: why it was adjusted, how it was treated and its effect)"}
 
 
 def _yi(yuan: float) -> str:
@@ -360,6 +399,12 @@ def _cells(row: Any, bridge: Any, chinese: bool, yi_from: float) -> List[str]:
     return out
 
 
+#: an item under "other considerations" that is the premium of the target property over its book value: the table itself says the agreed asset price is a consideration and is not in
+#: the net assets above it, which the team's band says in a bracket after the adjusted figure ("3.09亿元（未考虑目标物业的商定资产价格）")
+_PROPERTY_PREMIUM = re.compile(r"溢价|商定|premium|agreed", re.I)
+_NOT_AGREED_PRICE = {"zh": "（未考虑目标物业的商定资产价格）", "en": " (before the agreed asset price of the target property)"}
+
+
 def python_band(bridge: Any, kind: str, language: str = "english", yi_from: float = 0) -> List[str]:
     """The three sentences under a page's title, written from the table's cells with no model (agent.nav_qoe_band, 2026-12-16). The team's page writes them one way
     (QoE: the table is the normalised performance / the EBITDA and its margin in every period / the illustrative accounting adjustments it lists; NAV: the adjustments to the net
@@ -403,13 +448,14 @@ def python_band(bridge: Any, kind: str, language: str = "english", yi_from: floa
         before, after = _cells(start, bridge, chinese, yi_from)[-1:], _cells(total, bridge, chinese, yi_from)[-1:]
         adjustments = [r.label.strip() for r in lines if any(v for v in r.values.values())]
         others = _consideration_names(bridge, schedule)
+        premium = any(_PROPERTY_PREMIUM.search(name) for name in others)
         if not (before and after and date):
             return []
         if chinese:
             out = []
             if adjustments:
                 out.append(f"我方基于管理层账面净资产，提出了{_in_words(adjustments, True)}的会计示意性调整。")
-            out.append(f"截至{date}，管理层账面净资产为{before[0]}，经示意性调整后的净资产为{after[0]}。")
+            out.append(f"截至{date}，管理层账面净资产为{before[0]}，经示意性调整后的净资产为{after[0]}{_NOT_AGREED_PRICE['zh'] if premium else ''}。")
             if others:
                 out.append(f"建议贵方在净资产中考虑{'、'.join(others)}等其他考虑事项。")
         else:
@@ -417,14 +463,15 @@ def python_band(bridge: Any, kind: str, language: str = "english", yi_from: floa
             out = []
             if adjustments:
                 out.append(f"Starting from the net assets of the management accounts, we propose illustrative adjustments for {_in_words(adjustments, False)}.")
-            out.append(f"As at {date}, the net assets of the management accounts were {before[0]} and the net assets after the illustrative adjustments {after[0]}{unit}.")
+            out.append(f"As at {date}, the net assets of the management accounts were {before[0]} and the net assets after the illustrative adjustments {after[0]}{unit}"
+                       f"{_NOT_AGREED_PRICE['en'] if premium else ''}.")
             if others:
                 out.append(f"We suggest the buyer also consider {_in_words(others, False)} as other considerations.")
         return out
     return []
 
 
-def _adjustments_block(bridge: Any, language: str, yi_from: float) -> List[Dict[str, str]]:
+def _adjustments_block(bridge: Any, language: str, yi_from: float, see_bs: bool = False) -> List[Dict[str, str]]:
     """The box of the team's NAV page opens with the adjustments, before the other considerations (a photo of its page, 2026-12-16): the heading the table itself has over them
     ("示意性调整") and one paragraph, "截至2025年7月31日，目标公司管理层账面净资产为3.13亿元，经示意性调整后的净资产为3.09亿元，我方识别出的影响2025年7月31日净资产金额的示意性调整包括：
     1）…；2）…；3）…". The figures and the names are the table's. [] where the table does not have the lines or says no unit."""
@@ -445,10 +492,11 @@ def _adjustments_block(bridge: Any, language: str, yi_from: float) -> List[Dict[
     heading = next((r.label for r in rows[start_at:] if r.kind == "header" and r.label and not any(v is not None for v in r.values.values())), "")
     if chinese:
         listed = "；".join(f"{i}）{name}" for i, name in enumerate(names, 1))
-        text = f"截至{date}，目标公司管理层账面净资产为{before[0]}，经示意性调整后的净资产为{after[0]}，我方识别出的影响{date}净资产金额的示意性调整包括：{listed}。"
+        text = f"截至{date}，目标公司管理层账面净资产为{before[0]}，经示意性调整后的净资产为{after[0]}，我方识别出的影响{date}净资产金额的示意性调整包括：{listed}" + (f"，{_LINK_WORDS['bs'][0]}。" if see_bs else "。")
     else:
         listed = "; ".join(f"{i}) {name}" for i, name in enumerate(names, 1))
-        text = f"As at {date}, the net assets of the management accounts were {before[0]} and the net assets after the illustrative adjustments {after[0]}; the adjustments we identified are: {listed}."
+        text = (f"As at {date}, the net assets of the management accounts were {before[0]} and the net assets after the illustrative adjustments {after[0]}; the adjustments we identified are: "
+                f"{listed}" + (f"; {_LINK_WORDS['bs'][1]}." if see_bs else "."))
     label = heading or ("示意性调整" if chinese else "Illustrative adjustments")
     unit = "" if chinese or not getattr(bridge, "unit", "") else f" ({bridge.unit})"          # English quotes the table's own figures, so the unit is said at the first heading
     return [{"type": "heading", "no": "", "lead": label + unit, "label": label, "text": ""},
@@ -463,19 +511,20 @@ def _with_cause(why: str, cause: str, chinese: bool) -> str:
     return why.rstrip("。.；; ") + ("。" if chinese else ". ") + cause
 
 
-def item_schedule(bridge: Any, language: str = "english", yi_from: float = 0, causes: Optional[Dict[str, str]] = None) -> List[Dict[str, str]]:
+def item_schedule(bridge: Any, language: str = "english", yi_from: float = 0, causes: Optional[Dict[str, str]] = None, see_bs: bool = False) -> List[Dict[str, str]]:
     """The commentary of a page that does not need a model: every item of the table that has a note number (and every line with an amount under 'other considerations',
-    numbered or not), under the heading of its section, in the table's order, with the figures of its own cells (the team's pages are written this way: 示意性会计调整 / 1. 计提应收账款坏账减值：... / 其他考虑事项 / 5. ...). Paragraphs, each {"type": "heading" | "note" | "item"
-    | "child", "no", "lead", "text"}. The figures are the databook's cells, so nothing here is verified: there is no sentence of a model in it. An item with a figure under it that
-    is one of the lines it adds (the formulas of the sheet say which, rows_adding_up_to) follows it as a child. Why an item is there, which only management can say, is not in
-    the databook and is not written. `causes` ({item name: a reason}, agent.nav_qoe_research) is what the writer found for an item in the databook and the verifier passed: it follows
-    the item's figures, and the databook's own remark when there is one."""
+    numbered or not), under the heading of its section, in the table's order (the team's pages are written this way: 示意性会计调整 / 1. 计提应收账款坏账减值：... / 其他考虑事项 / 5. ...).
+    Paragraphs, each {"type": "heading" | "note" | "item" | "child", "no", "lead", "text", "why"}. `text` is the item's figures as its own cells give them, kept as data (the comparison with
+    a writer's sentence reads it, and so do the probes); what the page DRAWS under an item is `why` (_plan), and no longer the figures, which the table beside the box shows
+    (2026-12-17). `why` is the databook's own remark, or the fixed tax sentence, with the reason the writer found (`causes`, {item name: a reason}, agent.nav_qoe_research) after it; an item
+    with none is marked and listed as missing in the delivery. An item with a figure under it that is one of the lines it adds (the formulas of the sheet say which, rows_adding_up_to)
+    follows it as a child, but only when that line has a reason of its own. Why an item is there, which only management can say, is not in the databook and is not written."""
     chinese = _chinese(language)
     causes = causes or {}
     body = display_rows(bridge)
     if body and body[0].kind == "header" and not any(v is not None for v in body[0].values.values()) and not body[0].texts and body[0].label:
         body = body[1:]
-    out: List[Dict[str, str]] = _adjustments_block(bridge, language, yi_from) if getattr(bridge, "kind", "") == "NAV" else []
+    out: List[Dict[str, str]] = _adjustments_block(bridge, language, yi_from, see_bs) if getattr(bridge, "kind", "") == "NAV" else []
     heading_of_considerations = bridge.consideration_heading()      # asked of the table: this module does not import the reader (test_bridges.TheFlag)
     by_row = {r.row: r for r in body}
     section, opened, used, unit_said = None, False, set(), bool(out) and out[0]["lead"] != out[0].get("label", out[0]["lead"])
@@ -493,8 +542,6 @@ def item_schedule(bridge: Any, language: str = "english", yi_from: float = 0, ca
                 unit = "" if chinese or unit_said or not getattr(bridge, "unit", "") else f" ({bridge.unit})"
                 unit_said = unit_said or bool(unit)
                 out.append({"type": "heading", "no": "", "lead": section.label + unit, "text": ""})
-                if section.row == heading_of_considerations:
-                    out.append({"type": "note", "no": "", "lead": "", "text": _NOT_SUMMED["zh" if chinese else "en"]})
                 out.append({"type": "note", "no": "", "lead": "", "text": said, "italic": False, "remark": True})
                 opened = True
             continue
@@ -520,8 +567,6 @@ def item_schedule(bridge: Any, language: str = "english", yi_from: float = 0, ca
                 lead_said = True                         # the NAV block already opened this heading with its paragraph: the items follow it, the heading is not said twice
             else:
                 out.append({"type": "heading", "no": "", "lead": section.label + unit, "text": ""})
-            if under_considerations:
-                out.append({"type": "note", "no": "", "lead": "", "text": _NOT_SUMMED["zh" if chinese else "en"]})
             opened = True
         # the databook's own remark beside the row, as written, is the cause the page may give (it is the databook's words, not the page's); without one, the tax item has the fixed sentence
         out.append({"type": "item", "no": row.note, "lead": row.label, "text": text,
@@ -536,8 +581,10 @@ def item_schedule(bridge: Any, language: str = "english", yi_from: float = 0, ca
                 child_text = _item_text(child, bridge, language, yi_from) or (_NO_AMOUNT["zh" if chinese else "en"] if child_said else "")
                 if child_text:
                     used.add(child.row)
-                    out.append({"type": "child", "no": "", "lead": child.label, "text": child_text, "why": _with_cause(child_said, causes.get(child.label, ""), chinese),
-                                "remark": bool(child_said)})
+                    why = _with_cause(child_said, causes.get(child.label, ""), chinese)
+                    if not why:
+                        continue                # a line the item adds up from, with no reason of its own: its figure is in the table, and copying it here says nothing more
+                    out.append({"type": "child", "no": "", "lead": child.label, "text": child_text, "why": why, "remark": bool(child_said)})
     return out
 
 
@@ -599,14 +646,16 @@ def _plan(model_lines: Sequence[str], schedule: Sequence[Dict[str, str]], chines
         elif kind == "note":
             plan.append({"kind": kind, "runs": [(part["text"], False, part.get("italic", True))], "marL": 0.0, "hang": 0.0, "name": part["text"][:24], "nobullet": True})
         elif kind == "item":
-            runs = [(_number_prefix(part["no"]) + part["lead"], True, False), (sep + part["text"], False, False)]
-            if part.get("why"):
-                runs.append((("。" if chinese else ". ") + part["why"], False, False))
-            plan.append({"kind": kind, "runs": runs, "marL": _ITEM_INDENT_IN, "hang": _ITEM_INDENT_IN, "name": part["lead"], "nobullet": True})
+            # 2026-12-17: the figures of the table are not copied here (the table beside the box shows them); the line says why the item is there, as the databook's remark or a reason
+            # the writer found and the verifier passed has it, and says what is missing when neither has
+            runs = [(_number_prefix(part["no"]) + part["lead"], True, False)]
+            runs.append((sep + part["why"], False, False) if part.get("why") else (sep + _REASON_PENDING["zh" if chinese else "en"], False, True))
+            plan.append({"kind": kind, "runs": runs, "marL": _ITEM_INDENT_IN, "hang": _ITEM_INDENT_IN, "name": part["lead"], "nobullet": True,
+                         "pending": not part.get("why")})
         else:
-            plan.append({"kind": "child", "runs": [("– " + part["lead"] + sep + part["text"] + ((("。" if chinese else ". ") + part["why"]) if part.get("why") else ""), False, False)],
-                         "marL": _CHILD_INDENT_IN, "hang": _CHILD_HANG_IN,
-                         "name": part["lead"], "nobullet": True})
+            # a line an item adds up from that has a reason of its own: a round bullet, its name underlined, then the reason (the team's page, a photo of it, 2026-12-17)
+            plan.append({"kind": "child", "runs": [("• ", False, False), (part["lead"], False, False, True), (sep + part["why"], False, False)],
+                         "marL": _CHILD_INDENT_IN, "hang": _CHILD_HANG_IN, "name": part["lead"], "nobullet": True})
     return plan
 
 
@@ -693,21 +742,74 @@ def _paginate(plan: List[Dict[str, Any]], shape: Any, chinese: bool) -> tuple:
     return pages, left_out
 
 
-def _write_commentary(shape: Any, plan: Sequence[Dict[str, Any]], chinese: bool) -> None:
-    """Write the paragraphs of one page of `plan` into the box: bold lead-ins, a hanging indent for the items, the size and colour every other page's commentary has."""
+#: the space between the blue bar that heads the commentary and its first line (the team's page has about a line of it; ours started at the bar's edge, a photo, 2026-12-17). The box is
+#: moved down and made shorter by it, so the room the pages are cut by (_room_pt) is the box that is left, and not the template's
+BODY_GAP = 91_440
+
+
+def _leave_gap(box: Any) -> None:
+    box.top, box.height = int(box.top) + BODY_GAP, max(int(box.height) - BODY_GAP, 0)
+
+
+#: the words the team's pages link, and the page of the deck each goes to ("详见资产负债表概览", "详见税务主要发现"): the link is made only when the deck has that page (append_bridge_slides
+#: looks for it), so a deck without it has the words and no link, and the NAV paragraph that would send a reader to a page that is not there does not say it
+_LINK_WORDS = {"bs": ("详见资产负债表概览", "see the balance sheet overview"), "tax": ("详见税务主要发现", "see the key tax findings")}
+_LINK_TITLES = {"bs": re.compile(r"资产负债表概览|balance\s+sheet\s+overview", re.I), "tax": re.compile(r"税务主要发现|key\s+tax\s+findings", re.I)}
+
+
+def _pieces(runs: Sequence[tuple], links: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The runs of a paragraph as pieces: (text, bold, italic[, underline]) each, cut where one of the words of a link whose page the deck has stands, which is a piece of its own."""
+    found = {key: target for key, target in links.items() if target is not None}
+    words = {word: key for key, pair in _LINK_WORDS.items() if key in found for word in pair}
+    out: List[Dict[str, Any]] = []
+    for run in runs:
+        text, bold, italic = run[0], run[1], run[2]
+        underline = run[3] if len(run) > 3 else False
+        cut = [text]
+        if words:
+            cut = [part for part in re.split("(" + "|".join(re.escape(w) for w in words) + ")", text) if part]
+        for part in cut:
+            key = words.get(part)
+            out.append({"text": part, "bold": bold, "italic": italic, "underline": underline or key is not None, "target": found.get(key) if key else None})
+    return out or [{"text": "", "bold": False, "italic": False, "underline": False, "target": None}]
+
+
+def _style_run(run: Any, piece: Dict[str, Any], shape: Any) -> None:
+    from pptx.opc.constants import RELATIONSHIP_TYPE as RT
+    run.text = piece["text"]
+    run.font.bold, run.font.italic = piece["bold"] or None, piece["italic"] or None
+    if piece["underline"]:
+        run.font.underline = True
+    if piece["target"] is not None:
+        link = run._r.get_or_add_rPr().get_or_add_hlinkClick()
+        link.rId = shape.part.relate_to(piece["target"].part, RT.SLIDE)
+        link.set("action", "ppaction://hlinksldjump")
+
+
+def find_page(deck: Any, key: str) -> Any:
+    """The slide of `deck` a link goes to: the first whose title or commentary header says the words of `key` (_LINK_TITLES), None when the deck has none."""
+    pattern = _LINK_TITLES[key]
+    for slide in deck.slides:
+        for shape in slide.shapes:
+            if getattr(shape, "has_text_frame", False) and len(shape.text_frame.text) <= 60 and pattern.search(shape.text_frame.text):
+                return slide
+    return None
+
+
+def _write_commentary(shape: Any, plan: Sequence[Dict[str, Any]], chinese: bool, links: Optional[Dict[str, Any]] = None) -> None:
+    """Write the paragraphs of one page of `plan` into the box: bold lead-ins, a hanging indent for the items, the size and colour every other page's commentary has, and the links to
+    the pages of the deck that `links` ({"bs": slide, "tax": slide}) names."""
     from pptx.util import Inches, Pt
     from .helpers import _set_paragraph_left_indent
     _set_runs(shape, ["".join(run[0] for run in paragraph["runs"]) for paragraph in plan] or [""])
     if not plan:
         return
     for paragraph, spec in zip(shape.text_frame.paragraphs, plan):
-        first, *more = spec["runs"]
-        paragraph.runs[0].text = first[0]
-        paragraph.runs[0].font.bold, paragraph.runs[0].font.italic = first[1] or None, first[2] or None
-        for text, bold, italic in more:
+        first, *more = _pieces(spec["runs"], links or {})
+        _style_run(paragraph.runs[0], first, shape)
+        for piece in more:
             run = paragraph.add_run()
-            run.text = text
-            run.font.bold, run.font.italic = bold or None, italic or None
+            _style_run(run, piece, shape)
         _set_paragraph_left_indent(paragraph, int(Inches(spec["marL"])), int(Inches(-spec["hang"])))
     _size_commentary(shape, chinese)
     from pptx.oxml import parse_xml
@@ -829,12 +931,26 @@ def _table(slide: Any, bridge: Any, frame: Any, title: str, language: str) -> Di
     n_rows = 2 + len(body)
     size = 8.0 if n_rows <= 24 else 7.0
     narrow = len(cols) == 1
-    # one period is a date ("2025年7月31日") and wrapped in 0.78 in; the figure column of a one-period table is wider
-    value_w = Inches(1.0) if len(cols) == 1 else Inches(0.78) if len(cols) <= 3 else Inches(0.62)
-    note_w = Inches(0.45) if note else 0
-    label_w = max(int(width) - note_w - value_w * len(cols), Inches(1.2))
+    note_w = Inches(0.38) if note else 0
     has_styles = _has_styles(body)
     room = height - SOURCE_ROOM
+
+    def widths(pt: float) -> Tuple[int, int]:
+        # The figure columns are as wide as the widest thing in them needs (the period headers, bold, and every figure as it is drawn), no wider, and the label column has the rest:
+        # a fixed 0.78 in for each of three periods left 1.99 in for the labels of the QoE, and the two longest ("物业管理费及物管咨询费截止性调整", "还原无法收回的租户办伴租金及物管费")
+        # wrapped to two lines where the team's page, whose label column is wider, has them on one (a photo of each, 2026-12-17). One period is a date ("2025年7月31日"), which
+        # wrapped at 0.78 in, and its column comes out wider by the same rule.
+        need = max([_text_in(bridge.periods.get(col, ""), pt, bold=True) for col in cols] + [_text_in(format_value(r, col), pt, bold=True) for r in body for col in cols] + [0.0])
+        value = max(Inches(0.5), Inches(need + 0.08 + 0.04))
+        # The 0.04 in on top of the estimate (itself 6% over for bold) is the slack a figure column can give up: when the longest label would still wrap, the figure columns give
+        # it up first, down to the estimate and the cell's margins, and no further (a period header that wrapped would make its row two lines high and push the table into the source line).
+        least = max(Inches(0.5), Inches(need + 0.08))
+        label_need = Inches(max([_text_in(r.label, pt, bold=_look(r, has_styles, True)["bold"]) + 0.12 * _look(r, has_styles, True)["indent"] for r in body] + [0.0]) + 0.08)
+        n_value = max(len(cols), 1)
+        if int(width) - note_w - value * n_value < label_need:
+            value = max(least, min(value, int((int(width) - note_w - label_need) / n_value)))
+        value = min(value, int((int(width) - note_w - Inches(1.2)) / n_value))
+        return max(int(width) - note_w - value * len(cols), Inches(1.2)), int(value)
 
     def planned(pt: float) -> List[int]:
         # A label that wraps makes its row two lines high, and PowerPoint grows the row whatever height it was given, so the height the page plans the lines under the table by is
@@ -843,6 +959,7 @@ def _table(slide: Any, bridge: Any, frame: Any, title: str, language: str) -> Di
         # the wrapped ones need (down to one line of text and the cell's margins), so a table keeps the room for its source line; a table that cannot even then is set one size
         # smaller, down to 6.5 pt, before the line is left without room.
         line = Inches(pt * 1.2 / 72)
+        label_w = widths(pt)[0]
         usable = (label_w - Inches(0.08)) / 914400
         wrapped: Dict[int, int] = {}
         for r, row in enumerate(body, start=2):
@@ -860,6 +977,7 @@ def _table(slide: Any, bridge: Any, frame: Any, title: str, language: str) -> Di
         if sum(heights) <= room or step >= size:
             continue
         size, heights = step, planned(step)
+    label_w, value_w = widths(size)
     shape = slide.shapes.add_table(n_rows, n_cols, left, top, width, int(sum(heights)))
     shape.name = "BridgeTable"
     table = shape.table
@@ -895,6 +1013,23 @@ def _table(slide: Any, bridge: Any, frame: Any, title: str, language: str) -> Di
         for j, col in enumerate(cols):
             _style_cell(table.cell(i, first + j), format_value(row, col), bold=look["bold"], italic=look["italic"], color=color, fill=fill, align="right", size_pt=size)
     return {"rows": len(shown), "columns": n_cols, "note_column": note, "height": int(sum(heights)), "narrow": narrow}
+
+
+def _text_in(text: str, size_pt: float, bold: bool = False) -> float:
+    """The width in inches of `text` at `size_pt` in Arial / a CJK font, estimated by character class (a CJK character is one em, a digit 0.56, punctuation 0.3, any other
+    Latin letter 0.6; bold 6% wider). A little above what PowerPoint measures, which is the safe side for a column that must not wrap; only the page's own planning reads it."""
+    em = size_pt / 72
+    total = 0.0
+    for ch in str(text or ""):
+        if ord(ch) > 0x2E80:
+            total += em
+        elif ch.isdigit():
+            total += 0.56 * em
+        elif ch in " ,.:;'()[]-%":
+            total += 0.3 * em
+        else:
+            total += 0.6 * em
+    return total * (1.06 if bold else 1.0)
 
 
 def _lines_of(text: str, usable_in: float, size_pt: float, chinese: bool) -> int:
@@ -991,6 +1126,8 @@ def append_bridge_slides(deck_path: str, template_path: str, bridges: Dict[str, 
         raise ValueError(f"the template's first slide has no {', '.join(missing)}")
     deck = Presentation(str(deck_path))
     layout = deck.slides[0].slide_layout
+    # the pages of the deck the words "详见资产负债表概览" and "详见税务主要发现" can link to, looked for before these pages are added; None when the deck has none
+    links = {"bs": find_page(deck, "bs"), "tax": find_page(deck, "tax")}
     added: List[Dict[str, Any]] = []
     for kind in order:
         bridge = bridges.get(kind)
@@ -1003,6 +1140,7 @@ def append_bridge_slides(deck_path: str, template_path: str, bridges: Dict[str, 
         for source in SOURCE_SHAPES:
             slide.shapes._spTree.append(copy.deepcopy(sources[source]._element))
         shapes = {shape.name: shape for shape in slide.shapes}
+        _leave_gap(shapes["textMainBullets"])
         lines = list((commentary or {}).get(kind) or [])
         # The band under the title is the page's headline. The team's pages put a short paragraph there (QoE: the normalised EBITDA and its margin of every period and the
         # names of the adjustments; NAV: the adjustments, the adjusted net assets, the other considerations) and nothing but the items under the table; a strip of the first
@@ -1019,11 +1157,11 @@ def append_bridge_slides(deck_path: str, template_path: str, bridges: Dict[str, 
         _set_runs(shapes["coSummaryShape"], [summary])
         _size_summary(shapes["coSummaryShape"], summary, chinese)
         _set_runs(shapes["Text-commentary"], [overview])
-        schedule = item_schedule(bridge, language, yi_from, (causes or {}).get(kind))
+        schedule = item_schedule(bridge, language, yi_from, (causes or {}).get(kind), see_bs=links["bs"] is not None)
         plan = _plan(body or ([] if lines else [_PENDING["zh" if chinese else "en"]]), schedule, chinese)
         pages, left_out = _paginate(plan, shapes["textMainBullets"], chinese)
         _set_runs(shapes["projTitle"], [_numbered(name, 1, len(pages), chinese)])
-        _write_commentary(shapes["textMainBullets"], pages[0], chinese)
+        _write_commentary(shapes["textMainBullets"], pages[0], chinese, links)
         placeholder = shapes["Table Placeholder"]
         drawn = _table(slide, bridge, placeholder, name, language)
         under = _under_the_table(slide, kind, placeholder, drawn["height"], chinese, source_labels, notice)
@@ -1044,14 +1182,17 @@ def append_bridge_slides(deck_path: str, template_path: str, bridges: Dict[str, 
             _set_runs(further["Text-commentary"], [f"{overview}（续）" if chinese else f"{overview} (cont'd)"])
             for box in (further["Text-commentary"], further["textMainBullets"]):
                 box.left = sources["Table Placeholder"].left
-            _write_commentary(further["textMainBullets"], page_plan, chinese)
+            _leave_gap(further["textMainBullets"])
+            _write_commentary(further["textMainBullets"], page_plan, chinese, links)
             slides.append(len(deck.slides))
         added.append({"kind": kind, "slide": slides[0], "slides": slides, "pages": len(pages), "rows": drawn["rows"], "hidden_with_figures": [r.label for r in hidden],
                       "hidden_drawn": [r.label for r in bridge.rows if r.row in also_drawn],
                       "commentary_pending": not lines, "too_many_rows": drawn["rows"] > MAX_ROWS_ON_A_PAGE, "narrow": drawn["narrow"], "notice": under["notice"], "notice_fits": under["notice_fits"],
                       "table_bottom": int(placeholder.top) + drawn["height"], "source_line": under["source_bottom"] is not None,
                       "schedule_items": sum(1 for part in schedule if part["type"] == "item"), "remark_items": sum(1 for part in schedule if part["type"] in ("item", "note", "child") and part.get("remark")),
-                      "remarks_not_shown": unshown_remarks(bridge, schedule), "left_out": left_out})
+                      "remarks_not_shown": unshown_remarks(bridge, schedule), "left_out": left_out,
+                      "reasons_missing": [part["lead"] for part in schedule if part["type"] == "item" and not part.get("why")],
+                      "rows_not_drawn": rows_not_drawn(bridge), "linked": sorted(key for key, target in links.items() if target is not None)})
     if added:
         deck.save(str(deck_path))
     return added

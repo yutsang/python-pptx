@@ -33,21 +33,22 @@ def _table(bridge: Any) -> List[Dict[str, str]]:
 
 
 def _schedule_lines(session: Any, kind: str, bridge: Any) -> List[str]:
-    """What the page lists beside the table, as markdown: a heading, the note under it, each numbered item with its figures and the reason the databook (or the writer) gave."""
+    """What the page lists beside the table, as markdown, as the deck draws it (the same paragraphs, bridge_slides._plan): a heading, each numbered item with the reason the databook or the writer
+    gave, and what is still to be added for an item that has none. The table's figures are not copied into it (2026-12-17)."""
     from ..agent import nav_qoe as NQ
-    from ..pptx.bridge_slides import item_schedule
+    from ..pptx.bridge_slides import _chinese, _plan, item_schedule
+    language = str(getattr(session, "language", "") or "")
     causes = (getattr(session, "bridge_causes", None) or {}).get(kind)
+    schedule = item_schedule(bridge, language, NQ.yi_from_of(session), causes)
     out: List[str] = []
-    for part in item_schedule(bridge, str(getattr(session, "language", "") or ""), NQ.yi_from_of(session), causes):
-        kind_of = part["type"]
-        if kind_of == "heading":
-            out.append(f"**{part['lead']}**")
-        elif kind_of == "note":
-            out.append(f"_{part['text']}_" if part.get("italic", True) else part["text"])
-        elif kind_of == "item":
-            out.append(f"{part['no'] + '. ' if part.get('no') else ''}**{part['lead']}**: {part['text']}" + (f" {part['why']}" if part.get("why") else ""))
+    for part, paragraph in zip(schedule, _plan([], schedule, _chinese(language))):
+        text = "".join(run[0] for run in paragraph["runs"])
+        if part["type"] == "heading":
+            out.append(f"**{text}**")
+        elif part["type"] == "note":
+            out.append(f"_{text}_" if part.get("italic", True) else text)
         else:
-            out.append(f"- {part['lead']}: {part['text']}" + (f" {part['why']}" if part.get("why") else ""))
+            out.append(text if part["type"] == "item" else f"- {text}")
     return out
 
 

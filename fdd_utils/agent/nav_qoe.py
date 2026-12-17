@@ -593,8 +593,18 @@ def findings_for(located: Any, added: List[Dict[str, Any]], failed: str = "") ->
             out.append(("BRIDGE_REMARK_NOT_SHOWN", "info", f"the {page['kind']} sheet has a remark beside {len(page['remarks_not_shown'])} row(s) that the page does not show: "
                         + "; ".join(f"row {n} ({label}): {why}" for n, label, why in page["remarks_not_shown"][:4])))
         if page.get("schedule_items"):
-            out.append(("BRIDGE_ITEM_CAUSES_NOT_WRITTEN", "info", f"the {page['kind']} page lists {page['schedule_items']} item(s) with the databook's own figures; why each item is there "
-                        "(management's explanation, the other tabs) is not in the table, so the page does not say it: a note from the person is what adds it"))
+            missing = list(page.get("reasons_missing") or [])
+            # 2026-12-17: the box no longer copies the table's figures under each item; it says why the item is there where the databook (a remark beside the row) or a verified reason has it,
+            # and marks the item where neither has. The items to fill in are named here, so the delivery lists them and the person is not left to find them on the page.
+            out.append(("BRIDGE_ITEM_CAUSES_NOT_WRITTEN", "info", f"the {page['kind']} page lists {page['schedule_items']} item(s); " + (
+                f"{len(missing)} of them have no reason, treatment or effect from the databook (a remark beside the row) or a verified note, and the page marks each as to be added: "
+                + "; ".join(missing[:8]) + (f" (and {len(missing) - 8} more)" if len(missing) > 8 else "") + ". Management's explanation, or a remark in a column right of the table, adds them"
+                if missing else "every one has a reason from the databook or a verified note")))
+        if page.get("rows_not_drawn"):
+            out.append(("BRIDGE_ROWS_NOT_DRAWN", "info", f"the {page['kind']} sheet has {len(page['rows_not_drawn'])} row(s) with a note number, a zero or a dash that the table does not draw: "
+                        + "; ".join(f"row {n} ({label}{', note ' + note if note else ''}): {why}" for n, label, note, why in page["rows_not_drawn"][:6])
+                        + (f" (and {len(page['rows_not_drawn']) - 6} more)" if len(page["rows_not_drawn"]) > 6 else "")
+                        + ". If the team's page has one of them, the sheet shows why it is missing here: what hides it, and that no total reads it"))
         if page.get("source_line") is False:
             out.append(("BRIDGE_SOURCE_LINE_DROPPED", "review", f"the {page['kind']} table fills the room of the template's area (its rows with wrapped labels are tall), so the source line under it was not drawn"))
         if page["too_many_rows"]:

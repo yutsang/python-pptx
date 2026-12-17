@@ -199,10 +199,15 @@ def layout(paths, language, template=None):
         for kind, bridge in found.bridges.items():
             schedule = BS.item_schedule(bridge, language)
             print(f"book {i} {kind}: unit {bridge.unit!r}, {sum(1 for part in schedule if part['type'] == 'item')} item(s)")
-            for part in schedule:
+            # what the page draws (2026-12-17: the figures of the table are no longer copied into the box; an item says why it is there, or that nothing says)
+            for part, paragraph in zip(schedule, BS._plan([], schedule, chinese)):
                 head = {"heading": "", "note": "  ", "item": "  ", "child": "      "}[part["type"]]
-                print(f"  {head}[{part['type']}] " + (part["no"] + ". " if part["no"] else "") + part["lead"] + ("：" if chinese else ": ") * bool(part["lead"] and part["text"]) + part["text"]
-                  + (("。" if chinese else ". ") + part["why"] if part.get("why") else ""))
+                print(f"  {head}[{part['type']}] " + "".join(run[0] for run in paragraph["runs"]))
+            missing = [part["lead"] for part in schedule if part["type"] == "item" and not part.get("why")]
+            if missing:
+                print(f"  reasons to add ({len(missing)}): " + "; ".join(missing))
+            for number, label, note, why in BS.rows_not_drawn(bridge):                 # 2026-12-17: a row of the sheet with a note number or a dash that the page does not draw
+                print(f"  row not drawn: row {number} ({label}{', note ' + note if note else ''}): {why}")
             shapes = {shape.name: shape for shape in Presentation(template).slides[0].shapes}
             if len(bridge.value_cols) == 1:                        # 2026-12-16: a one-period table is the narrow column and its commentary box the wide one
                 BS._narrow_layout(shapes)

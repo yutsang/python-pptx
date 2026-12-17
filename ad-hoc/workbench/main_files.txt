@@ -102,6 +102,7 @@ ad-hoc/workbench/test_baseline_pack.py
 ad-hoc/workbench/test_baseline_snapshot.py
 ad-hoc/workbench/test_book.py
 ad-hoc/workbench/test_bridge_contract.py
+ad-hoc/workbench/test_bridge_export.py
 ad-hoc/workbench/test_bridges.py
 ad-hoc/workbench/test_buyside.py
 ad-hoc/workbench/test_chat_lookup.py

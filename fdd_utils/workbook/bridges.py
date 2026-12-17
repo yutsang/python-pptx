@@ -182,6 +182,34 @@ class Bridge:
                 leaves.append(n)
         return sorted(leaves)
 
+    def rows_read_by(self, total_row: int) -> List[int]:
+        """Every sheet row a total's formulas read, down through the subtotals they read, whatever the row is: a row whose value cells are empty, or that holds a label and no
+        figure, is read too (rows_adding_up_to leaves those out, because it names the lines that carry a figure). The page uses it for one thing, a hidden row the totals read that
+        holds nothing the contract could cite (2026-12-17): the formula is the evidence that the row is one of the total's lines. [] when the total reads no row of this sheet."""
+        by_row = {r.row: r for r in self.rows}
+        total = by_row.get(total_row)
+        if total is None:
+            return []
+
+        def reads(row: BridgeRow) -> List[int]:
+            out: List[int] = []
+            for f in row.formulas.values():
+                out += [n for n in local_rows(f) if n != row.row and n not in out]
+            return out
+        found: List[int] = []
+        seen = {total_row}
+        stack = list(reads(total))
+        while stack:
+            n = stack.pop(0)
+            row = by_row.get(n)
+            if n in seen or row is None:
+                continue
+            seen.add(n)
+            found.append(n)
+            if row.kind == "subtotal":
+                stack += reads(row)
+        return sorted(found)
+
     def consideration_heading(self) -> Optional[int]:
         """The sheet row of the heading of the lines the table lists without adding them ("Other considerations"), among the rows a reader sees; None when it has none.
         The contract builder asks the table for it, so ai/ does not import this reader (test_bridges.TheFlag)."""
