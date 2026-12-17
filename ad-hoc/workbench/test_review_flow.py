@@ -630,6 +630,33 @@ class Comments(unittest.TestCase):
         self.assertEqual(downloads(at), [("Download", not REAL_ONE_CLICK)], "still the one control")
         self.assertEqual(getattr(self.work.model, "calls", 0), calls, "the deck of accepted comments asks a model for nothing")
 
+    def test_while_the_deck_is_made_the_page_does_not_say_so_in_a_box_of_its_own(self):
+        """2026-12-17, the owner: "The deck is being made in the background (the line under the bar says where it is). You can look around; edits and chat come back when it ends" is not shown.
+        The page still holds back its edits and chat until the job ends."""
+        import threading
+        from unittest import mock
+        at = self.run_app()
+        self.assertFalse(at.exception, at.exception)
+        gate = threading.Event()
+
+        def target(work, guidance=None, pages_only=False):
+            def run(job):
+                gate.wait(30)
+                return {"work": work, "error": "stopped by the test"}
+            return run
+        holder = at.session_state[DJ.HOLDER]
+        try:
+            with mock.patch.object(DJ, "deck_target", target):
+                job, why = DJ.request(holder, self.work, {})
+            self.assertIsNotNone(job, why)
+            self.assertEqual(job.snapshot()["status"], "running")
+            at.run()
+            self.assertFalse(at.exception, at.exception)
+            self.assertEqual([i.value for i in at.info if "background" in i.value], [], "no box that says the deck is being made in the background")
+        finally:
+            gate.set()
+            job.thread.join(30)
+
     def test_a_closed_box_is_the_last_thing_on_the_page_and_the_bar_has_its_download(self):
         """2026-12-17, the owner: "all the collapsed boxes at the bottom of the page", and a Download at the right end of the bar of steps. The boxes of the Supporting step (same-tab
         evidence, the line's recorded activity) are made inside the step; they are drawn at the end, full width, under the chat and everything else. An open box is the step's own content."""

@@ -189,11 +189,16 @@ def _target(number: Any, unit: str) -> Tuple[float, float]:
     return value * factor, precision
 
 
+#: how many cells an `exact` number search reports (the agent's own searches stay at 60): the caller counts rows, and an amount that sits in a row of nine columns is nine cells
+EXACT_MAX_HITS = 400
+
+
 def grep(source: Any, query: str = "", number: Any = None, unit: str = "yuan", sheet: str = "", max_hits: int = MAX_GREP_HITS,
-         include_financials: bool = False) -> Dict[str, Any]:
+         include_financials: bool = False, exact: bool = False) -> Dict[str, Any]:
     """Cells that hold the words of `query` (every word, any case) or the `number`. Visible sheets only, the Financials sheets left out unless asked
     for or named. A number hit says how the cell is scaled against the number (x1, x1,000, x10,000) and the stage and period of its column; hits in
-    the preferred stage come first."""
+    the preferred stage come first. `exact` (nav_qoe.amount_leads, 2026-12-17): a cell is the number when the cell scaled equals it to the yuan (or 0.05%), not when it is within half a unit of
+    the cell's scale, which is how a figure rounded in a table is found and which makes a 万元 cell of 3 any amount from 25,000 to 35,000 yuan."""
     from ..workbook.digest import visible_sheets
     if not query and number in (None, ""):
         raise _err("BAD_ARGS", "give a query (words) or a number")
@@ -202,7 +207,7 @@ def grep(source: Any, query: str = "", number: Any = None, unit: str = "yuan", s
         _sheet_or_fail(source, sheet)
         sheets = {sheet: sheets[sheet]}
     skip = set() if (include_financials or sheet) else financial_sheets(source)
-    max_hits = max(1, min(int(max_hits or MAX_GREP_HITS), 60))
+    max_hits = max(1, min(int(max_hits or MAX_GREP_HITS), EXACT_MAX_HITS if exact else 60))
     stages: Dict[str, Any] = {}
     hits: List[Dict[str, Any]] = []
     searched = 0
@@ -220,7 +225,7 @@ def grep(source: Any, query: str = "", number: Any = None, unit: str = "yuan", s
                 if not v:
                     continue
                 for scale in NUMBER_SCALES:
-                    tol = max(precision, 0.5 * scale if scale > 1 else 0.51, abs(target) * 0.0005)
+                    tol = max(1.0, abs(target) * 0.0005) if exact else max(precision, 0.5 * scale if scale > 1 else 0.51, abs(target) * 0.0005)
                     if abs(abs(v) * scale - abs(target)) <= tol:
                         at = at or _stage_lookup(source, name, stages)
                         stage, period = at(r, c)

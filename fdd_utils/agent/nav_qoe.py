@@ -267,17 +267,66 @@ def _sources_of(bridge: Any, lead: str) -> List[str]:
     return out
 
 
-#: an amount that is written in more cells than this tells nothing about where an item comes from (a round figure, a small one)
+#: an amount that is written in more ROWS than this (another tab's rows, the page's own and the other page's left out) tells nothing about where an item comes from (a round figure, a small one).
+#: Counted in rows, not in cells: a row of a schedule has the management, audited and adjusted columns of three periods, so the amount of one line is nine cells of ONE row and was thrown out
+#: as a coincidence (2026-12-17, the reviewer's reading of the company's deck: five items with the amount on a line of a schedule, all five without a lead)
 LEAD_COINCIDENCE = 6
 LEAD_PER_ITEM = 3
 
+_CELL_REF = re.compile(r"(?:'((?:[^']|'')+)'|([A-Za-z0-9_.\u4e00-\u9fff]+))!\$?([A-Z]{1,3})\$?(\d+)(?![\d:(])")
+
+
+def _digest_value(session: Any, sheet: str, row: int, col: int) -> Optional[float]:
+    cells = (((getattr(session, "digest", None) or {}).get("sheets") or {}).get(sheet) or {}).get("cells") or {}
+    for r, c, v in zip(cells.get("r") or [], cells.get("c") or [], cells.get("v") or []):
+        if r == row and c == col:
+            return float(v)
+    return None
+
+
+def formula_leads(session: Any, bridge: Any, row: Any, multiplier: float) -> List[Dict[str, Any]]:
+    """The cells another tab's formula of the item's own row reads (`=-固定资产!Q21`): where the databook itself says the item's figure comes from, which needs no search by number and is no
+    coincidence. Kept when the cell, scaled (千元, 万元, yuan), is the amount the item's column has; a formula that adds or scales several cells reads none of them as the amount, and gives no lead.
+    The page's own tab and the other bridge's are left out, as in the search by number. 2026-12-17, the reviewer: NAV item 2 reads a cell of 固定资产 directly and was still looked for by its amount."""
+    from . import explore as X
+    skip = _bridge_sheets(session)
+    out: List[Dict[str, Any]] = []
+    for col, formula in (getattr(row, "formulas", None) or {}).items():
+        amount = (getattr(row, "values", None) or {}).get(col)
+        if not isinstance(amount, (int, float)) or not amount:
+            continue
+        target = abs(float(amount) * multiplier)
+        for quoted, bare, letters, number in _CELL_REF.findall(str(formula or "")):
+            sheet = (quoted.replace("''", "'") if quoted else bare)
+            if not sheet or sheet in skip:
+                continue
+            c = 0
+            for ch in letters:
+                c = c * 26 + (ord(ch) - 64)
+            r, c = int(number) - 1, c - 1
+            value = _digest_value(session, sheet, r, c)
+            scale = next((k for k in X.NUMBER_SCALES if value and abs(abs(value) * k - target) <= max(1.0, target * 0.0005)), None)
+            label = str((((getattr(session, "digest", None) or {}).get("sheets") or {}).get(sheet) or {}).get("row_labels", {}).get(str(r)) or "")[:50]
+            if scale is None or not label:
+                continue
+            stage, period = X._stage_lookup(session, sheet, {})(r, c)
+            out.append({"where": f"{sheet}!{X.a1(r, c)}", "sheet": sheet, "cell": X.a1(r, c), "row_label": label, "period": str(period or ""), "row": r, "scale": scale, "stage": stage,
+                        "formula": True})
+    return out
+
+
+def _bridge_sheets(session: Any) -> set:
+    """The tabs of every page found (QoE and NAV): a table that reads the other, or the same figure twice, is not where an amount comes from."""
+    return {str(getattr(b, "sheet", "") or "") for b in (getattr(getattr(session, "bridge_located", None), "bridges", None) or {}).values()}
+
 
 def amount_leads(session: Any, kind: str, lead: str) -> List[Dict[str, str]]:
-    """Where else the amount of an item is written: the cells of OTHER tabs of the workbook (the Financials tabs and the page's own are left out) that hold one of the item's amounts, in yuan, in
-    千元 or in 万元 (explore.grep(number=), the hand the survey uses), with the name of the row and the period of the column. No model and no token: Python reads the digest. 2026-12-17, the
-    reviewer's reading of the company's run: the items that are adjustments typed in by hand have no formula to follow (`_sources_of` finds nothing) and a search by the item's name never meets
-    the row the amount came from, which has only a company's name and the figure; searching by the number does. An amount written in more than LEAD_COINCIDENCE cells says nothing and gives no lead;
-    at most LEAD_PER_ITEM leads, those of the least ambiguous amount first. [] where the session has no digest (a book not read through the survey's reader) or the table has no unit."""
+    """Where else the amount of an item is written: first the cells its own formulas read in other tabs (`formula_leads`), then the ROWS of other tabs (the Financials tabs, the page's own and the other
+    page's are left out) that hold one of its amounts to the yuan, in yuan, 千元 or 万元 (explore.grep(number=, exact=True), the hand the survey uses), with the name of the row and the period of
+    the column. No model and no token: Python reads the digest. 2026-12-17, the reviewer's reading of the company's run: the items that are adjustments typed in by hand have no formula to follow
+    (`_sources_of` finds nothing) and a search by the item's name never meets the row the amount came from, which has only a company's name and the figure; searching by the number does. An amount
+    written in more than LEAD_COINCIDENCE rows says nothing and gives no lead (a result cut at the search's own limit says the same); at most LEAD_PER_ITEM leads, those of the least ambiguous amount
+    first. [] where the session has no digest (a book not read through the survey's reader) or the table has no unit."""
     session = session_of(session)
     digest = getattr(session, "digest", None)
     bridge = (getattr(getattr(session, "bridge_located", None), "bridges", None) or {}).get(kind)
@@ -292,24 +341,28 @@ def amount_leads(session: Any, kind: str, lead: str) -> List[Dict[str, str]]:
         row = next((r for r in getattr(bridge, "rows", []) if r.label == lead), None)
         multiplier = unit_multiplier(getattr(bridge, "unit", ""))
         if digest and row is not None and multiplier:
+            skip = _bridge_sheets(session)
+            leads: List[Dict[str, Any]] = formula_leads(session, bridge, row, multiplier)
             amounts = sorted({abs(round(float(v) * multiplier, 2)) for v in (row.values or {}).values() if isinstance(v, (int, float)) and v}, reverse=True)
             found: List[Tuple[int, List[Dict[str, Any]]]] = []
             for amount in amounts[:4]:
                 if amount < X.MIN_NUMBER:
                     continue
-                result = X.grep(session, number=amount, unit="yuan", max_hits=LEAD_COINCIDENCE + 4)
-                # grep tolerates half a unit of the cell's scale (a 万元 cell of 3 is 25,000 to 35,000 yuan): right for finding a figure rounded in a table, wrong for saying that two cells hold the same
-                # amount, which a lead and the cells filed from it (file_traces) say. The cell scaled is the amount to the yuan (or 0.05%), or it is another figure.
-                hits = [h for h in result["hits"] if h["sheet"] != getattr(bridge, "sheet", "")
-                        and abs(abs(float(h["value"]) * float(h["scale"])) - amount) <= max(1.0, amount * 0.0005)]
-                if hits and not result["truncated"] and len(hits) <= LEAD_COINCIDENCE:
-                    found.append((len(hits), hits))
+                result = X.grep(session, number=amount, unit="yuan", max_hits=X.EXACT_MAX_HITS, exact=True)
+                by_row: Dict[Tuple[str, Any], Dict[str, Any]] = {}
+                for h in result["hits"]:
+                    if h["sheet"] not in skip:
+                        by_row.setdefault((h["sheet"], h.get("row")), h)               # the first of a row is the one of the preferred stage, then the nearest
+                if by_row and not result["truncated"] and len(by_row) <= LEAD_COINCIDENCE:
+                    found.append((len(by_row), list(by_row.values())))
             for _n, hits in sorted(found, key=lambda x: x[0]):
-                for h in hits:
-                    entry = {"where": f"{h['sheet']}!{h['cell']}", "sheet": h["sheet"], "cell": h["cell"], "row_label": str(h.get("row_label") or ""), "period": str(h.get("period") or ""),
-                             "row": h.get("row"), "scale": h.get("scale") or 1.0, "stage": h.get("stage")}
-                    if entry["row_label"] and entry["where"] not in {x["where"] for x in out}:
-                        out.append(entry)
+                leads += [{"where": f"{h['sheet']}!{h['cell']}", "sheet": h["sheet"], "cell": h["cell"], "row_label": str(h.get("row_label") or ""), "period": str(h.get("period") or ""),
+                           "row": h.get("row"), "scale": h.get("scale") or 1.0, "stage": h.get("stage")} for h in hits]
+            seen: set = set()
+            for entry in leads:
+                if entry["row_label"] and (entry["sheet"], entry["row"]) not in seen:
+                    seen.add((entry["sheet"], entry["row"]))
+                    out.append(entry)
             out = out[:LEAD_PER_ITEM]
     except Exception:                                                  # noqa: BLE001 -- a lead is a help, never a reason to stop: the search by words goes on without it
         out = []
@@ -597,6 +650,7 @@ def commentary_from(session: Any) -> Tuple[Dict[str, List[str]], List[tuple]]:
             if research_of(session) and not stale:
                 session.bridge_causes = dict(getattr(session, "bridge_causes", None) or {}, **{kind: {}})
                 session.bridge_traced = dict(getattr(session, "bridge_traced", None) or {}, **{kind: {}})
+                session.bridge_trace_text = dict(getattr(session, "bridge_trace_text", None) or {}, **{kind: {}})
                 findings += research_findings(session, kind, account, {}, {}, [], [])
             continue
         verdicts = (candidate.outcome or {}).get("verdicts") or []
@@ -765,7 +819,9 @@ def research_record(session: Any) -> Dict[str, Any]:
             if part.get("why"):
                 status, cell = "databook_remark", ""
             elif lead in causes:
-                status, cell = ("traced" if lead in traced else "found"), sources.get(lead, "")
+                status, cell = "found", sources.get(lead, "")
+            elif lead in traced:
+                status, cell = "traced", traced[lead]
             else:
                 status, cell = states.get(lead) or (STATUS_MODEL_ERROR if mark.get("result") == RESULT_MODEL_ERROR else STATUS_NOT_SEARCHED), ""
             entry: Dict[str, Any] = {"item": lead, "status": status}
@@ -800,10 +856,9 @@ def research_findings(session: Any, kind: str, account: str, causes: Dict[str, s
     """What the delivery says about the search for the reasons of a page (agent.nav_qoe_research): the reasons found and the cell each rests on, what the writer looked up, and each item still without
     a reason with why (item_statuses). Also kept on the session (`bridge_status`) for the page to mark each item by it."""
     out: List[tuple] = []
-    own = {lead: text for lead, text in causes.items() if lead not in ((getattr(session, "bridge_traced", None) or {}).get(kind) or {})}          # what rests on a trace alone is not a reason (below)
-    if own:
-        out.append(("BRIDGE_CAUSES_FOUND", "info", f"the {kind} page: {len(own)} item(s) have a reason the writer found in the databook and the verifier passed, written under the "
-                    "item (the cell each rests on): " + "; ".join(f"{lead} ({sources.get(lead) or 'the table'})" for lead in own)))
+    if causes:
+        out.append(("BRIDGE_CAUSES_FOUND", "info", f"the {kind} page: {len(causes)} item(s) have a reason the writer found in the databook and the verifier passed, written under the "
+                    "item (the cell each rests on): " + "; ".join(f"{lead} ({sources.get(lead) or 'the table'})" for lead in causes)))
     traced = (getattr(session, "bridge_traced", None) or {}).get(kind) or {}
     filed = traces_of(session, account)
     if filed:
@@ -843,21 +898,23 @@ def place_causes(session: Any, kind: str, passed: List[str], kinds: List[str], c
     bridge = (getattr(ensure_bridges(session), "bridges", None) or {}).get(kind)
     if bridge is None or len(passed) <= skip:
         session_of(session).bridge_traced = dict(getattr(session_of(session), "bridge_traced", None) or {}, **{kind: {}})
+        session_of(session).bridge_trace_text = dict(getattr(session_of(session), "bridge_trace_text", None) or {}, **{kind: {}})
         return passed, kinds, {}, {}
     parts = [p for p in item_schedule(bridge, str(getattr(session, "language", "") or ""), yi_from_of(session)) if p["type"] in ("item", "child") and p["lead"]]
     leads = sorted({p["lead"] for p in parts}, key=len, reverse=True)
     has_reason = {p["lead"] for p in parts if p.get("why")}                    # the databook's own remark or the fixed tax sentence is already beside the item
     notes = {str(n.get("ref")): n for n in getattr(contract, "notes", []) or []}
-    kept, kept_kinds, placed, sources, traced = list(passed[:skip]), list(kinds[:skip]), {}, {}, {}
+    kept, kept_kinds, placed, sources, traced, trace_lines = list(passed[:skip]), list(kinds[:skip]), {}, {}, {}, {}
     for sentence, sort in zip(passed[skip:], kinds[skip:]):
         item = _traced_item(contract, (cites or {}).get(sentence, [])) if sort != "cause" else None
         if item in leads and item not in has_reason:
             body = sentence[_LEAD_IN.match(sentence).end():]
             text = (_AFTER_LEAD.sub("", body[len(item):]) if body.casefold().startswith(item.casefold()) else sentence).rstrip("。.; ")
             if text:
-                placed[item] = text if item not in placed else placed[item] + ("；" if re.search(r"[\u4e00-\u9fff]", text) else "; ") + text
-                where = ", ".join(dict.fromkeys(str(contract.fact(r).get("where")) for r in cites[sentence] if contract.fact(r) is not None and contract.fact(r).get("trace")))
-                traced[item] = sources[item] = where
+                # a source line is not a reason: it is kept apart from `placed` (the reasons), so the item still says it lacks one and the delivery still lists it
+                if text not in trace_lines.setdefault(item, []):
+                    trace_lines[item].append(text)
+                traced[item] = ", ".join(dict.fromkeys(str(contract.fact(r).get("where")) for r in cites[sentence] if contract.fact(r) is not None and contract.fact(r).get("trace")))
                 continue
         body = sentence[_LEAD_IN.match(sentence).end():] if sort == "cause" else ""
         lead = next((name for name in leads if body.casefold().startswith(name.casefold())), None)
@@ -876,8 +933,9 @@ def place_causes(session: Any, kind: str, passed: List[str], kinds: List[str], c
             placed[lead] += ("；" if re.search(r"[\u4e00-\u9fff]", reason) else "; ") + reason
         cells = [f"{notes[r].get('sheet')}!{notes[r].get('address')}" for r in cause_refs.get(sentence, []) if r in notes and notes[r].get("sheet")]
         sources[lead] = ", ".join(cells) if cells else sources.get(lead, "")
-        traced.pop(lead, None)                                      # a note gave the reason: the item no longer rests on a trace alone
+    joint = lambda lines: ("；" if any(re.search(r"[\u4e00-\u9fff]", x) for x in lines) else "; ").join(lines)          # noqa: E731
     session_of(session).bridge_traced = dict(getattr(session_of(session), "bridge_traced", None) or {}, **{kind: traced})
+    session_of(session).bridge_trace_text = dict(getattr(session_of(session), "bridge_trace_text", None) or {}, **{kind: {lead: joint(lines) for lead, lines in trace_lines.items()}})
     return kept, kept_kinds, placed, sources
 
 
@@ -1026,7 +1084,7 @@ def commentary_with_schedule(session: Any, language: str = "") -> Dict[str, List
     from ..pptx.bridge_slides import item_schedule, _plan, _chinese
     language = language or str(getattr(session, "language", "") or "")
     for kind, bridge in located.bridges.items():
-        plan = _plan([], item_schedule(bridge, language, yi_from_of(session), (getattr(session, "bridge_causes", None) or {}).get(kind)), _chinese(language))
+        plan = _plan([], item_schedule(bridge, language, yi_from_of(session), (getattr(session, "bridge_causes", None) or {}).get(kind), traces=(getattr(session, "bridge_trace_text", None) or {}).get(kind)), _chinese(language))
         out.setdefault(kind, []).extend("".join(run[0] for run in paragraph["runs"]) for paragraph in plan if paragraph["kind"] != "heading")
     return out
 
@@ -1132,7 +1190,7 @@ def append_to_deck(session: Any, deck_path: str, template_path: str, delivery: A
         try:
             from ..pptx.bridge_slides import append_bridge_slides
             added = append_bridge_slides(deck_path, template_path, located.bridges, language=language, project_name=project_name, commentary=commentary,
-                                         yi_from=yi_from_of(session), causes=getattr(session, "bridge_causes", None), status=getattr(session, "bridge_status", None),
+                                         yi_from=yi_from_of(session), causes=getattr(session, "bridge_causes", None), status=getattr(session, "bridge_status", None), traces=getattr(session, "bridge_trace_text", None),
                                          source_labels=page_text_of(session)["source_labels"], notice=page_text_of(session)["notice"])
         except Exception as exc:                                       # noqa: BLE001
             failed = f"{type(exc).__name__}: {exc}"[:200]

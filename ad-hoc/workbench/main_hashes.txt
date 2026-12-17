@@ -130,7 +130,7 @@ af78c5a2d4947a16  ad-hoc/workbench/test_label_normalization.py
 95ae11f5df47ba68  ad-hoc/workbench/test_layout.py
 cbaed6c1cb113aed  ad-hoc/workbench/test_nav_qoe_auto.py
 326dd952135946b9  ad-hoc/workbench/test_nav_qoe_pages.py
-cd9490c56f5be6c8  ad-hoc/workbench/test_nav_qoe_research.py
+f815c8f95e044432  ad-hoc/workbench/test_nav_qoe_research.py
 962c8c072e45dccc  ad-hoc/workbench/test_nav_qoe_step.py
 34cbe9fbda9319da  ad-hoc/workbench/test_nav_qoe_toggle.py
 59612d13f5b934e6  ad-hoc/workbench/test_nav_qoe_write.py
@@ -140,7 +140,7 @@ cd9490c56f5be6c8  ad-hoc/workbench/test_nav_qoe_research.py
 2fce742d84a57e7f  ad-hoc/workbench/test_prove_red.py
 0e86b830e607f0f6  ad-hoc/workbench/test_public_config.py
 712447a40bae3483  ad-hoc/workbench/test_reconciliation_selection.py
-09e602b7dbf6a153  ad-hoc/workbench/test_review_flow.py
+029993eeb0dd1c68  ad-hoc/workbench/test_review_flow.py
 4489b115889d06fe  ad-hoc/workbench/test_routing.py
 4d17c758feb62328  ad-hoc/workbench/test_same_tab_support.py
 10b7e3e3bd651f8c  ad-hoc/workbench/test_score_review.py
@@ -182,7 +182,7 @@ f3ca1dfbc0703956  fdd_utils/agent/codemap.py
 99cac103349cf91f  fdd_utils/agent/controller.py
 9285f0f6fc2f779f  fdd_utils/agent/dispatch.py
 05d376acdc66a8ed  fdd_utils/agent/editorial.py
-f2cb3e71dfd5aab9  fdd_utils/agent/explore.py
+2a821e7cc70da68f  fdd_utils/agent/explore.py
 53af1e4939445d48  fdd_utils/agent/export.py
 0b6075236faea609  fdd_utils/agent/findings.py
 a3d9a0d40e7344bd  fdd_utils/agent/findings_metrics.py
@@ -197,7 +197,7 @@ a84abc305c47f663  fdd_utils/agent/issues.py
 5304d9a04a1576cb  fdd_utils/agent/layout.py
 f2d44aa664d79241  fdd_utils/agent/layout_pass.py
 4430d127323d844d  fdd_utils/agent/lengths.py
-0749ff66865e4527  fdd_utils/agent/nav_qoe.py
+b8ecf9a24c79d9fc  fdd_utils/agent/nav_qoe.py
 5daf4cdc4fa1e8c2  fdd_utils/agent/overview.py
 6338bc8c012670c8  fdd_utils/agent/overview_fit.py
 27515e486a1b488f  fdd_utils/agent/pages_compare.py
@@ -227,7 +227,7 @@ d700ef3805f96e79  fdd_utils/config.example.yml
 6d2f95bd7120fdcf  fdd_utils/keyword_registry.py
 fde28f980532695e  fdd_utils/mappings.yml
 317649501c10ada5  fdd_utils/pptx/__init__.py
-c1e1162de5c6ecab  fdd_utils/pptx/bridge_slides.py
+f1f7eab31be0331d  fdd_utils/pptx/bridge_slides.py
 b71afb9526021d8e  fdd_utils/pptx/exporters.py
 cc2fcd0decbee43b  fdd_utils/pptx/gen_measurement.py
 9d88dd2ca18ec915  fdd_utils/pptx/gen_packing.py
@@ -248,14 +248,14 @@ dca9057cb84bc7b0  fdd_utils/ui/__init__.py
 3ea8b134b4b8bea2  fdd_utils/ui/agent_run.py
 569c9b92a68fd7f0  fdd_utils/ui/ai_panel.py
 0007978dd90b7831  fdd_utils/ui/bottom.py
-da542d3d7ac71466  fdd_utils/ui/bridge_view.py
+8e592caaf1079fd0  fdd_utils/ui/bridge_view.py
 a5f79c689a095338  fdd_utils/ui/deck_job.py
 cabb8da4dfa2386e  fdd_utils/ui/evidence_view.py
 510e24249bf80390  fdd_utils/ui/jobs.py
 e38874aaa939b5ce  fdd_utils/ui/jobs_view.py
 ac334b7b9f9acd67  fdd_utils/ui/pptx_export.py
 db03b72f649c4f25  fdd_utils/ui/processed.py
-978e352965498a6d  fdd_utils/ui/review_flow.py
+abcd72910bf6f534  fdd_utils/ui/review_flow.py
 ec8ddfa0198e48cd  fdd_utils/ui/sidebar.py
 88840a64f2d9883e  fdd_utils/ui/state.py
 34ba070ccd213c27  fdd_utils/ui/views.py

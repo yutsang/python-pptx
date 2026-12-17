@@ -524,14 +524,16 @@ def _with_cause(why: str, cause: str, chinese: bool) -> str:
 
 
 def item_schedule(bridge: Any, language: str = "english", yi_from: float = 0, causes: Optional[Dict[str, str]] = None, see_bs: bool = False,
-                  status: Optional[Dict[str, str]] = None) -> List[Dict[str, str]]:
+                  status: Optional[Dict[str, str]] = None, traces: Optional[Dict[str, str]] = None) -> List[Dict[str, str]]:
     """The commentary of a page that does not need a model: every item of the table that has a note number (and every line with an amount under 'other considerations',
     numbered or not), under the heading of its section, in the table's order (the team's pages are written this way: 示意性会计调整 / 1. 计提应收账款坏账减值：... / 其他考虑事项 / 5. ...).
     Paragraphs, each {"type": "heading" | "note" | "item" | "child", "no", "lead", "text", "why"}. `text` is the item's figures as its own cells give them, kept as data (the comparison with
     a writer's sentence reads it, and so do the probes); what the page DRAWS under an item is `why` (_plan), and no longer the figures, which the table beside the box shows
     (2026-12-17). `why` is the databook's own remark, or the fixed tax sentence, with the reason the writer found (`causes`, {item name: a reason}, agent.nav_qoe_research) after it; an item
     with none is marked and listed as missing in the delivery. An item with a figure under it that is one of the lines it adds (the formulas of the sheet say which, rows_adding_up_to)
-    follows it as a child, but only when that line has a reason of its own. Why an item is there, which only management can say, is not in the databook and is not written."""
+    follows it as a child, but only when that line has a reason of its own. Why an item is there, which only management can say, is not in the databook and is not written.
+    `traces` ({item name: a sentence}, agent/nav_qoe.file_traces, 2026-12-17) is where the item's amount was also found in the databook, a source and not a reason: it is drawn under the item as
+    `source`, and an item with no reason of its own still carries the marker after it."""
     chinese = _chinese(language)
     causes = causes or {}
     body = display_rows(bridge)
@@ -584,7 +586,7 @@ def item_schedule(bridge: Any, language: str = "english", yi_from: float = 0, ca
         # the databook's own remark beside the row, as written, is the cause the page may give (it is the databook's words, not the page's); without one, the tax item has the fixed sentence
         out.append({"type": "item", "no": row.note, "lead": row.label, "text": text,
                     "why": _with_cause((getattr(row, "remark", "") or "").strip() or _tax_note(row, bridge, language), causes.get(row.label, ""), chinese),
-                    "remark": bool((getattr(row, "remark", "") or "").strip()), "status": (status or {}).get(row.label, "")})
+                    "remark": bool((getattr(row, "remark", "") or "").strip()), "status": (status or {}).get(row.label, ""), "source": (traces or {}).get(row.label, "")})
         if row.kind == "subtotal":
             for leaf in bridge.rows_adding_up_to(row.row) or []:
                 child = by_row.get(leaf)
@@ -662,7 +664,15 @@ def _plan(model_lines: Sequence[str], schedule: Sequence[Dict[str, str]], chines
             # 2026-12-17: the figures of the table are not copied here (the table beside the box shows them); the line says why the item is there, as the databook's remark or a reason
             # the writer found and the verifier passed has it, and says what is missing when neither has
             runs = [(_number_prefix(part["no"]) + part["lead"], True, False)]
-            runs.append((sep + part["why"], False, False) if part.get("why") else (sep + pending_text(chinese, part.get("status", "")), False, True))
+            source = str(part.get("source") or "").strip().rstrip("。.；; ")
+            if part.get("why"):
+                runs.append((sep + _with_cause(part["why"], source, chinese), False, False))
+            elif source:
+                # where the amount was also found, said with what is still missing: the pages used to be eleven markers and nothing else (the reviewer's reading of the company's deck, 2026-12-17)
+                runs.append((sep + source + ("。" if chinese else ". "), False, False))
+                runs.append((pending_text(chinese, part.get("status", "")), False, True))
+            else:
+                runs.append((sep + pending_text(chinese, part.get("status", "")), False, True))
             plan.append({"kind": kind, "runs": runs, "marL": _ITEM_INDENT_IN, "hang": _ITEM_INDENT_IN, "name": part["lead"], "nobullet": True,
                          "pending": not part.get("why")})
         else:
@@ -1127,7 +1137,7 @@ def _narrow_layout(shapes: Dict[str, Any]) -> None:
 def append_bridge_slides(deck_path: str, template_path: str, bridges: Dict[str, Any], *, language: str = "english", project_name: Optional[str] = None,
                          order: Iterable[str] = SLIDE_ORDER, commentary: Optional[Dict[str, List[str]]] = None, yi_from: float = 0,
                          causes: Optional[Dict[str, Dict[str, str]]] = None, source_labels: Optional[Dict[str, str]] = None, notice: Optional[Sequence[str]] = None,
-                         status: Optional[Dict[str, Dict[str, str]]] = None) -> List[Dict[str, Any]]:
+                         status: Optional[Dict[str, Dict[str, str]]] = None, traces: Optional[Dict[str, Dict[str, str]]] = None) -> List[Dict[str, Any]]:
     """Add one page per bridge in `order` to the saved deck (and a page of commentary after it when the commentary does not fit one, up to MAX_COMMENTARY_PAGES) and save it.
     Returns one record per kind: kind, slide number (`slides`: all of them), rows drawn, hidden rows that hold figures (not drawn), and whether the commentary is a placeholder. Raises ValueError when the template's first slide lacks one of SOURCE_SHAPES, and
     leaves the deck as it was in that case."""
@@ -1171,7 +1181,7 @@ def append_bridge_slides(deck_path: str, template_path: str, bridges: Dict[str, 
         _set_runs(shapes["coSummaryShape"], [summary])
         _size_summary(shapes["coSummaryShape"], summary, chinese)
         _set_runs(shapes["Text-commentary"], [overview])
-        schedule = item_schedule(bridge, language, yi_from, (causes or {}).get(kind), see_bs=links["bs"] is not None, status=(status or {}).get(kind))
+        schedule = item_schedule(bridge, language, yi_from, (causes or {}).get(kind), see_bs=links["bs"] is not None, status=(status or {}).get(kind), traces=(traces or {}).get(kind))
         plan = _plan(body or ([] if lines else [_PENDING["zh" if chinese else "en"]]), schedule, chinese)
         pages, left_out = _paginate(plan, shapes["textMainBullets"], chinese)
         _set_runs(shapes["projTitle"], [_numbered(name, 1, len(pages), chinese)])

@@ -1841,10 +1841,10 @@ def _render_workspace(session_state: Any, factory: Optional[Callable[[Any], Any]
     current = _choose(work, accounts, session_state, marked)
     running = running_job(session_state) if comments else None
     if running is not None:
-        st.info(f"{'The deck is' if running.identity[0] == DJ.JOB else 'The NAV and QoE pages are'} being made in the background (the line under the bar says where it is). "
-                "You can look around; edits and chat come back when it ends, so nothing changes under it."
-                if running.identity[0] in (DJ.JOB, DJ.PAGES) else
-                "Investigation running. You can navigate and inspect the source/comment; edits, chat and export resume when it finishes so no competing model calls or reading changes race this attempt.")
+        # 2026-12-17, the owner: the line "The deck is being made in the background ..." is not shown (the bar's own line says where the deck is); the page still holds its edits and chat
+        # until the job ends, and only the investigation, which has no line of its own, says so
+        if running.identity[0] not in (DJ.JOB, DJ.PAGES):
+            st.info("Investigation running. You can navigate and inspect the source/comment; edits, chat and export resume when it finishes so no competing model calls or reading changes race this attempt.")
         d = _described(work, current)
         if d is not None:
             view = _excel_view(work, work.source.dfs[current], d)

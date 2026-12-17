@@ -41,7 +41,8 @@ def _schedule_lines(session: Any, kind: str, bridge: Any) -> List[str]:
     from ..pptx.bridge_slides import _chinese, _plan, item_schedule
     language = str(getattr(session, "language", "") or "")
     causes = (getattr(session, "bridge_causes", None) or {}).get(kind)
-    schedule = item_schedule(bridge, language, NQ.yi_from_of(session), causes, status=(getattr(session, "bridge_status", None) or {}).get(kind))
+    schedule = item_schedule(bridge, language, NQ.yi_from_of(session), causes, status=(getattr(session, "bridge_status", None) or {}).get(kind),
+                             traces=(getattr(session, "bridge_trace_text", None) or {}).get(kind))
     out: List[str] = []
     for part, paragraph in zip(schedule, _plan([], schedule, _chinese(language))):
         text = "".join(run[0] for run in paragraph["runs"])
