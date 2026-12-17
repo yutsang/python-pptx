@@ -105,10 +105,12 @@ class Run(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="nqw_")
 
-    def run_book(self, script, *, tick=True, flag=True, bridges=None, guidance=None, agent=None, **kwargs):
+    def run_book(self, script, *, tick=True, flag=True, bridges=None, guidance=None, agent=None, before=None, **kwargs):
         config = {"agent": dict(MODEL_BAND, nav_qoe=bool(flag), **(agent or {}))}
         work = two_account_work(script, config=config)
         script.work = work
+        if before is not None:                                          # what a test puts on the session before the book is written (a digest, say)
+            before(work)
         work.source.include_bridges = tick
         work.source.bridge_located = B.Located(bridges={"QoE": bridge(), "NAV": nav_bridge()} if bridges is None else bridges)
         out = os.path.join(self.dir, f"deck_{len(os.listdir(self.dir))}.pptx")

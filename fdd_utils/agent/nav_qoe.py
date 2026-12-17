@@ -252,6 +252,53 @@ def _sources_of(bridge: Any, lead: str) -> List[str]:
     return out
 
 
+#: an amount that is written in more cells than this tells nothing about where an item comes from (a round figure, a small one)
+LEAD_COINCIDENCE = 6
+LEAD_PER_ITEM = 3
+
+
+def amount_leads(session: Any, kind: str, lead: str) -> List[Dict[str, str]]:
+    """Where else the amount of an item is written: the cells of OTHER tabs of the workbook (the Financials tabs and the page's own are left out) that hold one of the item's amounts, in yuan, in
+    千元 or in 万元 (explore.grep(number=), the hand the survey uses), with the name of the row and the period of the column. No model and no token: Python reads the digest. 2026-12-17, the
+    reviewer's reading of the company's run: the items that are adjustments typed in by hand have no formula to follow (`_sources_of` finds nothing) and a search by the item's name never meets
+    the row the amount came from, which has only a company's name and the figure; searching by the number does. An amount written in more than LEAD_COINCIDENCE cells says nothing and gives no lead;
+    at most LEAD_PER_ITEM leads, those of the least ambiguous amount first. [] where the session has no digest (a book not read through the survey's reader) or the table has no unit."""
+    session = session_of(session)
+    digest = getattr(session, "digest", None)
+    bridge = (getattr(getattr(session, "bridge_located", None), "bridges", None) or {}).get(kind)
+    cache = getattr(session, "text_cache", None)
+    key = ("leads", getattr(session, "source_version", ""), kind, lead)
+    if cache is not None and key in cache:
+        return cache[key]
+    out: List[Dict[str, str]] = []
+    try:
+        from ..ai.bridge_contract import unit_multiplier
+        from . import explore as X
+        row = next((r for r in getattr(bridge, "rows", []) if r.label == lead), None)
+        multiplier = unit_multiplier(getattr(bridge, "unit", ""))
+        if digest and row is not None and multiplier:
+            amounts = sorted({abs(round(float(v) * multiplier, 2)) for v in (row.values or {}).values() if isinstance(v, (int, float)) and v}, reverse=True)
+            found: List[Tuple[int, List[Dict[str, Any]]]] = []
+            for amount in amounts[:4]:
+                if amount < X.MIN_NUMBER:
+                    continue
+                result = X.grep(session, number=amount, unit="yuan", max_hits=LEAD_COINCIDENCE + 4)
+                hits = [h for h in result["hits"] if h["sheet"] != getattr(bridge, "sheet", "")]
+                if hits and not result["truncated"] and len(hits) <= LEAD_COINCIDENCE:
+                    found.append((len(hits), hits))
+            for _n, hits in sorted(found, key=lambda x: x[0]):
+                for h in hits:
+                    entry = {"where": f"{h['sheet']}!{h['cell']}", "sheet": h["sheet"], "cell": h["cell"], "row_label": str(h.get("row_label") or ""), "period": str(h.get("period") or "")}
+                    if entry["row_label"] and entry["where"] not in {x["where"] for x in out}:
+                        out.append(entry)
+            out = out[:LEAD_PER_ITEM]
+    except Exception:                                                  # noqa: BLE001 -- a lead is a help, never a reason to stop: the search by words goes on without it
+        out = []
+    if cache is not None:
+        cache[key] = out
+    return out
+
+
 def page_gaps(session: Any, account: str) -> List[Dict[str, str]]:
     """What the writer of a page is told its evidence lacks (knowledge.missing's form): each item the page lists (a numbered item, and what is under 'other considerations') that has
     no reason beside it, neither the databook's own remark nor the fixed tax sentence. One line each, with the words of its name to search the databook with and the tabs its figures are
@@ -268,9 +315,12 @@ def page_gaps(session: Any, account: str) -> List[Dict[str, str]]:
             continue
         words = re.findall(r"[A-Za-z]{4,}|[\u4e00-\u9fff]{2,}", part["lead"])[:3]
         sources = _sources_of(bridge, part["lead"])
+        leads = amount_leads(session, kind, part["lead"])
         gaps.append({"need": f"{account}:{part['lead']}", "facet": "cause",
                      "label": f"why '{part['lead']}' is in the table, how it was treated and what it does (a remark in the databook, or the tab that breaks it down)"
-                              + (f"; its figures are taken from the tab(s) {', '.join(sources)}" if sources else ""),
+                              + (f"; its figures are taken from the tab(s) {', '.join(sources)}" if sources else "")
+                              + ("; the same amount is also written at " + ", ".join(f"{x['where']} (row '{x['row_label']}'{', ' + x['period'] if x.get('period') else ''})" for x in leads)
+                                 + ", so look there, and ask search_notes for that row's name to be able to cite it" if leads else ""),
                      "query": " / ".join(words)})
     return gaps
 
@@ -703,7 +753,7 @@ def place_causes(session: Any, kind: str, passed: List[str], kinds: List[str], c
         # a reason goes under an item only when it rests on a cell that can be named (a note with its sheet and address) or on the person's word, and only when the item has no
         # reason yet. The run of 2026-12-16 on the real QoE placed a sentence on the item that already had the fixed tax sentence, resting on a note with no address
         # ("QoE!None"), which is the page's own table read back and explains nothing.
-        grounded = any(_grounded(notes[r]) for r in cause_refs.get(sentence, []) if r in notes)
+        grounded = any(_grounded(notes[r], bridge) for r in cause_refs.get(sentence, []) if r in notes)
         if not reason or lead in has_reason or not grounded:
             kept.append(sentence)
             kept_kinds.append(sort if grounded or not reason else "fact")        # a cause with no ground is not kept for being one: it is held to the repeat rule
@@ -717,9 +767,23 @@ def place_causes(session: Any, kind: str, passed: List[str], kinds: List[str], c
     return kept, kept_kinds, placed, sources
 
 
-def _grounded(note: Dict[str, Any]) -> bool:
-    """A note a reason may rest on: a cell of the databook that can be named (sheet and address), or the person's own word."""
-    return note.get("origin") == "person" or bool(note.get("sheet") and note.get("address"))
+def _grounded(note: Dict[str, Any], bridge: Any = None) -> bool:
+    """A note a reason may rest on: a cell of the databook that can be named (sheet and address), or the person's own word. Not the label of one of the table's own rows on the table's own tab:
+    that is the table read back, and a reason resting on it only says the item's name again (2026-12-17, the reviewer's reading of the company's deck: "系对应收账款坏账的减值处理" under
+    an item called 计提应收账款坏账减值)."""
+    if note.get("origin") == "person":
+        return True
+    if not (note.get("sheet") and note.get("address")):
+        return False
+    if bridge is not None and note.get("sheet") == getattr(bridge, "sheet", None):
+        text = _label_of(note.get("text"))
+        if text and text in {_label_of(r.label) for r in getattr(bridge, "rows", [])}:
+            return False
+    return True
+
+
+def _label_of(text: Any) -> str:
+    return re.sub(r"[\s*＊:：]+", "", str(text or "")).casefold()
 
 
 def items_without_reason(session: Any, kind: str, causes: Dict[str, str]) -> List[str]:

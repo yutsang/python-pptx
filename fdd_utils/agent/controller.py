@@ -396,6 +396,8 @@ RESEARCH_RESULT_CHARS = 1600
 #: agent.nav_qoe_research: the two pages (ai/bridge_contract.ACCOUNT_OF), and what one of them may ask for in all: a page has several items to look for, an account has one term
 PAGE_ACCOUNTS = ("__QoE__", "__NAV__")
 PAGE_LOOKUPS = 8
+#: what Python itself may search for on a page at most (_demand_a_look); the writer's own lookups are PAGE_LOOKUPS and are not touched by them
+PAGE_SEEDED = 16
 PAGE_ROUNDS = 3
 REPAIR_PROTOCOL = (
     "Reply with exactly ONE JSON object and nothing else:\n"
@@ -2746,15 +2748,26 @@ class AgentController:
             self._research_log.append("- you answered before looking in the databook. These items have no reason in EVIDENCE: " + "; ".join(g["need"].split(":", 1)[-1] for g in gaps[:8])
                                       + ". Look first (search_notes, ONE word of the item's name, or the tab its figures come from), then write only what a note says. A draft that rests on no lookup is not used.")
             return "continue"
+        # Python's own searches cost the writer nothing: they are free, and charged to the page's lookups they used up the eight a page has (seven items, seven searches). One search by the
+        # item's name, and, where the item's amount is written in another tab (nav_qoe.amount_leads), one by the name of that row, so that a cell of the other tab is a note a reason can cite.
         looks = []
-        for gap in gaps[:self._lookups_left]:
+        for gap in gaps[:PAGE_SEEDED]:
+            item = gap["need"].split(":", 1)[-1]
             words = [w for w in re.split(r"[\s/]+", gap.get("query") or "") if w]
             if words:
-                looks.append({"tool": "search_notes", "args": {"query": max(words, key=len), "skip_financials": True}, "item": gap["need"].split(":", 1)[-1]})        # the item's own line is on the Financials tab: not where its reason is
+                looks.append({"tool": "search_notes", "args": {"query": max(words, key=len), "skip_financials": True}, "item": item})        # the item's own line is on the Financials tab: not where its reason is
+            kind = next((k for k, a in NQ.ACCOUNT_OF.items() if a == account), "")
+            for lead in NQ.amount_leads(self.session, kind, item):
+                looks.append({"tool": "search_notes", "args": {"query": lead["row_label"], "skip_financials": True}, "item": item})
+        looks = looks[:PAGE_SEEDED]
         if not looks:
             return None
         record["demanded"] = "searched by Python: the writer answered twice before any lookup"
-        return self._research_turn(run, account, {"look": looks}, record)
+        kept, self._lookups_left = self._lookups_left, len(looks)
+        try:
+            return self._research_turn(run, account, {"look": looks}, record)
+        finally:
+            self._lookups_left = kept
 
     def _context(self, codes: List[str]) -> R.StepContext:
         """What this step's codes mean in context (routing.effective_classes): what was read, what exists, what the searches found."""

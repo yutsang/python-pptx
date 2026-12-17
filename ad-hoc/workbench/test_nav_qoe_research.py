@@ -307,5 +307,113 @@ class TheSidecar(Run):
         self.assertEqual(D.apply_dismissals(again, {}).extras, again.extras)
 
 
+def digest_with(sheet, row_label, value, row=5, col=2):
+    """A digest with one cell of one other tab: `value` at row `row` (0-based), column `col`, the row's label beside it (what explore.grep reads)."""
+    return {"sheets": {sheet: {"cells": {"r": [row], "c": [col], "v": [float(value)], "block": [0]}, "row_labels": {str(row): row_label}, "col_labels": {}, "texts": []}}}
+
+
+class WhereAnAmountIsWrittenElsewhere(Run):
+    """2026-12-17, the reviewer's reading of the company's deck: an adjustment typed in by hand has no formula to follow, and a search by its NAME never meets the row it came from (only a
+    company's name and the figure). The same amount, searched as a number in the other tabs, does. Python does that for nothing and puts the cell in the gap the writer reads."""
+
+    def work_with(self, digest):
+        script = Script(lambda c: [], nav_claims)
+        work = Run.run_book  # noqa: F841 -- the book is made by run_book below; the digest is put on the session by the script's first call
+        return script
+
+    def session_with_digest(self, digest):
+        script = Script(lambda c: [], nav_claims)
+        result, work = self.run_book(script, agent=dict(PYTHON, nav_qoe_research=False))
+        work.source.digest = digest
+        work.source.text_cache.clear()
+        return work
+
+    def test_the_amount_of_an_item_is_found_in_another_tab_and_named_in_its_gap(self):
+        work = self.session_with_digest(digest_with("AR2", "*Tenant A", 40))
+        leads = NQ.amount_leads(work.source, "QoE", "Impairment of receivables")
+        self.assertEqual([(x["where"], x["row_label"]) for x in leads], [("AR2!C6", "*Tenant A")], "-40 in 千元 is 40,000 yuan: the cell holds 40 in 千元")
+        gap = next(g for g in NQ.page_gaps(work.source, "__QoE__") if g["need"].endswith("Impairment of receivables"))
+        self.assertIn("AR2!C6 (row '*Tenant A'", gap["label"])
+        self.assertIn("ask search_notes for that row's name", gap["label"])
+
+    def test_an_amount_written_in_many_cells_or_nowhere_gives_no_lead_and_the_page_s_own_tab_and_a_digest_less_session_give_none(self):
+        work = self.session_with_digest({"sheets": {f"T{n}": {"cells": {"r": [n], "c": [2], "v": [40.0], "block": [0]}, "row_labels": {str(n): f"row {n}"}, "col_labels": {}, "texts": []}
+                                                    for n in range(NQ.LEAD_COINCIDENCE + 1)}})
+        self.assertEqual(NQ.amount_leads(work.source, "QoE", "Impairment of receivables"), [], "seven cells hold it: it says nothing of where it comes from")
+        work = self.session_with_digest(digest_with("QoE", "Impairment of receivables", 40))
+        self.assertEqual(NQ.amount_leads(work.source, "QoE", "Impairment of receivables"), [], "the page's own tab is the table itself")
+        work = self.session_with_digest(None)
+        self.assertEqual(NQ.amount_leads(work.source, "QoE", "Impairment of receivables"), [])
+        work = self.session_with_digest(digest_with("AR2", "*Tenant A", 40))
+        self.assertEqual(NQ.amount_leads(work.source, "QoE", "Cut-off accruals"), [], "its amounts (50, 20, 5) are nowhere")
+
+    def test_python_searches_for_the_name_of_that_row_too_and_this_costs_the_writer_no_lookup(self):
+        """Nine items, nine searches by name and one by the row's name: more than the eight lookups a page has. The writer then still has all its eight (its own search finds AR!A9)."""
+        from test_nav_qoe_write import P23, P24, P25
+        names = ["Impairment of receivables"] + [f"Adjustment {w}" for w in ("alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel")]
+        rows = [row(4, "Reported EBITDA", (1000, 1200, 700)), row(5, "Illustrative accounting adjustments", (None, None, None), "header")]
+        rows += [row(6 + i, name, (-40 if i == 0 else -(3 + i) * 7, 10 + i, 5 + 2 * i), note=str(i + 1)) for i, name in enumerate(names)]
+        rows += [row(15, "Illustratively adjusted EBITDA", (910, 1230, 710), "subtotal"), row(16, "Normalised EBITDA", (885, 1230, 720), "subtotal")]
+        script = Stepper(reason_only(REASON), nav_claims)
+        result, work = self.run_book(script, agent=PYTHON, bridges={"QoE": bridge(rows=rows), "NAV": nav_bridge()},
+                                     before=lambda w: setattr(w.source, "digest", digest_with("AR2", "*Tenant A", 40)))
+        looked = work.source.bridge_lookups["__QoE__"]
+        by_python = [x for x in looked if x.get("seeded")]
+        self.assertGreater(len(by_python), CT.PAGE_LOOKUPS, "Python searched more than a page may ask for")
+        self.assertIn("*Tenant A", [x["args"] for x in by_python if "Tenant" in x["args"]][0], "one search is by the name of the row the amount was found on")
+        mine = [x for x in looked if not x.get("seeded")]
+        self.assertTrue(mine and mine[0]["ok"] and "免租期" in mine[0]["args"], "the writer's own lookup was run, not refused for want of lookups")
+        self.assertIn(FOUND, self.qoe_text(self.pages(result)))
+
+
+class Stepper(Script):
+    """The writer that answers twice with a draft and no lookup (the company's), then asks for a lookup of its own, then writes the reason."""
+
+    def __call__(self, system, user, n):
+        from test_agent_workflow import writer_view
+        view = writer_view(user)
+        account = view["account"]
+        k = len(self.users.get(account, []))
+        if account == "__QoE__" and k < 3:
+            self.asked.append(account)
+            self.views[account] = view
+            self.users.setdefault(account, []).append(user)
+            return {"draft": {"claims": [], "unresolved": []}} if k < 2 else LOOK
+        return super().__call__(system, user, n)
+
+
+class AReasonThatSaysTheItemsNameAgain(unittest.TestCase):
+    """A reason that rests on the label of a row of the table, on the table's own tab, is the table read back: placed under the item it only says the item's name again."""
+
+    def contract_and_bridge(self, note):
+        from fdd_utils.ai import bridge_contract as BC
+        b = bridge()
+        contract = BC.build_bridge_contract(b, "QoE")
+        contract.notes.append(dict(note, id="QoE|note|99", ref="N99", kind="searched_remark", origin="search", period=None))
+        return contract, b
+
+    def place(self, note):
+        contract, b = self.contract_and_bridge(note)
+
+        class Session:
+            language, include_bridges, workspace = "Eng", True, None
+            bridge_located = type("L", (), {"bridges": {"QoE": b}, "candidates": [], "ambiguous": {}})()
+            workbook_path = ""
+        sentence = "Impairment of receivables：the receivable is written off as uncollectable"
+        return NQ.place_causes(Session(), "QoE", [sentence], ["cause"], {sentence: ["N99"]}, contract, skip=0)
+
+    def test_the_label_of_the_table_s_own_row_does_not_ground_a_reason(self):
+        _kept, _k, placed, _s = self.place({"sheet": "QoE", "address": "B6", "text": "Impairment of receivables"})
+        self.assertEqual(placed, {}, "a note that is the label of the item on the table's own tab explains nothing")
+        _kept, _k, placed, _s = self.place({"sheet": "QoE", "address": "B6", "text": "*Impairment of receivables"})
+        self.assertEqual(placed, {}, "a star in front of the name is still the name")
+
+    def test_a_cell_of_another_tab_or_another_text_of_the_own_tab_still_does(self):
+        _kept, _k, placed, _s = self.place({"sheet": "AR", "address": "A9", "text": "Impairment of receivables"})
+        self.assertEqual(list(placed), ["Impairment of receivables"], "the same words on another tab are the databook's own record of the item")
+        _kept, _k, placed, _s = self.place({"sheet": "QoE", "address": "B30", "text": "Note 1: the tenant has not paid since 2023 and the receivable is written off"})
+        self.assertEqual(list(placed), ["Impairment of receivables"], "a footnote of the table's own tab is the databook's word")
+
+
 if __name__ == "__main__":
     unittest.main()
