@@ -7,6 +7,7 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
+from . import bottom
 from .jobs import running_job
 
 
@@ -93,7 +94,7 @@ def supporting(work: Any, book: Any, state: Any) -> None:
     busy = running_job(state) is not None
     for binding in bindings:
         label = f"{binding.role.title()} · {binding.sheet}!{binding.range} · {binding.status}"
-        with st.expander(label, expanded=binding.status == S.IN_FORCE):
+        def draw(binding=binding) -> None:
             st.caption(f"Located by {binding.located_by} · stage {binding.stage or 'not recorded'} · source multiplier ×{binding.unit:g} to yuan · {_ties_text(binding)} · confirmed {line.confirmed or 'not recorded'}")
             if binding.status == S.PROPOSED:
                 st.warning("Proposed only — not the reporting headline. Review the reading in Comments before applying any change.")
@@ -125,6 +126,7 @@ def supporting(work: Any, book: Any, state: Any) -> None:
                     st.rerun()
             elif binding.located_by == S.BY_PYTHON:
                 st.caption("Python's reporting reading: change it via an explicit reading proposal in Comments, not by silently rejecting the baseline.")
+        bottom.expander(label, draw, expanded=binding.status == S.IN_FORCE)
     refs = set(line.kept)
     hits = list(line.hits)
     for hit in book.pool.values():
@@ -145,12 +147,13 @@ def supporting(work: Any, book: Any, state: Any) -> None:
         for question in line.questions:
             st.write(question)
     steps = [t for t in book.trail if t.get("line") == chosen]
-    with st.expander(f"Recorded activity for this line ({len(steps)})"):
+    def activity() -> None:
         if steps:
             st.dataframe([{"Step": str(t.get("step") or ""), "Action": str(t.get("node") or ""), "Did": str(t.get("did") or "")[:700],
                            "Gate / result": str(t.get("gate") or t.get("seen") or "")[:700]} for t in steps], use_container_width=True, hide_index=True)
         else:
             st.caption("No model/tool activity recorded for this line. This does not mean the agent reviewed or cleared it.")
+    bottom.expander(f"Recorded activity for this line ({len(steps)})", activity)
     if book.error:
         st.warning("Survey stopped early: " + book.error)
 
@@ -161,9 +164,10 @@ def run_events(state: Any) -> None:
     events = state.get("ai_run_events") or []
     if not events:
         return
-    with st.expander(f"Comments generation · {len(events)} recent recorded events"):
+    def draw() -> None:
         st.caption("Actual survey, model and tool callbacks are recorded as they happen. Only the latest 200 events are retained; no simulated activity or prompts are shown.")
         st.dataframe(events, use_container_width=True, hide_index=True, height=min(380, 42 + 35 * len(events)))
+    bottom.expander(f"Comments generation · {len(events)} recent recorded events", draw)
 
 
 def _same_tab(source: Any, account: str) -> None:
@@ -171,7 +175,7 @@ def _same_tab(source: Any, account: str) -> None:
     ctx = source_context(source, account)
     if not ctx:
         return
-    with st.expander(f"Same-tab evidence and leads · {ctx['sheet']} · {len(ctx['blocks'])} blocks shown"):
+    def draw() -> None:
         st.caption(f"Main range: {ctx['main_range'] or 'not bound'} · adjacent: {ctx['rhs_range'] or 'none'} · excluded templates/empty headings: {ctx['excluded_templates_or_uninformative']}. An anchor is not evidence of adjusted composition.")
         if ctx.get('shared_sheet') or ctx.get('requires_main_range_binding'):
             st.warning("Account ownership or headline range requires confirmation; no automatic new support is filed from these leads.")
@@ -195,3 +199,5 @@ def _same_tab(source: Any, account: str) -> None:
             st.caption("No supported image anchor was returned for this worksheet.")
         for warning in (ctx.get('image_scan') or {}).get('warnings', []):
             st.caption(str(warning))
+
+    bottom.expander(f"Same-tab evidence and leads · {ctx['sheet']} · {len(ctx['blocks'])} blocks shown", draw)

@@ -153,6 +153,7 @@ ad-hoc/workbench/test_subtable_selection.py
 ad-hoc/workbench/test_summary_budget.py
 ad-hoc/workbench/test_tab_context.py
 ad-hoc/workbench/test_text_transfer.py
+ad-hoc/workbench/test_ui_bottom.py
 ad-hoc/workbench/test_ui_jobs.py
 ad-hoc/workbench/test_variants_build.py
 ad-hoc/workbench/test_verifier_corpus.py
@@ -261,6 +262,7 @@ fdd_utils/ui/__init__.py
 fdd_utils/ui/agent_panel.py
 fdd_utils/ui/agent_run.py
 fdd_utils/ui/ai_panel.py
+fdd_utils/ui/bottom.py
 fdd_utils/ui/bridge_view.py
 fdd_utils/ui/evidence_view.py
 fdd_utils/ui/jobs.py

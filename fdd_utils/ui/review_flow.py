@@ -42,6 +42,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import pandas as pd
 import streamlit as st
 
+from . import bottom
 from .agent_panel import EXPORT_KEY, KEY, _open_work, _show_export, reading_text
 
 
@@ -851,6 +852,36 @@ def _make_deck(work: Any, session_state: Any) -> None:
     st.rerun()
 
 
+def _activity_box(job: Any, work: Any, session_state: Any) -> None:
+    """The run's activity: a closed box at the end of the page, and where it stands while the job runs (it is open then, and what the person is waiting on)."""
+    from .jobs_view import collect_findings, render_activity
+    def draw() -> None:
+        render_activity(job, "Key findings activity", on_finish=lambda: collect_findings(session_state, work, job))
+    if job.snapshot()["status"] == "running":
+        draw()
+    else:
+        bottom.later(draw)
+
+
+def newest_deck(session_state: Any) -> str:
+    """The path of the deck made last (the one the agent's own message offers too), "" when none has been made on this page or its file is gone."""
+    path = str((((session_state.get(EXPORT_KEY) or {}).get("data")) or {}).get("path") or "")
+    return path if path and os.path.exists(path) else ""
+
+
+def _bar_download(session_state: Any) -> None:
+    """Download, at the far right of the bar of steps: the newest deck. Nothing to take until the deck is made (Make the deck, in the chat), and the button says so."""
+    path = newest_deck(session_state)
+    data = b""
+    if path:
+        with open(path, "rb") as fh:
+            data = fh.read()
+    st.download_button("Download", data, file_name=os.path.basename(path) if path else "deck.pptx", key="ws_bar_download", use_container_width=True, disabled=not path,
+                       mime="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                       help="The deck made last, as it was made. Make the deck first (the button in the chat) if this is greyed out, or after a change to a comment." if not path
+                       else "The deck made last: " + os.path.basename(path))
+
+
 def _chat(work: Any, accounts: List[str], current: str, session_state: Any, height: int = GRID_CHAT_HEIGHT) -> None:
     """The one chat room of step 3, under the comment: the messages in a box that scrolls, a card for each reading the agent proposed (any
     account), one line to type in. It stays as the person moves between accounts. `current` is the account that is open, always known, and
@@ -1073,8 +1104,7 @@ def _show_support_tables(tables: List[Dict[str, Any]], refs: Any, height: int) -
             st.caption(f"**{t['title'] or 'Table ' + str(t['id'])}** · {t['where']} · adjusted basis: {t['check']}{dated}")
             _show(frame.style.format({c: _wan for c in t["money"]}, na_rep=""), min(TABLE_ROW * (len(frame) + 2), 330), hide_index=True)
         if refs is not None:
-            with st.expander("Refs of the figures (to cite in the chat)", expanded=False):
-                _show(refs, 260, hide_index=True)
+            bottom.expander("Refs of the figures (to cite in the chat)", lambda: _show(refs, 260, hide_index=True))
 
 
 def _original(work: Any, key: str, d: Dict[str, Any], height: int, session_state: Any) -> int:
@@ -1174,7 +1204,7 @@ def _issues(work: Any, key: str, found: List[Any], notes: List[str], session_sta
         + ([f"{len(review)} to review"] if review else []) + ([f"{len(notes)} note{'s' if len(notes) != 1 else ''} to check"] if notes else [])
     label = ("🔴 " if blocked else "⚠ " if refused or review else "ℹ ") + (" · ".join(counted) if counted else "What the agent looked at")
     from ..agent.chat_lookup import rejection_text
-    with st.expander(label, expanded=False):
+    def draw() -> None:
         for show, lines in ((st.error, blocked), (st.warning, review)):
             if lines:
                 show("\n".join(f"- {m}" for m in lines[:4]) + (f"\n- … and {len(lines) - 4} more" if len(lines) > 4 else ""))
@@ -1185,6 +1215,7 @@ def _issues(work: Any, key: str, found: List[Any], notes: List[str], session_sta
         for text in quiet:
             st.caption(text)
         _dismiss_controls(work, key, counting, dismissed)
+    bottom.expander(label, draw)                    # at the end of the page (2026-12-17, the owner: every closed box goes to the bottom)
 
 
 def _dismissals_of(session_state: Any, key: str) -> Any:
@@ -1253,13 +1284,14 @@ def _deck_wide(work: Any, session_state: Any, accounts: List[str]) -> None:
         return                      # nothing here a person can set aside: the page keeps its owner's rule of no line about the deck as a whole (2026-12-09)
     blocked = any(f.get("severity") == "blocked" for f in wide)
     label = ("🔴 " if blocked else "⚠ ") + (f"{len(wide)} about the deck as a whole" if wide else "Dismissed, about the deck as a whole")
-    with st.expander(label, expanded=False):
+    def draw() -> None:
         for f in wide[:6]:
             (st.error if f.get("severity") == "blocked" else st.warning)(f"{(str(f['account']) + ' · ') if f.get('account') else ''}{f.get('code')}: {f.get('message')}")
         if len(wide) > 6:
             st.caption(f"… and {len(wide) - 6} more")
         _dismiss_controls(work, "", [Finding(str(f["code"]), str(f["severity"]), str(f["message"]), str(f.get("account") or "")) for f in wide
                                      if can_dismiss(Finding(str(f["code"]), str(f["severity"]), str(f["message"]), str(f.get("account") or "")))], gone)
+    bottom.expander(label, draw)
 
 
 def _tab_grid(work: Any, key: str, accounts: List[str], current: str, session_state: Any, found: Optional[List[Any]] = None,
@@ -1463,9 +1495,9 @@ def _step_supporting(survey: Any) -> None:
     unseen = len(live) - len(worked)
     if unseen > 0:
         st.caption(f"{unseen} of the {len(live)} lines were not looked at beyond their tab: the agent judged them ordinary.")
-    with st.expander(f"Every step in order ({len(steps)})"):
-        st.dataframe([{"Step": t["step"], "Did": t["node"], "Line": t.get("line") or "", "What": str(t.get("did") or "")[:90], "Result": str(t.get("gate") or "")[:120],
-                       "Saw / kept": str(t.get("seen") or "")[:140]} for t in steps], use_container_width=True, hide_index=True, height=min(640, 42 + 35 * len(steps)))
+    bottom.expander(f"Every step in order ({len(steps)})", lambda: st.dataframe(
+        [{"Step": t["step"], "Did": t["node"], "Line": t.get("line") or "", "What": str(t.get("did") or "")[:90], "Result": str(t.get("gate") or "")[:120],
+          "Saw / kept": str(t.get("seen") or "")[:140]} for t in steps], use_container_width=True, hide_index=True, height=min(640, 42 + 35 * len(steps))))
 
 
 
@@ -1568,9 +1600,9 @@ def _step_bindings(work: Any, book: Any, session_state: Any) -> None:
             st.dataframe(view, use_container_width=True, height=min(TABLE_HEIGHT, 42 + 35 * (b.region[1] - b.region[0] + 11)))
     steps = [t for t in book.trail if t.get("phase") in ("survey", "bind", "person")]
     if steps:
-        with st.expander(f"Every step in order ({len(steps)})"):
-            st.dataframe([{"Step": t.get("step"), "Did": t.get("node"), "Line": t.get("line") or "", "What": str(t.get("did") or "")[:90],
-                           "Result": str(t.get("gate") or "")[:140]} for t in steps], use_container_width=True, hide_index=True)
+        bottom.expander(f"Every step in order ({len(steps)})", lambda: st.dataframe(
+            [{"Step": t.get("step"), "Did": t.get("node"), "Line": t.get("line") or "", "What": str(t.get("did") or "")[:90],
+              "Result": str(t.get("gate") or "")[:140]} for t in steps], use_container_width=True, hide_index=True))
 
 _SEVERITY_ICON = {"high": "🔴", "medium": "🟠", "low": "🟡"}
 
@@ -1617,7 +1649,7 @@ def _step_findings(work: Any, session_state: Any) -> None:
     """Step 4: the agent starts from the Financials and goes where it decides to (opens an account, searches the workbook, works a ratio out), as a buyer's
     adviser would, and writes what is worth digging into. The steps that matter appear as it takes them; Python works each figure out again."""
     from .jobs import current_job, findings_target, running_job, start_job, work_identity
-    from .jobs_view import collect_findings, render_activity
+    from .jobs_view import collect_findings
     book = work.state
     stored = _findings_of(book)
     top = st.columns([5, 2])
@@ -1645,7 +1677,7 @@ def _step_findings(work: Any, session_state: Any) -> None:
     if job is not None:
         if collect_findings(session_state, work, job):
             book, stored = work.state, _findings_of(work.state)
-        render_activity(job, "Key findings activity", on_finish=lambda: collect_findings(session_state, work, job))
+        _activity_box(job, work, session_state)
     elif busy:
         st.info("Another workspace run is still active. Wait for it to finish before starting the investigation.")
     if session_state.get("ws_findings_error"):
@@ -1673,11 +1705,9 @@ def _step_findings(work: Any, session_state: Any) -> None:
                 st.caption("Ask management · " + finding["ask"])
     steps = stored["result"].get("steps") or []
     if steps:
-        with st.expander(f"What the agent looked at ({len(steps)} steps)"):
-            st.markdown("\n".join(f"- {t['text']}" for t in steps))
+        bottom.expander(f"What the agent looked at ({len(steps)} steps)", lambda: st.markdown("\n".join(f"- {t['text']}" for t in steps)))
     if stored["result"].get("panel"):
-        with st.expander("What Python worked out first (the agent starts from this)"):
-            st.text(stored["result"]["panel"])
+        bottom.expander("What Python worked out first (the agent starts from this)", lambda: st.text(stored["result"]["panel"]))
 
 
 def bare_page(session_state: Any) -> bool:
@@ -1687,6 +1717,18 @@ def bare_page(session_state: Any) -> bool:
 
 
 def render_workspace(session_state: Any, factory: Optional[Callable[[Any], Any]] = None) -> None:
+    """The page of a single file. Every closed box on it (what is wrong with an account, the refs of the figures, the steps, the run's activity) is drawn last, full width, under
+    everything else (bottom.py, 2026-12-17, the owner); a rerun asked for in the middle of the page leaves none of them drawn, and the next run starts again."""
+    bottom.start(session_state)
+    try:
+        _render_workspace(session_state, factory)
+    except BaseException:                                                   # noqa: BLE001 -- a rerun (st.rerun) is an exception too: nothing is left queued for another view
+        session_state[bottom.KEY] = None
+        raise
+    bottom.flush(session_state)
+
+
+def _render_workspace(session_state: Any, factory: Optional[Callable[[Any], Any]] = None) -> None:
     if not session_state.get("temp_path") or not os.path.exists(str(session_state.get("temp_path"))):
         return
     if writing_all(session_state):
@@ -1713,7 +1755,7 @@ def render_workspace(session_state: Any, factory: Optional[Callable[[Any], Any]]
         return
 
     from .jobs import current_job, running_job
-    from .jobs_view import collect_findings, render_activity
+    from .jobs_view import collect_findings
     findings_job = current_job(session_state, "findings")
     if findings_job is not None:
         collect_findings(session_state, work, findings_job)
@@ -1729,9 +1771,13 @@ def render_workspace(session_state: Any, factory: Optional[Callable[[Any], Any]]
         if session_state.get("ws_step") not in STEPS:
             session_state["ws_step"] = "3"
         st.markdown(_TABS_CSS + "</style>", unsafe_allow_html=True)
-        st.radio("Step", list(STEPS), horizontal=True, key="ws_step", label_visibility="collapsed", format_func=lambda k: STEPS[k])
+        steps_bar, download_slot = st.columns([6, 1])           # the owner, 2026-12-17: the newest deck can be taken from the far right of the bar, whatever step is open
+        with steps_bar:
+            st.radio("Step", list(STEPS), horizontal=True, key="ws_step", label_visibility="collapsed", format_func=lambda k: STEPS[k])
+        with download_slot:
+            _bar_download(session_state)
         if findings_job is not None and session_state["ws_step"] != "4":
-            render_activity(findings_job, "Key findings activity", on_finish=lambda: collect_findings(session_state, work, findings_job))
+            _activity_box(findings_job, work, session_state)
         if session_state["ws_step"] in ("1", "2"):
             survey = _survey_of(work, session_state)
             from .evidence_view import financials, run_events, supporting

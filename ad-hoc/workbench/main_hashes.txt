@@ -136,7 +136,7 @@ af78c5a2d4947a16  ad-hoc/workbench/test_label_normalization.py
 2fce742d84a57e7f  ad-hoc/workbench/test_prove_red.py
 0e86b830e607f0f6  ad-hoc/workbench/test_public_config.py
 712447a40bae3483  ad-hoc/workbench/test_reconciliation_selection.py
-a4d9b37ae2632d56  ad-hoc/workbench/test_review_flow.py
+79f93596e1a45fa5  ad-hoc/workbench/test_review_flow.py
 4489b115889d06fe  ad-hoc/workbench/test_routing.py
 4d17c758feb62328  ad-hoc/workbench/test_same_tab_support.py
 10b7e3e3bd651f8c  ad-hoc/workbench/test_score_review.py
@@ -149,6 +149,7 @@ a185a105d420b1a7  ad-hoc/workbench/test_static_names.py
 b4297be5d783cf36  ad-hoc/workbench/test_summary_budget.py
 af9a68824ad21a54  ad-hoc/workbench/test_tab_context.py
 e019b0fefebc400e  ad-hoc/workbench/test_text_transfer.py
+bab5f147d82cef04  ad-hoc/workbench/test_ui_bottom.py
 aeb8855218ccbc60  ad-hoc/workbench/test_ui_jobs.py
 1445790a8b9870df  ad-hoc/workbench/test_variants_build.py
 ab90ac3911c06418  ad-hoc/workbench/test_verifier_corpus.py
@@ -242,13 +243,14 @@ dca9057cb84bc7b0  fdd_utils/ui/__init__.py
 14c7f1cd40fa18ba  fdd_utils/ui/agent_panel.py
 3ea8b134b4b8bea2  fdd_utils/ui/agent_run.py
 567b2a8c770e1415  fdd_utils/ui/ai_panel.py
+0007978dd90b7831  fdd_utils/ui/bottom.py
 e4c97ed3eb9acf1f  fdd_utils/ui/bridge_view.py
-9b406d44351f5a51  fdd_utils/ui/evidence_view.py
+cabb8da4dfa2386e  fdd_utils/ui/evidence_view.py
 510e24249bf80390  fdd_utils/ui/jobs.py
 527b6bd16f9b0898  fdd_utils/ui/jobs_view.py
 ac334b7b9f9acd67  fdd_utils/ui/pptx_export.py
 db03b72f649c4f25  fdd_utils/ui/processed.py
-b5f9ccc9c4e9d735  fdd_utils/ui/review_flow.py
+f25215ed42343e53  fdd_utils/ui/review_flow.py
 4120c7b70354d16d  fdd_utils/ui/sidebar.py
 88840a64f2d9883e  fdd_utils/ui/state.py
 34ba070ccd213c27  fdd_utils/ui/views.py

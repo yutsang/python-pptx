@@ -608,7 +608,23 @@ class Comments(unittest.TestCase):
         self.assertEqual((last["role"], last["deck"]), ("assistant", path), "the agent says the deck is written, in its own window, with the file to take")
         self.assertTrue(last["text"].startswith("I've made the deck"), last["text"])
         self.assertEqual([e.value for e in at.error], [], "no red box: a draft is a message, and the person may take it and correct it in PowerPoint")
-        self.assertEqual(len(at.get("download_button")), 1, "the deck can be downloaded from the agent's window")
+        buttons = at.get("download_button")
+        self.assertEqual(len(buttons), 2, "the deck can be downloaded from the agent's window and from the right end of the bar of steps")
+        self.assertEqual([b.proto.disabled for b in buttons if b.proto.label == "Download"], [False], "the bar's Download is live once a deck was made")
+
+    def test_a_closed_box_is_the_last_thing_on_the_page_and_the_bar_has_its_download(self):
+        """2026-12-17, the owner: "all the collapsed boxes at the bottom of the page", and a Download at the right end of the bar of steps. The boxes of the Supporting step (same-tab
+        evidence, the line's recorded activity) are made inside the step; they are drawn at the end, full width, under the chat and everything else. An open box is the step's own content."""
+        at = self.run_app(step="2")
+        self.assertFalse(at.exception, at.exception)
+        closed = [e.label for e in at.expander if not e.proto.expanded]
+        self.assertTrue(closed, "the Supporting step has closed boxes in this book")
+        top = [(c.type, getattr(c, "label", "")) for c in at.main.children.values()]
+        first = min(i for i, (kind, label) in enumerate(top) if kind == "expander" and label in closed)
+        self.assertEqual([label for kind, label in top[first:] if kind != "expander"], [], "nothing is drawn under the first closed box but boxes")
+        self.assertEqual([label for kind, label in top[first:] if kind == "expander" and label not in closed], [], "an open box stays up with the step's content")
+        self.assertEqual(sorted(label for kind, label in top if kind == "expander" and label in closed), sorted(closed), "every closed box is on the page's own level, not inside a column or a tab")
+        self.assertEqual([(b.proto.label, b.proto.disabled) for b in at.get("download_button") if b.proto.label == "Download"], [("Download", True)], "greyed out until a deck was made")
 
     def test_a_statement_in_a_tab_is_an_edit_and_a_question_is_asked(self):
         from unittest import mock
