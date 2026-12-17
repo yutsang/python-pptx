@@ -50,6 +50,19 @@ def one_amount(contract):
     return qoe_claims(contract)[:1]
 
 
+def book_read_again(work):
+    """A fresh session on the SAME workbook file (what SourceSession.load gives when a saved session is opened): the same bytes, so the same source version. (The tests used to write a second
+    workbook, whose bytes differ when the clock crosses a second between the two: openpyxl stamps the file, and the version with it. They failed one run in three.)"""
+    from test_agent_workflow import OTHER
+    from test_book import build_contract
+    from test_workspace import session_on
+    fresh = session_on(work.source.workbook_path)
+    other = build_contract(account=OTHER)
+    other.binding = fresh.binding.to_dict()
+    fresh.contracts[OTHER] = other
+    return fresh
+
+
 def sidecar_of(path):
     return json.load(open(D.sidecar_path(path), encoding="utf-8"))
 
@@ -181,8 +194,7 @@ class EvidenceKept(Run):
         self.assertIn("bridge_lookups", saved["bridges"], "what the pages looked up is kept with the file")
         self.assertTrue(saved["bridges"]["bridge_asked"]["__QoE__"]["ok"])
         # the same workbook, read again: a fresh session on the same bytes (what SourceSession.load gives), with the box ticked as the file says
-        from test_book import two_account_work
-        fresh = two_account_work(script, config=work.config).source
+        fresh = book_read_again(work)
         self.assertEqual(fresh.source_version, work.source.source_version, "the same bytes: the same reading")
         fresh.bridge_located = B.Located(bridges={"QoE": bridge(), "NAV": nav_bridge()})
         fresh.load_params = {"workbook": fresh.workbook_path}
@@ -347,6 +359,14 @@ class WhereAnAmountIsWrittenElsewhere(Run):
         work = self.session_with_digest(digest_with("AR2", "*Tenant A", 40))
         self.assertEqual(NQ.amount_leads(work.source, "QoE", "Cut-off accruals"), [], "its amounts (50, 20, 5) are nowhere")
 
+    def test_a_cell_that_is_only_near_the_amount_is_not_a_lead(self):
+        """grep reads a 万元 cell of 3 as anything from 25,000 to 35,000 yuan (a figure rounded in a table), so it "found" the item of 25,000 and filed an unrelated row for it. Two cells hold the
+        same amount when the cell scaled is the amount to the yuan."""
+        work = self.session_with_digest(digest_with("AR2", "*Tenant A", 3))
+        self.assertEqual(NQ.amount_leads(work.source, "QoE", "Non-recurring revenue"), [], "3 万元 is 30,000 yuan, not the item's 25,000")
+        work = self.session_with_digest(digest_with("AR2", "*Tenant A", 2.5))
+        self.assertEqual([x["where"] for x in NQ.amount_leads(work.source, "QoE", "Non-recurring revenue")], ["AR2!C6"], "2.5 万元 is the item's 25,000 exactly")
+
     def test_python_searches_for_the_name_of_that_row_too_and_this_costs_the_writer_no_lookup(self):
         """Nine items, nine searches by name and one by the row's name: more than the eight lookups a page has. The writer then still has all its eight (its own search finds AR!A9)."""
         from test_nav_qoe_write import P23, P24, P25
@@ -413,6 +433,175 @@ class AReasonThatSaysTheItemsNameAgain(unittest.TestCase):
         self.assertEqual(list(placed), ["Impairment of receivables"], "the same words on another tab are the databook's own record of the item")
         _kept, _k, placed, _s = self.place({"sheet": "QoE", "address": "B30", "text": "Note 1: the tenant has not paid since 2023 and the receivable is written off"})
         self.assertEqual(list(placed), ["Impairment of receivables"], "a footnote of the table's own tab is the databook's word")
+
+
+#: the row of another tab that holds the amount of "Impairment of receivables" (40 in 千元 in the 2023 column) and two figures of its own in the next columns (nothing else in the book is 7 or 3)
+TRACE_DIGEST = {"sheets": {"AR2": {"cells": {"r": [5, 5, 5], "c": [2, 3, 4], "v": [40.0, 7.0, 3.0], "block": [0, 0, 0]}, "row_labels": {"5": "*Tenant A"}, "col_labels": {}, "texts": []}}}
+TRACE_ROW = "同一金额也写在AR2表“*Tenant A”一行：2023年12月31日为4.0万元，2024年12月31日为0.7万元，2025年10月31日为0.3万元"
+
+
+def fake_stage_columns(source, sheet):
+    """What explore.stage_columns reads from the frame of a tab with a stage row and a date row: the three columns of the row above are the three periods of the page."""
+    from test_nav_qoe_write import P23
+    return {"sheet": sheet, "blocks": [{"stage_row": 0, "date_row": 0, "columns": [{"col": c, "stage": "Indicative adjusted", "period": p} for c, p in ((2, P23), (3, P24), (4, P25))]}]}
+
+
+def the_traced_row(sentence=TRACE_ROW, periods=None):
+    """The writer that, with no note to cite, says where the amount of the first item is also written: it cites the cells Python filed for it."""
+    from test_nav_qoe_write import P23
+
+    def plan(contract):
+        refs = [f["ref"] for f in sorted(contract.facts, key=lambda f: f["period"]) if f.get("trace") == "Impairment of receivables"]
+        return [{"kind": "amount", "periods": periods or [P23, P24, P25], "cites": refs, "text": sentence}] if refs else []
+    return plan
+
+
+@unittest.skipUnless(TEMPLATE.exists(), "the real template is not in the repo; the deck is exported with it")
+class AnAmountTracedAcrossTheTabs(Run):
+    """2026-12-17, the owner: the agent traces the source across the tabs and writes what it found, with a note or without. The amount of an item that is written in another tab is a row of that
+    tab filed on the page's contract as cells the verifier holds a sentence to; the sentence says where the amount is also written, and the page puts it under the item."""
+
+    def setUp(self):
+        super().setUp()
+        from fdd_utils.agent import explore as X
+        patch = mock.patch.object(X, "stage_columns", fake_stage_columns)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def run_traced(self, plan, agent=None, digest=TRACE_DIGEST):
+        script = Script(plan, nav_claims, look=LOOK)
+        result, work = self.run_book(script, agent=agent or PYTHON, before=lambda w: setattr(w.source, "digest", digest))
+        return script, result, work
+
+    def item_line(self, result):
+        return next((l for l in self.qoe_text(self.pages(result)).splitlines() if l.startswith("1. Impairment of receivables")), "")
+
+    def test_the_row_of_the_other_tab_is_filed_as_cells_the_writer_is_shown_and_may_cite(self):
+        script, _result, work = self.run_traced(the_traced_row())
+        filed = NQ.traces_of(work.source, "__QoE__")
+        self.assertEqual(list(filed), ["Impairment of receivables"], "only the item whose amount is written in another tab")
+        self.assertEqual([(r["where"], r["row_label"], len(r["refs"])) for r in filed["Impairment of receivables"]], [("AR2!C6:E6", "*Tenant A", 3)])
+        facts = [f for f in work.source.contracts["__QoE__"].facts if f.get("trace")]
+        self.assertEqual([(f["period"], f["value"], f["tie"], f["basis"]) for f in facts],
+                         [("2023-12-31", 40000.0, "not_comparable", "located_support"), ("2024-12-31", 7000.0, "not_comparable", "located_support"), ("2025-10-31", 3000.0, "not_comparable", "located_support")],
+                         "the cells are read from the digest by Python, in yuan")
+        shown = [t for t in script.views["__QoE__"].get("supporting_tables") or [] if t.get("found_for")]
+        self.assertEqual([t["found_for"] for t in shown], ["Impairment of receivables"], "the writer's evidence has the row, said to be found for that item")
+        self.assertIn("not why it is there", shown[0]["write"])
+        self.assertEqual([r["line"] for r in shown[0]["rows"]], ["*Tenant A"])
+        gap = next(g for g in NQ.page_gaps(work.source, "__QoE__") if g["need"].endswith("Impairment of receivables"))
+        self.assertIn("filed in EVIDENCE's supporting_tables", gap["label"])
+
+    def test_with_no_note_the_item_says_where_its_amount_is_also_written_and_the_delivery_says_so(self):
+        script, result, work = self.run_traced(the_traced_row())
+        line = self.item_line(result)
+        self.assertIn("AR2表“*Tenant A”一行", line, "the item has the tab and the row under it")
+        self.assertNotIn("待补充", line)
+        finding = next(f for f in result.delivery["findings"] if f["code"] == "BRIDGE_SOURCES_TRACED" and "QoE" in f["message"])
+        self.assertIn("Impairment of receivables (AR2!C6:E6)", finding["message"])
+        self.assertNotIn("BRIDGE_CAUSES_FOUND", [f["code"] for f in result.delivery["findings"] if "QoE" in f["message"]], "it is a source, not a reason: the delivery does not call it one")
+        record = NQ.research_record(work.source)["QoE"]
+        self.assertEqual(sidecar_of(result.deck_path)["bridge_research"]["QoE"]["items"][0]["traced"][0]["where"], "AR2!C6:E6", "and the sidecar the company reads has it")
+        item = next(i for i in record["items"] if i["item"] == "Impairment of receivables")
+        self.assertEqual(item["status"], "traced")
+        self.assertEqual(item["cell"], "AR2!C6:E6")
+        self.assertEqual(item["traced"], [{"where": "AR2!C6:E6", "row_label": "*Tenant A", "written": True}])
+        other = next(i for i in record["items"] if i["item"] == "Cut-off accruals")
+        self.assertNotIn("traced", other)
+        self.assertNotEqual(other["status"], "traced")
+
+    def test_a_figure_the_cells_do_not_have_is_refused_and_the_item_is_still_to_be_added(self):
+        wrong = TRACE_ROW.replace("0.7万元", "0.9万元")
+        script, result, work = self.run_traced(the_traced_row(wrong))
+        line = self.item_line(result)
+        self.assertNotIn("0.9万元", line)
+        self.assertNotIn("AR2表", line)
+        finding = next(f for f in result.delivery["findings"] if f["code"] == "BRIDGE_SOURCES_TRACED" and "QoE" in f["message"])
+        self.assertIn("none was written under its item", finding["message"])
+        self.assertIn("not written: Impairment of receivables (AR2!C6:E6)", finding["message"])
+        record = NQ.research_record(work.source)["QoE"]
+        item = next(i for i in record["items"] if i["item"] == "Impairment of receivables")
+        self.assertEqual(item["traced"], [{"where": "AR2!C6:E6", "row_label": "*Tenant A", "written": False}], "the row was found and filed; the sentence about it did not pass")
+        self.assertNotEqual(item["status"], "traced")
+
+    def test_a_second_write_and_a_session_opened_again_keep_the_source_line_and_ask_nobody(self):
+        script, first, work = self.run_traced(the_traced_row())
+        before = list(script.asked)
+        refs_before = NQ.traces_of(work.source, "__QoE__")
+        NQ.write(work)                                                        # the page's contract is built again
+        self.assertEqual(script.asked, before, "zero extra model calls")
+        self.assertEqual(NQ.traces_of(work.source, "__QoE__"), refs_before, "the same cells under the same refs")
+        second = work.export(out_path=os.path.join(self.dir, "again.pptx"), first_generation=True)["data"]
+        slides = [texts_of(s) for s in Presentation(second["path"]).slides]
+        self.assertIn("AR2表“*Tenant A”一行", self.qoe_text(slides))
+        self.assertEqual(script.asked, before)
+        path = os.path.join(self.dir, "s.agent-session.json")
+        work.save(path)
+        fresh = book_read_again(work)
+        fresh.bridge_located = B.Located(bridges={"QoE": bridge(), "NAV": nav_bridge()})
+        fresh.digest = TRACE_DIGEST
+        fresh.load_params = {"workbook": fresh.workbook_path}
+        with mock.patch.object(SourceSession, "load", classmethod(lambda cls, **_k: fresh)):
+            reopened = W.WorkSession.open(fresh.workbook_path, session_path=path, model=script, model_name="m")
+        script.work = reopened
+        out = reopened.export(out_path=os.path.join(self.dir, "reopened.pptx"), first_generation=True)["data"]
+        slides = [texts_of(s) for s in Presentation(out["path"]).slides]
+        self.assertIn("AR2表“*Tenant A”一行", self.qoe_text(slides), "the offline export has the source line too")
+        self.assertEqual(script.asked, before, "and asked nobody")
+
+    def test_a_run_with_the_research_off_files_nothing(self):
+        _script, _result, work = self.run_traced(the_traced_row(), agent=dict(PYTHON, nav_qoe_research=False))
+        self.assertEqual(NQ.traces_of(work.source, "__QoE__"), {})
+        self.assertFalse([f for f in work.source.contracts["__QoE__"].facts if f.get("trace")])
+
+    def test_a_row_found_by_two_of_an_item_s_amounts_is_filed_once_and_a_row_with_no_period_is_not_filed(self):
+        import copy
+        two = copy.deepcopy(TRACE_DIGEST)
+        two["sheets"]["AR2"]["cells"]["v"] = [40.0, 5.0, 3.0]                  # 40 (2023) and 5 (2025) are both amounts of the item
+        script, _result, work = self.run_traced(the_traced_row(), digest=two)
+        rows = NQ.traces_of(work.source, "__QoE__")["Impairment of receivables"]
+        self.assertEqual(len(rows), 1, "the same row, found twice, is one table of cells")
+        with mock.patch("fdd_utils.agent.explore.stage_columns", lambda source, sheet: {"sheet": sheet, "blocks": []}):
+            work.source.text_cache.clear()
+            self.assertEqual(NQ.file_traces(work.source, "QoE", work.source.contracts["__QoE__"]), 0, "a tab whose columns have no period says nothing the page can hold a sentence to")
+
+
+class ATraceOnlyBelongsToItsItem(unittest.TestCase):
+    """place_causes puts a sentence under the item whose traced cells it cites, whether it begins with the item's name or not, and never under another item or on a sentence that cites cells of two."""
+
+    def contract_with_traces(self):
+        from fdd_utils.ai import bridge_contract as BC
+        b = bridge()
+        contract = BC.build_bridge_contract(b, "QoE")
+        last = max(int(f["ref"][1:]) for f in contract.facts)
+        for n, item in enumerate(("Impairment of receivables", "Cut-off accruals"), 1):
+            contract.facts.append({"id": f"t{n}", "ref": f"F{last + n}", "account": contract.account, "period": P24, "basis": "located_support", "role": "supporting", "line": "*Tenant A",
+                                   "value": 1.0, "unit": "yuan", "sheet": "AR2", "table": f"t{n}", "where": f"AR2!C{n}", "trace": item})
+        return contract, b
+
+    def place(self, sentence, refs, sort="amount"):
+        contract, b = self.contract_with_traces()
+
+        class Session:
+            language, include_bridges, workspace = "Eng", True, None
+            bridge_located = type("L", (), {"bridges": {"QoE": b}, "candidates": [], "ambiguous": {}})()
+            workbook_path = ""
+        return NQ.place_causes(Session(), "QoE", [sentence], [sort], {sentence: []}, contract, skip=0, cites={sentence: refs}), contract
+
+    def test_the_sentence_goes_under_the_item_its_cells_were_found_for(self):
+        (kept, _k, placed, sources), contract = self.place("The amount is also written in the AR2 tab, row *Tenant A", ["F" + str(max(int(f["ref"][1:]) for f in self.contract_with_traces()[0].facts) - 1)])
+        self.assertEqual(list(placed), ["Impairment of receivables"])
+        self.assertEqual(kept, [])
+        self.assertEqual(sources, {"Impairment of receivables": "AR2!C1"})
+
+    def test_a_name_in_front_is_cut_and_cells_of_two_items_or_none_place_nothing(self):
+        last = max(int(f["ref"][1:]) for f in self.contract_with_traces()[0].facts)
+        (_kept, _k, placed, _s), _c = self.place("Impairment of receivables: also written in the AR2 tab, row *Tenant A", [f"F{last - 1}"])
+        self.assertEqual(placed, {"Impairment of receivables": "also written in the AR2 tab, row *Tenant A"})
+        (kept, _k, placed, _s), _c = self.place("also written in two tabs", [f"F{last - 1}", f"F{last}"])
+        self.assertEqual((placed, len(kept)), ({}, 1), "cells found for two items belong to neither")
+        (kept, _k, placed, _s), _c = self.place("something else", [])
+        self.assertEqual((placed, len(kept)), ({}, 1))
 
 
 if __name__ == "__main__":

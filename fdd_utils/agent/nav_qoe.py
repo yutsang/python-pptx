@@ -19,6 +19,18 @@ KINDS = ("QoE", "NAV")
 ACCOUNT_OF = {"QoE": "__QoE__", "NAV": "__NAV__"}
 #: what the writer is told about a page, by language: the table's structure and the order of the paragraph. No figure and no client's word (the figures are the
 #: table's, and what lies beyond it is not said unless a note of the evidence says it).
+#: added to the writer's brief of the research pages (2026-12-17, the owner: with no note the agent still traces the source across the tabs and writes it, as far as the databook goes)
+_TRACE = {
+    "Chi": ("项目的金额也可能写在databook其他tab的某一行：证据的supporting_tables里标题为found for '项目名称'的表，就是Python按该项目的金额找到的那一行（where是它的位置，每一列是一个期间的金额）。"
+            "没有note说明原因时，可以为这样的项目另写一句来源说明：说明该项目的金额同时写在哪个tab、那一行的名称（照databook原样写）和各期的金额（每个金额紧跟它自己的期间），kind写amount，"
+            "cites引用那张表的ref，不写cause_cites；只写这一行在哪里、写了什么，不写它为什么在那里，也不推测它与该项目是什么关系（同一个数字也可能只是巧合）；这句不要以项目的名称开头。"),
+    "Eng": ("The amount of an item may also be written in a row of another tab: a table of EVIDENCE's supporting_tables titled found for '<the item>' is the row Python found by that item's amount "
+            "(`where` is its place, each column is a period's amount). When no note gives an item's reason, you may write one more sentence for it that says where its source is: that its amount "
+            "is also written in that tab, the row's name as the databook writes it, and the row's amount for each period (each amount right after its own period), with kind amount, the refs of that "
+            "table in cites and no cause_cites; say only where the row is and what it holds, never why it is there or what it has to do with the item (the same number can be a coincidence); "
+            "the sentence does not begin with the item's name."),
+}
+
 _BRIEF = {
     "Chi": {
         "QoE": ("这是盈利质量分析（QoE）页的评论，表格已在页面上，数字全部来自databook里的那张表。表的结构：从报告的EBITDA出发，加上管理层判断的各项调整，得到调整后的EBITDA，"
@@ -176,6 +188,8 @@ def prepare(work: Any, guidance: Optional[Dict[str, str]] = None) -> List[str]:
         old = session.contracts.get(account)
         contract = BC.build_bridge_contract(bridge, kind, binding=binding.to_dict() if hasattr(binding, "to_dict") else binding, remarks=str(remarks.get(account) or ""))
         session.contracts[account] = contract
+        if research_of(session):
+            file_traces(session, kind, contract)                   # before the draft is bound again: its cites of these cells keep their refs
         _carry_evidence(work, session, account, old, contract)
         if not blocked_reason(contract):
             keys.append(account)
@@ -226,9 +240,10 @@ def request_for(kind: str, language: str, yi_from: float = 0, research: bool = F
     `yi_from` (agent.nav_qoe_yi_from) the Chinese brief also says where 亿元 begins."""
     lang = "Chi" if str(language or "").strip() in ("Chi", "Chn", "chinese", "Chinese", "zh") else "Eng"
     text = _BRIEF[lang]
+    trace = _TRACE[lang]
     if causes_only:
-        return f"{text['causes'].format(page=text['page'][kind])}{text['rule']}{text['yi'] if yi_from else ''}"
-    return f"{text[kind]}{text['rule']}{text['research'] if research else ''}{text['yi'] if yi_from else ''}"
+        return f"{text['causes'].format(page=text['page'][kind])}{trace}{text['rule']}{text['yi'] if yi_from else ''}"
+    return f"{text[kind]}{text['rule']}{(text['research'] + trace) if research else ''}{text['yi'] if yi_from else ''}"
 
 
 def research_of(session: Any) -> bool:
@@ -283,12 +298,16 @@ def amount_leads(session: Any, kind: str, lead: str) -> List[Dict[str, str]]:
                 if amount < X.MIN_NUMBER:
                     continue
                 result = X.grep(session, number=amount, unit="yuan", max_hits=LEAD_COINCIDENCE + 4)
-                hits = [h for h in result["hits"] if h["sheet"] != getattr(bridge, "sheet", "")]
+                # grep tolerates half a unit of the cell's scale (a 万元 cell of 3 is 25,000 to 35,000 yuan): right for finding a figure rounded in a table, wrong for saying that two cells hold the same
+                # amount, which a lead and the cells filed from it (file_traces) say. The cell scaled is the amount to the yuan (or 0.05%), or it is another figure.
+                hits = [h for h in result["hits"] if h["sheet"] != getattr(bridge, "sheet", "")
+                        and abs(abs(float(h["value"]) * float(h["scale"])) - amount) <= max(1.0, amount * 0.0005)]
                 if hits and not result["truncated"] and len(hits) <= LEAD_COINCIDENCE:
                     found.append((len(hits), hits))
             for _n, hits in sorted(found, key=lambda x: x[0]):
                 for h in hits:
-                    entry = {"where": f"{h['sheet']}!{h['cell']}", "sheet": h["sheet"], "cell": h["cell"], "row_label": str(h.get("row_label") or ""), "period": str(h.get("period") or "")}
+                    entry = {"where": f"{h['sheet']}!{h['cell']}", "sheet": h["sheet"], "cell": h["cell"], "row_label": str(h.get("row_label") or ""), "period": str(h.get("period") or ""),
+                             "row": h.get("row"), "scale": h.get("scale") or 1.0, "stage": h.get("stage")}
                     if entry["row_label"] and entry["where"] not in {x["where"] for x in out}:
                         out.append(entry)
             out = out[:LEAD_PER_ITEM]
@@ -296,6 +315,71 @@ def amount_leads(session: Any, kind: str, lead: str) -> List[Dict[str, str]]:
         out = []
     if cache is not None:
         cache[key] = out
+    return out
+
+
+def file_traces(session: Any, kind: str, contract: Any) -> int:
+    """File, on the page's contract, the cells where the amount of an item is also written (`amount_leads`): the whole row of the other tab across its periods, as facts of the evidence
+    (basis located_support, role supporting, tie not_comparable, `trace` = the item), so that a sentence can cite where an item's figure comes from and the verifier holds it to the cell. 2026-12-17,
+    the owner: where no note gives a reason the agent still does what it can, which is to trace the source across the tabs and write it. Python reads the row and holds every figure; the cells it
+    files say nothing of why (the same number can be a coincidence), and the sentence the writer builds on them says where the amount is also written and what the row is called, not a reason.
+    Only periods the page has, only items the databook gives no reason for, only another tab than the page's. The refs follow the ones the contract has, in the order of the table's items, so
+    the same workbook gives the same refs when the contract is built again. Filed again from scratch at each call. Returns how many items got a trace."""
+    from ..ai import evidence_contract as ec
+    from ..pptx.bridge_slides import item_schedule
+    from . import explore as X
+    bridge = (getattr(ensure_bridges(session), "bridges", None) or {}).get(kind)
+    contract.facts[:] = [f for f in contract.facts if not f.get("trace")]
+    if bridge is None or not getattr(session_of(session), "digest", None):
+        return 0
+    account = ACCOUNT_OF[kind]
+    taken = {f["id"] for f in contract.facts}
+    last = max((int(f["ref"][1:]) for f in contract.facts if str(f.get("ref") or "")[1:].isdigit()), default=len(contract.facts))
+    items, tables = 0, 0
+    for part in item_schedule(bridge, str(getattr(session_of(session), "language", "") or ""), yi_from_of(session)):
+        if part["type"] != "item" or part.get("why") or not part["lead"]:
+            continue
+        filed, seen = False, set()
+        for lead in amount_leads(session, kind, part["lead"]):
+            if (lead["sheet"], lead.get("row")) in seen:
+                continue                                           # two of the item's amounts found on one row: the row is filed once
+            seen.add((lead["sheet"], lead.get("row")))
+            try:
+                figures = [x for x in X.row_figures(session_of(session), lead["sheet"], int(lead["row"]), float(lead.get("scale") or 1.0), lead.get("stage")) if x["period"] in contract.periods]
+            except Exception:                                            # noqa: BLE001 -- a lead is a help: the row that cannot be read is not filed
+                figures = []
+            if not figures:
+                continue
+            tables += 1
+            table = f"{account}|trace|{tables}"
+            label = str(lead.get("row_label") or "")
+            where = f"{lead['sheet']}!{figures[0]['cell']}" + (f":{figures[-1]['cell']}" if len(figures) > 1 else "")
+            for x in figures:
+                last += 1
+                contract.facts.append({
+                    "id": ec._fact_id(account, x["period"], ec.BASIS_LOCATED, f"{table}|{label}|{x['cell']}", taken), "ref": f"F{last}", "account": account, "period": x["period"],
+                    "basis": ec.BASIS_LOCATED, "role": ec.ROLE_SUPPORT, "line": label, "value": x["value"], "unit": "yuan", "sheet": lead["sheet"], "visible": True, "row": x["row"],
+                    "column_index": x["col"], "table": table, "table_title": f"found for '{part['lead']}': its amount is also written in this row", "where": where,
+                    "column": x["col_label"] or x["period"], "period_assumed": False, "subtotal": False, "binding": "", "stage": x["stage"], "tie": "not_comparable",
+                    "trace": part["lead"], "parser_version": ec.PARSER_VERSION})
+            filed = True
+        items += 1 if filed else 0
+    return items
+
+
+def traces_of(session: Any, account: str) -> Dict[str, List[Dict[str, Any]]]:
+    """{item: the rows filed for it} from the page's contract: each {table, sheet, where, row_label, refs}."""
+    contract = (getattr(session_of(session), "contracts", None) or {}).get(account)
+    out: Dict[str, List[Dict[str, Any]]] = {}
+    for f in getattr(contract, "facts", None) or []:
+        if not f.get("trace"):
+            continue
+        rows = out.setdefault(f["trace"], [])
+        row = next((r for r in rows if r["table"] == f["table"]), None)
+        if row is None:
+            row = {"table": f["table"], "sheet": f.get("sheet"), "where": f.get("where"), "row_label": f.get("line"), "refs": []}
+            rows.append(row)
+        row["refs"].append(f["ref"])
     return out
 
 
@@ -310,6 +394,7 @@ def page_gaps(session: Any, account: str) -> List[Dict[str, str]]:
         return []
     from ..pptx.bridge_slides import item_schedule
     gaps: List[Dict[str, str]] = []
+    traced = traces_of(session, account)
     for part in item_schedule(bridge, str(getattr(session_of(session), "language", "") or ""), yi_from_of(session)):
         if part["type"] != "item" or part.get("why"):
             continue
@@ -320,7 +405,8 @@ def page_gaps(session: Any, account: str) -> List[Dict[str, str]]:
                      "label": f"why '{part['lead']}' is in the table, how it was treated and what it does (a remark in the databook, or the tab that breaks it down)"
                               + (f"; its figures are taken from the tab(s) {', '.join(sources)}" if sources else "")
                               + ("; the same amount is also written at " + ", ".join(f"{x['where']} (row '{x['row_label']}'{', ' + x['period'] if x.get('period') else ''})" for x in leads)
-                                 + ", so look there, and ask search_notes for that row's name to be able to cite it" if leads else ""),
+                                 + (", and the cells of that row are filed in EVIDENCE's supporting_tables, in the table titled \"found for '" + part["lead"] + "'\": cite them to say where the amount is also written"
+                                    if traced.get(part["lead"]) else ", so look there, and ask search_notes for that row's name to be able to cite it") if leads else ""),
                      "query": " / ".join(words)})
     return gaps
 
@@ -510,12 +596,14 @@ def commentary_from(session: Any) -> Tuple[Dict[str, List[str]], List[tuple]]:
                 findings.append(("BRIDGE_BAND_PYTHON", "info", _BAND_NOTE.format(kind=kind, n=len(band))))
             if research_of(session) and not stale:
                 session.bridge_causes = dict(getattr(session, "bridge_causes", None) or {}, **{kind: {}})
+                session.bridge_traced = dict(getattr(session, "bridge_traced", None) or {}, **{kind: {}})
                 findings += research_findings(session, kind, account, {}, {}, [], [])
             continue
         verdicts = (candidate.outcome or {}).get("verdicts") or []
         passed: List[str] = []
         kinds: List[str] = []
         cause_refs: Dict[str, List[str]] = {}
+        cited: Dict[str, List[str]] = {}
         left_out: List[Tuple[str, List[str]]] = []
         needs: List[str] = []
         for claim, verdict in zip(candidate.claims, verdicts):
@@ -526,6 +614,7 @@ def commentary_from(session: Any) -> Tuple[Dict[str, List[str]], List[tuple]]:
                 passed.append(text)
                 kinds.append(str(claim.get("kind") or ""))
                 cause_refs[text] = [str(r) for r in claim.get("cause_cites") or []]
+                cited[text] = [str(r) for r in claim.get("cites") or []]
                 continue
             codes = [f.get("code") for f in verdict.get("findings") or [] if f.get("severity") in ("failed", "review")]
             left_out.append((text, codes))
@@ -534,7 +623,7 @@ def commentary_from(session: Any) -> Tuple[Dict[str, List[str]], List[tuple]]:
         causes: Dict[str, str] = {}
         if research_of(session):
             # the writer's sentences are all candidates for an item's reason when the band is Python's (it was never asked for one), and the first BAND_SENTENCES are its own band when it wrote them
-            passed, kinds, causes, sources = place_causes(session, kind, passed, kinds, cause_refs, contract, skip=0 if band else BAND_SENTENCES)
+            passed, kinds, causes, sources = place_causes(session, kind, passed, kinds, cause_refs, contract, skip=0 if band else BAND_SENTENCES, cites=cited)
             causes = {lead: tidy_amounts(text, yi_from_of(session)) for lead, text in causes.items()}
             session.bridge_causes = dict(getattr(session, "bridge_causes", None) or {}, **{kind: causes})
             session.bridge_sources = dict(getattr(session, "bridge_sources", None) or {}, **{kind: sources})
@@ -666,6 +755,8 @@ def research_record(session: Any) -> Dict[str, Any]:
         causes = (getattr(session, "bridge_causes", None) or {}).get(kind) or {}
         sources = (getattr(session, "bridge_sources", None) or {}).get(kind) or {}
         states = (getattr(session, "bridge_status", None) or {}).get(kind) or {}
+        traced = (getattr(session, "bridge_traced", None) or {}).get(kind) or {}
+        filed = traces_of(session, account)
         items = []
         for part in item_schedule(bridge, language, yi_from_of(session)):
             if part["type"] != "item" or not part["lead"]:
@@ -674,7 +765,7 @@ def research_record(session: Any) -> Dict[str, Any]:
             if part.get("why"):
                 status, cell = "databook_remark", ""
             elif lead in causes:
-                status, cell = "found", sources.get(lead, "")
+                status, cell = ("traced" if lead in traced else "found"), sources.get(lead, "")
             else:
                 status, cell = states.get(lead) or (STATUS_MODEL_ERROR if mark.get("result") == RESULT_MODEL_ERROR else STATUS_NOT_SEARCHED), ""
             entry: Dict[str, Any] = {"item": lead, "status": status}
@@ -683,6 +774,8 @@ def research_record(session: Any) -> Dict[str, Any]:
             own = lookups_of_item(looked, lead)
             if own:
                 entry["lookups"] = [_lookup_line(x) for x in own]
+            if filed.get(lead):
+                entry["traced"] = [{"where": r["where"], "row_label": r["row_label"], "written": lead in traced} for r in filed[lead]]
             items.append(entry)
         out[kind] = {"asked": bool(mark), "why": mark.get("why") or "", "result": mark.get("result") or ("" if not mark else (RESULT_SEARCHED if mark.get("ok") else RESULT_NOT_SETTLED)),
                      "stop": mark.get("stop") or "", "stop_detail": str((getattr(session, "bridge_stops", None) or {}).get(account) or ""), "budget": bool(mark.get("budget")),
@@ -707,9 +800,16 @@ def research_findings(session: Any, kind: str, account: str, causes: Dict[str, s
     """What the delivery says about the search for the reasons of a page (agent.nav_qoe_research): the reasons found and the cell each rests on, what the writer looked up, and each item still without
     a reason with why (item_statuses). Also kept on the session (`bridge_status`) for the page to mark each item by it."""
     out: List[tuple] = []
-    if causes:
-        out.append(("BRIDGE_CAUSES_FOUND", "info", f"the {kind} page: {len(causes)} item(s) have a reason the writer found in the databook and the verifier passed, written under the "
-                    "item (the cell each rests on): " + "; ".join(f"{lead} ({sources.get(lead) or 'the table'})" for lead in causes)))
+    own = {lead: text for lead, text in causes.items() if lead not in ((getattr(session, "bridge_traced", None) or {}).get(kind) or {})}          # what rests on a trace alone is not a reason (below)
+    if own:
+        out.append(("BRIDGE_CAUSES_FOUND", "info", f"the {kind} page: {len(own)} item(s) have a reason the writer found in the databook and the verifier passed, written under the "
+                    "item (the cell each rests on): " + "; ".join(f"{lead} ({sources.get(lead) or 'the table'})" for lead in own)))
+    traced = (getattr(session, "bridge_traced", None) or {}).get(kind) or {}
+    filed = traces_of(session, account)
+    if filed:
+        out.append(("BRIDGE_SOURCES_TRACED", "info", f"the {kind} page: the amount of {len(filed)} item(s) is also written in another tab, and Python filed that row as cells the page can cite; "
+                    + (f"{len(traced)} of them have the tab and row written under the item, with no reason given for it ({'; '.join(f'{lead} ({where})' for lead, where in traced.items())})" if traced else "none was written under its item")
+                    + ("; not written: " + "; ".join(f"{lead} ({', '.join(r['where'] for r in rows)})" for lead, rows in filed.items() if lead not in traced) if any(lead not in traced for lead in filed) else "")))
     looked = (getattr(session, "bridge_lookups", None) or {}).get(account)
     if looked is not None:
         out.append(("BRIDGE_LOOKUPS", "info", f"the {kind} page: the writer looked in the databook {len(looked)} time(s)" + (": " + " | ".join(
@@ -728,25 +828,37 @@ _LEAD_IN = re.compile(r"^[\s\"'“”‘’「」『』(（\[]*(?:\d{1,2}\s*[\.�
 _AFTER_LEAD = re.compile(r"^[\s\"'“”‘’「」『』)）\]：:，,、;；\-–—]+")
 
 
-def place_causes(session: Any, kind: str, passed: List[str], kinds: List[str], cause_refs: Dict[str, List[str]], contract: Any, skip: int = -1
-                 ) -> Tuple[List[str], List[str], Dict[str, str], Dict[str, str]]:
+def place_causes(session: Any, kind: str, passed: List[str], kinds: List[str], cause_refs: Dict[str, List[str]], contract: Any, skip: int = -1,
+                 cites: Optional[Dict[str, List[str]]] = None) -> Tuple[List[str], List[str], Dict[str, str], Dict[str, str]]:
     """(the sentences without the ones placed, their kinds, {item name: the reason written under it}, {item name: the cell it rests on}). A `cause` sentence after the band that begins with the
     name of an item of the page's schedule is that item's reason: it is written under the item, as the team writes a reason under each, and not in the box above the schedule. A sentence
     that begins with no item's name, or says nothing after it, stays where it was. agent.nav_qoe_research (2026-12-16).
     `skip` is how many of the first sentences are the writer's own band, which are never an item's reason: BAND_SENTENCES when the writer wrote the page's three sentences (agent.nav_qoe_band
     model, the default of -1), 0 when the page's band is Python's and every sentence of the writer is a candidate for an item (2026-12-17: the first reason the agent gave was skipped as if it were
-    the page's first sentence)."""
+    the page's first sentence).
+    Where no note gives a reason the page still says what Python traced (file_traces, 2026-12-17): a sentence that is not a `cause` and cites the cells filed for ONE item (`cites`: the refs the
+    sentence cites) is that item's source line, written under it whether or not it begins with the item's name; it says where the item's amount is also written, and no reason."""
     from ..pptx.bridge_slides import BAND_SENTENCES, item_schedule
     skip = BAND_SENTENCES if skip < 0 else skip
     bridge = (getattr(ensure_bridges(session), "bridges", None) or {}).get(kind)
     if bridge is None or len(passed) <= skip:
+        session_of(session).bridge_traced = dict(getattr(session_of(session), "bridge_traced", None) or {}, **{kind: {}})
         return passed, kinds, {}, {}
     parts = [p for p in item_schedule(bridge, str(getattr(session, "language", "") or ""), yi_from_of(session)) if p["type"] in ("item", "child") and p["lead"]]
     leads = sorted({p["lead"] for p in parts}, key=len, reverse=True)
     has_reason = {p["lead"] for p in parts if p.get("why")}                    # the databook's own remark or the fixed tax sentence is already beside the item
     notes = {str(n.get("ref")): n for n in getattr(contract, "notes", []) or []}
-    kept, kept_kinds, placed, sources = list(passed[:skip]), list(kinds[:skip]), {}, {}
+    kept, kept_kinds, placed, sources, traced = list(passed[:skip]), list(kinds[:skip]), {}, {}, {}
     for sentence, sort in zip(passed[skip:], kinds[skip:]):
+        item = _traced_item(contract, (cites or {}).get(sentence, [])) if sort != "cause" else None
+        if item in leads and item not in has_reason:
+            body = sentence[_LEAD_IN.match(sentence).end():]
+            text = (_AFTER_LEAD.sub("", body[len(item):]) if body.casefold().startswith(item.casefold()) else sentence).rstrip("。.; ")
+            if text:
+                placed[item] = text if item not in placed else placed[item] + ("；" if re.search(r"[\u4e00-\u9fff]", text) else "; ") + text
+                where = ", ".join(dict.fromkeys(str(contract.fact(r).get("where")) for r in cites[sentence] if contract.fact(r) is not None and contract.fact(r).get("trace")))
+                traced[item] = sources[item] = where
+                continue
         body = sentence[_LEAD_IN.match(sentence).end():] if sort == "cause" else ""
         lead = next((name for name in leads if body.casefold().startswith(name.casefold())), None)
         reason = _AFTER_LEAD.sub("", body[len(lead):]).rstrip("。.; ") if lead else ""
@@ -764,7 +876,16 @@ def place_causes(session: Any, kind: str, passed: List[str], kinds: List[str], c
             placed[lead] += ("；" if re.search(r"[\u4e00-\u9fff]", reason) else "; ") + reason
         cells = [f"{notes[r].get('sheet')}!{notes[r].get('address')}" for r in cause_refs.get(sentence, []) if r in notes and notes[r].get("sheet")]
         sources[lead] = ", ".join(cells) if cells else sources.get(lead, "")
+        traced.pop(lead, None)                                      # a note gave the reason: the item no longer rests on a trace alone
+    session_of(session).bridge_traced = dict(getattr(session_of(session), "bridge_traced", None) or {}, **{kind: traced})
     return kept, kept_kinds, placed, sources
+
+
+def _traced_item(contract: Any, refs: List[str]) -> Optional[str]:
+    """The item whose traced cells (file_traces) a sentence cites, when it cites those of one item and nothing else of the databook that is not the page's own table; else None."""
+    facts = [contract.fact(r) for r in refs or []]
+    items = {f["trace"] for f in facts if f is not None and f.get("trace")}
+    return next(iter(items)) if len(items) == 1 else None
 
 
 def _grounded(note: Dict[str, Any], bridge: Any = None) -> bool:

@@ -247,6 +247,30 @@ def grep(source: Any, query: str = "", number: Any = None, unit: str = "yuan", s
             "truncated": max(0, total - max_hits)}
 
 
+def row_figures(source: Any, sheet: str, row: int, scale: float = 1.0, stage: Optional[str] = None) -> List[Dict[str, Any]]:
+    """The figures of one row of a sheet (the row a `grep(number=)` hit is on), each with the stage and the period of its column and its value in yuan (the cell times `scale`, the hit's):
+    the row read across, for a figure found by its amount in another tab (nav_qoe.file_traces, 2026-12-17). Only the columns of `stage` when it is given (a tab written in an unaudited and an
+    adjusted stage has the same period twice), one figure for a period, in the column order. Python reads; nothing here picks a figure for a sentence."""
+    from ..workbook.digest import visible_sheets
+    s = visible_sheets(getattr(source, "digest", None)).get(sheet)
+    if not s:
+        return []
+    cells = s.get("cells") or {}
+    at = _stage_lookup(source, sheet, {})
+    found: List[Dict[str, Any]] = []
+    for r, c, v, b in zip(cells.get("r") or [], cells.get("c") or [], cells.get("v") or [], cells.get("block") or []):
+        if r != row or v is None or isinstance(v, bool):
+            continue
+        cell_stage, period = at(r, c)
+        if not period or (stage is not None and cell_stage != stage):
+            continue
+        found.append({"cell": a1(r, c), "row": r, "col": c, "value": float(v) * float(scale or 1.0), "stage": cell_stage, "period": period,
+                      "col_label": str((s.get("col_labels") or {}).get(str(c)) or "")[:40]})
+    found.sort(key=lambda x: x["col"])
+    seen: set = set()
+    return [x for x in found if not (x["period"] in seen or seen.add(x["period"]))]
+
+
 # -- read --------------------------------------------------------------------------------------------------------------
 
 def read_range(source: Any, sheet: str, cells: str = "", row: int = 0, around: int = 8, block: Optional[int] = None,

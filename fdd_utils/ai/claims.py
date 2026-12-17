@@ -3184,7 +3184,7 @@ def _supporting_view(contract: EvidenceContract, totals: Dict[str, float], shown
         # adjusted net assets (116 yuan, 96.2万元, 1万元) were notes only and left out of all five runs of 1719557, after five of five two commits before (2026-12-15)
         keep = [kv for kv in ranked if kv[1]["subtotal"] or not latest or
                 max((abs(f["value"]) for c, f in kv[1].items() if c != "subtotal"), default=0) >= 0.01 * latest
-                or any(f.get("stage") == "not summed" for c, f in kv[1].items() if c != "subtotal")][:max_rows]
+                or any(f.get("stage") == "not summed" or f.get("trace") for c, f in kv[1].items() if c != "subtotal")][:max_rows]       # a row traced for an item is whatever its size: it is why it was filed
         keep_keys = {k for k, _ in keep}
         rows = []
         for key, cells in sorted(t["rows"].items(), key=lambda kv: (kv[0][0] if kv[0][0] is not None else 10 ** 9)):
@@ -3216,6 +3216,12 @@ def _supporting_view(contract: EvidenceContract, totals: Dict[str, float], shown
             ties = sorted({str(f.get("tie")) for f in bound})
             entry["binding"] = {"id": bound[0]["binding"], "stage": bound[0].get("stage") or "not stated", "ties": ", ".join(ties),
                                 "rule": " / ".join(WRITE_RULE.get(t, "") for t in ties)}
+        traced = sorted({str(f["trace"]) for f in contract.facts if f.get("table") == tid and f.get("trace")})
+        if traced:
+            # a row Python found in another tab by an item's amount (agent/nav_qoe.py file_traces): it says where the figure is also written, never why
+            entry["found_for"] = traced[0]
+            entry["write"] = ("where the item's amount is also written: the tab and the row's name as the databook writes it, and the row's figures, each beside its own period; not why it is there, "
+                              "not what the row has to do with the item (the same number can be a coincidence), and no part of the table's total")
         if len(t["rows"]) > len(rows):
             entry["rows_not_shown"] = len(t["rows"]) - len(rows)
         out.append(entry)
