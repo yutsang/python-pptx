@@ -69,7 +69,7 @@ d20edb2c1780b325  ad-hoc/workbench/import_audit.py
 b7fde54d09cefd40  ad-hoc/workbench/inventory_sources.py
 8f7cf3ef9c7ed1f4  ad-hoc/workbench/issue_cases.py
 0203ba2118b73dae  ad-hoc/workbench/list_archived_runs.py
-c8a2cea1fd3ed43b  ad-hoc/workbench/migration_checks.py
+d497c83d7bf8b6bf  ad-hoc/workbench/migration_checks.py
 766dc1581f9b8411  ad-hoc/workbench/period_audit.py
 4f64e963f0f16d4d  ad-hoc/workbench/ping_model.py
 d549e3d09860d9cc  ad-hoc/workbench/portfolio_trial.py
@@ -130,7 +130,7 @@ af78c5a2d4947a16  ad-hoc/workbench/test_label_normalization.py
 95ae11f5df47ba68  ad-hoc/workbench/test_layout.py
 cbaed6c1cb113aed  ad-hoc/workbench/test_nav_qoe_auto.py
 326dd952135946b9  ad-hoc/workbench/test_nav_qoe_pages.py
-d06f9f7a29a05ee4  ad-hoc/workbench/test_nav_qoe_research.py
+bebcbee8eecc4560  ad-hoc/workbench/test_nav_qoe_research.py
 962c8c072e45dccc  ad-hoc/workbench/test_nav_qoe_step.py
 34cbe9fbda9319da  ad-hoc/workbench/test_nav_qoe_toggle.py
 59612d13f5b934e6  ad-hoc/workbench/test_nav_qoe_write.py
@@ -197,7 +197,7 @@ a84abc305c47f663  fdd_utils/agent/issues.py
 5304d9a04a1576cb  fdd_utils/agent/layout.py
 f2d44aa664d79241  fdd_utils/agent/layout_pass.py
 4430d127323d844d  fdd_utils/agent/lengths.py
-975969cef67021fe  fdd_utils/agent/nav_qoe.py
+dcffcf350df0fdc8  fdd_utils/agent/nav_qoe.py
 5daf4cdc4fa1e8c2  fdd_utils/agent/overview.py
 6338bc8c012670c8  fdd_utils/agent/overview_fit.py
 27515e486a1b488f  fdd_utils/agent/pages_compare.py

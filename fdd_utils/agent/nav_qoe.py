@@ -21,14 +21,18 @@ ACCOUNT_OF = {"QoE": "__QoE__", "NAV": "__NAV__"}
 #: table's, and what lies beyond it is not said unless a note of the evidence says it).
 #: added to the writer's brief of the research pages (2026-12-17, the owner: with no note the agent still traces the source across the tabs and writes it, as far as the databook goes)
 _TRACE = {
-    "Chi": ("项目的金额也可能写在databook其他tab的某一行：证据的supporting_tables里标题为found for '项目名称'的表，就是Python按该项目的金额找到的那一行（where是它的位置，每一列是一个期间的金额）。"
-            "没有note说明原因时，可以为这样的项目另写一句来源说明：说明该项目的金额同时写在哪个tab、那一行的名称（照databook原样写）和各期的金额（每个金额紧跟它自己的期间），kind写amount，"
-            "cites引用那张表的ref，不写cause_cites；只写这一行在哪里、写了什么，不写它为什么在那里，也不推测它与该项目是什么关系（同一个数字也可能只是巧合）；这句不要以项目的名称开头。"),
+    "Chi": ("项目的金额也可能写在databook其他tab的某一行：证据的supporting_tables里标题为found for '项目名称'的表，就是Python按该项目的金额找到的行（where是它的位置，每一列是一个期间的金额；"
+            "项目由几个子项加总时，每个子项各有一张表）。没有note说明原因时，可以为这样的项目另写一句来源说明：用报告正文的写法说这一行是什么、各期金额是多少（行名照databook原样写，每个金额紧跟它自己的期间），"
+            "例如“对应应收*某公司的款项，2023年末至2025年7月末均为411.8万元”，kind写amount，cites引用那张（或那几张）表的ref，不写cause_cites。"
+            "不要写“该金额同时写在某某表的某某行”这类对账用语，不要写行号，也不要写Financials这张表；不满1万元的金额写整数元（116元，不写116.15元）；"
+            "只写这一行是什么和它的金额，不写它为什么在那里，也不推测它与该项目有什么关系（同一个数字也可能只是巧合）；这句不要以项目的名称开头。"),
     "Eng": ("The amount of an item may also be written in a row of another tab: a table of EVIDENCE's supporting_tables titled found for '<the item>' is the row Python found by that item's amount "
-            "(`where` is its place, each column is a period's amount). When no note gives an item's reason, you may write one more sentence for it that says where its source is: that its amount "
-            "is also written in that tab, the row's name as the databook writes it, and the row's amount for each period (each amount right after its own period), with kind amount, the refs of that "
-            "table in cites and no cause_cites; say only where the row is and what it holds, never why it is there or what it has to do with the item (the same number can be a coincidence); "
-            "the sentence does not begin with the item's name."),
+            "(`where` is its place, each column is a period's amount; an item that adds up several lines has one table for each line). When no note gives an item's reason, you may write one more sentence "
+            "for it that says where its source is, as a report would write it: what that row is and its amount for each period (the row's name as the databook writes it, each amount right after its own "
+            "period), for example 'corresponds to the receivable from X, 4.1 million at the end of every period', with kind amount, the refs of that table (or those tables) in cites and no cause_cites. "
+            "Do not write 'this amount is also written in tab X, row Y' or any such reconciliation talk, no row number and not the Financials tab; an amount under 10 thousand yuan is written in whole "
+            "yuan (116, not 116.15); say only what the row is and what it holds, never why it is there or what it has to do with the item (the same number can be a coincidence); the sentence does "
+            "not begin with the item's name."),
 }
 
 _BRIEF = {
@@ -295,7 +299,7 @@ def formula_leads(session: Any, bridge: Any, row: Any, multiplier: float) -> Lis
     coincidence. Kept when the cell, scaled (千元, 万元, yuan), is the amount the item's column has; a formula that adds or scales several cells reads none of them as the amount, and gives no lead.
     The page's own tab and the other bridge's are left out, as in the search by number. 2026-12-17, the reviewer: NAV item 2 reads a cell of 固定资产 directly and was still looked for by its amount."""
     from . import explore as X
-    skip = _bridge_sheets(session)
+    skip = _bridge_sheets(session) | set(X.financial_sheets(session))                 # the statements are not a place the page names: their line is the schedule's own total
     out: List[Dict[str, Any]] = []
     for col, formula in (getattr(row, "formulas", None) or {}).items():
         amount = (getattr(row, "values", None) or {}).get(col)
@@ -326,13 +330,56 @@ def _bridge_sheets(session: Any) -> set:
     return {str(getattr(b, "sheet", "") or "") for b in (getattr(getattr(session, "bridge_located", None), "bridges", None) or {}).values()}
 
 
+#: a line of a schedule that adds up other lines is looked for by its lines (QoE item 2, 成本费用截止性调整, is the sum of three lines, each of them written in another tab; its own total is written nowhere,
+#: and searched by it the item met an unrelated tenant's row): at most this many lines, one lead each
+LEAD_CHILDREN = 6
+#: a row of another tab whose name says it adds up others is not where an amount comes from
+_TOTAL_ROW = re.compile(r"合计|合計|总计|總計|小计|小計|总额|总数|subtotal|\btotal\b", re.I)
+
+
+def _schedule_sheets(session: Any) -> set:
+    """The tabs the agent reads as an account's schedule (the detail of a balance sheet or an income statement line): where the breakdown of an adjustment is written. The period tabs that roll
+    every adjustment up into dozens of subtotals (2026-12-17, the reviewer: an amount found in fifteen rows of 2023, 2024 and 7M25 was thrown out as a coincidence) are not among them."""
+    return {str((getattr(df, "attrs", None) or {}).get("source_sheet_name") or "") for df in (getattr(session, "dfs", None) or {}).values()} - {""}
+
+
+def _grams(text: Any) -> set:
+    plain = re.sub(r"[\s*＊()（）:：,，、\-]+", "", str(text or "")).casefold()
+    return {plain[i:i + 2] for i in range(len(plain) - 1)}
+
+
+def _number_leads(session: Any, row: Any, multiplier: float, skip: set, name: str) -> List[Dict[str, Any]]:
+    """The rows of other tabs that hold one of the row's amounts to the yuan (explore.grep exact), the least ambiguous amount first, each row once. Rows of the account schedules come first and, when
+    there are any, are the only ones counted: a summary tab that carries the figure on as a subtotal is not a second place it was written. A row whose name says it is a total is no source. The rows
+    that share words with the item's name come before the others."""
+    from . import explore as X
+    schedules = _schedule_sheets(session)
+    amounts = sorted({abs(round(float(v) * multiplier, 2)) for v in (row.values or {}).values() if isinstance(v, (int, float)) and v}, reverse=True)
+    found: List[Tuple[int, List[Dict[str, Any]]]] = []
+    for amount in amounts[:4]:
+        if amount < X.MIN_NUMBER:
+            continue
+        result = X.grep(session, number=amount, unit="yuan", max_hits=X.EXACT_MAX_HITS, exact=True)
+        by_row: Dict[Tuple[str, Any], Dict[str, Any]] = {}
+        for h in result["hits"]:
+            if h["sheet"] not in skip and not _TOTAL_ROW.search(str(h.get("row_label") or "")):
+                by_row.setdefault((h["sheet"], h.get("row")), h)               # the first of a row is the one of the preferred stage, then the nearest
+        detail = {k: h for k, h in by_row.items() if k[0] in schedules}
+        rows = detail or by_row
+        if rows and not result["truncated"] and len(rows) <= LEAD_COINCIDENCE:
+            found.append((len(rows), sorted(rows.values(), key=lambda h: -len(_grams(name) & _grams(f"{h['sheet']}{h.get('row_label') or ''}")))))
+    return [{"where": f"{h['sheet']}!{h['cell']}", "sheet": h["sheet"], "cell": h["cell"], "row_label": str(h.get("row_label") or ""), "period": str(h.get("period") or ""),
+             "row": h.get("row"), "scale": h.get("scale") or 1.0, "stage": h.get("stage")} for _n, hits in sorted(found, key=lambda x: x[0]) for h in hits]
+
+
 def amount_leads(session: Any, kind: str, lead: str) -> List[Dict[str, str]]:
-    """Where else the amount of an item is written: first the cells its own formulas read in other tabs (`formula_leads`), then the ROWS of other tabs (the Financials tabs, the page's own and the other
-    page's are left out) that hold one of its amounts to the yuan, in yuan, 千元 or 万元 (explore.grep(number=, exact=True), the hand the survey uses), with the name of the row and the period of
-    the column. No model and no token: Python reads the digest. 2026-12-17, the reviewer's reading of the company's run: the items that are adjustments typed in by hand have no formula to follow
-    (`_sources_of` finds nothing) and a search by the item's name never meets the row the amount came from, which has only a company's name and the figure; searching by the number does. An amount
-    written in more than LEAD_COINCIDENCE rows says nothing and gives no lead (a result cut at the search's own limit says the same); at most LEAD_PER_ITEM leads, those of the least ambiguous amount
-    first. [] where the session has no digest (a book not read through the survey's reader) or the table has no unit."""
+    """Where else the amount of an item is written: first the cells its own formulas read in other tabs (`formula_leads`), then the ROWS of other tabs that hold one of its amounts to the yuan
+    (`_number_leads`: explore.grep(number=, exact=True), the hand the survey uses), with the name of the row and the period of the column. No model and no token: Python reads the digest.
+    2026-12-17, the reviewer's reading of the company's run: the items that are adjustments typed in by hand have no formula to follow (`_sources_of` finds nothing) and a search by the item's name
+    never meets the row the amount came from, which has only a company's name and the figure; searching by the number does. An amount written in more than LEAD_COINCIDENCE rows says nothing
+    and gives no lead (a result cut at the search's own limit says the same); at most LEAD_PER_ITEM leads, those of the least ambiguous amount first. An item that adds up lines of the table
+    (`rows_adding_up_to`) is not searched by its total, which is written nowhere else: each of its lines is, one lead each, up to LEAD_CHILDREN, tagged with the line (`child`). [] where the session
+    has no digest (a book not read through the survey's reader) or the table has no unit."""
     session = session_of(session)
     digest = getattr(session, "digest", None)
     bridge = (getattr(getattr(session, "bridge_located", None), "bridges", None) or {}).get(kind)
@@ -343,33 +390,27 @@ def amount_leads(session: Any, kind: str, lead: str) -> List[Dict[str, str]]:
     out: List[Dict[str, str]] = []
     try:
         from ..ai.bridge_contract import unit_multiplier
-        from . import explore as X
         row = next((r for r in getattr(bridge, "rows", []) if r.label == lead), None)
         multiplier = unit_multiplier(getattr(bridge, "unit", ""))
         if digest and row is not None and multiplier:
             skip = _bridge_sheets(session)
-            leads: List[Dict[str, Any]] = formula_leads(session, bridge, row, multiplier)
-            amounts = sorted({abs(round(float(v) * multiplier, 2)) for v in (row.values or {}).values() if isinstance(v, (int, float)) and v}, reverse=True)
-            found: List[Tuple[int, List[Dict[str, Any]]]] = []
-            for amount in amounts[:4]:
-                if amount < X.MIN_NUMBER:
-                    continue
-                result = X.grep(session, number=amount, unit="yuan", max_hits=X.EXACT_MAX_HITS, exact=True)
-                by_row: Dict[Tuple[str, Any], Dict[str, Any]] = {}
-                for h in result["hits"]:
-                    if h["sheet"] not in skip:
-                        by_row.setdefault((h["sheet"], h.get("row")), h)               # the first of a row is the one of the preferred stage, then the nearest
-                if by_row and not result["truncated"] and len(by_row) <= LEAD_COINCIDENCE:
-                    found.append((len(by_row), list(by_row.values())))
-            for _n, hits in sorted(found, key=lambda x: x[0]):
-                leads += [{"where": f"{h['sheet']}!{h['cell']}", "sheet": h["sheet"], "cell": h["cell"], "row_label": str(h.get("row_label") or ""), "period": str(h.get("period") or ""),
-                           "row": h.get("row"), "scale": h.get("scale") or 1.0, "stage": h.get("stage")} for h in hits]
+            by_number = {r.row: r for r in bridge.rows}
+            lines = [by_number[n] for n in (bridge.rows_adding_up_to(row.row) or []) if n != row.row and n in by_number]
+            leads: List[Dict[str, Any]] = []
+            if lines:
+                for line in lines[:LEAD_CHILDREN]:
+                    mine = (formula_leads(session, bridge, line, multiplier) + _number_leads(session, line, multiplier, skip, line.label))[:1]
+                    leads += [dict(entry, child=line.label) for entry in mine if entry["row_label"]]
+                cap = LEAD_CHILDREN
+            else:
+                leads = formula_leads(session, bridge, row, multiplier) + _number_leads(session, row, multiplier, skip, lead)
+                cap = LEAD_PER_ITEM
             seen: set = set()
             for entry in leads:
                 if entry["row_label"] and (entry["sheet"], entry["row"]) not in seen:
                     seen.add((entry["sheet"], entry["row"]))
                     out.append(entry)
-            out = out[:LEAD_PER_ITEM]
+            out = out[:cap]
     except Exception:                                                  # noqa: BLE001 -- a lead is a help, never a reason to stop: the search by words goes on without it
         out = []
     if cache is not None:
@@ -463,7 +504,7 @@ def page_gaps(session: Any, account: str) -> List[Dict[str, str]]:
         gaps.append({"need": f"{account}:{part['lead']}", "facet": "cause",
                      "label": f"why '{part['lead']}' is in the table, how it was treated and what it does (a remark in the databook, or the tab that breaks it down)"
                               + (f"; its figures are taken from the tab(s) {', '.join(sources)}" if sources else "")
-                              + ("; the same amount is also written at " + ", ".join(f"{x['where']} (row '{x['row_label']}'{', ' + x['period'] if x.get('period') else ''})" for x in leads)
+                              + ("; the same amount is also written at " + ", ".join(f"{x['where']} (row '{x['row_label']}'{', ' + x['period'] if x.get('period') else ''}{', for its line ' + chr(39) + x['child'] + chr(39) if x.get('child') else ''})" for x in leads)
                                  + (", and the cells of that row are filed in EVIDENCE's supporting_tables, in the table titled \"found for '" + part["lead"] + "'\": cite them to say where the amount is also written"
                                     if traced.get(part["lead"]) else ", so look there, and ask search_notes for that row's name to be able to cite it") if leads else ""),
                      "query": " / ".join(words)})

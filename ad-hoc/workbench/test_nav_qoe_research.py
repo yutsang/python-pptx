@@ -405,6 +405,66 @@ class WhereAnAmountIsWrittenElsewhere(Run):
         leads = NQ.amount_leads(work.source, "QoE", "Impairment of receivables")
         self.assertEqual([(x["where"], x["row_label"], x.get("formula")) for x in leads], [("FA!Q21", "Electronic equipment", True)], "the cell the formula reads; the sum of two cells is no amount")
 
+    @staticmethod
+    def as_schedules(work, *sheets):
+        """What the agent has read of the book: the tabs it holds as an account's schedule (each frame knows its sheet)."""
+        import pandas as pd
+        for n, name in enumerate(sheets):
+            frame = pd.DataFrame({"a": [1]})
+            frame.attrs["source_sheet_name"] = name
+            work.source.dfs[f"account{n}"] = frame
+        work.source.text_cache.clear()
+
+    def test_the_schedule_that_holds_the_amount_is_the_lead_when_period_tabs_carry_it_on_as_subtotals(self):
+        """2026-12-17, the reviewer: an adjustment rolls up into a dozen subtotals of the period tabs (2023, 2024, 7M25), so its amount stood in more than six rows and every item whose breakdown is
+        in a schedule was thrown out as a coincidence. A row of an account's schedule is where it was written, and the rows of the other tabs are then not counted."""
+        digest = {"sheets": {**digest_cells("AR2", {5: "*Tenant A"}, [(5, 2, 40.0)])["sheets"], **digest_cells("P2024", {n: f"item {n}" for n in range(9)}, [(n, 2, 40.0) for n in range(9)])["sheets"]}}
+        work = self.session_with_digest(digest)
+        self.assertEqual(NQ.amount_leads(work.source, "QoE", "Impairment of receivables"), [], "with no schedule known, ten rows hold it: a coincidence, as before")
+        self.as_schedules(work, "AR2")
+        self.assertEqual([x["where"] for x in NQ.amount_leads(work.source, "QoE", "Impairment of receivables")], ["AR2!C6"])
+        self.as_schedules(work, "AR2", "P2024")
+        self.assertEqual(NQ.amount_leads(work.source, "QoE", "Impairment of receivables"), [], "nine more schedule rows: a coincidence again")
+
+    def test_a_row_that_is_a_total_is_no_source_and_the_row_named_like_the_item_comes_first(self):
+        total = digest_cells("AR2", {5: "合计"}, [(5, 2, 40.0)])
+        self.assertEqual(NQ.amount_leads(self.session_with_digest(total).source, "QoE", "Impairment of receivables"), [], "the total of a schedule is not where an amount comes from")
+        self.assertEqual(NQ.amount_leads(self.session_with_digest(digest_cells("AR2", {5: "Total receivables"}, [(5, 2, 40.0)])).source, "QoE", "Impairment of receivables"), [])
+        two = {"sheets": {**digest_cells("Other", {2: "Something else"}, [(2, 2, 40.0)])["sheets"], **digest_cells("Receivables", {8: "Impairment provision"}, [(8, 2, 40.0)])["sheets"]}}
+        leads = NQ.amount_leads(self.session_with_digest(two).source, "QoE", "Impairment of receivables")
+        self.assertEqual([x["sheet"] for x in leads], ["Receivables", "Other"], "the row whose words the item shares is the first lead")
+
+    def test_an_item_that_adds_up_lines_is_looked_for_by_its_lines_and_not_by_its_total(self):
+        """QoE item 2 (the cut-off adjustment) is the sum of three lines. Searched by its total it met a tenant's row of a rent roll; the lines, each written in a schedule, were never searched."""
+        rows = [row(4, "Reported EBITDA", (1000, 1200, 700)), row(5, "Illustrative accounting adjustments", (None, None, None), "header"),
+                B.BridgeRow(6, "Cut-off adjustments", "2", {"D": -90, "E": 30, "F": 8}, {"D": "=SUM(D7:D8)", "E": "=SUM(E7:E8)", "F": "=SUM(F7:F8)"}, {}, {}, [], "subtotal", False),
+                row(7, "Cut-off of tax", (-60, 20, 5)), row(8, "Cut-off of fees", (-30, 10, 3)),
+                row(9, "Illustratively adjusted EBITDA", (910, 1230, 710), "subtotal"), row(10, "Normalised EBITDA", (910, 1230, 710), "subtotal")]
+        sheets = {**digest_cells("Tax", {5: "Property tax"}, [(5, 2, 60.0)])["sheets"], **digest_cells("Costs", {7: "Outsourcing fees"}, [(7, 2, 30.0)])["sheets"],
+                  **digest_cells("Rent roll", {3: "Tenant Z"}, [(3, 2, 90.0)])["sheets"]}
+        work = self.session_with_digest({"sheets": sheets}, bridges={"QoE": bridge(rows=rows), "NAV": nav_bridge()})
+        leads = NQ.amount_leads(work.source, "QoE", "Cut-off adjustments")
+        self.assertEqual([(x["where"], x["row_label"], x["child"]) for x in leads], [("Tax!C6", "Property tax", "Cut-off of tax"), ("Costs!C8", "Outsourcing fees", "Cut-off of fees")],
+                         "one lead for each line, and nothing from the rent roll that happens to hold the total")
+        gap = next(g for g in NQ.page_gaps(work.source, "__QoE__") if g["need"].endswith("Cut-off adjustments"))
+        self.assertIn("for its line 'Cut-off of tax'", gap["label"])
+
+    def test_the_financials_tab_is_not_a_place_the_page_names(self):
+        rows = [row(4, "Reported EBITDA", (1000, 1200, 700)), row(5, "Illustrative accounting adjustments", (None, None, None), "header"),
+                B.BridgeRow(6, "Impairment of receivables", "1", {"D": -40, "E": 10, "F": 5}, {"D": "=-Financials!K29"}, {}, {}, ["Financials"], "line", False),
+                row(7, "Illustratively adjusted EBITDA", (960, 1210, 705), "subtotal"), row(8, "Normalised EBITDA", (960, 1210, 705), "subtotal")]
+        digest = digest_cells("Financials", {28: "Long-term prepaid expenses"}, [(28, 10, 40.0)])
+        digest["sheets"]["Financials"]["status"] = "financials"
+        work = self.session_with_digest(digest, bridges={"QoE": bridge(rows=rows), "NAV": nav_bridge()})
+        self.assertEqual(NQ.amount_leads(work.source, "QoE", "Impairment of receivables"), [])
+
+    def test_the_writer_is_asked_for_a_sentence_a_report_would_have_and_in_whole_yuan(self):
+        zh, en = NQ.request_for("QoE", "Chi", research=True), NQ.request_for("QoE", "Eng", research=True)
+        self.assertIn("不要写“该金额同时写在某某表的某某行”这类对账用语", zh)
+        self.assertIn("写整数元（116元，不写116.15元）", zh)
+        self.assertIn("not the Financials tab", en)
+        self.assertIn("whole yuan (116, not 116.15)", en)
+
     def test_a_hidden_tab_is_no_lead_whether_a_formula_reads_it_or_a_search_finds_it(self):
         """The digest is read through visible_sheets everywhere (test_evidence_contract scans for a reader that does not): a tab the workbook hides is not evidence."""
         rows = [row(4, "Reported EBITDA", (1000, 1200, 700)), row(5, "Illustrative accounting adjustments", (None, None, None), "header"),
@@ -415,6 +475,7 @@ class WhereAnAmountIsWrittenElsewhere(Run):
         digest["sheets"]["FA"]["hidden"] = True
         self.assertEqual(NQ.amount_leads(self.session_with_digest(digest, bridges={"QoE": bridge(rows=rows), "NAV": nav_bridge()}).source, "QoE", "Impairment of receivables"), [])
 
+    @unittest.skipUnless(TEMPLATE.exists(), "the real template is not in the repo; the deck is exported with it")
     def test_python_searches_for_the_name_of_that_row_too_and_this_costs_the_writer_no_lookup(self):
         """Nine items, nine searches by name and one by the row's name: more than the eight lookups a page has. The writer then still has all its eight (its own search finds AR!A9)."""
         from test_nav_qoe_write import P23, P24, P25
