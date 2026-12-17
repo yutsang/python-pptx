@@ -134,6 +134,7 @@ ad-hoc/workbench/test_label_normalization.py
 ad-hoc/workbench/test_layout.py
 ad-hoc/workbench/test_nav_qoe_auto.py
 ad-hoc/workbench/test_nav_qoe_pages.py
+ad-hoc/workbench/test_nav_qoe_research.py
 ad-hoc/workbench/test_nav_qoe_step.py
 ad-hoc/workbench/test_nav_qoe_toggle.py
 ad-hoc/workbench/test_nav_qoe_write.py

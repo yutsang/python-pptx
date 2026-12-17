@@ -852,6 +852,7 @@ class AgentController:
         self._research_log: List[str] = []
         self._research_open: List[str] = []
         self._asked_for_evidence = 0
+        self._demanded = 0                      # a page's replies without a lookup that were sent back (_demand_a_look)
         #: prepared write only: the escalation model reads the evidence once and plans; the primary writes (agent.plan_first)
         self.plan = plan
         self.tool_loop_on_repeat = tool_loop_on_repeat
@@ -2347,6 +2348,7 @@ class AgentController:
         self._view, self._must = view, ([] if reasons_only else self._must_address(view))
         self._plan = {}
         self._lookups_left, self._research_log, self._research_open, self._asked_for_evidence = (PAGE_LOOKUPS if self._on_page(account) else self.research_lookups), [], [], 0
+        self._demanded = 0
         if self.plan and self.router is not None and R.ROLE_ESCALATION in self.router.roles:
             self._plan = self._make_plan(run, account, view, usage)
             run.report["plan"] = self._plan
@@ -2386,6 +2388,12 @@ class AgentController:
             if role:
                 record["role"] = role
             codes: List[str] = []
+            if reasons_only and turn is not None and self._on_page(account) and not (turn.get("look") or turn.get("tool")):
+                handled = self._demand_a_look(run, account, turn, record)
+                if handled is not None:
+                    run.steps.append(record)
+                    view = self._view if self._view is not None else view
+                    continue
             if self._researching(account) and turn is not None and not any(k in turn for k in ("draft", "fix", "add")):
                 handled = self._research_turn(run, account, turn, record)
                 if handled is not None:
@@ -2698,6 +2706,9 @@ class AgentController:
                     err = result.error or {}
                     self._research_log.append(f"- {name}({shown}): refused, {err.get('code')}: {str(err.get('message'))[:200]}")
                     looked.append({"tool": name, "ok": False, "error": err.get("code"), "args": shown[:90]})
+            for asked_item, entry in zip([i for i in look if isinstance(i, dict)], looked):
+                if asked_item.get("item"):                                      # a lookup Python ran for an item says which (_demand_a_look)
+                    entry["item"], entry["seeded"] = str(asked_item["item"]), True
             record["looked"] = looked
             run.report.setdefault("research", []).extend(looked)
             fresh = self._prepare_evidence(account)          # the notes a search filed are now part of what may be cited
@@ -2716,6 +2727,34 @@ class AgentController:
                                       "and RESEARCH, and name what is missing in 'unresolved'.")
             return "continue"
         return None
+
+    def _demand_a_look(self, run: AgentRun, account: str, turn: Dict[str, Any], record: Dict[str, Any]) -> Optional[str]:
+        """A page asked for its reasons alone replied with a draft, a fix or a request for evidence before it looked anywhere in the databook, and an item of its table has no reason
+        (2026-12-17, the company's run of 84fad9d: one valid amount claim with zero lookups ended the investigation and every item said "not searched"). A draft that rests on no lookup is
+        not what was asked for: the first such reply is sent back with the items that lack a reason named (the prompt offers the lookups again); the second is answered by Python, which runs
+        the search itself, one search_notes for each item that has no reason (what a writer that looks does first), and files what it finds as notes the next draft can cite. Either way the
+        writer's reply is not used, and the page's attempt ends with lookups on record. None: nothing to demand (it has looked, every item has its reason, or no lookup is left to spend)."""
+        if run.report.get("research") or self._lookups_left <= 0:
+            return None
+        from . import nav_qoe as NQ
+        gaps = NQ.page_gaps(self.session, account)
+        if not gaps:
+            return None
+        self._demanded += 1
+        if self._demanded == 1:
+            record["action"], record["demanded"] = "demand_look", "sent back: answered before any lookup"
+            self._research_log.append("- you answered before looking in the databook. These items have no reason in EVIDENCE: " + "; ".join(g["need"].split(":", 1)[-1] for g in gaps[:8])
+                                      + ". Look first (search_notes, ONE word of the item's name, or the tab its figures come from), then write only what a note says. A draft that rests on no lookup is not used.")
+            return "continue"
+        looks = []
+        for gap in gaps[:self._lookups_left]:
+            words = [w for w in re.split(r"[\s/]+", gap.get("query") or "") if w]
+            if words:
+                looks.append({"tool": "search_notes", "args": {"query": max(words, key=len), "skip_financials": True}, "item": gap["need"].split(":", 1)[-1]})        # the item's own line is on the Financials tab: not where its reason is
+        if not looks:
+            return None
+        record["demanded"] = "searched by Python: the writer answered twice before any lookup"
+        return self._research_turn(run, account, {"look": looks}, record)
 
     def _context(self, codes: List[str]) -> R.StepContext:
         """What this step's codes mean in context (routing.effective_classes): what was read, what exists, what the searches found."""

@@ -59,6 +59,10 @@ class Finding:
         return {"code": self.code, "severity": self.severity, "account": self.account, "message": self.message}
 
 
+#: the keys of DeliveryDecision.extras a sidecar carries (read back by from_dict)
+EXTRA_KEYS = ("bridge_research",)
+
+
 @dataclass
 class DeliveryDecision:
     status: str = STATUS_READY
@@ -70,6 +74,10 @@ class DeliveryDecision:
     #: findings a person dismissed with a reason (apply_dismissals): not counted in `status`, kept here and in the sidecar so the deck says what it
     #: was let through on. Left out of to_dict while there are none, so a deck nobody dismissed anything on reads as it always did.
     dismissed: List[Dict[str, Any]] = field(default_factory=list)
+    #: what a part of the run records beside its findings for whoever reads the sidecar (2026-12-17: the NAV and QoE pages' lookups and stop reasons, agent/nav_qoe.research_record, so a
+    #: person who has only the summary can see what was searched and why an item has no reason). Not findings: they do not move `status`. Left out of to_dict while empty, so a deck
+    #: that records nothing reads as it always did.
+    extras: Dict[str, Any] = field(default_factory=dict)
 
     def add(self, code: str, severity: str, message: str, account: str = "") -> None:
         self.findings.append(Finding(code, severity, message, account))
@@ -106,12 +114,15 @@ class DeliveryDecision:
         }
         if self.dismissed:
             out["dismissed"] = [dict(d) for d in self.dismissed]
+        if self.extras:
+            out.update({str(k): v for k, v in self.extras.items() if str(k) not in out})
         return out
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "DeliveryDecision":
         decision = cls(status=STATUS_READY, inputs=dict(data.get("inputs") or {}), assessed=bool(data.get("assessed", True)),
                        dismissed=[dict(d) for d in data.get("dismissed") or [] if isinstance(d, dict)])
+        decision.extras = {str(k): v for k, v in data.items() if k in EXTRA_KEYS}
         for item in data.get("findings") or []:
             decision.add(str(item.get("code")), str(item.get("severity")), str(item.get("message")),
                          str(item.get("account") or ""))
@@ -153,7 +164,7 @@ def apply_dismissals(decision: DeliveryDecision, dismissals: Optional[Dict[str, 
     dismissals = dismissals or {}
     if not dismissals and not getattr(decision, "dismissed", None):
         return decision
-    out = DeliveryDecision(inputs=dict(decision.inputs), assessed=decision.assessed)
+    out = DeliveryDecision(inputs=dict(decision.inputs), assessed=decision.assessed, extras=dict(decision.extras))
     pool = list(decision.findings)
     for d in decision.dismissed:
         if d.get("key") in dismissals:

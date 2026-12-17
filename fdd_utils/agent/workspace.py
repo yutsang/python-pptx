@@ -1186,11 +1186,19 @@ class WorkSession:
             "plan": self.plan, "overview": self.source.overview, "overview_basis": self.source.overview_basis,
             **({"overview_chars": self.source.overview_chars} if getattr(self.source, "overview_chars", None) is not None else {}),
             **({"include_bridges": True} if getattr(self.source, "include_bridges", False) else {}),
+            **({"bridges": self._bridge_state()} if self._bridge_state() else {}),
             **({"editorial": self.source.editorial} if getattr(self.source, "editorial", None) else {}),
             **({"dismissed_issues": self.source.dismissed_issues} if getattr(self.source, "dismissed_issues", None) else {}),
             **({"book_state": self.source.book_state.to_dict()} if F.explore(self.config) and getattr(self.source, "book_state", None) is not None else {}),
             **({"harness": {"summary": self.memory.summary, "summary_upto": self.memory.summary_upto}} if self.memory.summary and F.harness_parts(self.config) else {}),
         }
+
+    #: what the NAV and QoE pages' search left on the session (agent/nav_qoe.write), kept with the file so a reopened session knows what was asked, what was looked up and why a page stopped
+    #: (2026-12-17: it was lost on reopen, and the pages were asked about again, or had no commentary until they were)
+    BRIDGE_STATE = ("bridge_asked", "bridge_lookups", "bridge_stops", "bridge_remarks")
+
+    def _bridge_state(self) -> Dict[str, Any]:
+        return {k: getattr(self.source, k) for k in self.BRIDGE_STATE if getattr(self.source, k, None)}
 
     @staticmethod
     def _recipe(item: Dict[str, Any]) -> Dict[str, Any]:
@@ -1255,6 +1263,12 @@ class WorkSession:
             self.source.overview_basis = dict(data.get("overview_basis") or {})
             self.source.overview_chars = data.get("overview_chars")
             self.source.include_bridges = bool(data.get("include_bridges"))
+            for key, value in (data.get("bridges") or {}).items():
+                if key in self.BRIDGE_STATE and isinstance(value, dict):
+                    setattr(self.source, key, value)
+            # the notes a page's searches filed: the page's contract is built when it is next prepared (nav_qoe.prepare), and files them then
+            from .nav_qoe import ACCOUNT_OF
+            self.source.bridge_searched = {a: [dict(n) for n in notes] for a, notes in (data.get("searched") or {}).items() if a in ACCOUNT_OF.values() and notes}
             self.source.editorial = dict(data.get("editorial") or {})
             self.source.dismissed_issues = {str(k): dict(v) for k, v in (data.get("dismissed_issues") or {}).items() if isinstance(v, dict)}
         mem = data.get("memory") or {}
@@ -1295,8 +1309,11 @@ class WorkSession:
             self.opening_notice = {"source_changed": True, "candidate_effects": effects, "summary": self._effects_line(effects)}
             self.events.append({"at": _now(), "type": "sources_changed_while_closed", "effects": effects})
         else:
+            from .nav_qoe import ACCOUNT_OF as _PAGES
             for c in self.source.candidates.values():
                 contract = self.source.contracts.get(c.account)
+                if contract is None and c.account in _PAGES.values():
+                    continue                    # a page's contract is built when it is next prepared (nav_qoe.prepare), which reads the draft against it then
                 if not c.context and contract is not None:
                     # the sources are the ones the file was saved against, so what they hold now is what the draft was written against
                     c.context = capture_context(contract, c.claims, c.cite_ids, account_profile(self.source, c.account))

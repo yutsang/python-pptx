@@ -205,7 +205,8 @@ _REASON_PENDING = {"zh": "（待补充：调整原因、处理方式及影响）
 #: what an item that was NOT looked into says besides (2026-12-17, the owner: only an item the databook was really searched for is marked as lacking evidence): the search never ran, or ran out of budget.
 #: An item that was searched and found nothing, or nothing enough, has the plain marker; the delivery says which of the four (agent/nav_qoe.item_statuses).
 _PENDING_WHY = {"not_searched": {"zh": "；尚未在databook中查找", "en": "; the databook has not been searched for it"},
-                "budget_stopped": {"zh": "；查找次数已用完", "en": "; the search ran out of budget"}}
+                "budget_stopped": {"zh": "；查找次数已用完", "en": "; the search ran out of budget"},
+                "model_error": {"zh": "；查找时模型出错，下次下载会再查", "en": "; the search failed on a model error, the next download looks again"}}
 
 
 def pending_text(chinese: bool, status: str = "") -> str:

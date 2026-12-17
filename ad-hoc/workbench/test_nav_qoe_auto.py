@@ -108,9 +108,23 @@ class AutoCauses(Run):
         self.assertIn("evidence not enough: Impairment of receivables", self.finding(result, "BRIDGE_CAUSES_NOT_FOUND")["message"])
         self.assertEqual(work.source.bridge_status["QoE"]["Impairment of receivables"], NQ.STATUS_INSUFFICIENT)
 
-    def test_a_writer_that_looked_up_nothing_leaves_the_item_not_searched_and_the_marker_says_so(self):
+    def test_a_writer_that_looked_up_nothing_is_made_to_look_and_the_item_is_not_marked_not_searched(self):
+        """2026-12-17, the company's run of 84fad9d: a draft with no lookup behind it ended the investigation and every item said "not searched". The writer is sent back and then Python searches
+        itself (test_nav_qoe_research holds the details); an item the databook has nothing for says so, and "not searched" is only what is shown while no search has run."""
         script = Script(lambda c: [], nav_claims)
         result, work = self.run_book(script, agent=PYTHON)
+        self.assertEqual(work.source.bridge_status["QoE"]["Impairment of receivables"], NQ.STATUS_NO_HIT)
+        self.assertIn("searched, no hit: Impairment of receivables", self.finding(result, "BRIDGE_CAUSES_NOT_FOUND")["message"])
+        self.assertNotIn("not searched", self.finding(result, "BRIDGE_CAUSES_NOT_FOUND")["message"])
+        self.assertTrue(self.line_of(result).endswith(PENDING), self.line_of(result))
+
+    def test_an_item_nobody_searched_for_says_so_in_the_marker(self):
+        """The marker for an attempt that ended before any search ran (the controller's push-back switched off, the code of 84fad9d): not searched, and the page is asked again."""
+        from unittest import mock
+        from fdd_utils.agent import controller as CT
+        script = Script(lambda c: [], nav_claims)
+        with mock.patch.object(CT.AgentController, "_demand_a_look", lambda self, *a, **k: None):
+            result, work = self.run_book(script, agent=PYTHON)
         self.assertEqual(work.source.bridge_status["QoE"]["Impairment of receivables"], NQ.STATUS_NOT_SEARCHED)
         self.assertIn("not searched: Impairment of receivables", self.finding(result, "BRIDGE_CAUSES_NOT_FOUND")["message"])
         self.assertTrue(self.line_of(result).endswith("（待补充：调整原因、处理方式及影响；尚未在databook中查找）"), self.line_of(result))

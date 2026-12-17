@@ -148,26 +148,77 @@ def blocked_reason(contract: Any) -> str:
     return next((str(i.get("message") or i.get("code")) for i in getattr(contract, "issues", []) or [] if i.get("severity") == "blocked"), "")
 
 
+def remarks_in_force(session: Any, guidance: Optional[Dict[str, str]]) -> Dict[str, str]:
+    """The person's remarks for the pages: what is given, or, when nothing is (None), what the last write was given (`bridge_remarks`, kept with the session file). A dict, empty or not,
+    is the person's word as it stands now."""
+    if guidance is not None:
+        return {k: str(v) for k, v in guidance.items()}
+    return dict(getattr(session_of(session), "bridge_remarks", None) or {})
+
+
 def prepare(work: Any, guidance: Optional[Dict[str, str]] = None) -> List[str]:
     """Put the contracts of the bridges found into the session (with the page's remarks as notes) and return the accounts that can be written. [] when either
-    switch is off. Built again at each call: the remark may have changed, and a reading of the book again forgets them."""
+    switch is off. Built again at each call: the remark may have changed, and a reading of the book again forgets them. What the agent found at this reading of the workbook is
+    not forgotten with the contract: the notes its searches filed, and the draft that cites them, are put back on the new one (`_carry_evidence`)."""
     session = session_of(work)
     if not enabled(session):
         return []
     from ..ai import bridge_contract as BC
     located = ensure_bridges(session)
     binding = getattr(session, "binding", None)
+    remarks = remarks_in_force(session, guidance)
     keys: List[str] = []
     for kind in KINDS:
         bridge = located.bridges.get(kind)
         if bridge is None:
             continue
-        contract = BC.build_bridge_contract(bridge, kind, binding=binding.to_dict() if hasattr(binding, "to_dict") else binding,
-                                            remarks=str((guidance or {}).get(ACCOUNT_OF[kind]) or ""))
-        session.contracts[ACCOUNT_OF[kind]] = contract
+        account = ACCOUNT_OF[kind]
+        old = session.contracts.get(account)
+        contract = BC.build_bridge_contract(bridge, kind, binding=binding.to_dict() if hasattr(binding, "to_dict") else binding, remarks=str(remarks.get(account) or ""))
+        session.contracts[account] = contract
+        _carry_evidence(work, session, account, old, contract)
         if not blocked_reason(contract):
-            keys.append(ACCOUNT_OF[kind])
+            keys.append(account)
     return keys
+
+
+def _carry_evidence(work: Any, session: Any, account: str, old: Any, contract: Any) -> None:
+    """A page's contract was built again (a second write, a rerun, the session opened from its file): what the agent found at THIS reading of the workbook goes back onto it.
+    2026-12-17, the company's run of 84fad9d: the first export had the reason of an item from AR!A9, and the second write built the contract again, the notes its searches had filed were
+    gone (searched notes 1 to 0), the draft's cite no longer pointed at anything, the reason fell off the page and the program did not look again because the page had been "asked".
+    Two steps. The notes a search filed (origin "search") come from the old contract, or from the session file (`bridge_searched`), and are filed again unless the new contract has the cell.
+    Then the draft that cites notes is bound again (WorkSession._rebind: each cite found by what it points at, the draft verified again); a draft that no longer stands has its ask forgotten, so
+    the page is asked again. Nothing here calls a model."""
+    saved = (getattr(session, "bridge_searched", None) or {}).pop(account, None) or []
+    found = [dict(n) for n in (getattr(old, "notes", None) or []) if n.get("origin") == "search"] + [dict(n) for n in saved]
+    for note in found:
+        text = " ".join(str(note.get("text") or "").split())
+        place = (note.get("sheet"), note.get("address"))
+        if not text or any(" ".join(str(n.get("text") or "").split()) == text or (place[0] and (n.get("sheet"), n.get("address")) == place) for n in contract.notes):
+            continue
+        number = len(contract.notes) + 1
+        contract.notes.append({"id": f"{account}|note|{number}", "kind": "searched_remark", "text": text[:400], "period": None, "sheet": note.get("sheet"),
+                               "address": note.get("address"), "origin": "search", "query": str(note.get("query") or "")[:80], "ref": f"N{number}"})
+    candidate = (getattr(session, "candidates", None) or {}).get(account)
+    owner = work if hasattr(work, "_rebind") else getattr(session, "workspace", None)
+    if candidate is None or owner is None or candidate.source_version != session.source_version or not hasattr(owner, "_rebind"):
+        return
+    from .workspace import _sha
+    moved = False
+    for ref, meta in (candidate.cite_ids or {}).items():
+        if meta.get("kind") == "note":
+            note = contract.note(ref)
+            moved = moved or note is None or _sha(note.get("text")) != meta.get("text_sha") or note.get("id") != meta.get("id")
+        else:
+            moved = moved or contract.fact(ref) is None or contract.fact(ref).get("id") != meta.get("id")
+    if not moved:
+        return
+    try:
+        effect = owner._rebind(candidate)
+    except Exception as exc:                                               # noqa: BLE001 -- the page is an addition: a draft that cannot be bound again is asked for again
+        effect = {"status": "invalidated", "reasons": [f"{type(exc).__name__}: {exc}"[:160]]}
+    if effect.get("status") == "invalidated":
+        (getattr(session, "bridge_asked", None) or {}).pop(account, None)
 
 
 def request_for(kind: str, language: str, yi_from: float = 0, research: bool = False, causes_only: bool = False) -> str:
@@ -268,12 +319,31 @@ def python_band_of(session: Any, kind: str) -> List[str]:
 
 #: what a stop reason of a page's writer says about the search (2026-12-17): the caps of a turn or of the run
 _BUDGET_STOPS = ("budget_steps", "budget_tokens", "budget_time", "budget_session")
+#: how an attempt at a page ended (`bridge_asked[account]["result"]`, 2026-12-17). Only "searched" and "answered" settle the page: the others are tried again at the next write. A draft with no
+#: lookup behind it is "no_lookup" (the company's run of 84fad9d: one valid amount claim and zero lookups were taken for an investigation and no item was ever looked for).
+RESULT_SEARCHED, RESULT_ANSWERED, RESULT_NO_LOOKUP, RESULT_MODEL_ERROR, RESULT_BUDGET, RESULT_NOT_SETTLED = "searched", "answered", "no_lookup", "model_error", "budget_stopped", "not_settled"
+_SETTLED = (RESULT_SEARCHED, RESULT_ANSWERED)
 
 
 def _asked_ok(session: Any, account: str, remark: str = "") -> bool:
     """The page was asked about at this reading of the workbook, with this remark, and the attempt ended on a draft (not on a model fault or a cap): what it found is reused, not asked again."""
     mark = (getattr(session, "bridge_asked", None) or {}).get(account)
     return bool(mark and mark.get("ok") and mark.get("version") == session.source_version and mark.get("remark") == remark)
+
+
+def attempt_result(done: Dict[str, Any], row: Dict[str, Any], report: Dict[str, Any], looked: List[Dict[str, Any]], had_gaps: bool) -> str:
+    """How the attempt at one page ended (RESULT_*): a model fault, a cap of the run, a draft written without a single lookup although an item lacked its reason, or a draft / "the databook has
+    not got it" with the lookups behind it. A model that was asked to look and answered with an amount is not an investigation."""
+    stop = str(row.get("stop_reason") or "")
+    if done.get("error") or stop == "model_error" or report.get("model_error"):
+        return RESULT_MODEL_ERROR
+    if stop in _BUDGET_STOPS:
+        return RESULT_BUDGET
+    if had_gaps and not looked:
+        return RESULT_NO_LOOKUP
+    if row.get("ok") or stop == "source_gap":
+        return RESULT_SEARCHED if had_gaps else RESULT_ANSWERED
+    return RESULT_NOT_SETTLED
 
 
 def pages_to_ask(work: Any, every: List[str], guidance: Optional[Dict[str, str]] = None, force: bool = False) -> Dict[str, str]:
@@ -300,10 +370,12 @@ def write(work: Any, guidance: Optional[Dict[str, str]] = None, on_account: Any 
     agent.nav_qoe_band python (the default): the page writes its three sentences and its items' figures itself, and the agent is asked about a page when a person's remark for it is given
     or an item has no reason yet (pages_to_ask), for the reasons alone (request_for causes_only). It looks in the databook with the lookups of a page (map / grep / read / lookup / search_notes)
     and writes only what a note says."""
+    session = session_of(work)
+    guidance = remarks_in_force(session, guidance)                      # None: what the last write was given
     every = prepare(work, guidance)
     if not every:
         return {"accounts": [], "rows": [], "ok": [], "not_finished": []}
-    session = session_of(work)
+    session.bridge_remarks = {k: v for k, v in guidance.items() if k in ACCOUNT_OF.values() and str(v or "").strip()}
     # what was found at another reading of the workbook is not this reading's
     for account in [k for k, v in (getattr(session, "bridge_asked", None) or {}).items() if v.get("version") != session.source_version]:
         for table in ("bridge_stops", "bridge_lookups", "bridge_asked"):
@@ -314,6 +386,7 @@ def write(work: Any, guidance: Optional[Dict[str, str]] = None, on_account: Any 
     if not keys:
         return {"accounts": [], "rows": [], "ok": [], "not_finished": []}
     language = getattr(session, "language", "")
+    gaps_before = {key: bool(page_gaps(session, key)) for key in keys}          # whether an item lacked its reason when the page was asked: then a draft with no lookup behind it is no investigation
     causes_only = band_of(work) == "python" and research_of(work)
     session.bridge_causes_only = set(key for key, why in asked_why.items() if why != "model") if causes_only else set()      # the controller asks nothing of such a page but its reasons
     try:
@@ -346,10 +419,12 @@ def write(work: Any, guidance: Optional[Dict[str, str]] = None, on_account: Any 
         report = getattr(turns.get(row.get("turn")), "report", None) or {}
         # the writer asked for lookups in reply after reply and never wrote: the cap on such replies (controller._research_turn) is the page's search budget
         capped = any("without a draft" in str(x) for x in report.get("source_gap") or [])
-        # the attempt counts as made when the writer ended on a draft or on "the databook does not have it" (source_gap); a model fault, a cap or an error is an attempt to make again
-        made = not done.get("error") and (bool(row.get("ok")) or stop == "source_gap") and stop not in _BUDGET_STOPS
+        # the attempt counts as made when the writer ended on a draft or on "the databook does not have it" (source_gap) WITH its lookups behind it; a model fault, a cap, an error, or a draft
+        # that looked nowhere although an item had no reason is an attempt to make again
+        result = attempt_result(done, row, report, looked.get(key) or [], gaps_before.get(key, False) and band_of(work) == "python" and research_of(work))
+        made = result in _SETTLED
         asked[key] = {"version": session.source_version, "remark": str((guidance or {}).get(key) or "").strip(), "ok": made, "why": asked_why[key],
-                      "stop": stop, "budget": stop in _BUDGET_STOPS or capped or "budget" in stops.get(key, "").lower()}
+                      "stop": stop, "budget": stop in _BUDGET_STOPS or capped or "budget" in stops.get(key, "").lower(), "result": result, "lookups": len(looked.get(key) or [])}
     session.bridge_lookups, session.bridge_asked = looked, asked
     return done
 
@@ -372,10 +447,11 @@ def commentary_from(session: Any) -> Tuple[Dict[str, List[str]], List[tuple]]:
             continue
         band = python_band_of(session, kind)
         none_written = candidate is None or not candidate.claims
-        stale = not none_written and candidate.source_version != session.source_version
+        stale = not none_written and (candidate.source_version != session.source_version or bool(candidate.invalid_reason))
         if none_written or stale:
             if stale:
-                findings.append(("BRIDGE_DRAFT_STALE", "review", f"the {kind} draft was written against another reading of the workbook and is not used"))
+                findings.append(("BRIDGE_DRAFT_STALE", "review", f"the {kind} draft was written against another reading of the workbook and is not used" if candidate.source_version != session.source_version
+                                 else f"the {kind} draft no longer stands against what the page cites now ({str(candidate.invalid_reason)[:160]}) and is not used; the next download asks for it again"))
             elif not band:
                 stop = str((getattr(session, "bridge_stops", None) or {}).get(account) or "")
                 findings.append(("BRIDGE_NOT_WRITTEN", "review", f"the agent produced no sentence for the {kind} page" + (f" (it stopped on: {stop})" if stop else "")))
@@ -411,11 +487,21 @@ def commentary_from(session: Any) -> Tuple[Dict[str, List[str]], List[tuple]]:
             passed, kinds, causes, sources = place_causes(session, kind, passed, kinds, cause_refs, contract, skip=0 if band else BAND_SENTENCES)
             causes = {lead: tidy_amounts(text, yi_from_of(session)) for lead, text in causes.items()}
             session.bridge_causes = dict(getattr(session, "bridge_causes", None) or {}, **{kind: causes})
+            session.bridge_sources = dict(getattr(session, "bridge_sources", None) or {}, **{kind: sources})
             findings += research_findings(session, kind, account, causes, sources, needs, passed)
         if band:
             # the page's own band stands where the writer's three were; what the writer wrote after them (a reason resting on a person's remark) follows, unless the band is short
             # and the writer's first sentence after it would be read as the band's last
-            rest, rest_kinds = list(passed), list(kinds)          # the writer was asked for reasons alone: whatever it wrote and place_causes did not place follows the band
+            if research_of(session):
+                # The writer was asked for reasons alone, and a reason is on the page only under the item it is about (place_causes: a cell that can be named, or the person's word). A sentence it
+                # wrote that no item took (a summary, the table's own amounts again, a claim with no note behind it) does not become a free paragraph of the box (2026-12-17, the company's NAV: four
+                # tax amounts the left table has were written again above the schedule by a writer that had looked up nothing); it is said in the delivery and nowhere else.
+                rest, rest_kinds = [], []
+                if passed:
+                    findings.append(("BRIDGE_SENTENCES_NOT_ATTACHED", "info", f"the {kind} page: {len(passed)} sentence(s) the writer gave could not be put under an item with a cell of the databook "
+                                     "(or the person's word) to rest on, so they are not on the page: " + " | ".join(t[:90] for t in passed[:3])))
+            else:
+                rest, rest_kinds = passed[BAND_SENTENCES:], kinds[BAND_SENTENCES:]          # the writer wrote the three sentences too: what follows them (a reason resting on a person's remark) follows the band
             findings.append(("BRIDGE_BAND_PYTHON", "info", _BAND_NOTE.format(kind=kind, n=len(band))))
             if len(band) < BAND_SENTENCES and rest:
                 findings.append(("BRIDGE_SENTENCES_AFTER_SHORT_BAND", "info", f"the {kind} page's band has {len(band)} sentence(s), so {len(rest)} sentence(s) of the writer after it are left out of the "
@@ -449,7 +535,10 @@ _BAND_NOTE = ("the {kind} page: the {n} sentence(s) under the title are written 
 
 #: why an item of a page has no reason, by what was done about it (2026-12-17, the owner: "not searched / no hit / evidence not enough / budget stopped")
 STATUS_NOT_SEARCHED, STATUS_NO_HIT, STATUS_INSUFFICIENT, STATUS_BUDGET = "not_searched", "no_hit", "insufficient_evidence", "budget_stopped"
-STATUS_WORDS = {STATUS_NOT_SEARCHED: "not searched", STATUS_NO_HIT: "searched, no hit", STATUS_INSUFFICIENT: "evidence not enough", STATUS_BUDGET: "stopped by the budget"}
+#: added 2026-12-17: the attempt ended on a model fault, so nothing about the item is known; the next write asks again
+STATUS_MODEL_ERROR = "model_error"
+STATUS_WORDS = {STATUS_NOT_SEARCHED: "not searched", STATUS_NO_HIT: "searched, no hit", STATUS_INSUFFICIENT: "evidence not enough", STATUS_BUDGET: "stopped by the budget",
+                STATUS_MODEL_ERROR: "the model failed while searching"}
 
 
 def refused_leads(session: Any, leads: List[str], refused: List[str], passed: List[str]) -> set:
@@ -462,20 +551,31 @@ def refused_leads(session: Any, leads: List[str], refused: List[str], passed: Li
     return out
 
 
+def lookups_of_item(looked: List[Dict[str, Any]], lead: str) -> List[Dict[str, Any]]:
+    """The lookups that were about one item: those Python ran for it (`item`) and those whose arguments hold a word of its name (best effort: the writer's own lookups carry no item)."""
+    words = [w.casefold() for w in re.findall(r"[A-Za-z]{4,}|[\u4e00-\u9fff]{2,}", lead)[:3]]
+    return [x for x in looked if x.get("item") == lead or (not x.get("item") and any(w in str(x.get("args") or "").casefold() for w in words))]
+
+
 def item_statuses(session: Any, account: str, bare: List[str], refused: set) -> Dict[str, str]:
-    """{item: why it has no reason}: STATUS_INSUFFICIENT when the writer wrote one that could not be used; else, by what the writer of the page did: STATUS_BUDGET when its attempt ended on a cap
-    (or it used every lookup a page may); STATUS_NOT_SEARCHED when it was not asked, or asked and looked up nothing; STATUS_NO_HIT when it searched the notes and every search came back without a hit;
-    otherwise STATUS_INSUFFICIENT (cells were found, or only read, and none of them gave this item's reason)."""
+    """{item: why it has no reason}: STATUS_INSUFFICIENT when the writer wrote one that could not be used; STATUS_MODEL_ERROR when the attempt ended on a model fault; else, by what the writer of the
+    page did: STATUS_BUDGET when its attempt ended on a cap (or it used every lookup a page may and none was about this item); STATUS_NOT_SEARCHED when it was not asked, or asked and looked up
+    nothing; STATUS_NO_HIT when the searches of the notes about the item (the page's, where none can be told apart) came back without a hit; otherwise STATUS_INSUFFICIENT (cells were found, or only
+    read, and none of them gave this item's reason)."""
     from .controller import PAGE_LOOKUPS
     mark = (getattr(session, "bridge_asked", None) or {}).get(account)
     looked = (getattr(session, "bridge_lookups", None) or {}).get(account) or []
-    notes = [x for x in looked if x.get("ok") and x.get("tool") == "search_notes"]       # only a search of the notes files a cell a reason may cite; map / grep / read only show where to look
-    hits = sum(int(x.get("hits") or 0) for x in notes)
     out: Dict[str, str] = {}
     for lead in bare:
+        own = lookups_of_item(looked, lead)
+        pool = own or looked
+        notes = [x for x in pool if x.get("ok") and x.get("tool") == "search_notes"]       # only a search of the notes files a cell a reason may cite; map / grep / read only show where to look
+        hits = sum(int(x.get("hits") or 0) for x in notes)
         if lead in refused:
             out[lead] = STATUS_INSUFFICIENT
-        elif mark and (mark.get("budget") or len(looked) >= PAGE_LOOKUPS):
+        elif mark and mark.get("result") == RESULT_MODEL_ERROR:
+            out[lead] = STATUS_MODEL_ERROR
+        elif mark and (mark.get("budget") or mark.get("result") == RESULT_BUDGET or (len(looked) >= PAGE_LOOKUPS and not own)):
             out[lead] = STATUS_BUDGET
         elif not mark or not looked:
             out[lead] = STATUS_NOT_SEARCHED
@@ -489,11 +589,68 @@ def item_statuses(session: Any, account: str, bare: List[str], refused: set) -> 
 def status_text(states: Dict[str, str]) -> str:
     """One line for the delivery: the items by why they have no reason, in the order of the states above."""
     parts = []
-    for state in (STATUS_NOT_SEARCHED, STATUS_NO_HIT, STATUS_INSUFFICIENT, STATUS_BUDGET):
+    for state in (STATUS_NOT_SEARCHED, STATUS_NO_HIT, STATUS_INSUFFICIENT, STATUS_BUDGET, STATUS_MODEL_ERROR):
         names = [lead for lead, value in states.items() if value == state]
         if names:
             parts.append(f"{STATUS_WORDS[state]}: " + "; ".join(names[:8]) + (f" (and {len(names) - 8} more)" if len(names) > 8 else ""))
     return " | ".join(parts)
+
+
+def research_record(session: Any) -> Dict[str, Any]:
+    """What the pages' search for reasons did, for the delivery's sidecar (`.delivery.json`, key bridge_research; 2026-12-17: the company reads the summary only). Per page: whether it was asked
+    and why, how the attempt ended (RESULT_*), the stop reason, how many lookups were made, and every item with its state (databook_remark, found with the cell, or why it has none: not_searched,
+    no_hit, insufficient_evidence, model_error, budget_stopped) and the lookups that were about it. {} when agent.nav_qoe_research is off: nothing was searched, and the sidecar says nothing."""
+    session = session_of(session)
+    if not research_of(session):
+        return {}
+    from ..pptx.bridge_slides import item_schedule
+    bridges = getattr(ensure_bridges(session), "bridges", None) or {}
+    language = str(getattr(session, "language", "") or "")
+    out: Dict[str, Any] = {}
+    for kind in KINDS:
+        bridge, account = bridges.get(kind), ACCOUNT_OF[kind]
+        if bridge is None:
+            continue
+        mark = (getattr(session, "bridge_asked", None) or {}).get(account) or {}
+        looked = list((getattr(session, "bridge_lookups", None) or {}).get(account) or [])
+        causes = (getattr(session, "bridge_causes", None) or {}).get(kind) or {}
+        sources = (getattr(session, "bridge_sources", None) or {}).get(kind) or {}
+        states = (getattr(session, "bridge_status", None) or {}).get(kind) or {}
+        items = []
+        for part in item_schedule(bridge, language, yi_from_of(session)):
+            if part["type"] != "item" or not part["lead"]:
+                continue
+            lead = part["lead"]
+            if part.get("why"):
+                status, cell = "databook_remark", ""
+            elif lead in causes:
+                status, cell = "found", sources.get(lead, "")
+            else:
+                status, cell = states.get(lead) or (STATUS_MODEL_ERROR if mark.get("result") == RESULT_MODEL_ERROR else STATUS_NOT_SEARCHED), ""
+            entry: Dict[str, Any] = {"item": lead, "status": status}
+            if cell:
+                entry["cell"] = cell
+            own = lookups_of_item(looked, lead)
+            if own:
+                entry["lookups"] = [_lookup_line(x) for x in own]
+            items.append(entry)
+        out[kind] = {"asked": bool(mark), "why": mark.get("why") or "", "result": mark.get("result") or ("" if not mark else (RESULT_SEARCHED if mark.get("ok") else RESULT_NOT_SETTLED)),
+                     "stop": mark.get("stop") or "", "stop_detail": str((getattr(session, "bridge_stops", None) or {}).get(account) or ""), "budget": bool(mark.get("budget")),
+                     "lookups": len(looked), "seeded_by_python": sum(1 for x in looked if x.get("seeded")), "items": items, "lookup_log": [_lookup_line(x) for x in looked]}
+    return out
+
+
+def _lookup_line(x: Dict[str, Any]) -> Dict[str, Any]:
+    line: Dict[str, Any] = {"tool": x.get("tool"), "args": x.get("args") or "", "ok": bool(x.get("ok"))}
+    if x.get("hits") is not None:
+        line["hits"] = x.get("hits")
+    if x.get("error"):
+        line["error"] = str(x.get("error"))
+    if x.get("seeded"):
+        line["seeded_by_python"] = True
+    if x.get("item"):
+        line["item"] = x["item"]
+    return line
 
 
 def research_findings(session: Any, kind: str, account: str, causes: Dict[str, str], sources: Dict[str, str], needs: List[str], passed: List[str]) -> List[tuple]:
@@ -778,6 +935,9 @@ def append_to_deck(session: Any, deck_path: str, template_path: str, delivery: A
     extra: List[tuple] = []
     if commentary is None:
         try:
+            if any(kind in located.bridges and ACCOUNT_OF[kind] not in session.contracts for kind in KINDS):
+                # a session opened from its file has no page contract until one is built: the drafts it kept are read against it, with the notes its searches filed put back (_carry_evidence)
+                prepare(getattr(session, "workspace", None) or session, None)
             commentary, extra = commentary_from(session)
         except Exception as exc:                                       # noqa: BLE001 -- the tables are drawn without their commentary
             commentary, extra = {}, [("BRIDGE_NOT_WRITTEN", "review", f"the commentary of the NAV and QoE pages could not be read: {type(exc).__name__}: {exc}"[:240])]
@@ -793,4 +953,11 @@ def append_to_deck(session: Any, deck_path: str, template_path: str, delivery: A
             failed = f"{type(exc).__name__}: {exc}"[:200]
     for code, severity, message in findings_for(located, added, failed) + extra:
         delivery.add(code, severity, message)
+    try:
+        record = research_record(session)
+    except Exception as exc:                                           # noqa: BLE001 -- the record is a summary beside the deck: its fault is a finding, not a failed export
+        record = {}
+        delivery.add("BRIDGE_RESEARCH_RECORD", "info", f"the record of the searches for the NAV and QoE reasons could not be made: {type(exc).__name__}: {exc}"[:200])
+    if record:
+        delivery.extras["bridge_research"] = record
     return added

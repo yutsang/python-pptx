@@ -178,18 +178,32 @@ class ThePythonBand(Run):
         self.assertNotIn("BRIDGE_BAND_PYTHON", self.codes(result))
         self.assertNotIn("下表列示了目标公司经", self.qoe_all(self.pages(result)))
 
-    def test_a_remark_asks_the_writer_about_that_page_only_and_its_band_sentences_are_not_on_the_page(self):
+    def remark_plan(self, item=True):
         def plan(contract):
             note = next((n for n in contract.notes if n["kind"] == "person_remark"), None)
-            return qoe_claims(contract, with_cause=True, remark_ref=note["ref"] if note else "")
-        script = Script(plan, nav_claims)
+            claims = qoe_claims(contract, with_cause=True, remark_ref=note["ref"] if note else "")
+            if item:                                                   # what the brief asks for: the sentence begins with the item's name
+                claims[-1]["text"] = "Impairment of receivables：" + CAUSE
+            return claims
+        return plan
+
+    def test_a_remark_asks_the_writer_about_that_page_only_and_its_band_sentences_are_not_on_the_page(self):
+        script = Script(self.remark_plan(), nav_claims)
         result, _ = self.run_book(script, agent={"nav_qoe_band": "python"}, guidance={"__QoE__": REMARK})
         self.assertIn("__QoE__", script.asked)
         self.assertNotIn("__NAV__", script.asked)
         qoe = self.qoe_all(self.pages(result))
         self.assertIn("下表列示了目标公司经", qoe, "the band is the table's")
         self.assertNotIn("由2023年度的88.5万元增至2024年度的123万元", qoe, "the writer's own second sentence is not the band any more")
-        self.assertIn("无法收回", qoe, "the reason that rests on the person's remark is still on the page")
+        self.assertIn("1. Impairment of receivables：" + CAUSE, qoe, "the reason that rests on the person's remark is under its item")
+
+    def test_a_reason_that_names_no_item_is_not_a_free_paragraph_of_the_box_even_when_it_rests_on_the_remark(self):
+        """2026-12-17 (the company's NAV): the right column holds what hangs on an item with evidence, and nothing else. Before, whatever the writer gave that no item took followed the band."""
+        script = Script(self.remark_plan(item=False), nav_claims)
+        result, _ = self.run_book(script, agent={"nav_qoe_band": "python"}, guidance={"__QoE__": REMARK})
+        qoe = self.qoe_all(self.pages(result))
+        self.assertNotIn("无法收回", qoe)
+        self.assertIn("BRIDGE_SENTENCES_NOT_ATTACHED", self.codes(result), "and the delivery says what was left out")
 
     def test_the_default_is_python(self):
         from fdd_utils.agent import flag

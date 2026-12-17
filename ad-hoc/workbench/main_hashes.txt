@@ -128,11 +128,12 @@ d34e1d085fb1f4f0  ad-hoc/workbench/test_import_audit.py
 1d7fff9d9c216fb7  ad-hoc/workbench/test_issue_cases.py
 af78c5a2d4947a16  ad-hoc/workbench/test_label_normalization.py
 95ae11f5df47ba68  ad-hoc/workbench/test_layout.py
-cdb26537d378edc1  ad-hoc/workbench/test_nav_qoe_auto.py
+cbaed6c1cb113aed  ad-hoc/workbench/test_nav_qoe_auto.py
 326dd952135946b9  ad-hoc/workbench/test_nav_qoe_pages.py
+056b329fa90c98fb  ad-hoc/workbench/test_nav_qoe_research.py
 962c8c072e45dccc  ad-hoc/workbench/test_nav_qoe_step.py
 34cbe9fbda9319da  ad-hoc/workbench/test_nav_qoe_toggle.py
-4034cdc4f5eabc75  ad-hoc/workbench/test_nav_qoe_write.py
+4e60c7def9fe0917  ad-hoc/workbench/test_nav_qoe_write.py
 4e2494cfea341188  ad-hoc/workbench/test_overview_unit.py
 8559748cbecc9904  ad-hoc/workbench/test_pages_compare.py
 1bedbbdb28031d4e  ad-hoc/workbench/test_privacy_check.py
@@ -178,7 +179,7 @@ d5462d50663df4cd  fdd_utils/agent/activity.py
 9fec0b4c7ec9355f  fdd_utils/agent/book.py
 abab959d72f133c3  fdd_utils/agent/chat_lookup.py
 f3ca1dfbc0703956  fdd_utils/agent/codemap.py
-29bec91d795435f6  fdd_utils/agent/controller.py
+49da3f39943a6766  fdd_utils/agent/controller.py
 9285f0f6fc2f779f  fdd_utils/agent/dispatch.py
 05d376acdc66a8ed  fdd_utils/agent/editorial.py
 07e89b790b16242e  fdd_utils/agent/explore.py
@@ -196,7 +197,7 @@ a84abc305c47f663  fdd_utils/agent/issues.py
 5304d9a04a1576cb  fdd_utils/agent/layout.py
 f2d44aa664d79241  fdd_utils/agent/layout_pass.py
 4430d127323d844d  fdd_utils/agent/lengths.py
-e2ed2c774dcd4321  fdd_utils/agent/nav_qoe.py
+f19000415babf5c7  fdd_utils/agent/nav_qoe.py
 5daf4cdc4fa1e8c2  fdd_utils/agent/overview.py
 6338bc8c012670c8  fdd_utils/agent/overview_fit.py
 27515e486a1b488f  fdd_utils/agent/pages_compare.py
@@ -209,7 +210,7 @@ b18d9e9dae448643  fdd_utils/agent/summary.py
 4b087fa05496fe52  fdd_utils/agent/tab_context.py
 595972a4de8d4e1a  fdd_utils/agent/tools.py
 7df31f64b2e31af9  fdd_utils/agent/updates.py
-cf47d64deb28ef52  fdd_utils/agent/workspace.py
+2ebc0ae2bd56a57a  fdd_utils/agent/workspace.py
 08382465795c3f7e  fdd_utils/ai/__init__.py
 d6d242ee16686d92  fdd_utils/ai/bridge_contract.py
 de7f97be9c49889f  fdd_utils/ai/claims.py
@@ -220,13 +221,13 @@ de7f97be9c49889f  fdd_utils/ai/claims.py
 d27c5fb6bc59717b  fdd_utils/ai/response_cache.py
 2cc9dff99b08680c  fdd_utils/ai/validator.py
 d700ef3805f96e79  fdd_utils/config.example.yml
-33d3377930577eb7  fdd_utils/delivery.py
+78fe1f9a9fcc8a5c  fdd_utils/delivery.py
 84fd6d8951348874  fdd_utils/financial_common.py
 4c1139840f4a6dd3  fdd_utils/financial_display_format.py
 6d2f95bd7120fdcf  fdd_utils/keyword_registry.py
 fde28f980532695e  fdd_utils/mappings.yml
 317649501c10ada5  fdd_utils/pptx/__init__.py
-61f55f3a73e69272  fdd_utils/pptx/bridge_slides.py
+c1e1162de5c6ecab  fdd_utils/pptx/bridge_slides.py
 b71afb9526021d8e  fdd_utils/pptx/exporters.py
 cc2fcd0decbee43b  fdd_utils/pptx/gen_measurement.py
 9d88dd2ca18ec915  fdd_utils/pptx/gen_packing.py
