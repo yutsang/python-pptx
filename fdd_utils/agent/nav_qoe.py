@@ -276,8 +276,14 @@ LEAD_PER_ITEM = 3
 _CELL_REF = re.compile(r"(?:'((?:[^']|'')+)'|([A-Za-z0-9_.\u4e00-\u9fff]+))!\$?([A-Z]{1,3})\$?(\d+)(?![\d:(])")
 
 
+def _visible_sheet(session: Any, sheet: str) -> Dict[str, Any]:
+    """One tab of the digest, through the filter every reader of it goes through (a hidden tab is never read: test_evidence_contract)."""
+    from ..workbook.digest import visible_sheets
+    return visible_sheets(getattr(session, "digest", None)).get(sheet) or {}
+
+
 def _digest_value(session: Any, sheet: str, row: int, col: int) -> Optional[float]:
-    cells = (((getattr(session, "digest", None) or {}).get("sheets") or {}).get(sheet) or {}).get("cells") or {}
+    cells = _visible_sheet(session, sheet).get("cells") or {}
     for r, c, v in zip(cells.get("r") or [], cells.get("c") or [], cells.get("v") or []):
         if r == row and c == col:
             return float(v)
@@ -306,7 +312,7 @@ def formula_leads(session: Any, bridge: Any, row: Any, multiplier: float) -> Lis
             r, c = int(number) - 1, c - 1
             value = _digest_value(session, sheet, r, c)
             scale = next((k for k in X.NUMBER_SCALES if value and abs(abs(value) * k - target) <= max(1.0, target * 0.0005)), None)
-            label = str((((getattr(session, "digest", None) or {}).get("sheets") or {}).get(sheet) or {}).get("row_labels", {}).get(str(r)) or "")[:50]
+            label = str((_visible_sheet(session, sheet).get("row_labels") or {}).get(str(r)) or "")[:50]
             if scale is None or not label:
                 continue
             stage, period = X._stage_lookup(session, sheet, {})(r, c)

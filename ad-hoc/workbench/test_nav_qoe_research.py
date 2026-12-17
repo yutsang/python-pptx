@@ -405,6 +405,16 @@ class WhereAnAmountIsWrittenElsewhere(Run):
         leads = NQ.amount_leads(work.source, "QoE", "Impairment of receivables")
         self.assertEqual([(x["where"], x["row_label"], x.get("formula")) for x in leads], [("FA!Q21", "Electronic equipment", True)], "the cell the formula reads; the sum of two cells is no amount")
 
+    def test_a_hidden_tab_is_no_lead_whether_a_formula_reads_it_or_a_search_finds_it(self):
+        """The digest is read through visible_sheets everywhere (test_evidence_contract scans for a reader that does not): a tab the workbook hides is not evidence."""
+        rows = [row(4, "Reported EBITDA", (1000, 1200, 700)), row(5, "Illustrative accounting adjustments", (None, None, None), "header"),
+                B.BridgeRow(6, "Impairment of receivables", "1", {"D": -40, "E": 10, "F": 5}, {"D": "=-FA!Q21"}, {}, {}, ["FA"], "line", False),
+                row(7, "Illustratively adjusted EBITDA", (960, 1210, 705), "subtotal"), row(8, "Normalised EBITDA", (960, 1210, 705), "subtotal")]
+        digest = digest_cells("FA", {20: "Electronic equipment"}, [(20, 16, 40.0), (21, 2, 40.0)])
+        self.assertTrue(NQ.amount_leads(self.session_with_digest(digest, bridges={"QoE": bridge(rows=rows), "NAV": nav_bridge()}).source, "QoE", "Impairment of receivables"))
+        digest["sheets"]["FA"]["hidden"] = True
+        self.assertEqual(NQ.amount_leads(self.session_with_digest(digest, bridges={"QoE": bridge(rows=rows), "NAV": nav_bridge()}).source, "QoE", "Impairment of receivables"), [])
+
     def test_python_searches_for_the_name_of_that_row_too_and_this_costs_the_writer_no_lookup(self):
         """Nine items, nine searches by name and one by the row's name: more than the eight lookups a page has. The writer then still has all its eight (its own search finds AR!A9)."""
         from test_nav_qoe_write import P23, P24, P25
