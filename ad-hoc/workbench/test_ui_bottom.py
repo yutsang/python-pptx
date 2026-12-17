@@ -64,14 +64,18 @@ def whole_bar(deck=""):
 
 
 def bar_on_a_streamlit_without_deferred_files():
-    """An older Streamlit takes the bytes of a download only: a callable raises when the widget is made."""
+    """An older Streamlit takes the bytes of a download only. The company's (2026-12-17) takes the key of the widget first and then raises "Invalid binary data format:
+    <class 'function'>" when it looks at the data, so the stub does the same: a stub that raised before taking the key let the fallback pass here and die on
+    StreamlitDuplicateElementKey on the company's machine."""
     import streamlit as st
     from fdd_utils.ui.review_flow import _draw_bar
     real = st.download_button
 
     def bytes_only(label, data, *a, **kw):
         if callable(data):
-            raise TypeError("Invalid binary data format")
+            st.session_state["stub_calls"] = st.session_state.get("stub_calls", 0) + 1
+            st.button("(the key the failed call took)", key=kw["key"])
+            raise RuntimeError("Invalid binary data format: <class 'function'>")
         return real(label, data, *a, **kw)
     st.download_button = bytes_only
     try:
@@ -202,8 +206,17 @@ class TheBottom(unittest.TestCase):
     def test_a_streamlit_without_deferred_files_gets_a_plain_red_button_that_makes_the_deck(self):
         at = AppTest.from_function(bar_on_a_streamlit_without_deferred_files, default_timeout=30).run()
         self.assertFalse(at.exception, at.exception)
-        self.assertEqual([(b.label, b.proto.type) for b in at.button], [("Make the deck", "primary")])
+        plain = [b for b in at.button if b.label == "Make the deck"]
+        self.assertEqual([(b.key, b.proto.type) for b in plain], [("ws_bar_make_plain", "primary")], "its own key: the failed call had taken ws_bar_make")
         self.assertEqual([b.proto.label for b in at.get("download_button")], ["Download"], "Download beside it is still there")
+
+    def test_a_streamlit_that_failed_once_is_not_asked_again_in_the_session(self):
+        at = AppTest.from_function(bar_on_a_streamlit_without_deferred_files, default_timeout=30).run()
+        self.assertEqual(at.session_state["stub_calls"], 1)
+        at.run()
+        self.assertFalse(at.exception, at.exception)
+        self.assertEqual(at.session_state["stub_calls"], 1, "the second run goes straight to the plain button")
+        self.assertEqual([b.label for b in at.button if b.label == "Make the deck"], ["Make the deck"])
 
     def test_review_flow_and_the_evidence_view_make_no_closed_box_where_they_stand(self):
         """A closed box is made through bottom.expander (or bottom.later): an `st.expander(` left in the review's own code would be drawn in the middle of the page again.

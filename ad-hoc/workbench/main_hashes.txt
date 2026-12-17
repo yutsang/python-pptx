@@ -150,7 +150,7 @@ a185a105d420b1a7  ad-hoc/workbench/test_static_names.py
 b4297be5d783cf36  ad-hoc/workbench/test_summary_budget.py
 af9a68824ad21a54  ad-hoc/workbench/test_tab_context.py
 e019b0fefebc400e  ad-hoc/workbench/test_text_transfer.py
-34b8ad0e4f13cbd8  ad-hoc/workbench/test_ui_bottom.py
+8e4254dd523c6fa6  ad-hoc/workbench/test_ui_bottom.py
 aeb8855218ccbc60  ad-hoc/workbench/test_ui_jobs.py
 1445790a8b9870df  ad-hoc/workbench/test_variants_build.py
 ab90ac3911c06418  ad-hoc/workbench/test_verifier_corpus.py
@@ -251,7 +251,7 @@ cabb8da4dfa2386e  fdd_utils/ui/evidence_view.py
 527b6bd16f9b0898  fdd_utils/ui/jobs_view.py
 ac334b7b9f9acd67  fdd_utils/ui/pptx_export.py
 db03b72f649c4f25  fdd_utils/ui/processed.py
-4403c03f5b7975fb  fdd_utils/ui/review_flow.py
+27d847ad888ea316  fdd_utils/ui/review_flow.py
 4120c7b70354d16d  fdd_utils/ui/sidebar.py
 88840a64f2d9883e  fdd_utils/ui/state.py
 34ba070ccd213c27  fdd_utils/ui/views.py

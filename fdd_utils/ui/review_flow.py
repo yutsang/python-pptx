@@ -875,6 +875,7 @@ _PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentati
 _MADE = "ws_bar_made"
 #: when the red button was clicked, until its deck has come back to the page
 _WAITING = "ws_bar_waiting"
+_NO_DEFERRED = "ws_bar_no_deferred"      # this session's Streamlit takes the bytes of a download only
 
 
 def _bar_download(session_state: Any) -> None:
@@ -918,15 +919,23 @@ def _take_made(session_state: Any) -> None:
 
 def _bar_make(work: Any, session_state: Any) -> None:
     """The red button of the bar: make the deck and take it, one click (the owner, 2026-12-17: "gen + download"). A Streamlit that cannot hand over a file made on the
-    click (it takes the bytes only) gets the same button as a plain one that makes the deck; Download beside it is then live."""
+    click (it takes the bytes only) gets the same button as a plain one that makes the deck; Download beside it is then live.
+
+    The company's Streamlit is such a one (2026-12-17: "RuntimeError: Invalid binary data format: <class 'function'>" from download_button, and then the page died on
+    StreamlitDuplicateElementKey 'ws_bar_make'): the failed call had already taken its key, so the plain button has a key of its own, and a Streamlit that failed once is not
+    asked again for the rest of the session. The fallback was first tried on a stub that raised before it took the key; the stub of the test now takes it as Streamlit does."""
     holder = session_state.setdefault(_MADE, {})
     path = newest_deck(session_state)
     help_text = "Make the deck from the accepted comments and download it, in one click."
-    try:
-        clicked = st.download_button("Make + download", _made_on_click(work, holder), file_name=os.path.basename(path) if path else "deck.pptx", key="ws_bar_make",
-                                     use_container_width=True, type="primary", mime=_PPTX, help=help_text)
-    except Exception:                                                       # noqa: BLE001 -- an older Streamlit: no deferred file
-        if st.button("Make the deck", key="ws_bar_make", use_container_width=True, type="primary", help=help_text):
+    clicked = False
+    if not session_state.get(_NO_DEFERRED):
+        try:
+            clicked = st.download_button("Make + download", _made_on_click(work, holder), file_name=os.path.basename(path) if path else "deck.pptx", key="ws_bar_make",
+                                         use_container_width=True, type="primary", mime=_PPTX, help=help_text)
+        except Exception:                                                   # noqa: BLE001 -- an older Streamlit: no deferred file
+            session_state[_NO_DEFERRED] = True
+    if session_state.get(_NO_DEFERRED):
+        if st.button("Make the deck", key="ws_bar_make_plain", use_container_width=True, type="primary", help=help_text):
             _make_deck(work, session_state)
         return
     if clicked:                                                             # the page runs again AT the click; the deck is made after it (measured in Chrome, 2026-12-17)
