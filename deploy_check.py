@@ -87,6 +87,10 @@ def main() -> int:
     import pandas
     import streamlit
     print(f"     python {sys.version.split()[0]}  pandas {pandas.__version__}  streamlit {streamlit.__version__}")
+    from fdd_utils.ui.review_flow import MIN_STREAMLIT_FOR_ONE_CLICK, one_click_download
+    needed = ".".join(map(str, MIN_STREAMLIT_FOR_ONE_CLICK))
+    line(one_click_download(), f"streamlit {streamlit.__version__} makes the deck on one click of Download (needs {needed} or newer)",
+         f'pip install -U "streamlit>={needed}"  and start the app again; until then Download is greyed out on the review page')
     try:
         import openai
         print(f"     openai {openai.__version__}")

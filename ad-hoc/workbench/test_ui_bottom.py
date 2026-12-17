@@ -8,7 +8,6 @@ stays where it is; a page that stops on a rerun leaves nothing queued for the ne
 from __future__ import annotations
 
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -18,8 +17,16 @@ sys.path.insert(0, str(HERE.parents[1]))
 
 try:
     from streamlit.testing.v1 import AppTest
+    from fdd_utils.ui.review_flow import one_click_download
+    REAL_ONE_CLICK = one_click_download()               # what this Python's Streamlit can do (the 3.9 cell of CI has 1.50 at most): the page is asked what it does, not told
 except Exception:                                                       # noqa: BLE001 -- no streamlit testing in this environment
     AppTest = None
+    REAL_ONE_CLICK = False
+
+
+def downloads(at):
+    """Every control that says Download on the page, as (label, disabled): a live download_button, or the greyed-out button an older Streamlit gets."""
+    return ([(b.proto.label, b.proto.disabled) for b in at.get("download_button")] + [(b.label, b.disabled) for b in at.button if b.label == "Download"])
 
 
 def page_with_boxes():
@@ -46,43 +53,26 @@ def view_on_its_own():
     st.markdown("after it")
 
 
-def bar(deck=""):
+def bar(version=""):
+    """AppTest copies the body of a function and nothing around it, so the stub of a work (all the bar needs of one is the name of the entity, for the file's name) is made here."""
+    import types
     import streamlit as st
-    from fdd_utils.ui.review_flow import EXPORT_KEY, _bar_download
-    if deck:
-        st.session_state[EXPORT_KEY] = {"data": {"path": deck}}
-    _bar_download(st.session_state)
+    from fdd_utils.ui import review_flow as rf
+    if version:
+        st.__version__ = version                                         # the version this page runs on, said by the test (a Streamlit is not installed twice here)
+    work = types.SimpleNamespace(source=types.SimpleNamespace(entity_name="Sample", workbook_path="Sample.xlsx", source_version="v1", candidates={}, language="Chn"))
+    rf._bar_download(st.session_state, work)
 
 
-def whole_bar(deck=""):
+def whole_bar(version=""):
+    import types
     import streamlit as st
-    from fdd_utils.ui.review_flow import EXPORT_KEY, _draw_bar
-    if deck:
-        st.session_state[EXPORT_KEY] = {"data": {"path": deck}}
+    from fdd_utils.ui import review_flow as rf
+    if version:
+        st.__version__ = version
+    work = types.SimpleNamespace(source=types.SimpleNamespace(entity_name="Sample", workbook_path="Sample.xlsx", source_version="v1", candidates={}, language="Chn"))
     st.session_state.setdefault("ws_step", "3")
-    _draw_bar(st.session_state, object())
-
-
-def bar_on_a_streamlit_without_deferred_files():
-    """An older Streamlit takes the bytes of a download only. The company's (2026-12-17) takes the key of the widget first and then raises "Invalid binary data format:
-    <class 'function'>" when it looks at the data, so the stub does the same: a stub that raised before taking the key let the fallback pass here and die on
-    StreamlitDuplicateElementKey on the company's machine."""
-    import streamlit as st
-    from fdd_utils.ui.review_flow import _draw_bar
-    real = st.download_button
-
-    def bytes_only(label, data, *a, **kw):
-        if callable(data):
-            st.session_state["stub_calls"] = st.session_state.get("stub_calls", 0) + 1
-            st.button("(the key the failed call took)", key=kw["key"])
-            raise RuntimeError("Invalid binary data format: <class 'function'>")
-        return real(label, data, *a, **kw)
-    st.download_button = bytes_only
-    try:
-        st.session_state.setdefault("ws_step", "3")
-        _draw_bar(st.session_state, object())
-    finally:
-        st.download_button = real
+    rf._draw_bar(st.session_state, work)
 
 
 def order(at):
@@ -128,95 +118,59 @@ class TheBottom(unittest.TestCase):
         at.run()
         self.assertEqual(len(at.expander), 4, "a second run draws the same four, not eight")
 
-    def test_the_download_in_the_bar_is_greyed_out_until_a_deck_was_made_and_then_offers_the_newest(self):
-        none = AppTest.from_function(bar, default_timeout=30).run()
-        self.assertFalse(none.exception, none.exception)
-        found = none.get("download_button")
-        self.assertEqual([(b.proto.label, b.proto.disabled) for b in found], [("Download", True)])
-        with tempfile.TemporaryDirectory() as tmp:
-            deck = Path(tmp) / "deck_ready.pptx"
-            deck.write_bytes(b"PK-not-a-real-deck")
-            made = AppTest.from_function(bar, kwargs={"deck": str(deck)}, default_timeout=30).run()
-            self.assertFalse(made.exception, made.exception)
-            self.assertEqual([(b.proto.label, b.proto.disabled) for b in made.get("download_button")], [("Download", False)])
-            gone = AppTest.from_function(bar, kwargs={"deck": str(Path(tmp) / "missing.pptx")}, default_timeout=30).run()
-            self.assertTrue(gone.get("download_button")[0].proto.disabled, "a deck whose file is gone is not offered")
+    def test_the_bar_has_one_download_and_it_is_live_before_any_deck_was_made(self):
+        """The owner, 2026-12-17: "only ONE Download at the right end of the bar; one click makes the deck from the latest accepted content and downloads it". The button is
+        live from the start (it makes the deck), and it is the only one: no "Make + download", no "Make the deck"."""
+        at = AppTest.from_function(bar, default_timeout=30).run()
+        self.assertFalse(at.exception, at.exception)
+        self.assertEqual(downloads(at), [("Download", not REAL_ONE_CLICK)], "live where this Streamlit can make the file on the click, greyed out where it cannot")
+        self.assertEqual([b.label for b in at.button if b.label != "Download"], [], "no other button is made by the bar")
 
-    def test_the_bar_is_one_row_of_the_steps_then_download_then_the_red_button(self):
-        """The owner, 2026-12-17: Download in the same row as Financials / Supporting / Comments, and one more button, red, that makes the deck and downloads it.
-        The height of the two buttons is the height of a tab (CSS, measured in Chrome: both 32px, top and bottom equal)."""
+    def test_the_bar_is_one_row_of_the_steps_then_one_download(self):
+        """Download in the same row as Financials / Supporting / Comments, at the height of a tab (CSS, measured in Chrome: 32px, top and bottom equal)."""
         from fdd_utils.ui import review_flow as rf
         at = AppTest.from_function(whole_bar, default_timeout=30).run()
         self.assertFalse(at.exception, at.exception)
-        self.assertEqual(len(at.columns), 3, "the steps, Download and the red button are the three columns of one row")
-        steps, download, make = at.columns
+        self.assertEqual(len(at.columns), 2, "the steps and Download are the two columns of one row")
+        steps, download = at.columns
         self.assertEqual([c.type for c in steps.children.values()], ["radio"])
-        self.assertEqual([(b.proto.label, b.proto.disabled) for b in download.get("download_button")], [("Download", True)])
-        red = make.get("download_button")
-        self.assertEqual([(b.proto.label, b.proto.disabled) for b in red], [("Make + download", False)], "the red button is live before any deck was made")
-        self.assertIn("2rem", rf._BAR_CSS, "the buttons are as tall as a tab")
+        labels = [b.proto.label for b in at.get("download_button")] + [b.label for b in at.button]
+        self.assertEqual(labels, ["Download"], "no Make + download, no Make the deck, no second Download: " + repr(labels))
+        self.assertEqual(len(download.get("download_button")) + len([b for b in download.children.values() if b.type == "button"]), 1, "and it is in the second column")
+        self.assertIn("2rem", rf._BAR_CSS, "the button is as tall as a tab")
         self.assertIn("ws_bar_", rf._BAR_CSS)
 
-    def test_the_red_button_makes_the_deck_and_hands_it_over_in_one_call(self):
-        from fdd_utils.ui import review_flow as rf
-        with tempfile.TemporaryDirectory() as tmp:
-            deck = Path(tmp) / "made.pptx"
-            deck.write_bytes(b"PK-made-on-the-click")
-
-            class Work:
-                calls = 0
-                def export(self):
-                    Work.calls += 1
-                    return {"ok": True, "data": {"path": str(deck)}}
-            holder = {}
-            self.assertEqual(rf._made_on_click(Work(), holder)(), b"PK-made-on-the-click")
-            self.assertEqual(Work.calls, 1)
-            self.assertEqual(holder["result"]["data"]["path"], str(deck), "the page reads the result on its next run")
-
-    def test_a_deck_that_could_not_be_made_is_never_handed_over_as_an_empty_file(self):
-        from fdd_utils.ui import review_flow as rf
-
-        class Work:
-            def export(self):
-                return {"ok": False, "data": {}, "error": {"message": "no base run"}}
-        holder = {}
-        with self.assertRaises(RuntimeError) as why:
-            rf._made_on_click(Work(), holder)()
-        self.assertIn("no base run", str(why.exception))
-        self.assertFalse(holder["result"]["ok"], "the reason stays for the page to say in the chat")
-
-    def test_the_next_run_takes_the_result_the_click_left_and_says_it_once(self):
-        from unittest import mock
-        from fdd_utils.ui import review_flow as rf
-        with tempfile.TemporaryDirectory() as tmp:
-            deck = Path(tmp) / "made.pptx"
-            deck.write_bytes(b"PK")
-            state = {rf._MADE: {"result": {"ok": True, "data": {"path": str(deck)}}}}
-            with mock.patch.object(rf, "_say") as say:
-                rf._take_made(state)
-                rf._take_made(state)
-            self.assertEqual(state[rf.EXPORT_KEY]["data"]["path"], str(deck), "Download in the bar offers this deck now")
-            self.assertEqual(say.call_count, 1, "the message is said once, not on every run")
-            self.assertEqual(say.call_args.kwargs.get("deck"), str(deck))
-            self.assertEqual(state[rf._MADE], {})
-        with mock.patch.object(rf, "_say") as say:
-            rf._take_made({})
-            say.assert_not_called()
-
-    def test_a_streamlit_without_deferred_files_gets_a_plain_red_button_that_makes_the_deck(self):
-        at = AppTest.from_function(bar_on_a_streamlit_without_deferred_files, default_timeout=30).run()
+    def test_a_streamlit_older_than_1_52_gets_a_greyed_out_download_that_says_what_to_install_and_no_second_button(self):
+        """671dddc gave such a Streamlit a plain red button that made the deck, and Download beside it: two clicks, which the owner did not want. The version is the line
+        (1.52.0 is the first whose download_button takes a function, read from the wheels 1.45 to 1.55)."""
+        at = AppTest.from_function(bar, kwargs={"version": "1.51.1"}, default_timeout=30).run()
         self.assertFalse(at.exception, at.exception)
-        plain = [b for b in at.button if b.label == "Make the deck"]
-        self.assertEqual([(b.key, b.proto.type) for b in plain], [("ws_bar_make_plain", "primary")], "its own key: the failed call had taken ws_bar_make")
-        self.assertEqual([b.proto.label for b in at.get("download_button")], ["Download"], "Download beside it is still there")
+        self.assertEqual([(b.label, b.disabled) for b in at.button], [("Download", True)])
+        self.assertEqual(at.get("download_button"), [], "no download_button is made that this Streamlit would refuse")
+        self.assertIn("streamlit>=1.52.0", at.button[0].help)
+        if REAL_ONE_CLICK:                                                # a Streamlit that only claims 1.52 would be refused by the real call below
+            again = AppTest.from_function(bar, kwargs={"version": "1.52.0"}, default_timeout=30).run()
+            self.assertEqual([(b.proto.label, b.proto.disabled) for b in again.get("download_button")], [("Download", False)])
 
-    def test_a_streamlit_that_failed_once_is_not_asked_again_in_the_session(self):
-        at = AppTest.from_function(bar_on_a_streamlit_without_deferred_files, default_timeout=30).run()
-        self.assertEqual(at.session_state["stub_calls"], 1)
-        at.run()
-        self.assertFalse(at.exception, at.exception)
-        self.assertEqual(at.session_state["stub_calls"], 1, "the second run goes straight to the plain button")
-        self.assertEqual([b.label for b in at.button if b.label == "Make the deck"], ["Make the deck"])
+    def test_the_versions_that_can_and_cannot_hand_over_a_file_made_on_the_click(self):
+        import streamlit as st
+        from fdd_utils.ui import review_flow as rf
+        before = st.__version__
+        self.addCleanup(setattr, st, "__version__", before)
+        for version, ok in [("1.28.0", False), ("1.49.1", False), ("1.51.2", False), ("1.52.0", True), ("1.52.0.dev0", True), ("1.66.1", True), ("2.0", True), ("garbage", False)]:
+            st.__version__ = version
+            self.assertEqual(rf.one_click_download(), ok, version)
+
+    def test_requirements_ask_for_the_streamlit_that_the_one_click_needs(self):
+        """The line the owner asked to be kept in step: the dependency and the install guide say the same minimum as the page."""
+        import re
+        from fdd_utils.ui import review_flow as rf
+        root = HERE.parents[1]
+        minimum = ".".join(map(str, rf.MIN_STREAMLIT_FOR_ONE_CLICK))
+        text = (root / "requirements.txt").read_text(encoding="utf-8")
+        line = next(l for l in text.splitlines() if l.strip().lower().startswith("streamlit") and 'python_version >= "3.10"' in l)
+        self.assertEqual(re.search(r">=\s*([\d.]+)", line).group(1), minimum, line)
+        self.assertIn(minimum, (root / "README.md").read_text(encoding="utf-8"), "the install guide names the same version")
 
     def test_review_flow_and_the_evidence_view_make_no_closed_box_where_they_stand(self):
         """A closed box is made through bottom.expander (or bottom.later): an `st.expander(` left in the review's own code would be drawn in the middle of the page again.

@@ -30,9 +30,18 @@ from fdd_utils.agent import book as B  # noqa: E402
 from fdd_utils.agent import controller as C  # noqa: E402
 from fdd_utils.agent import layout as LY  # noqa: E402
 from fdd_utils.agent import workspace as W  # noqa: E402
+from fdd_utils.ui import deck_job as DJ  # noqa: E402
 from fdd_utils.ui import review_flow as RF  # noqa: E402
 from test_agent_controller import Policy, tool  # noqa: E402
 import test_layout as TL  # noqa: E402   (the module, not its test classes: unittest would run them here too)
+
+
+REAL_ONE_CLICK = RF.one_click_download()          # this Python's Streamlit (the 3.9 cell of CI has at most 1.50): the page is asked what it does
+
+
+def downloads(at):
+    """Every control that says Download, as (label, disabled): the live download_button, or the greyed-out button an older Streamlit gets."""
+    return ([(b.proto.label, b.proto.disabled) for b in at.get("download_button")] + [(b.label, b.disabled) for b in at.button if b.label == "Download"])
 
 
 def flat(node):
@@ -582,13 +591,12 @@ class Comments(unittest.TestCase):
         self.assertFalse(at.exception, at.exception)
         self.assertEqual([v["code"] for v in self.work.source.dismissed_issues.values()], ["LABELS_NOT_TRANSLATED"])
 
-    def test_the_tab_has_the_comment_and_the_data_and_one_chat_and_the_button_is_make_the_deck(self):
+    def test_the_tab_has_the_comment_and_the_data_and_one_chat_and_the_deck_is_made_by_the_one_download_of_the_bar(self):
         at = self.run_app()
         self.assertFalse(at.exception, at.exception)
-        self.assertIn("ws_ok", [b.key for b in at.button])
-        self.assertEqual(at.button(key="ws_ok").label, "Make the deck")
-        agent = next(c for c in at.columns if any(e.type == "chat_input" for e in flat(c)))
-        self.assertIn("ws_ok", [getattr(e, "key", None) for e in flat(agent)], "Make the deck is in the agent's window, not at the far top of the page")
+        self.assertNotIn("ws_ok", [b.key for b in at.button], "no Make the deck in the agent's window (the owner, 2026-12-17)")
+        self.assertEqual([b.label for b in at.button if "deck" in b.label.lower() or "make" in b.label.lower()], [], "no button that makes the deck, anywhere")
+        self.assertEqual(downloads(at), [("Download", not REAL_ONE_CLICK)], "one control that says Download on the whole page, and it is live on a Streamlit that can make the file on the click")
         self.assertEqual(len(at.chat_input), 1)
         captions = [c.value for c in at.caption]
         self.assertNotIn("Comment", captions, "no row of its own over the comment box")
@@ -597,21 +605,30 @@ class Comments(unittest.TestCase):
         self.assertEqual([r.label for r in at.radio if "Language" in str(r.label)], [], "no language selector")
         self.assertFalse(any("Detected" in s.value for s in at.success), "no detected-language line")
 
-    def test_ok_in_step_three_writes_the_deck_and_offers_it(self):
+    def test_the_download_makes_the_deck_in_the_background_and_the_page_takes_it_in_with_one_line_and_no_chat_message(self):
+        """One click = request() on the page's thread and deliver() on the download's, here driven directly (AppTest cannot click a download_button: a real browser does (Chrome, by hand on 2026-12-17;
+        the report says what it saw). The page then adopts the finished copy, says it in one line, and offers nothing else."""
         at = self.run_app()
-        at.button(key="ws_ok").click().run()
+        self.assertFalse(at.exception, at.exception)
+        holder = at.session_state[DJ.HOLDER]
+        calls = getattr(self.work.model, "calls", 0)
+        job, why = DJ.request(holder, self.work, {})
+        self.assertIsNotNone(job, why)
+        data = DJ.deliver(holder, self.work, {})
+        self.assertTrue(data[:2] == b"PK" and len(data) > 5_000, "the bytes of a real deck")
+        at.run()
         self.assertFalse(at.exception, at.exception)
         export = at.session_state["agent_last_export"]
         path = ((export.get("data") or {}).get("path"))
         self.assertTrue(path and os.path.exists(path), export)
-        last = at.session_state["ws_chat"][-1]
-        self.assertEqual((last["role"], last["deck"]), ("assistant", path), "the agent says the deck is written, in its own window, with the file to take")
-        self.assertTrue(last["text"].startswith("I've made the deck"), last["text"])
+        with open(path, "rb") as fh:
+            self.assertEqual(fh.read(), data, "the file that was downloaded is the one this export wrote")
         self.assertEqual([e.value for e in at.error], [], "no red box: a draft is a message, and the person may take it and correct it in PowerPoint")
-        buttons = at.get("download_button")
-        self.assertEqual(len(buttons), 3, "the deck can be downloaded from the agent's window, and from the right end of the bar of steps (Download, and the red one that makes it first)")
-        self.assertEqual(sorted(b.proto.label for b in buttons if b.proto.type == "primary"), ["Make + download"], "the red one is the only primary button the bar adds")
-        self.assertEqual([b.proto.disabled for b in buttons if b.proto.label == "Download"], [False], "the bar's Download is live once a deck was made")
+        self.assertTrue(any(c.value.startswith("✓ Deck made: ") and os.path.basename(path) in c.value for c in at.caption), [c.value for c in at.caption][:8])
+        chat = at.session_state["ws_chat"] if "ws_chat" in at.session_state else []
+        self.assertEqual([m for m in chat if m.get("deck")], [], "the chat carries no copy of the deck and no second download")
+        self.assertEqual(downloads(at), [("Download", not REAL_ONE_CLICK)], "still the one control")
+        self.assertEqual(getattr(self.work.model, "calls", 0), calls, "the deck of accepted comments asks a model for nothing")
 
     def test_a_closed_box_is_the_last_thing_on_the_page_and_the_bar_has_its_download(self):
         """2026-12-17, the owner: "all the collapsed boxes at the bottom of the page", and a Download at the right end of the bar of steps. The boxes of the Supporting step (same-tab
@@ -625,7 +642,7 @@ class Comments(unittest.TestCase):
         self.assertEqual([label for kind, label in top[first:] if kind != "expander"], [], "nothing is drawn under the first closed box but boxes")
         self.assertEqual([label for kind, label in top[first:] if kind == "expander" and label not in closed], [], "an open box stays up with the step's content")
         self.assertEqual(sorted(label for kind, label in top if kind == "expander" and label in closed), sorted(closed), "every closed box is on the page's own level, not inside a column or a tab")
-        self.assertEqual([(b.proto.label, b.proto.disabled) for b in at.get("download_button") if b.proto.label == "Download"], [("Download", True)], "greyed out until a deck was made")
+        self.assertEqual(downloads(at), [("Download", not REAL_ONE_CLICK)], "the bar's one Download")
 
     def test_a_statement_in_a_tab_is_an_edit_and_a_question_is_asked(self):
         from unittest import mock

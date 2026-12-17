@@ -43,6 +43,7 @@ import pandas as pd
 import streamlit as st
 
 from . import bottom
+from . import deck_job as DJ
 from .agent_panel import EXPORT_KEY, KEY, _open_work, _show_export, reading_text
 
 
@@ -836,22 +837,6 @@ def _rolling(box: Any, keep: int = 14) -> Any:
         pass
 
 
-def _make_deck(work: Any, session_state: Any) -> None:
-    """Make the deck, as the agent does it in the conversation: the person's words appear, the agent works under them (the spinner is in the box of messages),
-    and says it is done with the file to download and the few things that matter most."""
-    with st.chat_message("assistant"):
-        live = st.empty()
-        try:
-            with _rolling(live), st.spinner("Putting the accepted comments into the deck and checking the slides…"):
-                result = work.export()
-        except Exception as exc:                                            # noqa: BLE001
-            result = {"ok": False, "data": {}, "error": {"message": f"{type(exc).__name__}: {exc}"}}
-    session_state[EXPORT_KEY] = result
-    path = str(((result or {}).get("data") or {}).get("path") or "")
-    _say("assistant", _deck_text(result), "", deck=path if path and os.path.exists(path) else "")
-    st.rerun()
-
-
 def _activity_box(job: Any, work: Any, session_state: Any) -> None:
     """The run's activity: a closed box at the end of the page, and where it stands while the job runs (it is open then, and what the person is waiting on)."""
     from .jobs_view import collect_findings, render_activity
@@ -863,124 +848,98 @@ def _activity_box(job: Any, work: Any, session_state: Any) -> None:
         bottom.later(draw)
 
 
-def newest_deck(session_state: Any) -> str:
-    """The path of the deck made last (the one the agent's own message offers too), "" when none has been made on this page or its file is gone."""
-    path = str((((session_state.get(EXPORT_KEY) or {}).get("data")) or {}).get("path") or "")
-    return path if path and os.path.exists(path) else ""
-
-
 _PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-#: where a deck made by the bar's red button leaves its result until the page runs again (the file is made on the click, on a thread of its own, where the page's own
-#: state cannot be written); _take_made reads it at the top of the next run
-_MADE = "ws_bar_made"
-#: when the red button was clicked, until its deck has come back to the page
-_WAITING = "ws_bar_waiting"
-_NO_DEFERRED = "ws_bar_no_deferred"      # this session's Streamlit takes the bytes of a download only
+#: the first Streamlit whose st.download_button takes a function for its data, run on the click (checked by reading the wheels of 1.45 to 1.55, 2026-12-17: 1.49 to 1.51 have no
+#: "deferred" and no callable(data), 1.52 has both). Older ones take the bytes only; the company's was one, and two clicks (make it, then take it) are what the owner asked to be rid of.
+MIN_STREAMLIT_FOR_ONE_CLICK = (1, 52, 0)
 
 
-def _bar_download(session_state: Any) -> None:
-    """Download, at the far right of the bar of steps: the newest deck. Nothing to take until the deck is made (the red button beside it, or Make the deck in the chat),
-    and the button says so."""
-    path = newest_deck(session_state)
-    data = b""
-    if path:
-        with open(path, "rb") as fh:
-            data = fh.read()
-    st.download_button("Download", data, file_name=os.path.basename(path) if path else "deck.pptx", key="ws_bar_download", use_container_width=True, disabled=not path,
-                       mime=_PPTX,
-                       help="The deck made last, as it was made. Make it first (the red button, or the one in the chat) if this is greyed out, or after a change to a comment." if not path
-                       else "The deck made last: " + os.path.basename(path))
+def one_click_download() -> bool:
+    """Whether this Streamlit can hand the browser a file that is made on the click."""
+    parts = []
+    for piece in str(getattr(st, "__version__", "0")).split(".")[:3]:
+        m = re.match(r"\d+", piece)
+        parts.append(int(m.group()) if m else 0)
+    return tuple(parts + [0] * (3 - len(parts))) >= MIN_STREAMLIT_FOR_ONE_CLICK
 
 
-def _made_on_click(work: Any, holder: Dict[str, Any]) -> Callable[[], bytes]:
-    """What the red button hands the browser: on the click the deck is made from the accepted comments (the same call as Make the deck) and its file is the download.
-    The result goes to `holder`, the page reads it on its next run (_take_made); a deck that could not be made leaves the reason there and raises, so nothing empty is saved
-    as a deck."""
-    def make() -> bytes:
-        result = work.export()
-        holder["result"] = result
-        path = str((((result or {}).get("data")) or {}).get("path") or "")
-        if not (path and os.path.exists(path)):
-            raise RuntimeError("the deck was not made: " + str(((result or {}).get("error") or {}).get("message") or "see the message in the chat"))
-        with open(path, "rb") as fh:
-            return fh.read()
-    return make
+# What was tried before this one button, 2026-12-17, in the order it happened (kept: the next person to touch the bar would repeat the first two):
+#   1. A second, red button "Make + download" (ec136eb): st.download_button given a function that makes the deck on the click. The company's Streamlit refuses a function
+#      ("RuntimeError: Invalid binary data format: <class 'function'>"), and it raises AFTER the widget has taken its key.
+#   2. A plain red "Make the deck" button for such a Streamlit with the SAME key died on StreamlitDuplicateElementKey 'ws_bar_make' and stopped the whole page. The test stub raised
+#      before taking the key, so the fallback passed there; the stub of test_ui_bottom now takes the key first, as Streamlit does. 671dddc gave the fallback a key of its own
+#      (ws_bar_make_plain) and a session flag so a refusing Streamlit is asked once.
+#   3. That fallback still needed two clicks (make, then Download), which the owner did not want: the minimum Streamlit is now the first one whose download_button takes a function
+#      (1.52.0, read from the wheels 1.45 to 1.55) and an older one gets a greyed-out Download that says what to install.
+# The page runs again AT the click, before the file is made (measured in Chrome): the one-second poll of _bar_status is what brings the finished deck back to the page, since nothing
+# else would run it. Streamlit commands and st.session_state do not work on the thread that makes the file, so it talks to the page through the holder dict of deck_job.py.
 
 
-def _take_made(session_state: Any) -> None:
-    """A deck made by the red button: what Make the deck does after its call (the result for the page, the message in the chat) at the start of the run that follows."""
-    result = session_state.setdefault(_MADE, {}).pop("result", None)
-    if result is None:
+def _guidance(session_state: Any) -> Dict[str, str]:
+    return DJ.page_remarks(session_state.get("account_comments"))
+
+
+def _bar_download(session_state: Any, work: Any) -> None:
+    """Download, at the far right of the bar of steps, the only button there is for the deck (the owner, 2026-12-17: "one click, the latest accepted content, and the file"). The click
+    makes the deck in the background (ui/deck_job.py) from what is accepted now, after looking for the reasons of the NAV and QoE items if that was not done, and the browser saves it
+    when it is made. The file is named before it exists, so it carries no delivery label; the line under the bar says the decision. A Streamlit older than MIN_STREAMLIT_FOR_ONE_CLICK
+    gets the button greyed out with what to install, not a second button that makes the deck first (671dddc had that, and the owner did not want two clicks)."""
+    if not one_click_download():
+        st.button("Download", key="ws_bar_download", disabled=True, use_container_width=True,
+                  help="This Streamlit is older than " + ".".join(map(str, MIN_STREAMLIT_FOR_ONE_CLICK)) + ": run  pip install -U \"streamlit>=" + ".".join(map(str, MIN_STREAMLIT_FOR_ONE_CLICK)) + "\"  and start the app again.")
         return
-    session_state[EXPORT_KEY] = result
-    path = str((((result or {}).get("data")) or {}).get("path") or "")
-    _say("assistant", _deck_text(result), "", deck=path if path and os.path.exists(path) else "")
+    holder, guidance = DJ.holder_of(session_state), _guidance(session_state)
+    clicked = st.download_button("Download", lambda: DJ.deliver(holder, work, guidance), file_name=DJ.file_name_for(work), key="ws_bar_download", mime=_PPTX,
+                                 use_container_width=True, type="primary",
+                                 help="Makes the deck from the comments that are accepted now and downloads it. Repeated clicks follow the same deck while it is made.")
+    if clicked:                                                             # the page runs again AT the click, and the file is made after it (measured in Chrome, 2026-12-17)
+        DJ.request(holder, work, guidance)                                  # the page's own thread starts the job; the download's thread waits for it and takes its file
+        session_state[DJ.WAITING] = time.time()
 
 
-def _bar_make(work: Any, session_state: Any) -> None:
-    """The red button of the bar: make the deck and take it, one click (the owner, 2026-12-17: "gen + download"). A Streamlit that cannot hand over a file made on the
-    click (it takes the bytes only) gets the same button as a plain one that makes the deck; Download beside it is then live.
-
-    The company's Streamlit is such a one (2026-12-17: "RuntimeError: Invalid binary data format: <class 'function'>" from download_button, and then the page died on
-    StreamlitDuplicateElementKey 'ws_bar_make'): the failed call had already taken its key, so the plain button has a key of its own, and a Streamlit that failed once is not
-    asked again for the rest of the session. The fallback was first tried on a stub that raised before it took the key; the stub of the test now takes it as Streamlit does."""
-    holder = session_state.setdefault(_MADE, {})
-    path = newest_deck(session_state)
-    help_text = "Make the deck from the accepted comments and download it, in one click."
-    clicked = False
-    if not session_state.get(_NO_DEFERRED):
-        try:
-            clicked = st.download_button("Make + download", _made_on_click(work, holder), file_name=os.path.basename(path) if path else "deck.pptx", key="ws_bar_make",
-                                         use_container_width=True, type="primary", mime=_PPTX, help=help_text)
-        except Exception:                                                   # noqa: BLE001 -- an older Streamlit: no deferred file
-            session_state[_NO_DEFERRED] = True
-    if session_state.get(_NO_DEFERRED):
-        if st.button("Make the deck", key="ws_bar_make_plain", use_container_width=True, type="primary", help=help_text):
-            _make_deck(work, session_state)
-        return
-    if clicked:                                                             # the page runs again AT the click; the deck is made after it (measured in Chrome, 2026-12-17)
-        session_state[_WAITING] = time.time()
-    if session_state.get(_WAITING):
-        _await_made(session_state)
-
-
-def _await_made(session_state: Any) -> None:
-    """Poll, once a second, for the deck the red button is making, then run the page again so Download, the chat and the findings show it. Nothing else would: the file is
-    made after the click's own run has ended, and the page only runs again on the next thing the person does. Gives up after three minutes (a click that never fetched
-    the file). A Streamlit without fragments leaves it to the next thing the person does."""
-    def poll() -> None:
-        waited = time.time() - float(session_state.get(_WAITING) or 0)
-        if "result" in (session_state.get(_MADE) or {}) or waited > 180:
-            session_state.pop(_WAITING, None)
-            st.rerun()
+def _bar_status(session_state: Any, work: Any) -> None:
+    """One line under the bar for the deck job: what it is doing, the decision it ended in, or why it failed. It polls once a second while a job runs and runs the page again when
+    the job has ended, so the page adopts the finished copy (deck_job.collect, at the top of the run) without a click. Nothing is shown before a deck was asked for."""
+    from .jobs import JOBS_KEY, current_job
+    def draw() -> None:
+        job = max((j for j in (current_job(session_state, DJ.JOB), current_job(session_state, DJ.PAGES)) if j is not None), key=lambda j: j.started, default=None)
+        waiting = session_state.get(DJ.WAITING)
+        if job is None and waiting and (time.time() - float(waiting) > DJ.START_GRACE_S * 4 or DJ.holder_of(session_state).get("error")):
+            session_state.pop(DJ.WAITING, None)                             # the click gave no job: the reason is in the holder, and is said below
+            waiting = None
+        if job is not None and job.snapshot()["status"] != "running" and not job.snapshot()["applied"]:
+            st.rerun()                                                      # the whole page: the finished copy is adopted at the top of that run
+        kind, line = DJ.status_of(session_state, job, work)
+        if not kind and waiting:
+            kind, line = "running", "Making the deck"
+        if kind == "failed":
+            st.error(line)
+        elif kind:
+            st.caption(("⏳ " if kind == "running" else "✓ ") + line)
     fragment = getattr(st, "fragment", None)
+    running = bool(session_state.get(DJ.WAITING)) or any(j.snapshot()["status"] == "running" for j in (session_state.get(JOBS_KEY) or {}).values())
     if fragment is not None:
-        fragment(run_every="1s")(poll)()
+        fragment(run_every="1s" if running else None)(draw)()
+    else:
+        draw()
 
 
 def _draw_bar(session_state: Any, work: Any) -> None:
-    """The bar of steps with its two buttons at the right end, in one row and at the height of the tabs: Download (the newest deck) and the red one that makes it first."""
+    """The bar of steps with Download at the right end, in one row and at the height of the tabs, and the line of the deck job under it."""
     st.markdown("<style>" + _BAR_CSS + "</style>", unsafe_allow_html=True)
-    steps_bar, download_slot, make_slot = st.columns([5, 1.2, 1.9])
+    steps_bar, download_slot = st.columns([6, 1.6])
     with steps_bar:
         st.radio("Step", list(STEPS), horizontal=True, key="ws_step", label_visibility="collapsed", format_func=lambda k: STEPS[k])
     with download_slot:
-        _bar_download(session_state)
-    with make_slot:
-        _bar_make(work, session_state)
+        _bar_download(session_state, work)
+    _bar_status(session_state, work)
 
 
 def _chat(work: Any, accounts: List[str], current: str, session_state: Any, height: int = GRID_CHAT_HEIGHT) -> None:
     """The one chat room of step 3, under the comment: the messages in a box that scrolls, a card for each reading the agent proposed (any
     account), one line to type in. It stays as the person moves between accounts. `current` is the account that is open, always known, and
     a sentence is about it unless it names exactly one other account."""
-    head, deck = st.columns([3, 2])
-    head.caption(f"Agent · {current}")
-    if deck.button("Make the deck", type="primary", key="ws_ok", use_container_width=True,
-                   help="Puts the comments that are accepted now into the deck and checks the slides. It can be pressed at any time."):
-        _say("user", "Make the deck")
-        session_state["ws_making"] = True
-        st.rerun()
+    st.caption(f"Agent · {current}")                         # the deck is made by Download in the bar above (2026-12-17); the room is for asking and changing
     waiting = [a for a in accounts if a in work.source.proposals and work.source.proposals[a].get("found_by") != FOUND_BY_THE_PAGE]    # the agent's
     box = _box(height)
     text = st.chat_input("yes to apply, or tell the agent what to change" if waiting else "Tell the agent what to change, or ask", key="ws_input")
@@ -988,17 +947,9 @@ def _chat(work: Any, accounts: List[str], current: str, session_state: Any, heig
         if not st.session_state.get(THREAD) and not waiting and not text:             # an empty room says what it is for
             st.caption(f"Ask about a figure, or tell me what to change in the comment of {current}. To talk about another account, open it or name it.")
         shown = st.session_state.get(THREAD, [])[-24:]
-        last_deck = max((i for i, m in enumerate(shown) if m.get("deck")), default=-1)
-        for n, message in enumerate(shown):
+        for message in shown:
             with st.chat_message(message["role"]):
                 st.markdown((f"**{message['account']}** · " if message["role"] == "user" and message.get("account") else "") + message["text"])
-                if n == last_deck and os.path.exists(str(message["deck"])):                        # the newest deck can be taken from here, as the agent's own message
-                    with open(message["deck"], "rb") as fh:
-                        st.download_button("Download the deck", fh.read(), file_name=os.path.basename(message["deck"]), key=f"ws_download_{len(shown)}",
-                                           mime="application/vnd.openxmlformats-officedocument.presentationml.presentation")
-        if session_state.pop("ws_making", False):
-            _make_deck(work, session_state)
-            return
         if text:
             _answer(work, accounts, current, text, session_state)
             return
@@ -1840,7 +1791,11 @@ def _render_workspace(session_state: Any, factory: Optional[Callable[[Any], Any]
             session_state["workspace_error"] = f"{type(exc).__name__}: {exc}"
             st.rerun()
             return
-    _take_made(session_state)                               # a deck the bar's red button made on the click: its result and its message, before the thread is drawn
+    from .jobs import current_job as _job_of
+    for _name in (DJ.JOB, DJ.PAGES):                        # a deck or the pages' reasons made in the background: the finished copy becomes the session here, once
+        _finished = _job_of(session_state, _name)
+        if _finished is not None:
+            DJ.collect(session_state, work, _finished, _guidance(session_state))
     work.source.prefetch_readings = True                    # a person is waiting here: a proposed reading is read ahead (SourceSession.prepare_reading)
     accounts = [k for k in work.source.contracts if k in work.source.dfs]
     if not accounts:
@@ -1884,8 +1839,12 @@ def _render_workspace(session_state: Any, factory: Optional[Callable[[Any], Any]
             nav_qoe_step(work, session_state)
             return
     current = _choose(work, accounts, session_state, marked)
-    if comments and running_job(session_state) is not None:
-        st.info("Investigation running. You can navigate and inspect the source/comment; edits, chat and export resume when it finishes so no competing model calls or reading changes race this attempt.")
+    running = running_job(session_state) if comments else None
+    if running is not None:
+        st.info(f"{'The deck is' if running.identity[0] == DJ.JOB else 'The NAV and QoE pages are'} being made in the background (the line under the bar says where it is). "
+                "You can look around; edits and chat come back when it ends, so nothing changes under it."
+                if running.identity[0] in (DJ.JOB, DJ.PAGES) else
+                "Investigation running. You can navigate and inspect the source/comment; edits, chat and export resume when it finishes so no competing model calls or reading changes race this attempt.")
         d = _described(work, current)
         if d is not None:
             view = _excel_view(work, work.source.dfs[current], d)

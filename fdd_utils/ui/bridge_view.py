@@ -3,15 +3,17 @@ read off the databook and shown here before the deck is made.
 
 Per page: the table as the deck draws it, the three sentences under the title and what the page lists beside the table (the same `item_schedule` the deck is drawn from), what
 the delivery will say about the page, and a box for a remark of the person's about it. The three sentences are written from the table (agent.nav_qoe_band), so showing them costs
-no model call; the agent is asked about a page only when a remark for it is given and the button is pressed. Whether the deck carries the pages is the box at the top, which is the
+no model call; the agent looks in the databook for the reason of an item that has none, by itself (nav_qoe.pages_to_ask), and the button asks it again. Whether the deck carries the pages is the box at the top, which is the
 left panel's "inc NAV&QoE" for this book. Nothing here searches a workbook that was not asked: the tables are found when the step is opened.
 """
 from __future__ import annotations
 
+import time
 from typing import Any, Dict, List
 
 import streamlit as st
 
+from . import deck_job as DJ
 from .jobs import running_job
 
 REMARK_KEY = "ws_nav_qoe_remark_{kind}"
@@ -39,7 +41,7 @@ def _schedule_lines(session: Any, kind: str, bridge: Any) -> List[str]:
     from ..pptx.bridge_slides import _chinese, _plan, item_schedule
     language = str(getattr(session, "language", "") or "")
     causes = (getattr(session, "bridge_causes", None) or {}).get(kind)
-    schedule = item_schedule(bridge, language, NQ.yi_from_of(session), causes)
+    schedule = item_schedule(bridge, language, NQ.yi_from_of(session), causes, status=(getattr(session, "bridge_status", None) or {}).get(kind))
     out: List[str] = []
     for part, paragraph in zip(schedule, _plan([], schedule, _chinese(language))):
         text = "".join(run[0] for run in paragraph["runs"])
@@ -102,15 +104,16 @@ def render(work: Any, state: Any) -> None:
                     value=str((state.get("account_comments") or {}).get(NQ.ACCOUNT_OF[kind], "")), key=REMARK_KEY.format(kind=kind), height=90)
     for code, severity, message in findings:
         (st.warning if severity == "review" else st.caption)(f"{code}: {message}")
-    if wanted and st.button("Write the NAV and QoE pages", key="ws_nav_qoe_write", use_container_width=True, disabled=busy,
-                            help="Asks the agent about a page only when a remark for it is given; the rest is written from the tables. The statements' accounts are not written again."):
+    if wanted and st.button("Look for the reasons again", key="ws_nav_qoe_write", use_container_width=True, disabled=busy,
+                            help="The agent looks in the databook again for the reason of each item that has none (the lookups of a page, within its budget) and writes the page from "
+                                 "the tables and what it found. It runs in the background; the line under the bar of steps says where it is. The statements' accounts are not written again."):
         kept = dict(state.get("account_comments") or {})
         kept.update({key: text for key, text in remarks.items() if str(text or "").strip()})
         for key, text in remarks.items():
             if not str(text or "").strip():
                 kept.pop(key, None)
         state["account_comments"] = kept
-        with st.spinner("Writing the NAV and QoE pages..."):
-            NQ.write(work, {key: text for key, text in kept.items() if key in NQ.ACCOUNT_OF.values()})
         state["pptx_ready"] = False
+        DJ.request(DJ.holder_of(state), work, DJ.page_remarks(kept), DJ.PAGES)      # the page's own thread starts it; a reason it cannot start is on the line under the bar
+        state[DJ.WAITING] = time.time()
         st.rerun()

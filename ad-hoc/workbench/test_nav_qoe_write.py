@@ -138,16 +138,37 @@ class ThePythonBand(Run):
     """agent.nav_qoe_band (2026-12-16, "python" unless "model"): the three sentences under a title come from the table, and the model is asked about a page only when a person's remark
     for it is given."""
 
-    def test_without_a_remark_the_pages_are_not_asked_and_the_band_is_the_tables(self):
+    def test_without_a_remark_a_page_with_an_item_that_has_no_reason_is_asked_for_the_reasons_alone_and_the_band_is_the_tables(self):
+        """2026-12-17, the owner's check of 671dddc: the reason was in AR!A9 and the default mode made 0 lookups, because the pages were asked about only with a remark or with
+        agent.nav_qoe_band model. A page with an item that has no reason beside it is asked now, for the reasons alone; the band is still the table's. (The old acceptance condition
+        here was "without a remark the pages are not asked": it is replaced by this one.)"""
         script = Script(lambda c: qoe_claims(c, with_cause=True), nav_claims)
         result, work = self.run_book(script, agent={"nav_qoe_band": "python"})
-        self.assertNotIn("__QoE__", script.asked)
-        self.assertNotIn("__NAV__", script.asked)
+        self.assertIn("__QoE__", script.asked, "the QoE has an item (Impairment of receivables) with no reason")
+        self.assertNotIn("__NAV__", script.asked, "the NAV's table has no item with a note number, so nothing is missing")
+        first = script.users["__QoE__"][0]
+        self.assertIn("页面顶部的摘要句和各项目的金额都由页面自己写", first, "the writer is asked for the reasons alone")
+        self.assertNotIn("第一句写最后的合计", first, "and not for the three sentences of the band")
         qoe = self.qoe_all(self.pages(result))
         self.assertIn("下表列示了目标公司经", qoe)
         self.assertIn("示意性会计调整包括Impairment of receivables以及Cut-off accruals", qoe)
         self.assertIn("BRIDGE_BAND_PYTHON", self.codes(result))
         self.assertNotIn("BRIDGE_NOT_WRITTEN", self.codes(result), "a page with no draft is not a page with nothing to say")
+
+    def test_a_page_whose_items_all_have_a_reason_is_not_asked(self):
+        rows = qoe_rows()
+        for r in rows:
+            if r.note or r.label == "Tax exposure not provided":       # the items of the page: the numbered ones, and what is listed under the other considerations
+                r.remark = "Management says so."
+        script = Script(lambda c: qoe_claims(c), nav_claims)
+        self.run_book(script, agent={"nav_qoe_band": "python"}, bridges={"QoE": bridge(rows=rows), "NAV": nav_bridge()})
+        self.assertNotIn("__QoE__", script.asked)
+
+    def test_with_the_research_switch_off_the_python_pages_are_asked_only_for_a_remark(self):
+        script = Script(lambda c: qoe_claims(c), nav_claims)
+        self.run_book(script, agent={"nav_qoe_band": "python", "nav_qoe_research": False})
+        self.assertNotIn("__QoE__", script.asked)
+        self.assertNotIn("__NAV__", script.asked)
 
     def test_the_model_is_the_old_path_with_model(self):
         script = Script(lambda c: qoe_claims(c), nav_claims)

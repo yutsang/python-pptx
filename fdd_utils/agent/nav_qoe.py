@@ -44,6 +44,13 @@ _BRIEF = {
         #: added when agent.nav_qoe_yi_from is set: the team writes 亿元 from one hundred million yuan, and a figure so written is read back by the verifier like any other
         "yi": "金额的绝对值达到一亿元及以上时用亿元为单位，保留两位小数；低于一亿元仍用万元，保留一位小数。",
         #: added with agent.nav_qoe_research (2026-12-16): the writer may look in the databook for the reason of an item, and writes it under the item's name
+        #: agent.nav_qoe_band python (2026-12-17): the page writes the summary and every item's figures itself, so the writer is asked for the reasons alone
+        "causes": ("这是{page}页右侧各项目原因的查找任务。页面顶部的摘要句和各项目的金额都由页面自己写，表格也已在页面上：你一句摘要也不要写，不要重复表里的金额。"
+                   "证据里NOT IN EVIDENCE列出的是缺少调整原因、处理方式及影响的项目，其中写明了它的数字取自哪些tab。对每个这样的项目，先根据项目名称、它的数字所取自的tab和相关科目的明细表，"
+                   "自己决定去哪里查、用什么词查；这次没查到就换一个线索再查（项目名称里的其他词、来源tab的说明或备注列、相关科目的明细表），查找次数有限，不要重复同一个查找。"
+                   "查到的单元格文字会成为证据里的note：只有note确实说明了该项目的调整原因、处理方式或影响时，才写一句，以该项目在表里的名称开头，后接冒号，再写原因、处理及影响，"
+                   "kind写cause，cause_cites引用该note；只写note里有的内容，不要推测，什么也没查到的项目不写。"),
+        "page": {"QoE": "盈利质量分析（QoE）", "NAV": "净资产（NAV）"},
         "research": ("证据里NOT IN EVIDENCE列出的是表中缺少原因的项目：可以按提示在databook里查找（可用的查找和次数见后面的说明）；前三句照常先写，不要因为在查而不写。"
                      "查到的单元格文字会成为证据里的note：只有note确实说明了某个项目的原因或明细时，才另写一句，以该项目在表里的名称开头，后接冒号，再写原因，kind写cause，cause_cites引用该note；"
                      "只写note里有的内容，不要推测，什么也没查到的项目不写。"),
@@ -84,6 +91,14 @@ _BRIEF = {
                  "what a person told you), and the sentence cites that note; otherwise put it in 'unresolved' and do not guess. One fact to a sentence, every figure from the "
                  "evidence, no figure the table does not have."),
         "yi": "",
+        "causes": ("This is a task to find the reasons beside the items of the {page} page. The page writes its summary sentences and every item's figures itself, and the table is already on it: "
+                   "write no summary sentence and do not repeat an amount of the table. The evidence's NOT IN EVIDENCE lists the items that have no reason, treatment or effect, and says which "
+                   "tab(s) their figures are taken from. For each, decide yourself from the item's name, the tab its figures come from and the breakdown tab of the account where to look and with "
+                   "which word; when a search finds nothing, change the clue (another word of the name, the notes or remarks column of the source tab, the breakdown of the related account) "
+                   "and look again: the lookups are limited, so never repeat the same one. What a search finds becomes a note of the evidence: only when a note really gives the reason, "
+                   "treatment or effect of an item, write one sentence for it that begins with the item's name as the table writes it, then a colon, then the reason, treatment and effect, "
+                   "with kind cause and the note in cause_cites; write only what the note says, never guess, and write nothing for an item you found nothing on."),
+        "page": {"QoE": "quality of earnings (QoE)", "NAV": "net assets (NAV)"},
         "research": ("The evidence's NOT IN EVIDENCE lists items of the table whose reason is missing: you may look for it in the databook as the instructions below explain; write the "
                      "three sentences of the page first, as usual, and do not leave them out because you are looking. What a search finds becomes a note of the evidence: only when a "
                      "note really gives the reason or the breakdown of an item, write one more sentence for it that begins with the item's name as the table writes it, then a colon, "
@@ -155,11 +170,13 @@ def prepare(work: Any, guidance: Optional[Dict[str, str]] = None) -> List[str]:
     return keys
 
 
-def request_for(kind: str, language: str, yi_from: float = 0, research: bool = False) -> str:
+def request_for(kind: str, language: str, yi_from: float = 0, research: bool = False, causes_only: bool = False) -> str:
     """What a page is asked: the brief of its structure and the rule about causes. Nothing from the databook and nothing from the person (their words are notes). With
     `yi_from` (agent.nav_qoe_yi_from) the Chinese brief also says where 亿元 begins."""
     lang = "Chi" if str(language or "").strip() in ("Chi", "Chn", "chinese", "Chinese", "zh") else "Eng"
     text = _BRIEF[lang]
+    if causes_only:
+        return f"{text['causes'].format(page=text['page'][kind])}{text['rule']}{text['yi'] if yi_from else ''}"
     return f"{text[kind]}{text['rule']}{text['research'] if research else ''}{text['yi'] if yi_from else ''}"
 
 
@@ -170,9 +187,24 @@ def research_of(session: Any) -> bool:
     return F.nav_qoe_research(getattr(getattr(session, "workspace", None), "config", None))
 
 
+def _sources_of(bridge: Any, lead: str) -> List[str]:
+    """The tabs an item's figures are taken from: the sheets its own formulas refer to, and those of the lines it adds up from (bridges.BridgeRow.refs). Where the writer of a page looks first
+    for the reason of an item that has none (2026-12-17)."""
+    rows = [r for r in getattr(bridge, "rows", []) if r.label == lead]
+    out: List[str] = []
+    for row in rows[:1]:
+        names = list(row.refs or [])
+        by_row = {r.row: r for r in bridge.rows}
+        for leaf in bridge.rows_adding_up_to(row.row) or []:
+            names += list(getattr(by_row.get(leaf), "refs", []) or [])
+        out = [n for n in dict.fromkeys(names) if n and n != getattr(bridge, "sheet", "")]
+    return out
+
+
 def page_gaps(session: Any, account: str) -> List[Dict[str, str]]:
     """What the writer of a page is told its evidence lacks (knowledge.missing's form): each item the page lists (a numbered item, and what is under 'other considerations') that has
-    no reason beside it, neither the databook's own remark nor the fixed tax sentence. One line each, with the words of its name to search the databook with."""
+    no reason beside it, neither the databook's own remark nor the fixed tax sentence. One line each, with the words of its name to search the databook with and the tabs its figures are
+    taken from, which is where the search starts (the writer decides the rest: the word, the tab, what to try when the first search finds nothing)."""
     import re
     kind = next((k for k, a in ACCOUNT_OF.items() if a == account), "")
     bridge = (getattr(ensure_bridges(session), "bridges", None) or {}).get(kind) if kind else None
@@ -184,7 +216,10 @@ def page_gaps(session: Any, account: str) -> List[Dict[str, str]]:
         if part["type"] != "item" or part.get("why"):
             continue
         words = re.findall(r"[A-Za-z]{4,}|[\u4e00-\u9fff]{2,}", part["lead"])[:3]
-        gaps.append({"need": f"{account}:{part['lead']}", "facet": "cause", "label": f"why '{part['lead']}' is in the table (a remark in the databook, or the tab that breaks it down)",
+        sources = _sources_of(bridge, part["lead"])
+        gaps.append({"need": f"{account}:{part['lead']}", "facet": "cause",
+                     "label": f"why '{part['lead']}' is in the table, how it was treated and what it does (a remark in the databook, or the tab that breaks it down)"
+                              + (f"; its figures are taken from the tab(s) {', '.join(sources)}" if sources else ""),
                      "query": " / ".join(words)})
     return gaps
 
@@ -231,25 +266,65 @@ def python_band_of(session: Any, kind: str) -> List[str]:
         return []
 
 
-def write(work: Any, guidance: Optional[Dict[str, str]] = None, on_account: Any = None) -> Dict[str, Any]:
-    """Write the pages' commentary: each bridge account once, by the agent, like any account. Nothing when either switch is off. A fault is a result, not raised."""
+#: what a stop reason of a page's writer says about the search (2026-12-17): the caps of a turn or of the run
+_BUDGET_STOPS = ("budget_steps", "budget_tokens", "budget_time", "budget_session")
+
+
+def _asked_ok(session: Any, account: str, remark: str = "") -> bool:
+    """The page was asked about at this reading of the workbook, with this remark, and the attempt ended on a draft (not on a model fault or a cap): what it found is reused, not asked again."""
+    mark = (getattr(session, "bridge_asked", None) or {}).get(account)
+    return bool(mark and mark.get("ok") and mark.get("version") == session.source_version and mark.get("remark") == remark)
+
+
+def pages_to_ask(work: Any, every: List[str], guidance: Optional[Dict[str, str]] = None, force: bool = False) -> Dict[str, str]:
+    """{page account: why it is asked}. "model": agent.nav_qoe_band model (the pages as they were), "remark": a person's remark for it, "causes": agent.nav_qoe_research and an item of the table
+    has no reason beside it, so the agent looks for one in the databook without being given a remark first (2026-12-17, the owner: "原因明明在 AR!A9，預設模式仍是 0 次查找"). A page
+    asked about (for its causes, or for a remark) is not asked again at the same reading of the workbook, with the same remark, once the attempt ended on a draft (a click again, a rerun, the
+    export once more); `force` is the person asking again, and an attempt that ended on a model fault or a cap is tried again."""
+    session = session_of(work)
+    out: Dict[str, str] = {}
+    for key in every:
+        remark = str((guidance or {}).get(key) or "").strip()
+        if band_of(work) == "model":
+            out[key] = "model"
+        elif remark:
+            if force or not _asked_ok(session, key, remark):                  # the same remark at the same reading, answered on a draft: what it found is reused (the deck made again asks no model)
+                out[key] = "remark"
+        elif research_of(work) and page_gaps(session, key) and (force or not _asked_ok(session, key)):
+            out[key] = "causes"
+    return out
+
+
+def write(work: Any, guidance: Optional[Dict[str, str]] = None, on_account: Any = None, force: bool = False) -> Dict[str, Any]:
+    """Write the pages' commentary: each bridge account once, by the agent, like any account. Nothing when either switch is off. A fault is a result, not raised.
+    agent.nav_qoe_band python (the default): the page writes its three sentences and its items' figures itself, and the agent is asked about a page when a person's remark for it is given
+    or an item has no reason yet (pages_to_ask), for the reasons alone (request_for causes_only). It looks in the databook with the lookups of a page (map / grep / read / lookup / search_notes)
+    and writes only what a note says."""
     every = prepare(work, guidance)
     if not every:
         return {"accounts": [], "rows": [], "ok": [], "not_finished": []}
-    # agent.nav_qoe_band "python" (the default): the three sentences under a title are written from the table, so the model is asked about a page only when a person's remark for it
-    # is in the brief (what only a person knows). The pages that are not asked keep what they have: no draft, and the band alone.
-    keys = [key for key in every if band_of(work) == "model" or str((guidance or {}).get(key) or "").strip()]
+    session = session_of(work)
+    # what was found at another reading of the workbook is not this reading's
+    for account in [k for k, v in (getattr(session, "bridge_asked", None) or {}).items() if v.get("version") != session.source_version]:
+        for table in ("bridge_stops", "bridge_lookups", "bridge_asked"):
+            (getattr(session, table, None) or {}).pop(account, None)
+        (getattr(session, "bridge_status", None) or {}).pop(next((k for k, a in ACCOUNT_OF.items() if a == account), ""), None)
+    asked_why = pages_to_ask(work, every, guidance, force)
+    keys = list(asked_why)
     if not keys:
-        session_of(work).bridge_stops, session_of(work).bridge_lookups = {}, {}
         return {"accounts": [], "rows": [], "ok": [], "not_finished": []}
-    language = getattr(session_of(work), "language", "")
+    language = getattr(session, "language", "")
+    causes_only = band_of(work) == "python" and research_of(work)
+    session.bridge_causes_only = set(key for key, why in asked_why.items() if why != "model") if causes_only else set()      # the controller asks nothing of such a page but its reasons
     try:
-        done = work.draft_entity(keys, on_account=on_account, instructions={key: request_for(key.strip("_"), language, yi_from_of(work), research_of(work)) for key in keys})
+        done = work.draft_entity(keys, on_account=on_account, instructions={key: request_for(key.strip("_"), language, yi_from_of(work), research_of(work), causes_only=causes_only) for key in keys})
     except Exception as exc:                                           # noqa: BLE001 -- the pages are an addition: the book is made without their commentary
         done = {"accounts": keys, "rows": [], "ok": [], "not_finished": keys, "error": f"{type(exc).__name__}: {exc}"[:200]}
     # why a page has no draft (the model's error, a stop reason): commentary_from says it, so a blank page is not left unexplained
     turns = {getattr(t, "n", None): t for t in getattr(work, "turns", [])}
-    stops: Dict[str, str] = {}
+    stops: Dict[str, str] = dict(getattr(session, "bridge_stops", None) or {})
+    for key in keys:
+        stops.pop(key, None)
     for row in done.get("rows", []):
         if row.get("account") in keys and not row.get("ok"):
             report = getattr(turns.get(row.get("turn")), "report", None) or {}
@@ -257,12 +332,25 @@ def write(work: Any, guidance: Optional[Dict[str, str]] = None, on_account: Any 
     for key in keys:
         if done.get("error"):
             stops.setdefault(key, str(done["error"])[:120])
-    session_of(work).bridge_stops = stops
-    looked: Dict[str, List[Dict[str, Any]]] = {key: [] for key in keys}
+    session.bridge_stops = stops
+    looked: Dict[str, List[Dict[str, Any]]] = dict(getattr(session, "bridge_lookups", None) or {})
+    asked: Dict[str, Dict[str, Any]] = dict(getattr(session, "bridge_asked", None) or {})
+    for key in keys:
+        looked[key] = []
     for row in done.get("rows", []):
         if row.get("account") in keys:
             looked[row["account"]].extend((getattr(turns.get(row.get("turn")), "report", None) or {}).get("research") or [])
-    session_of(work).bridge_lookups = looked
+    for key in keys:
+        row = next((r for r in done.get("rows", []) if r.get("account") == key), {})
+        stop = str(row.get("stop_reason") or "")
+        report = getattr(turns.get(row.get("turn")), "report", None) or {}
+        # the writer asked for lookups in reply after reply and never wrote: the cap on such replies (controller._research_turn) is the page's search budget
+        capped = any("without a draft" in str(x) for x in report.get("source_gap") or [])
+        # the attempt counts as made when the writer ended on a draft or on "the databook does not have it" (source_gap); a model fault, a cap or an error is an attempt to make again
+        made = not done.get("error") and (bool(row.get("ok")) or stop == "source_gap") and stop not in _BUDGET_STOPS
+        asked[key] = {"version": session.source_version, "remark": str((guidance or {}).get(key) or "").strip(), "ok": made, "why": asked_why[key],
+                      "stop": stop, "budget": stop in _BUDGET_STOPS or capped or "budget" in stops.get(key, "").lower()}
+    session.bridge_lookups, session.bridge_asked = looked, asked
     return done
 
 
@@ -294,6 +382,9 @@ def commentary_from(session: Any) -> Tuple[Dict[str, List[str]], List[tuple]]:
             if band:
                 commentary[kind] = band
                 findings.append(("BRIDGE_BAND_PYTHON", "info", _BAND_NOTE.format(kind=kind, n=len(band))))
+            if research_of(session) and not stale:
+                session.bridge_causes = dict(getattr(session, "bridge_causes", None) or {}, **{kind: {}})
+                findings += research_findings(session, kind, account, {}, {}, [], [])
             continue
         verdicts = (candidate.outcome or {}).get("verdicts") or []
         passed: List[str] = []
@@ -316,25 +407,15 @@ def commentary_from(session: Any) -> Tuple[Dict[str, List[str]], List[tuple]]:
                 needs.append(text)
         causes: Dict[str, str] = {}
         if research_of(session):
-            passed, kinds, causes, sources = place_causes(session, kind, passed, kinds, cause_refs, contract)
+            # the writer's sentences are all candidates for an item's reason when the band is Python's (it was never asked for one), and the first BAND_SENTENCES are its own band when it wrote them
+            passed, kinds, causes, sources = place_causes(session, kind, passed, kinds, cause_refs, contract, skip=0 if band else BAND_SENTENCES)
             causes = {lead: tidy_amounts(text, yi_from_of(session)) for lead, text in causes.items()}
             session.bridge_causes = dict(getattr(session, "bridge_causes", None) or {}, **{kind: causes})
-            if causes:
-                findings.append(("BRIDGE_CAUSES_FOUND", "info", f"the {kind} page: {len(causes)} item(s) have a reason the writer found in the databook and the verifier passed, written under the "
-                                 "item (the cell each rests on): " + "; ".join(f"{lead} ({sources.get(lead) or 'the table'})" for lead in causes)))
-            looked = (getattr(session, "bridge_lookups", None) or {}).get(account)
-            if looked is not None:
-                findings.append(("BRIDGE_LOOKUPS", "info", f"the {kind} page: the writer looked in the databook {len(looked)} time(s)" + (": " + " | ".join(
-                    f"{x.get('tool')}({x.get('args') or ''}) " + (f"{x.get('hits')} hit(s)" if x.get("ok") else f"refused {x.get('error') or ''}".strip()) for x in looked[:8]) if looked else
-                    " (it asked for none, so a reason it did not look for cannot be in the page)")))
-            bare = items_without_reason(session, kind, causes)
-            if bare:
-                findings.append(("BRIDGE_CAUSES_NOT_FOUND", "info", f"the {kind} page: no reason was found in the databook for {len(bare)} item(s), so none is written: " + "; ".join(bare[:8])
-                                 + (f" (and {len(bare) - 8} more)" if len(bare) > 8 else "") + ". A remark in a column right of the table (as written) or a note from the person adds it"))
+            findings += research_findings(session, kind, account, causes, sources, needs, passed)
         if band:
             # the page's own band stands where the writer's three were; what the writer wrote after them (a reason resting on a person's remark) follows, unless the band is short
             # and the writer's first sentence after it would be read as the band's last
-            rest, rest_kinds = passed[BAND_SENTENCES:], kinds[BAND_SENTENCES:]
+            rest, rest_kinds = list(passed), list(kinds)          # the writer was asked for reasons alone: whatever it wrote and place_causes did not place follows the band
             findings.append(("BRIDGE_BAND_PYTHON", "info", _BAND_NOTE.format(kind=kind, n=len(band))))
             if len(band) < BAND_SENTENCES and rest:
                 findings.append(("BRIDGE_SENTENCES_AFTER_SHORT_BAND", "info", f"the {kind} page's band has {len(band)} sentence(s), so {len(rest)} sentence(s) of the writer after it are left out of the "
@@ -364,27 +445,101 @@ def commentary_from(session: Any) -> Tuple[Dict[str, List[str]], List[tuple]]:
 
 
 _BAND_NOTE = ("the {kind} page: the {n} sentence(s) under the title are written from the table's cells, in the order the team's page has them, with no model "
-              "(agent.nav_qoe_band: model asks the writer instead); the model is asked about a page only when a person's remark for it is given")
+              "(agent.nav_qoe_band: model asks the writer instead); the agent is asked about a page, for the reasons alone, when a person's remark for it is given or an item has no reason beside it")
+
+#: why an item of a page has no reason, by what was done about it (2026-12-17, the owner: "not searched / no hit / evidence not enough / budget stopped")
+STATUS_NOT_SEARCHED, STATUS_NO_HIT, STATUS_INSUFFICIENT, STATUS_BUDGET = "not_searched", "no_hit", "insufficient_evidence", "budget_stopped"
+STATUS_WORDS = {STATUS_NOT_SEARCHED: "not searched", STATUS_NO_HIT: "searched, no hit", STATUS_INSUFFICIENT: "evidence not enough", STATUS_BUDGET: "stopped by the budget"}
+
+
+def refused_leads(session: Any, leads: List[str], refused: List[str], passed: List[str]) -> set:
+    """The items among `leads` the writer wrote a reason for that was not used: a sentence the verifier refused as unsupported (`refused`), or one that passed and still was not placed under the
+    item (`passed`: no cell to name, or the item already has a reason). Found something and not enough."""
+    out = set()
+    for text in list(refused) + list(passed):
+        body = text[_LEAD_IN.match(text).end():].casefold()
+        out.update(lead for lead in leads if body.startswith(lead.casefold()))
+    return out
+
+
+def item_statuses(session: Any, account: str, bare: List[str], refused: set) -> Dict[str, str]:
+    """{item: why it has no reason}: STATUS_INSUFFICIENT when the writer wrote one that could not be used; else, by what the writer of the page did: STATUS_BUDGET when its attempt ended on a cap
+    (or it used every lookup a page may); STATUS_NOT_SEARCHED when it was not asked, or asked and looked up nothing; STATUS_NO_HIT when it searched the notes and every search came back without a hit;
+    otherwise STATUS_INSUFFICIENT (cells were found, or only read, and none of them gave this item's reason)."""
+    from .controller import PAGE_LOOKUPS
+    mark = (getattr(session, "bridge_asked", None) or {}).get(account)
+    looked = (getattr(session, "bridge_lookups", None) or {}).get(account) or []
+    notes = [x for x in looked if x.get("ok") and x.get("tool") == "search_notes"]       # only a search of the notes files a cell a reason may cite; map / grep / read only show where to look
+    hits = sum(int(x.get("hits") or 0) for x in notes)
+    out: Dict[str, str] = {}
+    for lead in bare:
+        if lead in refused:
+            out[lead] = STATUS_INSUFFICIENT
+        elif mark and (mark.get("budget") or len(looked) >= PAGE_LOOKUPS):
+            out[lead] = STATUS_BUDGET
+        elif not mark or not looked:
+            out[lead] = STATUS_NOT_SEARCHED
+        elif notes and hits == 0:
+            out[lead] = STATUS_NO_HIT
+        else:
+            out[lead] = STATUS_INSUFFICIENT
+    return out
+
+
+def status_text(states: Dict[str, str]) -> str:
+    """One line for the delivery: the items by why they have no reason, in the order of the states above."""
+    parts = []
+    for state in (STATUS_NOT_SEARCHED, STATUS_NO_HIT, STATUS_INSUFFICIENT, STATUS_BUDGET):
+        names = [lead for lead, value in states.items() if value == state]
+        if names:
+            parts.append(f"{STATUS_WORDS[state]}: " + "; ".join(names[:8]) + (f" (and {len(names) - 8} more)" if len(names) > 8 else ""))
+    return " | ".join(parts)
+
+
+def research_findings(session: Any, kind: str, account: str, causes: Dict[str, str], sources: Dict[str, str], needs: List[str], passed: List[str]) -> List[tuple]:
+    """What the delivery says about the search for the reasons of a page (agent.nav_qoe_research): the reasons found and the cell each rests on, what the writer looked up, and each item still without
+    a reason with why (item_statuses). Also kept on the session (`bridge_status`) for the page to mark each item by it."""
+    out: List[tuple] = []
+    if causes:
+        out.append(("BRIDGE_CAUSES_FOUND", "info", f"the {kind} page: {len(causes)} item(s) have a reason the writer found in the databook and the verifier passed, written under the "
+                    "item (the cell each rests on): " + "; ".join(f"{lead} ({sources.get(lead) or 'the table'})" for lead in causes)))
+    looked = (getattr(session, "bridge_lookups", None) or {}).get(account)
+    if looked is not None:
+        out.append(("BRIDGE_LOOKUPS", "info", f"the {kind} page: the writer looked in the databook {len(looked)} time(s)" + (": " + " | ".join(
+            f"{x.get('tool')}({x.get('args') or ''}) " + (f"{x.get('hits')} hit(s)" if x.get("ok") else f"refused {x.get('error') or ''}".strip()) for x in looked[:8]) if looked else
+            " (it asked for none, so a reason it did not look for cannot be in the page)")))
+    bare = items_without_reason(session, kind, causes)
+    states = item_statuses(session, account, bare, refused_leads(session, bare, needs, passed))
+    session.bridge_status = dict(getattr(session, "bridge_status", None) or {}, **{kind: states})
+    if bare:
+        out.append(("BRIDGE_CAUSES_NOT_FOUND", "info", f"the {kind} page: no reason was found in the databook for {len(bare)} item(s), so none is written, and the page marks each as to be added. "
+                    + status_text(states) + ". A remark in a column right of the table (as written), a note from the person, or the tab that breaks the item down adds it"))
+    return out
+
 
 _LEAD_IN = re.compile(r"^[\s\"'“”‘’「」『』(（\[]*(?:\d{1,2}\s*[\.、)）]\s*)?[\s\"'“”‘’「」『』]*")
 _AFTER_LEAD = re.compile(r"^[\s\"'“”‘’「」『』)）\]：:，,、;；\-–—]+")
 
 
-def place_causes(session: Any, kind: str, passed: List[str], kinds: List[str], cause_refs: Dict[str, List[str]], contract: Any
+def place_causes(session: Any, kind: str, passed: List[str], kinds: List[str], cause_refs: Dict[str, List[str]], contract: Any, skip: int = -1
                  ) -> Tuple[List[str], List[str], Dict[str, str], Dict[str, str]]:
     """(the sentences without the ones placed, their kinds, {item name: the reason written under it}, {item name: the cell it rests on}). A `cause` sentence after the band that begins with the
     name of an item of the page's schedule is that item's reason: it is written under the item, as the team writes a reason under each, and not in the box above the schedule. A sentence
-    that begins with no item's name, or says nothing after it, stays where it was. agent.nav_qoe_research (2026-12-16)."""
+    that begins with no item's name, or says nothing after it, stays where it was. agent.nav_qoe_research (2026-12-16).
+    `skip` is how many of the first sentences are the writer's own band, which are never an item's reason: BAND_SENTENCES when the writer wrote the page's three sentences (agent.nav_qoe_band
+    model, the default of -1), 0 when the page's band is Python's and every sentence of the writer is a candidate for an item (2026-12-17: the first reason the agent gave was skipped as if it were
+    the page's first sentence)."""
     from ..pptx.bridge_slides import BAND_SENTENCES, item_schedule
+    skip = BAND_SENTENCES if skip < 0 else skip
     bridge = (getattr(ensure_bridges(session), "bridges", None) or {}).get(kind)
-    if bridge is None or len(passed) <= BAND_SENTENCES:
+    if bridge is None or len(passed) <= skip:
         return passed, kinds, {}, {}
     parts = [p for p in item_schedule(bridge, str(getattr(session, "language", "") or ""), yi_from_of(session)) if p["type"] in ("item", "child") and p["lead"]]
     leads = sorted({p["lead"] for p in parts}, key=len, reverse=True)
     has_reason = {p["lead"] for p in parts if p.get("why")}                    # the databook's own remark or the fixed tax sentence is already beside the item
     notes = {str(n.get("ref")): n for n in getattr(contract, "notes", []) or []}
-    kept, kept_kinds, placed, sources = list(passed[:BAND_SENTENCES]), list(kinds[:BAND_SENTENCES]), {}, {}
-    for sentence, sort in zip(passed[BAND_SENTENCES:], kinds[BAND_SENTENCES:]):
+    kept, kept_kinds, placed, sources = list(passed[:skip]), list(kinds[:skip]), {}, {}
+    for sentence, sort in zip(passed[skip:], kinds[skip:]):
         body = sentence[_LEAD_IN.match(sentence).end():] if sort == "cause" else ""
         lead = next((name for name in leads if body.casefold().startswith(name.casefold())), None)
         reason = _AFTER_LEAD.sub("", body[len(lead):]).rstrip("。.; ") if lead else ""
@@ -632,7 +787,7 @@ def append_to_deck(session: Any, deck_path: str, template_path: str, delivery: A
         try:
             from ..pptx.bridge_slides import append_bridge_slides
             added = append_bridge_slides(deck_path, template_path, located.bridges, language=language, project_name=project_name, commentary=commentary,
-                                         yi_from=yi_from_of(session), causes=getattr(session, "bridge_causes", None),
+                                         yi_from=yi_from_of(session), causes=getattr(session, "bridge_causes", None), status=getattr(session, "bridge_status", None),
                                          source_labels=page_text_of(session)["source_labels"], notice=page_text_of(session)["notice"])
         except Exception as exc:                                       # noqa: BLE001
             failed = f"{type(exc).__name__}: {exc}"[:200]

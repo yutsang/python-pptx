@@ -79,7 +79,7 @@ class Flows(unittest.TestCase):
         at.text_input[0].set_value("HN").run()
         next(b for b in at.button if "Process Data" in b.label).click().run()
         self.assertFalse(at.exception, [e.value[:300] for e in at.exception])
-        # processing the file starts the comments by itself (no OK), and the page that is left is one review: the tabs, the chat, Make the deck
+        # processing the file starts the comments by itself (no OK), and the page that is left is one review: the tabs, the chat, and Download in the bar
         self.assertIsNotNone(at.session_state["ai_results"], "the commentary was written without anybody saying OK")
         self.assertTrue(at.session_state["ws_stmt"] in ("BS", "IS", "Other"), "the statement of the account that is open")
         self.assertEqual(len(at.chat_input), 1, "one chat with the agent, across the accounts")
@@ -89,7 +89,12 @@ class Flows(unittest.TestCase):
         self.assertFalse([e for e in at.expander if "Manual" in str(e.label)], "nor the manual mapping")
         self.assertEqual([e.value[:120] for e in list(at.error) + list(at.warning) + list(at.info) if "DELIVERY" in e.value], [],
                          "no line over the page about the delivery before the deck is made: the accounts carry it")
-        at.button(key="ws_ok").click().run()
+        from fdd_utils.ui import deck_job as DJ
+        holder, work = at.session_state[DJ.HOLDER], at.session_state["agent_work"]
+        job, why = DJ.request(holder, work, {})                     # what one click on Download does on the page's thread (the download's own thread takes the file)
+        self.assertIsNotNone(job, why)
+        self.assertTrue(DJ.deliver(holder, work, {}).startswith(b"PK"))
+        at.run()
         self.assertFalse(at.exception, [e.value[:300] for e in at.exception])
         state = at.session_state
         written = [k for k in (state["ai_results"] or {}) if not str(k).startswith("__")]
@@ -107,7 +112,8 @@ class Flows(unittest.TestCase):
         self.assertEqual([RF._unmarked(o) for o in row.options], by_statement[at.session_state["ws_stmt"]], "that statement's accounts, the second")
         self.assertIn(row.value, accounts, "and the account that is open")
         self.assertTrue(chosen)
-        self.assertEqual(at.button(key="ws_ok").label, "Make the deck")
+        self.assertEqual([b.key for b in at.button if b.key == "ws_ok"], [], "no Make the deck in the chat")
+        self.assertEqual(len([1 for b in at.get("download_button")] + [1 for b in at.button if b.label == "Download"]), 1, "one Download on the page")
         calls = state["agent_work"].model_calls
         at.run()
         self.assertEqual(state["agent_work"].model_calls, calls, "a click on the page writes nothing again")

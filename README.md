@@ -39,6 +39,9 @@ pip install -r requirements.txt
 streamlit run fdd_app.py
 ```
 
+The review page needs **Streamlit 1.52 or newer**: its one Download button makes the deck on the click and hands it to the browser (a callable given to `st.download_button`,
+first in 1.52.0). On an older install, `pip install -U "streamlit>=1.52.0"` and start the app again; `python deploy_check.py` says which version is running.
+
 Upload a databook, set the entity and the Financials sheet, press **Process Data**. The reading and reconciliation cost
 nothing; the commentary then starts by itself and **is paid for** (the model in the sidebar's dropdown writes every account in
 scope). The dropdown starts on the model named by `default` in `config.yml`; Flash is enough for the whole report, Pro is there

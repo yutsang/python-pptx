@@ -113,6 +113,7 @@ ad-hoc/workbench/test_config_report.py
 ad-hoc/workbench/test_dashscope_connectivity.py
 ad-hoc/workbench/test_databook_dump.py
 ad-hoc/workbench/test_date_labels.py
+ad-hoc/workbench/test_deck_job.py
 ad-hoc/workbench/test_deck_lineage.py
 ad-hoc/workbench/test_deck_peek.py
 ad-hoc/workbench/test_deck_review.py
@@ -131,6 +132,7 @@ ad-hoc/workbench/test_import_audit.py
 ad-hoc/workbench/test_issue_cases.py
 ad-hoc/workbench/test_label_normalization.py
 ad-hoc/workbench/test_layout.py
+ad-hoc/workbench/test_nav_qoe_auto.py
 ad-hoc/workbench/test_nav_qoe_pages.py
 ad-hoc/workbench/test_nav_qoe_step.py
 ad-hoc/workbench/test_nav_qoe_toggle.py
@@ -265,6 +267,7 @@ fdd_utils/ui/agent_run.py
 fdd_utils/ui/ai_panel.py
 fdd_utils/ui/bottom.py
 fdd_utils/ui/bridge_view.py
+fdd_utils/ui/deck_job.py
 fdd_utils/ui/evidence_view.py
 fdd_utils/ui/jobs.py
 fdd_utils/ui/jobs_view.py

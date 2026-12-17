@@ -32,10 +32,12 @@ def render_activity(job: Any, title: str = "Run activity", on_finish: Any = None
             on_finish()
             st.rerun()  # full app: the main-thread result appears on whichever step is open
         running = snap["status"] == "running"
-        label = f"{title} · {snap['status']} · {snap['count']} recorded events"
-        with st.expander(label, expanded=running):
-            if running:
-                st.caption("Running in the background. You can navigate; reruns do not start another attempt. No simulated progress is shown.")
+        if running:
+            # one line while it runs (2026-12-17, the owner: a short status, no scrolling tool log); what it did is in the closed box once it has ended
+            last = next((e for e in reversed(snap["events"]) if e.get("text")), None)
+            st.caption(f"⏳ {title} · {int(snap['seconds'])} s · {snap['count']} steps" + (f" · {str(last['text'])[:100]}" if last else ""))
+            return
+        with st.expander(f"{title} · {snap['status']} · {snap['count']} recorded events", expanded=False):
             recent = snap["events"][-35:]
             if snap["count"] > len(recent):
                 st.caption(f"Showing the latest {len(recent)} of {snap['count']} events; {len(snap['events'])} retained in the bounded log.")

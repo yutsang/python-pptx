@@ -165,8 +165,8 @@ def render_nav_qoe_toggle(session_state: Any) -> bool:
         value=True,
         key=NAV_QOE_KEY,
         help="Also add the quality-of-earnings (QoE) and net-asset (NAV) tables of the databook as two pages at the end of the deck, when the workbook has them. "
-             "The tables are read from the workbook, the sentences under each title are written from the table, and the agent is asked about a page only when you "
-             "give a remark for it (the NAV & QoE step). Off with agent.nav_qoe: false in config.yml.",
+             "The tables are read from the workbook, the sentences under each title are written from the table, and the agent looks in the databook, by itself, for the "
+             "reason of every item that has none beside it. Off with agent.nav_qoe: false in config.yml.",
     )
     return bool(ticked)
 

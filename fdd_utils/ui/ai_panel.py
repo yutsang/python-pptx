@@ -401,13 +401,11 @@ def render_ai_generation_section(session_state: Any, get_model_display_name) -> 
                     status_placeholder.info(f"🔄 Account {done}/{total} written: {account} | ETA: {_eta(started, done, total)}")
 
                 import inspect
-                from collections import deque
                 activity = st.empty()
-                latest = deque(maxlen=14)
 
                 def show_event(event):
-                    latest.append(f"{event.get('at', '')}  {event.get('kind', '')}: {event.get('text', '')}")
-                    activity.code("\n".join(latest), language=None)
+                    # one line, replaced by the next (2026-12-17, the owner: no rolling tool log for a run that goes by itself); the progress bar and the account count above say how far it is
+                    activity.caption(f"{event.get('kind', '')}: {str(event.get('text', ''))[:120]}")
 
                 # Standalone/scripted adapters may implement only the older progress hook.
                 hooks = {"event_callback": show_event} if "event_callback" in inspect.signature(agent_run.run_for_state).parameters else {}

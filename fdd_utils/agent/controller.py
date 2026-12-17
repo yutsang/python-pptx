@@ -2339,8 +2339,12 @@ class AgentController:
         if view is None:
             run.report["prepared_fallback"] = "the account's evidence could not be read"
             return False
-        required = self._required_refs(view)
-        self._view, self._must = view, self._must_address(view)
+        # A page asked for its reasons alone (nav_qoe.write, agent.nav_qoe_band python) writes no sentence about the table: nothing is REQUIRED of it (the page's total is the page's own band) and no
+        # material note of the table is MUST ADDRESS. Held to them, a draft of verified reasons was sent back for the total's figure and the tax-exposure note, round after round, and ended
+        # answer_not_acceptable (2026-12-17).
+        reasons_only = account in (getattr(self.session, "bridge_causes_only", None) or ())
+        required = [] if reasons_only else self._required_refs(view)
+        self._view, self._must = view, ([] if reasons_only else self._must_address(view))
         self._plan = {}
         self._lookups_left, self._research_log, self._research_open, self._asked_for_evidence = (PAGE_LOOKUPS if self._on_page(account) else self.research_lookups), [], [], 0
         if self.plan and self.router is not None and R.ROLE_ESCALATION in self.router.roles:

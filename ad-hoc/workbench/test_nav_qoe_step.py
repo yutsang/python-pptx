@@ -30,8 +30,14 @@ from test_nav_qoe_write import REMARK, Script, nav_bridge, nav_claims, qoe_claim
 def step(work, remarks=None):
     import streamlit as st
     from fdd_utils.ui.bridge_view import render
+    from fdd_utils.ui import deck_job as DJ
+    from fdd_utils.ui.jobs import current_job
     if remarks:
         st.session_state.setdefault("account_comments", dict(remarks))
+    for name in (DJ.JOB, DJ.PAGES):                                      # what render_workspace does at the top of a run: a finished job's copy becomes the session
+        job = current_job(st.session_state, name)
+        if job is not None:
+            DJ.collect(st.session_state, work, job, DJ.page_remarks(st.session_state.get("account_comments")))
     render(work, st.session_state)
 
 
@@ -94,6 +100,12 @@ class TheStep(unittest.TestCase):
         at.checkbox(key="ws_nav_qoe_include").check().run()
         at.text_area(key="ws_nav_qoe_remark_QoE").set_value(REMARK).run()
         at.button(key="ws_nav_qoe_write").click().run()
+        self.assertFalse(at.exception, at.exception)
+        from fdd_utils.ui import deck_job as DJ
+        job = at.session_state["ws_jobs"][DJ.PAGES]                    # the button starts the agent in the background (2026-12-17): the page does not wait for it
+        job.thread.join(60)
+        self.assertEqual(job.snapshot()["status"], "completed", job.snapshot()["error"])
+        at.run()                                                         # the next run adopts the finished copy
         self.assertFalse(at.exception, at.exception)
         self.assertIn("__QoE__", script.asked)
         self.assertNotIn("__NAV__", script.asked)
