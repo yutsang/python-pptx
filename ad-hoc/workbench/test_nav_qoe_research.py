@@ -435,6 +435,14 @@ class WhereAnAmountIsWrittenElsewhere(Run):
         leads = NQ.amount_leads(self.session_with_digest(two).source, "QoE", "Impairment of receivables")
         self.assertEqual([x["sheet"] for x in leads], ["Receivables"], "the row whose words the item shares most is the lead, and the one that shares fewer is not a second")
 
+    def test_a_row_with_no_name_in_the_digest_is_named_by_its_leftmost_text(self):
+        """2026-12-18, the company's run: the first column of 营业成本 is an account code stored as a number, so the digest (the text nearest to the left of the row's first number) gave the row no
+        name, and the row called 财务尽调费 that holds the amount of the item 财务尽调费调整 was dropped for it."""
+        digest = digest_cells("Costs", {}, [(7, 0, 6401000000.0), (7, 2, 40.0)])
+        digest["sheets"]["Costs"]["texts"] = [[7, 1, "Impairment fee", 0, "remark", ""]]
+        work = self.session_with_digest(digest)
+        self.assertEqual([(x["where"], x["row_label"]) for x in NQ.amount_leads(work.source, "QoE", "Impairment of receivables")], [("Costs!C8", "Impairment fee")])
+
     def test_a_row_that_is_only_a_check_is_no_source(self):
         """2026-12-17, the reviewer's reading of the company's deck: the item's amount was given as written in the 'Check' row of the receivables schedule (a row that must read 0 against another),
         and not in the row of the line that holds it."""
@@ -503,6 +511,8 @@ class WhereAnAmountIsWrittenElsewhere(Run):
         self.assertIn("写整数元（116元，不写116.15元）", zh)
         self.assertIn("每个有这样的表的项目各另写一句", zh, "a sentence for each item that has a row found for it, not for the ones the writer happens to pick (the 21:14 deck had two of three)")
         self.assertIn("不加“表”字", zh)
+        self.assertIn("一句只写一个项目", zh, "the 11:48 deck had one sentence for three items, which belongs to none")
+        self.assertIn("never two items in one sentence", en)
         self.assertIn("write one more sentence for each such item", en)
         self.assertIn("not the Financials tab", en)
         self.assertIn("whole yuan (116, not 116.15)", en)
@@ -689,19 +699,46 @@ class AnAmountTracedAcrossTheTabs(Run):
         item = next(i for i in NQ.research_record(work.source)["QoE"]["items"] if i["item"] == "Impairment of receivables")
         self.assertEqual(item["formulas"], ["=-FA!Q21", "=-FA!R21"])
 
-    def test_a_figure_the_cells_do_not_have_is_refused_and_the_item_is_still_to_be_added(self):
+    def test_a_figure_the_cells_do_not_have_is_refused_and_python_writes_the_line_from_the_cells(self):
+        """The writer's sentence has a figure the row does not (0.9万元, the row has 0.7万元): the verifier refuses it. The item is not left bare for that, since the row and its figures are
+        Python's: the line is written from the cells (2026-12-18, the same book gave the line one run and none the next, with identical leads)."""
         wrong = TRACE_ROW.replace("0.7万元", "0.9万元")
         script, result, work = self.run_traced(the_traced_row(wrong))
         line = self.item_line(result)
         self.assertNotIn("0.9万元", line)
-        self.assertNotIn("Receivables表", line)
+        self.assertIn("对应Receivables中的Tenant A，FY2023为4万元，FY2024为7,000元，10M2025为3,000元", line, "the table's own period words, the row's name without its *, each amount from its cell")
+        self.assertLess(line.index("对应"), line.index("待补充"), "and the item still says its reason is to be added")
         finding = next(f for f in result.delivery["findings"] if f["code"] == "BRIDGE_SOURCES_TRACED" and "QoE" in f["message"])
-        self.assertIn("none was written under its item", finding["message"])
-        self.assertIn("not written: Impairment of receivables (Receivables!C6:E6)", finding["message"])
-        record = NQ.research_record(work.source)["QoE"]
-        item = next(i for i in record["items"] if i["item"] == "Impairment of receivables")
-        self.assertEqual(item["traced"], [{"where": "Receivables!C6:E6", "row_label": "*Tenant A", "written": False}], "the row was found and filed; the sentence about it did not pass")
-        self.assertNotEqual(item["status"], "traced")
+        self.assertIn("1 of those lines are Python's", finding["message"])
+        item = next(i for i in NQ.research_record(work.source)["QoE"]["items"] if i["item"] == "Impairment of receivables")
+        self.assertEqual((item["status"], item["source_line"]), ("traced", "python"))
+        self.assertEqual(item["traced"], [{"where": "Receivables!C6:E6", "row_label": "*Tenant A", "written": True}])
+
+    def test_with_no_sentence_at_all_python_still_writes_the_line_and_the_writer_s_own_is_kept_when_it_landed(self):
+        script, result, work = self.run_traced(lambda contract: [])
+        self.assertIn("对应Receivables中的Tenant A", self.item_line(result), "the writer wrote nothing about the row")
+        script, result, work = self.run_traced(the_traced_row())
+        item = next(i for i in NQ.research_record(work.source)["QoE"]["items"] if i["item"] == "Impairment of receivables")
+        self.assertEqual(item["source_line"], "writer", "a sentence that passed the verifier is the line, as before")
+        self.assertIn("Receivables表“Tenant A”一行", self.item_line(result))
+
+    def test_python_s_line_in_english_and_with_one_amount_for_every_period(self):
+        script, result, work = self.run_traced(lambda contract: [])
+        contract = work.source.contracts["__QoE__"]
+        work.source.language = "Eng"
+        work.source.bridge_trace_text = {}
+        NQ.python_source_lines(work.source, "QoE", contract, {})
+        self.assertEqual(work.source.bridge_trace_text["QoE"]["Impairment of receivables"], "Corresponds to Tenant A in Receivables: FY2023: RMB 40,000; FY2024: RMB 7,000; 10M2025: RMB 3,000")
+        for f in contract.facts:                                             # the same amount in each period: said once, from the first period to the last
+            if f.get("trace"):
+                f["value"] = 411800.0
+        work.source.language = "Chi"
+        work.source.bridge_trace_text = {}
+        NQ.python_source_lines(work.source, "QoE", contract, {})
+        self.assertEqual(work.source.bridge_trace_text["QoE"]["Impairment of receivables"], "对应Receivables中的Tenant A，FY2023至10M2025均为41.2万元")
+        work.source.bridge_trace_text = {}
+        NQ.python_source_lines(work.source, "QoE", contract, {"Impairment of receivables": "a reason"})
+        self.assertEqual(work.source.bridge_trace_text["QoE"], {}, "an item that has a reason of its own is not given a source line")
 
     def test_a_second_write_and_a_session_opened_again_keep_the_source_line_and_ask_nobody(self):
         script, first, work = self.run_traced(the_traced_row())
@@ -733,16 +770,28 @@ class AnAmountTracedAcrossTheTabs(Run):
         self.assertEqual(NQ.traces_of(work.source, "__QoE__"), {})
         self.assertFalse([f for f in work.source.contracts["__QoE__"].facts if f.get("trace")])
 
-    def test_a_row_found_by_two_of_an_item_s_amounts_is_filed_once_and_a_row_with_no_period_is_not_filed(self):
+    def test_a_row_found_by_two_of_an_item_s_amounts_is_filed_once_and_a_row_with_no_period_is_filed_as_its_own_cell(self):
         import copy
         two = copy.deepcopy(TRACE_DIGEST)
         two["sheets"]["Receivables"]["cells"]["v"] = [40.0, 5.0, 3.0]                  # 40 (2023) and 5 (2025) are both amounts of the item
         script, _result, work = self.run_traced(the_traced_row(), digest=two)
         rows = NQ.traces_of(work.source, "__QoE__")["Impairment of receivables"]
         self.assertEqual(len(rows), 1, "the same row, found twice, is one table of cells")
+        self.assertEqual(sorted(NQ.traces_of(work.source, "__QoE__")), ["Impairment of receivables"], "one cell that reads as 5 thousand and as 50 thousand is not two of Cut-off accruals' amounts")
         with mock.patch("fdd_utils.agent.explore.stage_columns", lambda source, sheet: {"sheet": sheet, "blocks": []}):
             work.source.text_cache.clear()
-            self.assertEqual(NQ.file_traces(work.source, "QoE", work.source.contracts["__QoE__"]), 0, "a tab whose columns have no period says nothing the page can hold a sentence to")
+            self.assertEqual(NQ.file_traces(work.source, "QoE", work.source.contracts["__QoE__"]), 1)
+            filed = [(f["period"], f["value"], f["where"]) for f in work.source.contracts["__QoE__"].facts if f.get("trace")]
+        self.assertEqual(filed, [("2023-12-31", 40000.0, "Receivables!C6")],
+                         "a tab whose columns have no period (a period tab: 7M25, 2023) still gives the cell, as the period of the item's own column whose amount it is")
+
+    def test_a_cell_is_the_figure_of_a_period_only_when_one_period_of_the_item_has_its_amount(self):
+        from types import SimpleNamespace as NS
+        bridge, contract = NS(value_cols=["D", "E", "F"]), NS(periods=["2023-12-31", "2024-12-31", "2025-07-31"])
+        lead = {"cell": "I78", "row": 77, "col": 8, "value": -432000.0, "stage": None, "cols": ["F"]}
+        self.assertEqual(NQ._own_cell(bridge, contract, lead), [{"cell": "I78", "row": 77, "col": 8, "value": -432000.0, "stage": None, "period": "2025-07-31", "col_label": ""}])
+        self.assertEqual(NQ._own_cell(bridge, contract, dict(lead, cols=["E", "F"])), [], "the same amount in two periods: which one the cell is of is not said")
+        self.assertEqual(NQ._own_cell(bridge, contract, dict(lead, cols=[])), [])
 
 
 class ATraceOnlyBelongsToItsItem(unittest.TestCase):
