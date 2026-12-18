@@ -496,6 +496,19 @@ class WhereAnAmountIsWrittenElsewhere(Run):
         gap = next(g for g in NQ.page_gaps(work.source, "__QoE__") if g["need"].endswith("Cut-off adjustments"))
         self.assertIn("for its line 'Cut-off of tax'", gap["label"])
 
+    def test_a_line_is_also_found_in_the_tabs_of_the_other_periods_under_the_same_name(self):
+        """2026-12-18, the reviewer: the tax line of the cut-off item was found in the tab of one period and written with that period's amount only; the other two periods are in the tabs of
+        their own, in a row of the same name. The first lead and the rows of that name (at most LEAD_CHILD_ROWS) are the line's leads."""
+        rows = [row(4, "Reported EBITDA", (1000, 1200, 700)), row(5, "Illustrative accounting adjustments", (None, None, None), "header"),
+                B.BridgeRow(6, "Cut-off adjustments", "2", {"D": -90, "E": 30, "F": 8}, {"D": "=SUM(D7:D8)", "E": "=SUM(E7:E8)", "F": "=SUM(F7:F8)"}, {}, {}, [], "subtotal", False),
+                row(7, "Cut-off of tax", (-60, 20, 5)), row(8, "Cut-off of fees", (-30, 10, 3)),
+                row(9, "Illustratively adjusted EBITDA", (910, 1230, 710), "subtotal"), row(10, "Normalised EBITDA", (910, 1230, 710), "subtotal")]
+        sheets = {**digest_cells("Tax", {5: "Property tax"}, [(5, 2, 60.0)])["sheets"], **digest_cells("Tax2024", {5: "Property tax"}, [(5, 2, 20.0)])["sheets"],
+                  **digest_cells("Tax2025", {5: "Property tax"}, [(5, 2, 5.0)])["sheets"], **digest_cells("Costs", {7: "Outsourcing fees"}, [(7, 2, 30.0)])["sheets"]}
+        work = self.session_with_digest({"sheets": sheets}, bridges={"QoE": bridge(rows=rows), "NAV": nav_bridge()})
+        leads = NQ.amount_leads(work.source, "QoE", "Cut-off adjustments")
+        self.assertEqual([(x["where"], x["child"]) for x in leads], [("Tax!C6", "Cut-off of tax"), ("Tax2024!C6", "Cut-off of tax"), ("Tax2025!C6", "Cut-off of tax"), ("Costs!C8", "Cut-off of fees")])
+
     def test_the_financials_tab_is_not_a_place_the_page_names(self):
         rows = [row(4, "Reported EBITDA", (1000, 1200, 700)), row(5, "Illustrative accounting adjustments", (None, None, None), "header"),
                 B.BridgeRow(6, "Impairment of receivables", "1", {"D": -40, "E": 10, "F": 5}, {"D": "=-Financials!K29"}, {}, {}, ["Financials"], "line", False),
@@ -722,6 +735,20 @@ class AnAmountTracedAcrossTheTabs(Run):
         self.assertEqual(item["source_line"], "writer", "a sentence that passed the verifier is the line, as before")
         self.assertIn("Receivables表“Tenant A”一行", self.item_line(result))
 
+    def test_python_s_line_puts_the_rows_of_one_name_in_the_period_tabs_into_one_line(self):
+        """The same row in the tabs of three periods is one line of the page, not three clauses that each begin 对应X."""
+        script, result, work = self.run_traced(lambda contract: [])
+        contract = work.source.contracts["__QoE__"]
+        facts = [f for f in contract.facts if f.get("trace")]
+        refs = {f["period"]: f for f in facts}
+        base = facts[0]
+        contract.facts[:] = [f for f in contract.facts if not f.get("trace")]
+        for n, (period, sheet, value) in enumerate([("2023-12-31", "2023", -622000.0), ("2024-12-31", "2024", -648000.0), ("2025-10-31", "7M25", 432000.0)]):
+            contract.facts.append(dict(base, ref=f"F9{n}", id=f"trace-{n}", sheet=sheet, table=f"t{n}", period=period, value=value, line="税金及附加", where=f"{sheet}!I78"))
+        work.source.bridge_trace_text = {}
+        NQ.python_source_lines(work.source, "QoE", contract, {})
+        self.assertEqual(work.source.bridge_trace_text["QoE"]["Impairment of receivables"], "对应税金及附加，FY2023为-62.2万元，FY2024为-64.8万元，10M2025为43.2万元")
+
     def test_python_s_line_in_english_and_with_one_amount_for_every_period(self):
         script, result, work = self.run_traced(lambda contract: [])
         contract = work.source.contracts["__QoE__"]
@@ -831,6 +858,8 @@ class ATraceOnlyBelongsToItsItem(unittest.TestCase):
         self.assertEqual(NQ.clean_trace("对应*Tenant A的款项，2024年为-9,433.96元，2025年为116.15元，2023年为12,345.67元，411.8万元，3*4"),
                          "对应Tenant A的款项，2024年为-9,434元，2025年为116元，2023年为12,345.67元，411.8万元，3*4")
         self.assertEqual(NQ.clean_trace("金额为1.0万元，12.0亿元，1.05万元"), "金额为1万元，12亿元，1.05万元", "a 万元 figure of one decimal that is 0 has none, as the rest of the page writes it")
+        self.assertEqual(NQ.clean_trace("对应财务尽调费，2023年度为8.1万元，2024年度为-8.6万元，2025年1-7月为0万元"), "对应财务尽调费，2023年度为8.1万元，2024年度为-8.6万元", "a period that is nothing is left out, as the table's own line leaves it out")
+        self.assertEqual(NQ.clean_trace("对应X，2025年为0元"), "对应X，2025年为0元", "but never the only figure")
         _l, _b, last = self.contract_with_traces()
         (_kept, _k, _placed, _s), session = self.place("Matches the *Tenant A balance, -9,433.96元 in 2024", [f"F{last + 1}"])
         self.assertEqual(session.bridge_trace_text["QoE"], {"Impairment of receivables": "Matches the Tenant A balance, -9,434元 in 2024"})

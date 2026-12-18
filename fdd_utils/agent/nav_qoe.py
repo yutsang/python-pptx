@@ -344,6 +344,8 @@ def _bridge_sheets(session: Any) -> set:
 #: a line of a schedule that adds up other lines is looked for by its lines (QoE item 2, 成本费用截止性调整, is the sum of three lines, each of them written in another tab; its own total is written nowhere,
 #: and searched by it the item met an unrelated tenant's row): at most this many lines, one lead each
 LEAD_CHILDREN = 6
+#: the rows a line of such an item may have, when they are the same row in other tabs (the period tabs of the databook each hold the line's amount for their period): at most this many
+LEAD_CHILD_ROWS = 3
 #: a row of another tab whose name says it adds up others is not where an amount comes from
 #: a row that only checks another (the 'Check' row of a schedule that must read 0, 勾稽, 核对) holds the figure because the schedule has it, not because anything was written there; 差异 is not here on
 #: purpose: a variance table has a row of that name and so does a real adjustment (汇兑差异)
@@ -454,7 +456,7 @@ def amount_leads(session: Any, kind: str, lead: str) -> List[Dict[str, str]]:
     2026-12-17, the reviewer's reading of the company's run: the items that are adjustments typed in by hand have no formula to follow (`_sources_of` finds nothing) and a search by the item's name
     never meets the row the amount came from, which has only a company's name and the figure; searching by the number does. An amount written in more than LEAD_COINCIDENCE rows says nothing
     and gives no lead (a result cut at the search's own limit says the same); at most LEAD_PER_ITEM leads, those of the least ambiguous amount first. An item that adds up lines of the table
-    (`rows_adding_up_to`) is not searched by its total, which is written nowhere else: each of its lines is, one lead each, up to LEAD_CHILDREN, tagged with the line (`child`). [] where the session
+    (`rows_adding_up_to`) is not searched by its total, which is written nowhere else: each of its lines is, up to LEAD_CHILDREN of them, with the rows of the same name in other tabs (LEAD_CHILD_ROWS), tagged with the line (`child`). [] where the session
     has no digest (a book not read through the survey's reader) or the table has no unit."""
     session = session_of(session)
     digest = getattr(session, "digest", None)
@@ -477,11 +479,13 @@ def amount_leads(session: Any, kind: str, lead: str) -> List[Dict[str, str]]:
             if lines:
                 for line in lines[:LEAD_CHILDREN]:
                     note: List[str] = []
-                    mine = _leads_of(session, bridge, line, multiplier, skip, f"{lead} {line.label}", note)[:1]
-                    leads += [dict(entry, child=line.label) for entry in mine if entry["row_label"]]
+                    found = [x for x in _leads_of(session, bridge, line, multiplier, skip, f"{lead} {line.label}", note) if x["row_label"]]
+                    # the first lead, and the rows of other tabs that carry the same name (the line's amount of the other periods: 2023 and 2024 sit in their own tabs)
+                    mine = [x for n, x in enumerate(found) if x["row_label"] == found[0]["row_label"] and (x["sheet"], x.get("row")) not in {(y["sheet"], y.get("row")) for y in found[:n]}][:LEAD_CHILD_ROWS]
+                    leads += [dict(entry, child=line.label) for entry in mine]
                     if not mine:
                         why += [f"line '{line.label}': {x}" for x in note] or [f"line '{line.label}': no amount"]
-                cap = LEAD_CHILDREN
+                cap = LEAD_CHILDREN * LEAD_CHILD_ROWS
             else:
                 leads = _leads_of(session, bridge, row, multiplier, skip, lead, why)
                 cap = LEAD_PER_ITEM
@@ -1051,6 +1055,7 @@ def research_findings(session: Any, kind: str, account: str, causes: Dict[str, s
     return out
 
 
+_ZERO_PERIOD = re.compile(r"[，,]\s*[^，,；;。]{1,24}?为-?0(?:\.0+)?(?:万元|亿元|元)(?=[，,；;。]|$)")
 _STAR_NAME = re.compile(r"[*＊](?=[A-Za-z\u4e00-\u9fff])")
 _SMALL_YUAN = re.compile(r"(?<![\d.,])(-?)(\d{1,4}(?:,\d{3})?)\.(\d+)(?=元)")
 
@@ -1062,7 +1067,9 @@ def clean_trace(text: str) -> str:
     def whole(m: "re.Match[str]") -> str:
         value = float(m.group(2).replace(",", "") + "." + m.group(3))
         return f"{m.group(1)}{round(value):,}" if value < 10000 else m.group(0)
-    return re.sub(r"(?<![\d.])(\d[\d,]*)\.0(万元|亿元)", r"\1\2", _SMALL_YUAN.sub(whole, _STAR_NAME.sub("", text)))
+    text = re.sub(r"(?<![\d.])(\d[\d,]*)\.0(万元|亿元)", r"\1\2", _SMALL_YUAN.sub(whole, _STAR_NAME.sub("", text)))
+    without = _ZERO_PERIOD.sub("", text)                                   # a period that is nothing ("2025年1-7月为0万元") is left out, as the table's own line leaves it out; never the only figure
+    return without if re.search(r"为-?\d*[1-9][\d,]*(?:\.\d+)?(?:万元|亿元|元)", without) else text
 
 
 _LEAD_IN = re.compile(r"^[\s\"'“”‘’「」『』(（\[]*(?:\d{1,2}\s*[\.、)）]\s*)?[\s\"'“”‘’「」『』]*")
@@ -1157,19 +1164,23 @@ def python_source_lines(session: Any, kind: str, contract: Any, causes: Dict[str
         if lead in texts or lead in causes or lead not in wanted:
             continue
         clauses = []
+        merged: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}        # (name, tab) -> the figures; the rows of one name in the period tabs are one line (税金及附加: 2023, 2024 and 7M25)
         for row in rows:
-            facts = sorted((f for f in (contract.fact(ref) for ref in row["refs"]) if f is not None and f.get("value")), key=lambda f: str(f.get("period")))
+            name, sheet = str(row.get("row_label") or ""), str(row.get("sheet") or "")
+            kept = merged.setdefault((name, "" if _PERIOD_TAB.match(sheet) else sheet), [])
+            kept += [f for f in (contract.fact(ref) for ref in row["refs"]) if f is not None and f.get("value") and f.get("period") not in {k.get("period") for k in kept}]
+        for (name, sheet), facts in merged.items():
+            facts = sorted(facts, key=lambda f: str(f.get("period")))
             if not facts:
                 continue
-            name, sheet = str(row.get("row_label") or ""), str(row.get("sheet") or "")
             per = [(words.get(str(f["period"])) or str(f["period"]), float(f["value"])) for f in facts]
             if chinese:
                 amounts = [_amount_text(v, yi_from) for _p, v in per]
                 tail = f"{per[0][0]}至{per[-1][0]}均为{amounts[0]}" if len(per) > 1 and len(set(amounts)) == 1 else "，".join(f"{p}为{a}" for (p, _v), a in zip(per, amounts))
-                clauses.append(f"对应{'' if _PERIOD_TAB.match(sheet) else sheet + '中的'}{name}，{tail}")
+                clauses.append(f"对应{sheet + '中的' if sheet else ''}{name}，{tail}")
             else:
                 tail = "; ".join(f"{p}: RMB {v:,.0f}" for p, v in per)
-                clauses.append(f"Corresponds to {name}{'' if _PERIOD_TAB.match(sheet) else ' in ' + sheet}: {tail}")
+                clauses.append(f"Corresponds to {name}{' in ' + sheet if sheet else ''}: {tail}")
         if clauses:
             texts[lead] = clean_trace(("；" if chinese else "; ").join(clauses))
             traced[lead] = ", ".join(str(r["where"]) for r in rows)
