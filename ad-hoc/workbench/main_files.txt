@@ -110,6 +110,7 @@ ad-hoc/workbench/test_claims.py
 ad-hoc/workbench/test_codebase_index.py
 ad-hoc/workbench/test_codemap.py
 ad-hoc/workbench/test_config_report.py
+ad-hoc/workbench/test_console_guard.py
 ad-hoc/workbench/test_dashscope_connectivity.py
 ad-hoc/workbench/test_databook_dump.py
 ad-hoc/workbench/test_date_labels.py
@@ -236,6 +237,7 @@ fdd_utils/ai/facts.py
 fdd_utils/ai/response_cache.py
 fdd_utils/ai/validator.py
 fdd_utils/config.example.yml
+fdd_utils/console_guard.py
 fdd_utils/delivery.py
 fdd_utils/demo_results.json
 fdd_utils/financial_common.py

@@ -153,6 +153,11 @@ logger = logging.getLogger(__name__)
 if not logging.getLogger().handlers:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s - %(message)s")
 
+# A click in a classic Windows console opens a selection and the console then holds back every write of this process until a key is pressed (a 2 s export took
+# 1014 s on 2026-12-18). Windows only, once per process, FDD_KEEP_QUICKEDIT=1 leaves the console alone. fdd_utils/console_guard.py has the reasons.
+from fdd_utils.console_guard import keep_console_running as _keep_console_running
+logger.info("console: %s", _keep_console_running())
+
 # Suppress 'missing ScriptRunContext' warnings emitted by Streamlit when
 # our ThreadPoolExecutor workers (AI pipeline / summary generator) try to
 # log without a script-run context attached. These warnings are cosmetic —

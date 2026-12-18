@@ -530,6 +530,16 @@ class WhereAnAmountIsWrittenElsewhere(Run):
         self.assertIn("not the Financials tab", en)
         self.assertIn("whole yuan (116, not 116.15)", en)
 
+    def test_the_writer_is_told_which_period_words_a_balance_row_and_a_profit_and_loss_row_take(self):
+        """The 14:45 deck wrote 2023年末 / 2025年7月末 for tax, cost and expense lines (the 12:35 deck had 年度 / 1-7月): the brief's one example was a balance, and the writer copied it."""
+        zh, en = NQ.request_for("QoE", "Chi", research=True), NQ.request_for("QoE", "Eng", research=True)
+        self.assertIn("资产负债表的行（期末余额）写“2023年末”“2025年7月末”", zh)
+        self.assertIn("利润表的行（收入、成本、费用、税金等一段期间的发生额）写“2023年度”“2025年1-7月”", zh)
+        self.assertIn("同一句里不要混用", zh)
+        self.assertIn("2023年度为35.2万元", zh, "an example of each kind, or the writer copies the only one it has")
+        self.assertIn("a profit and loss row (income, cost, expense, tax: an amount over a span) is 'in FY2023'", en)
+        self.assertIn("one sentence does not mix the two", en)
+
     def test_a_hidden_tab_is_no_lead_whether_a_formula_reads_it_or_a_search_finds_it(self):
         """The digest is read through visible_sheets everywhere (test_evidence_contract scans for a reader that does not): a tab the workbook hides is not evidence."""
         rows = [row(4, "Reported EBITDA", (1000, 1200, 700)), row(5, "Illustrative accounting adjustments", (None, None, None), "header"),

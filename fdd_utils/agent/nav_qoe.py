@@ -23,13 +23,13 @@ ACCOUNT_OF = {"QoE": "__QoE__", "NAV": "__NAV__"}
 _TRACE = {
     "Chi": ("项目的金额也可能写在databook其他tab的某一行：证据的supporting_tables里标题为found for '项目名称'的表，就是Python按该项目的金额找到的行（where是它的位置，每一列是一个期间的金额；"
             "项目由几个子项加总时，每个子项各有一张表）。没有note说明原因时，为每个有这样的表的项目各另写一句来源说明（每一张found for的表都要有一句引用它；一句只写一个项目，不要把几个项目合成一句，同一项目的几个子项可以写在一句里）：用报告正文的写法说这一行是什么、各期金额是多少（行名照databook原样写，每个金额紧跟它自己的期间），"
-            "例如“对应应收账款中某公司的款项，2023年末至2025年7月末均为411.8万元”（tab名后面直接接“中的”，不加“表”字，不写“应收账款表中的”），kind写amount，cites引用那张（或那几张）表的ref，不写cause_cites。"
+            "期间的写法跟着这一行的性质：资产负债表的行（期末余额）写“2023年末”“2025年7月末”，利润表的行（收入、成本、费用、税金等一段期间的发生额）写“2023年度”“2025年1-7月”，同一句里不要混用；例如“对应应收账款中某公司的款项，2023年末至2025年7月末均为411.8万元”，“对应税金及附加中的某项，2023年度为35.2万元，2025年1-7月为20.1万元”（tab名后面直接接“中的”，不加“表”字，不写“应收账款表中的”），kind写amount，cites引用那张（或那几张）表的ref，不写cause_cites。"
             "不要写“该金额同时写在某某表的某某行”这类对账用语，不要写行号，也不要写Financials这张表；不满1万元的金额写整数元（116元，不写116.15元）；"
             "只写这一行是什么和它的金额，不写它为什么在那里，也不推测它与该项目有什么关系（同一个数字也可能只是巧合）；这句不要以项目的名称开头。"),
     "Eng": ("The amount of an item may also be written in a row of another tab: a table of EVIDENCE's supporting_tables titled found for '<the item>' is the row Python found by that item's amount "
             "(`where` is its place, each column is a period's amount; an item that adds up several lines has one table for each line). When no note gives an item's reason, write one more sentence "
             "for each such item (every table found for an item is cited by one; a sentence is about ONE item, never two items in one sentence; the lines of one item may share a sentence) that says where its source is, as a report would write it: what that row is and its amount for each period (the row's name as the databook writes it, each amount right after its own "
-            "period), for example 'corresponds to the receivable from X, 4.1 million at the end of every period', with kind amount, the refs of that table (or those tables) in cites and no cause_cites. "
+            "period; the period words follow the row: a balance sheet row (a balance) is 'at the end of 2023' / 'at 31 July 2025', a profit and loss row (income, cost, expense, tax: an amount over a span) is 'in FY2023' / 'in the seven months to July 2025', and one sentence does not mix the two), for example 'corresponds to the receivable from X, 4.1 million at the end of every period' or 'corresponds to the taxes and surcharges in tab Y, 0.35 million in FY2023', with kind amount, the refs of that table (or those tables) in cites and no cause_cites. "
             "Do not write 'this amount is also written in tab X, row Y' or any such reconciliation talk, no row number and not the Financials tab; an amount under 10 thousand yuan is written in whole "
             "yuan (116, not 116.15); say only what the row is and what it holds, never why it is there or what it has to do with the item (the same number can be a coincidence); the sentence does "
             "not begin with the item's name."),
