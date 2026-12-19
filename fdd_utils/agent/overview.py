@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Optional
 from ..ai import claims as cl
 from ..ai import evidence_contract as ec
 from . import harness as H
+from . import tools as T
 
 SECTIONS = {"BS": "资产负债表", "IS": "利润表"}
 #: what write_overview asks the model for; a band written at less than OVERVIEW_FLOOR of it is not used (see too_short)
@@ -242,7 +243,9 @@ def write_overview(session: Any, router: Any, *, role: str, language: str, accou
                 data = json.loads(m.group(0)) if m else {}
             except ValueError:
                 data = {}
-            new = [c for c in (data.get("claims") or []) if isinstance(c, dict) and c.get("text")]
+            # a verdict on a sentence is Python's to write (tools.without_verdicts): the model's own `judged` cleared a refusal here (second review of
+            # 2026-12-18, P0), as it would have in a validate_candidate call before that was closed
+            new = [c for c in T.without_verdicts({"claims": data.get("claims") or []})["claims"] if isinstance(c, dict) and c.get("text")]
             if attempt == 0:
                 claims = new
             else:                                   # a repair replaces only the claims that failed

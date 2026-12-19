@@ -90,6 +90,7 @@ ad-hoc/workbench/score_review.py
 ad-hoc/workbench/slim_compare.py
 ad-hoc/workbench/stale_files.py
 ad-hoc/workbench/test_acceptance_findings.py
+ad-hoc/workbench/test_adaptive_research.py
 ad-hoc/workbench/test_agent_controller.py
 ad-hoc/workbench/test_agent_flows.py
 ad-hoc/workbench/test_agent_panel.py

@@ -137,11 +137,12 @@ def apply(claims: List[Dict[str, Any]], outcome: Dict[str, Any], picked: List[in
                 counts["not_held"] += 1
                 feedback[n] = f"the reading does not hold against {ref}: {reason}"
                 continue
-            out[n] = dict(out[n], judged={"verdict": cl.JUDGED_CONTRADICTS, "by": by, "ref": ref, "why": why})
+            out[n] = dict(out[n], judged={"verdict": cl.JUDGED_CONTRADICTS, "by": by, "ref": ref, "why": why, "of": cl.judgement_key(out[n], str(getattr(contract, "account", "") or ""))})
             counts["contradicts"] += 1
             feedback[n] = f"{ref} contradicts it: {why}" if why else f"{ref} contradicts it"
         elif reply.get("contradicts") is False and why:
-            out[n] = dict(out[n], judged={"verdict": cl.JUDGED_NOT_CONTRADICTED, "by": by, "why": why})
+            out[n] = dict(out[n], judged={"verdict": cl.JUDGED_NOT_CONTRADICTED, "by": by, "why": why,
+                                             "of": cl.judgement_key(out[n], str(getattr(contract, "account", "") or ""))})
             counts["cleared"] += 1
         else:
             counts["not_held"] += 1

@@ -60,7 +60,7 @@ class Finding:
 
 
 #: the keys of DeliveryDecision.extras a sidecar carries (read back by from_dict)
-EXTRA_KEYS = ("bridge_research",)
+EXTRA_KEYS = ("bridge_research", "account_research")
 
 
 @dataclass

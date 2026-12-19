@@ -202,6 +202,19 @@ def trace_claim(session: SourceSession, account: str, ref: str = "", claim: Opti
     return {"verdict": verdict, "chain": chain}
 
 
+def without_verdicts(args: Dict[str, Any]) -> Dict[str, Any]:
+    """A model's own tool call carries no verdict on its own sentences (2026-12-18). `judged` is what Python wrote after holding an agent's reading or
+    verdict to the evidence; a claim the model hands to validate_candidate or verify_claim with a `judged` of its own would certify itself."""
+    def clean(c: Any) -> Any:
+        return {k: v for k, v in c.items() if k != "judged"} if isinstance(c, dict) else c
+    out = dict(args or {})
+    if isinstance(out.get("claims"), list):
+        out["claims"] = [clean(c) for c in out["claims"]]
+    if isinstance(out.get("claim"), dict):
+        out["claim"] = clean(out["claim"])
+    return out
+
+
 def validate_candidate(session: SourceSession, account: str, claims: List[Dict[str, Any]]) -> Dict[str, Any]:
     """Independent verification: deterministic, and not the author grading itself."""
     key = _account(session, account)
@@ -443,32 +456,32 @@ _TOOLS += [
 _TOOLS += [
     Tool("read_source_block", "The workbook's own cells around a fact (ref + account), a found remark, or a row of a visible sheet: sheet, cell range, "
          "values as saved, the sheet's header lines and the limits of the read. Context, not a citable fact.",
-         {"account": {"type": "str", "required": False, "help": "needed with ref; alone it reads the top of the account's schedule"},
-          "ref": {"type": "str", "required": False, "help": "an F or N ref of that account"},
-          "sheet": {"type": "str", "required": False, "help": "a visible sheet, with row"},
-          "row": {"type": "int", "required": False, "help": "Excel row number (1-based)"},
-          "rows_before": {"type": "int", "required": False, "help": "default 2"}, "rows_after": {"type": "int", "required": False, "help": "default 8"},
-          "start_col": {"type": "str", "required": False, "help": "Excel column letter, e.g. AX, to open a distant supporting range"},
-          "max_cols": {"type": "int", "required": False, "help": "default 14"}}, I.read_source_block),
+         {"account": {"type": "str", "required": False, "help": "needed with ref; alone it reads the top of the account's schedule", "default": ""},
+          "ref": {"type": "str", "required": False, "help": "an F or N ref of that account", "default": ""},
+          "sheet": {"type": "str", "required": False, "help": "a visible sheet, with row", "default": ""},
+          "row": {"type": "int", "required": False, "help": "Excel row number (1-based)", "default": 0},
+          "rows_before": {"type": "int", "required": False, "help": "default 2", "default": 2}, "rows_after": {"type": "int", "required": False, "help": "default 8", "default": 8},
+          "start_col": {"type": "str", "required": False, "help": "Excel column letter, e.g. AX, to open a distant supporting range", "default": ""},
+          "max_cols": {"type": "int", "required": False, "help": "default 14", "default": 14}}, I.read_source_block),
     Tool("search_notes", "Find remarks on the VISIBLE sheets that mention a word or phrase. Name the account and each hit is filed on it as a note "
          "(N ref) a cause can cite. Returns sheet, cell, the cell's text, and what was and was not searched.",
          {"query": {"type": "str", "required": True, "help": "words to find, e.g. a counterparty, a policy, 'adjustment'"},
-          "account": {"type": "str", "required": False, "help": "file the hits on this account"},
-          "max_hits": {"type": "int", "required": False, "help": "default 12, at most 30"},
-          "skip_financials": {"type": "bool", "required": False, "help": "leave the Financials sheets out of the search (the survey does)"}}, I.search_notes),
+          "account": {"type": "str", "required": False, "help": "file the hits on this account", "default": ""},
+          "max_hits": {"type": "int", "required": False, "help": "default 12, at most 30", "default": 12},
+          "skip_financials": {"type": "bool", "required": False, "help": "leave the Financials sheets out of the search (the survey does)", "default": False}}, I.search_notes),
     Tool("cross_account_evidence", "Which other accounts the numbers tie this one to (tie-outs, shared names, ratios), with the test and its evidence; "
          "and the relationships that were looked for and did NOT tie, with what was compared and why (failed_checks: they explain a gap, they never support a link).",
          {"account": {"type": "str", "required": True, "help": ""},
-          "max_failed": {"type": "int", "required": False, "help": "failed checks to list, default 12, at most 40"}}, I.cross_account_evidence),
+          "max_failed": {"type": "int", "required": False, "help": "failed checks to list, default 12, at most 40", "default": 12}}, I.cross_account_evidence),
     Tool("adjustment_evidence", "Per period: the tab's total, the Financials total, the one the deck uses, the difference, the adjustment entries (N refs) "
          "behind it, whether they add up, and whether the difference has no explanation on the visible sheets.",
          {"account": {"type": "str", "required": True, "help": ""}}, I.adjustment_evidence),
     Tool("get_account_components", "An account's detail lines (F refs) a page at a time, including those get_account_evidence left out (components_not_shown); "
          "each with period, basis, line, value, sheet and row.",
          {"account": {"type": "str", "required": True, "help": ""},
-          "period": {"type": "str", "required": False, "help": "ISO date; default every period"},
-          "offset": {"type": "int", "required": False, "help": "default 0"},
-          "limit": {"type": "int", "required": False, "help": "default 20, at most 50"}}, I.account_components),
+          "period": {"type": "str", "required": False, "help": "ISO date; default every period", "default": ""},
+          "offset": {"type": "int", "required": False, "help": "default 0", "default": 0},
+          "limit": {"type": "int", "required": False, "help": "default 20, at most 50", "default": 20}}, I.account_components),
     Tool("explain_mapping", "Why an account was read from its tab: the resolver's score and alias, the Financials comparison, the other candidates, "
          "whether the choice was ambiguous, and any manual override. Changes nothing; only the user changes a mapping.",
          {"account": {"type": "str", "required": True, "help": ""}}, I.explain_mapping),
@@ -514,27 +527,28 @@ _TOOLS += [
          {}, lambda session: _x().book_map(session), reads_evidence=False, in_prompt=False),
     Tool("grep", "Cells holding every word of a query, or a NUMBER (tried x1, x1,000 and x10,000, within the precision it is written to). Each hit has its "
          "cell, row and column labels, block, and the stage and period of its column. The Financials sheets are left out unless named.",
-         {"query": {"type": "str", "required": False, "help": "words a cell would contain"},
+         {"query": {"type": "str", "required": False, "help": "words a cell would contain", "default": ""},
           "number": {"type": "str", "required": False, "help": "a figure as you saw it, e.g. '1,234.5'"},
-          "unit": {"type": "str", "required": False, "help": "the unit of the number: yuan (default) | 千元 | 万元"},
-          "sheet": {"type": "str", "required": False, "help": "only this sheet"},
-          "max_hits": {"type": "int", "required": False, "help": "default 20, at most 60"},
-          "include_financials": {"type": "bool", "required": False, "help": "search the Financials sheets too"}},
+          "unit": {"type": "str", "required": False, "help": "the unit of the number: yuan (default) | 千元 | 万元", "default": "yuan"},
+          "sheet": {"type": "str", "required": False, "help": "only this sheet", "default": ""},
+          "max_hits": {"type": "int", "required": False, "help": "default 20, at most 60", "default": 20},
+          "include_financials": {"type": "bool", "required": False, "help": "search the Financials sheets too", "default": False}},
          lambda session, **kw: _x().grep(session, **kw), reads_evidence=False, in_prompt=False),
     Tool("stages", "One sheet's columns, block by block: the stage (audited, management, adjusted...) and the period of each, read as production reads them.",
          {"sheet": {"type": "str", "required": True, "help": ""}}, lambda session, sheet: _x().stage_columns(session, sheet), reads_evidence=False, in_prompt=False),
     Tool("read", "The cells of a range (A1, e.g. 'T5:W40'), of a block, or round a row of a visible sheet; no column limit, a limit in cells, and it says what it cut.",
-         {"sheet": {"type": "str", "required": True, "help": ""}, "range": {"type": "str", "required": False, "help": "A1"},
-          "row": {"type": "int", "required": False, "help": "1-based; with around"}, "around": {"type": "int", "required": False, "help": "rows each side, default 8"},
-          "block": {"type": "int", "required": False, "help": "a block id from map/grep"}, "max_cells": {"type": "int", "required": False, "help": "default 600"}},
+         {"sheet": {"type": "str", "required": True, "help": ""}, "range": {"type": "str", "required": False, "help": "A1", "default": ""},
+          "row": {"type": "int", "required": False, "help": "1-based; with around", "default": 0},
+          "around": {"type": "int", "required": False, "help": "rows each side, default 8", "default": 8},
+          "block": {"type": "int", "required": False, "help": "a block id from map/grep"}, "max_cells": {"type": "int", "required": False, "help": "default 600", "default": 600}},
          lambda session, sheet, range="", **kw: _x().read_range(session, sheet, cells=range, **kw), reads_evidence=False, in_prompt=False),
     Tool("bind", "Bind a range to a Financials line: as its headline (where its balance is read; a change is only proposed, a person decides) or as a "
          "support (its figures become facts you may cite). Python reads the range and says how it ties to the adjusted balance.",
          {"line": {"type": "str", "required": True, "help": "the Financials line, as the state names it"}, "sheet": {"type": "str", "required": True, "help": ""},
           "range": {"type": "str", "required": True, "help": "A1, the whole table with its header and labels"},
-          "role": {"type": "str", "required": False, "help": "headline | support (default)"},
-          "kind": {"type": "str", "required": False, "help": "breakdown | ageing | movement | terms | list | other"},
-          "why": {"type": "str", "required": False, "help": "one sentence: why this is it"}},
+          "role": {"type": "str", "required": False, "help": "headline | support (default)", "default": "support"},
+          "kind": {"type": "str", "required": False, "help": "breakdown | ageing | movement | terms | list | other", "default": "other"},
+          "why": {"type": "str", "required": False, "help": "one sentence: why this is it", "default": ""}},
          lambda session, line, sheet, range, role="support", kind="other", why="": _x().bind(session, _book(session), line, sheet, range, role, kind, why),
          in_prompt=False),
     Tool("lookup", "A long table (one row per company, year and account, as a trial balance of a whole portfolio): the rows whose cells hold every "
@@ -543,8 +557,9 @@ _TOOLS += [
          "keep one level (a leaf flag, a code length). Nothing is bound.",
          {"sheet": {"type": "str", "required": True, "help": ""},
           "where": {"type": "dict", "required": True, "help": "column -> value (or a list of values), e.g. {'B': '<company>', 'M': '=<account>'}"},
-          "sum": {"type": "str", "required": False, "help": "the column to add up"}, "by": {"type": "str", "required": False, "help": "the column to total by, e.g. the year"},
-          "line": {"type": "str", "required": False, "help": "a Financials line to compare the total with"}},
+          "sum": {"type": "str", "required": False, "help": "the column to add up", "default": ""},
+          "by": {"type": "str", "required": False, "help": "the column to total by, e.g. the year", "default": ""},
+          "line": {"type": "str", "required": False, "help": "a Financials line to compare the total with", "default": ""}},
          lambda session, sheet, where, sum="", by="", line="": _x().lookup(session, _book(session), sheet, where, sum, by, line), reads_evidence=False, in_prompt=False),
     Tool("unbind", "Take back a binding you made (a B id).", {"id": {"type": "str", "required": True, "help": "B id"}},
          lambda session, id: _x().unbind(session, _book(session), id), in_prompt=False),
@@ -578,6 +593,22 @@ _TOOLS += [
 ]
 
 TOOLS: Dict[str, Tool] = {t.name: t for t in _TOOLS}
+
+
+def canonical_args(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+    """A tool's arguments as one request of it: an argument given as null, or at the default the tool's definition states (`default` in its spec), is one not given, so the same
+    request spelt two ways has one key; the tool runs the same either way, filling in what it is not given. A value of another type is kept (0 is not the False of a bool argument).
+    The controller keys its lookups and its hands with it (AUDIT.md P1, 2026-12-18: the same search with max_hits 12 spelt out ran twice). Its second review the same day: the
+    defaults were read from the signature of the function a tool runs, and grep and read run through a lambda whose `**kw` has none, so grep with max_hits 20 and unit yuan and
+    read with around 8 spelt out ran a second time; the definition states them, and a test holds each to the function's own."""
+    specs = getattr(TOOLS.get(str(name)), "args", None) or {}
+    out: Dict[str, Any] = {}
+    for key, value in args.items():
+        spec = specs.get(key) or {}
+        if value is None or ("default" in spec and type(value) is type(spec["default"]) and value == spec["default"]):
+            continue
+        out[key] = value
+    return out
 
 
 def describe_tools(extra: Any = ()) -> str:

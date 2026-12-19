@@ -119,6 +119,7 @@ SUITES = [
     "test_nav_qoe_write",        # agent.nav_qoe phases 2b-4: a scripted writer through run_book; only verified sentences reach the pages, refusals are listed, a person's remark is a citable note, the bridge accounts are no statement account, both switches off = the deck as before
     "test_nav_qoe_auto",         # agent.nav_qoe_research: a page with an item that has no reason is asked for the reasons alone, the agent looks in the workbook first and the reason it finds reaches the deck
     "test_nav_qoe_research",     # the search for the reasons holds up: a draft that looked nowhere, evidence kept across a second write and a reopened session, the sidecar, the leads of an amount and the cells traced for an item
+    "test_adaptive_research",    # agent.adaptive_research: through run_book, a scripted writer that reads what its last lookup came to before choosing the next; an account and the QoE page, budget, refusals, data that reads as an order, reopened session
     "test_nav_qoe_step",         # the review's NAV & QoE step (AppTest): the tables, the tick, the button that starts the agent in the background
     "test_pages_compare",        # the QoE and NAV pages held against the team's own report (fdd_agent.py pages --original): figures compared after unit conversion, the report's pages found by title, coverage, the command
     "test_workspace_flows",      # real workbook + archived run named by FDD_FLOW_WORKBOOK / FDD_FLOW_BASE_RUN; skipped without them

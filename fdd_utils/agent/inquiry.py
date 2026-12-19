@@ -118,19 +118,26 @@ def _args_for(kind: str, action: Dict[str, Any], line: str) -> Dict[str, Any]:
     return args
 
 
-def run_action(session: Any, account: str, action: Dict[str, Any], line: str, filed: List[str]) -> str:
-    """One step of the agent's hands, as the text it reads next. A refusal is a result the agent reads. `filed` takes the refs a bind filed."""
+def run_action(session: Any, account: str, action: Dict[str, Any], line: str, filed: List[str], out: Optional[Dict[str, Any]] = None) -> str:
+    """One step of the agent's hands, as the text it reads next. A refusal is a result the agent reads. `filed` takes the refs a bind filed.
+    `out`, when given (agent.adaptive_research), is filled with Python's reading of the result from the ToolResult itself, not from the text: ok, code, outcome
+    (found / nothing_found / read / filed / refused / sent_back), hits, refs and whether the result was cut short."""
     from . import tools as T
     from .graph import _tool_text
+    note = out if out is not None else {}
     kind = str(action.get("action") or action.get("tool") or "").strip().lower()
     if kind in HANDS:
         if kind == "bind" and str(action.get("role") or "support").lower() == "headline":
+            note.update(ok=False, code="HEADLINE", outcome="refused")
             return "BIND refused: a headline is not changed here; bind a support"
         if kind == "bind" and not line:
+            note.update(ok=False, code="NO_LINE", outcome="refused")
             return "BIND refused: this account has no Financials line in the book's state, so there is nothing to bind a support to"
         args = _args_for(kind, action, line)
         result = T.call_tool(session, kind, args)
         text = _tool_text(kind, args, result)
+        if out is not None:
+            out.update(_hand_outcome(kind, result))
         if kind == "bind" and result.ok:
             refs = [str(r) for r in (result.data or {}).get("facts") or []]
             filed.extend(refs)
@@ -149,13 +156,35 @@ def run_action(session: Any, account: str, action: Dict[str, Any], line: str, fi
         if "account" in spec and not args.get("account"):
             args["account"] = account
         result = T.call_tool(session, kind, args)
+        if out is not None:
+            out.update(_hand_outcome(kind, result))
         shown = ", ".join(f"{k}={str(v)[:50]}" for k, v in args.items())
         if not result.ok:
             err = result.error or {}
             return f"{kind.upper()}({shown}) refused: {err.get('code')}: {str(err.get('message'))[:200]}"
         from .controller import _truncate
         return f"{kind.upper()}({shown}): " + _truncate(result.data, RESULT_CHARS)
+    note.update(ok=False, code="NOT_A_HAND", outcome="refused")
     return f"{kind or '(no action)'}: not one of the hands ({', '.join(HANDS + LOOKUPS)}); ignored"
+
+
+def _hand_outcome(kind: str, result: Any) -> Dict[str, Any]:
+    """Python's reading of one hand's ToolResult (run_action's `out`): what came of it, from its fields."""
+    if not result.ok:
+        return {"ok": False, "code": str((result.error or {}).get("code") or "REFUSED"), "outcome": "refused"}
+    data = result.data or {}
+    if kind == "bind":
+        if data.get("ok") is False:
+            return {"ok": False, "code": "SENT_BACK", "outcome": "sent_back"}
+        refs = [str(r) for r in data.get("facts") or []]
+        return {"ok": True, "code": "", "outcome": "filed" if refs else "read", "refs": refs}
+    hits = data.get("hits")
+    found = {"ok": True, "code": "", "outcome": ("found" if hits else "nothing_found") if isinstance(hits, list) else "read"}
+    if isinstance(hits, list):
+        found["hits"] = len(hits)
+    if data.get("truncated") or data.get("cut"):
+        found["cut_short"] = True
+    return found
 
 
 def held_found(contract: Any, items: Any, filed_refs: Sequence[str]) -> Tuple[Dict[int, List[str]], Dict[int, str]]:

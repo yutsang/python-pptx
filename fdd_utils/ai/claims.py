@@ -350,6 +350,16 @@ def attached_period(text: str, start: int, end: int, mentions: List[Dict[str, An
     """The period an amount at [start, end) is written under: the nearest mention before it in the
     same sentence, else the nearest after it ("余额130万元（2025年12月31日）"). None if the sentence names none."""
     before = [m for m in mentions if m["end"] <= start and "。" not in text[m["end"]:start]]
+    found = _series_period(text, start, mentions, before)
+    if found is not None:
+        return found
+    return _single_period(text, start, end, mentions, before)
+
+
+def _series_period(text: str, start: int, mentions: List[Dict[str, Any]], before: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The period of the amount at `start` when it is one of a series whose place says its period (分别, a run of amounts after a list of
+    periods, a range of years); None when it is not, or the series and the periods do not line up. Taken out of attached_period unchanged
+    (2026-12-18) so that check_reading holds an agent's reading to the same place-by-place rule."""
     # "2023年和2024年…分别调减614.5万元和826.9万元": the n-th amount after 分别 is the n-th period before it
     split = text.rfind("分别", 0, start)
     # A clause ends at 。 or ； : 分别 binds the amounts of its own clause to the periods of its own clause, or, where the clause names
@@ -417,6 +427,11 @@ def attached_period(text: str, start: int, end: int, mentions: List[Dict[str, An
             for found in (_range_years(text, start, len(run)), _labelled_series(text, before, len(run))):
                 if found:
                     return found[index]
+    return None
+
+
+def _single_period(text: str, start: int, end: int, mentions: List[Dict[str, Any]], before: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """attached_period for an amount that is no member of a series (the rest of it, unchanged)."""
     # "较2025年末减少705.67万元": the period after 较 is what the change is measured from, not the period of an amount written
     # after the change word (client file, 2026-11-09: such amounts were refused as written under the wrong period)
     before = [m for m in before if not (re.search(r"(?:较|比|相比|相较|对比)\s*$", text[max(0, m["start"] - 3):m["start"]])
@@ -1698,81 +1713,454 @@ def _line_overlap(line: str, said: str) -> bool:
     return any(a[i:i + 3] in b for i in range(max(1, len(a) - 2)) if len(a[i:i + 3]) == 3)
 
 
-def check_reading(claim: Dict[str, Any], reading: List[Dict[str, Any]], contracts: Dict[str, EvidenceContract]) -> Tuple[bool, str]:
-    """The agent read a sentence the verifier refused for how it read the prose: for each figure, which cited fact it is, the period
-    words and the line the sentence writes it under, and what it is (balance, part, subpart, rest, total, change). Python holds that
-    reading to the evidence: every figure is the value of a cited fact (or the rest / a change Python computes), the period the sentence
-    writes is that fact's, the line is that fact's, and the arithmetic of the roles holds (parts no more than the balance, subparts no
-    more than their part, the rest what is left, a total the sum of its parts). (True, '') clears the reading refusals; the figures'
-    own refusals (an amount no fact has, a unit, a sign, a percentage) are never cleared here."""
+def _same_mention(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
+    """Two period mentions name the same period (a year against a year, a month against a month, a day against a day)."""
+    keys = {"date": ("year", "month", "day"), "month": ("year", "month"), "year": ("year",)}
+    if a.get("kind") != b.get("kind"):
+        return False
+    return all(a.get(k) == b.get(k) for k in keys.get(str(a.get("kind")), ("year",)))
+
+
+def _reading_periods(text: str, sp: Dict[str, Any], mentions: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The periods the figure at `sp` can be written under, from its place in the sentence (check_reading, 2026-12-18). A figure in a
+    series (分别, a run after a list of periods, a range of years) has the one period at its place. Any other has the last period written
+    before it in the sentence, and the period the verifier's own reading gives it (attached_period: 较, 同期, a date something happened
+    on, a period written after the figure). The reader may correct the verifier on which of those applies; it may not move a figure to a
+    period written for another figure (2024年末…130万元，2025年末…100万元 read as 130万元 under 2025年末 because the words are in the sentence)."""
+    before = [m for m in mentions if m["end"] <= sp["start"] and "。" not in text[m["end"]:sp["start"]]]
+    series = _series_period(text, sp["start"], mentions, before)
+    if series is not None:
+        return [series]
+    out: List[Dict[str, Any]] = []
+    if before:
+        out.append(max(before, key=lambda m: m["end"]))
+    attached = attached_period(text, sp["start"], sp["end"], mentions)
+    if attached is not None and not any(_same_mention(attached, m) for m in out):
+        out.append(attached)
+    return out
+
+
+_NAME_JOIN = re.compile(r"、|以及|及|和|与|，|,")
+
+
+def _reading_line_at(text: str, sp: Dict[str, Any], run_start: int, words: str) -> Tuple[bool, str]:
+    """Whether the line words a reading gives for the figure at `sp` are written where they name it: before the figure (or before the run
+    of amounts it is in), in the same sentence, with no other amount between, and, in a 分别 series, the name at the figure's own place in
+    the list of names. (True, '') or (False, why)."""
+    pattern = r"\s*".join(re.escape(ch) for ch in re.sub(r"\s+", "", words))
+    if not pattern:
+        return True, ""
+    spans = sorted(text_amounts(text), key=lambda a: a["start"])
+    places = [m for m in re.finditer(pattern, text) if m.end() <= run_start and not re.search(r"[。；;]", text[m.end():run_start])]
+    places = [m for m in places if not any(m.end() <= a["start"] < run_start for a in spans)]
+    if not places:
+        return False, f"'{words}' is not written before {sp['written']} in its own clause (another figure or the end of a clause is in between)"
+    split = text.rfind("分别", 0, sp["start"])
+    if split >= 0 and not re.search(r"[。；;]", text[split:sp["start"]]):
+        lo = max([m.end() for m in re.finditer(r"[。；;]", text[:split])] or [0])
+        segment = text[lo:split]
+        for m in sorted(period_mentions(segment), key=lambda m: -m["start"]):
+            segment = segment[:m["start"]] + segment[m["end"]:]
+        names = [n for n in (re.sub(r"^[\s度末底份]+|[\s度末底份]+$", "", x) for x in _NAME_JOIN.split(segment)) if n]
+        stop = re.search(r"[。；;]|其中", text[split + 2:])
+        limit = split + 2 + stop.start() if stop else len(text)
+        shut = _bracket_spans(text)
+        series = [a for a in spans if split < a["start"] < limit and not any(b0 <= a["start"] < b1 for b0, b1 in shut)]
+        index = next((i for i, a in enumerate(series) if a["start"] == sp["start"]), None)
+        if index is not None and len(names) >= 2 and len(names) == len(series):
+            if re.sub(r"\s+", "", words) not in re.sub(r"\s+", "", names[index]):
+                return False, f"{sp['written']} is the figure for '{names[index].strip()}' in the list before 分别, not for '{words}'"
+    return True, ""
+
+
+def _cited_components(contract: EvidenceContract, cites: set, period: Optional[str]) -> List[Dict[str, Any]]:
+    return [f for f in contract.facts if f.get("ref") in cites and f.get("role") == ROLE_COMPONENT and f.get("basis") != BASIS_DERIVED
+            and (period is None or f.get("period") == period)]
+
+
+def _squash(name: Any) -> str:
+    return re.sub(r"[\s\-－—_·•/／]", "", _bare(name))
+
+
+def _line_score(line: Any, said: Any) -> int:
+    """How closely the line words a reading gives name a line: 3 its name, 2 one written inside the other, 1 three characters in common, 0 none."""
+    a, b = _squash(line), _squash(said)
+    if not a or not b:
+        return 0
+    if a == b:
+        return 3
+    if a in b or b in a:
+        return 2
+    return 1 if _line_overlap(line, said) else 0
+
+
+def _other_line_named(contract: EvidenceContract, own: Any, said: Any, floor: int) -> Optional[str]:
+    """A line of the account other than `own` that the words `said` name at least as closely as `floor` ('公司' names 甲公司, 乙公司 and 丙公司
+    alike, so it identifies none of them). A line nested in `own` or holding it ('物管' / '物管-物业费') is not another line."""
+    mine = _squash(own)
+    for f in contract.facts:
+        other = _squash(f.get("line"))
+        if f.get("role") != ROLE_COMPONENT or not other or other == mine or (mine and (mine.startswith(other) or other.startswith(mine))):
+            continue
+        if _line_score(f.get("line"), said) >= max(floor, 1):
+            return str(f.get("line"))
+    return None
+
+
+#: a figure the sentence writes as an operation on what it writes before it (reading_proofs): the sum after 合计, the rest after 其余, the change
+#: after 较…增加. Python computes it from the sentence whatever the reader calls it (其余额 is 其+余额, "its balance", not a rest).
+_SUM_AT = re.compile(r"(合计|共计|总计|合共)[^，,。；;：:]{0,6}$")
+_REST_AT = re.compile(r"(?:其余(?!额)|剩余|余下|其他\s*\d+\s*项|其他各项)[^，,。；;]{0,14}$")
+_CHANGE_AT = re.compile(r"(增加|减少|上升|下降|增长|下滑|降低)了?\s*(?:约|为|达)?\s*[负-]?\s*$")
+_COMPARED = re.compile(r"较|相比|相较|同比|环比")
+#: what an agent's reading must prove before verify_claim lets it clear each refusal about reading (2026-12-18, AUDIT P0); a refusal whose
+#: kind the reading did not prove stays at its grade. The second review the same day: the proof is of the one thing the refusal is about (the
+#: figure at its place, a period written, a cited fact, a line named, a period's make-up), never of the sentence as a whole; reading_proofs
+#: names each proof "<kind>@<what>" and verify_claim's fail(..., at=) says what each refusal is about. A refusal of a percentage is never
+#: cleared: a reading reads amounts, and one that holds for 130万元 said nothing of the 53.8% beside it.
+PROOF_OF = {"WRONG_PERIOD": "period", "PERIOD_UNBOUND": "period", "FLOW_AS_BALANCE_DATE": "flow", "MOVEMENT_END_UNSTATED": "movement",
+            "WRONG_LINE": "line", "LINE_NOT_CITED": "named", "COMPOSITION_BASIS": "basis", "COMPOSITION_EXCEEDS_BALANCE": "parts",
+            "SUM_STATED": "sum", "REST_NOT_REMAINDER": "rest", "REST_INCOMPLETE": "rest"}
+_PROOF_NEEDS = {"period": "the figure, period or cited fact it is about read under the period written at its place (a percentage never is)",
+                "flow": "every figure read under a period it covers, written at its place, and no percentage in the sentence",
+                "movement": "the change read as the movement it cites, with the period it ends in written in its clause",
+                "line": "the figure it is about read under line words that name its own line and no other (a percentage never is)",
+                "named": "the line it names being the line of a figure the sentence cites and is read as",
+                "parts": "the lines it names for that period adding up to no more than the balance",
+                "basis": "the lines it names for that period adding up to the adjusted balance",
+                "sum": "the figure after 合计 computed from the figures written before it",
+                "rest": "the figure after 其余 computed from the total and the lines named before it"}
+
+
+def reading_proofs(claim: Dict[str, Any], reading: List[Dict[str, Any]],
+                   contracts: Dict[str, EvidenceContract]) -> Tuple[bool, str, frozenset]:
+    """check_reading's work: (holds, why not, what the reading proves the checker wrong about). Each proof is "<kind>@<what>" (PROOF_OF's kinds; what:
+    a<start> the figure written there, m<start> the period written there, r<ref> a cited fact, l<line> a line named, p<period> that period's make-up;
+    "flow" alone is about the sentence). verify_claim clears a refusal about reading only when the proof of its kind about the same thing is among them
+    (fail(..., at=)); check_reading asks for every refusal the sentence has. Nothing here is about a percentage, so no refusal of one is cleared.
+
+    2026-12-18 (docs/agentic-fdd/review/AUDIT.md P0, regression_cases.py Readings, each reproduced before the change): a reading that left the period
+    empty cleared a sentence whose date was wrong (2024年12月31日 over the 2025 balance); a reading that named a year (2025年) at a date
+    (2025年12月31日) passed as that date, so a year's revenue stood at a balance date; '公司' was taken for the line 甲公司 though it names 乙公司 and
+    丙公司 as well; a figure after 合计 read as the balance it equals escaped the sum the sentence writes (70万元、30万元，合计130万元); and one
+    reading that held cleared every refusal of the sentence, those it proved nothing about included. Now the period written at a figure's place
+    must be read, whole; line words must name the cited line and no other; a figure after 合计, 其余 or 较…增加 is computed from what the
+    sentence writes before it whatever the reader calls it; and each refusal is cleared only by a proof of its own kind.
+
+    The second review the same day (each reproduced before the change): those proofs were of the sentence as a whole, so a reading of 130万元 alone
+    cleared the refusal of the 53.8% beside it (put on 乙公司, or under 2024年末), and a change of three periods read under the period it starts from
+    cleared MOVEMENT_END_UNSTATED though the period it ends in was written nowhere. Now each proof is of one figure, period, fact, line or make-up;
+    a change ends in a period its clause names, or in the latest one."""
+    none: frozenset = frozenset()
     account = str(claim.get("account") or "")
     contract = contracts.get(account)
     if contract is None:
-        return False, "no contract"
+        return False, "no contract", none
     text = str(claim.get("text") or "")
-    spans = text_amounts(text)
+    spans = sorted(text_amounts(text), key=lambda a: a["start"])
     if not spans:
-        return False, "the sentence writes no amount"
-    by_written = {_norm_figure(r.get("written")): r for r in reading if isinstance(r, dict)}
+        return False, "the sentence writes no amount", none
+    pool: Dict[str, List[Dict[str, Any]]] = {}
+
+    def figure_key(written: Any) -> str:                          # the sign is the sentence's to show (_signed below): -130.0万元 is read as 130.0万元
+        return _norm_figure(written).lstrip("-−－")
+    for r in reading:
+        if isinstance(r, dict):
+            pool.setdefault(figure_key(r.get("written")), []).append(r)
+    seen: Dict[str, int] = {}
     declared = list(claim.get("periods") or [])
     cites = {str(c) for c in claim.get("cites") or []}
-    parts: Dict[str, List[Tuple[Dict[str, Any], float]]] = {}
-    children: Dict[str, List[float]] = {}
-    values: Dict[str, float] = {}
-    rest = None
+    mentions = period_mentions(text)
+    flow = str(contract.statement_type or "").upper().startswith("IS")
+    shut = _bracket_spans(text)
+    rows: List[Dict[str, Any]] = []
     for sp in spans:
-        key = _norm_figure(sp["written"])
-        r = by_written.get(key)
-        if r is None:
-            return False, f"the reading has no entry for {sp['written']}"
+        key = figure_key(sp["written"])
+        seen[key] = seen.get(key, 0) + 1
+        queue = pool.get(key) or []
+        if not queue:
+            twice = f" (its {seen[key]}. time): a figure written twice is read twice" if seen[key] > 1 else ""
+            return False, f"the reading has no entry for {sp['written']}{twice}", none
+        r = queue.pop(0)
         ref, role = str(r.get("ref") or ""), str(r.get("role") or "other").lower()
-        item = None
+        for words in (r.get("under_period"), r.get("under_line")):
+            if str(words or "").strip() and _norm_figure(words) not in _norm_figure(text):
+                return False, f"'{words}' is not in the sentence: the words a figure is written under are copied from it", none
+        under = str(r.get("under_period") or "").strip()
+        said = period_mentions(under)
+        place = _reading_periods(text, sp, mentions)
+        if place and not said:
+            return False, (f"{sp['written']} is written under {' / '.join(m['text'] for m in place)} where it stands in the sentence, and the "
+                           "reading names no period for it: copy the period words written at its place"), none
+        # the reader's words name a period written at the figure's place, whole: '2025年' is no reading of 2025年12月31日
+        at = [m for m in place if said and _same_mention(said[0], m)] or \
+             [m for m in place if said and _norm_figure(m["text"]) in _norm_figure(under)]
+        if said and not at:
+            return False, (f"{sp['written']} is written under {' / '.join(m['text'] for m in place) or 'no period'} where it stands in the "
+                           f"sentence, not under {r.get('under_period')}"), none
+        for m in at if flow else []:
+            # an income-statement line covers a period; a balance date is right only as a period's end (截至2025年12月31日止年度)
+            if m["kind"] == "date" and not re.search(r"止|期间|期間", text[m["end"]:m["end"] + 6]):
+                return False, f"{sp['written']} is a flow of {account}: it is written under {m['text']}, a balance date, not the period it covers", none
+        item, fact_periods = None, []
         if ref not in ("rest", "movement", "sum"):
             item = contract.fact(ref) or next((d for d in contract.derived if d.get("ref") == ref), None)
             if item is None or ref not in cites:
-                return False, f"{sp['written']} is read as {ref or '(no ref)'}, which the sentence does not cite"
+                return False, f"{sp['written']} is read as {ref or '(no ref)'}, which the sentence does not cite", none
             if item.get("value") is None or abs(abs(item["value"]) - sp["value"]) > sp["tolerance"]:
-                return False, f"{sp['written']} is read as {ref}, whose value is {_fmt(item.get('value') or 0)} yuan"
+                return False, f"{sp['written']} is read as {ref}, whose value is {_fmt(item.get('value') or 0)} yuan", none
+            if _signed(text, sp) < 0 < float(item["value"]):
+                return False, f"{sp['written']} is written as a negative figure and {ref} is {_fmt(item['value'])} yuan", none
             fact_periods = [item.get("period")] if item.get("period") and item.get("basis") != BASIS_DERIVED \
                 else ([(item.get("periods") or [None])[-1]] if item.get("kind") == KIND_MOVEMENT else list(item.get("periods") or [item.get("period")]))
-            for words in (r.get("under_period"), r.get("under_line")):
-                if str(words or "").strip() and _norm_figure(words) not in _norm_figure(text):
-                    return False, f"'{words}' is not in the sentence: the words a figure is written under are copied from it"
-            said = period_mentions(str(r.get("under_period") or ""))
-            if said:
-                if not any(mention_matches(said[0], p) for p in fact_periods if p):
+            if at:
+                if not any(mention_matches(m, p) for m in at for p in fact_periods if p):
                     return False, (f"{sp['written']} is {ref}, a figure of {', '.join(str(p) for p in fact_periods)}; the sentence writes it under "
-                                   f"{r.get('under_period')}")
+                                   f"{r.get('under_period')}"), none
             elif len(declared) > 1:
-                return False, f"the sentence writes no period for {sp['written']} and the claim declares {len(declared)}"
+                return False, f"the sentence writes no period for {sp['written']} and the claim declares {len(declared)}", none
+            elif declared and fact_periods and declared[0] not in fact_periods:
+                return False, (f"the sentence writes no period for {sp['written']}, which leaves it under the period the claim declares ({declared[0]}); "
+                               f"{ref} is a figure of {', '.join(str(p) for p in fact_periods)}"), none
             if item.get("role") == ROLE_COMPONENT and item.get("line") and item.get("basis") != BASIS_DERIVED:
-                if not _line_overlap(item["line"], str(r.get("under_line") or "")):
-                    return False, f"{sp['written']} is {ref} ({item['line']}); the sentence writes it under '{r.get('under_line') or ''}'"
-        values[key] = sp["value"]
-        period = (fact_periods[0] if item is not None and fact_periods else None) or (declared[-1] if declared else None)
-        if role == "part":
-            if str(r.get("of") or "").strip():
-                children.setdefault(_norm_figure(r.get("of")), []).append(sp["value"])
-            else:
-                parts.setdefault(str(period), []).append((sp, sp["value"]))
-        elif role == "subpart":
-            children.setdefault(_norm_figure(r.get("of")), []).append(sp["value"])
-        elif role == "rest":
-            rest = (sp, str(period))
-    for parent, kids in children.items():
-        if parent in values and sum(kids) > values[parent] * 1.05 + 1.0:
-            return False, f"the figures read as parts of {parent} add up to {_fmt(sum(kids))} yuan, more than it"
+                words = str(r.get("under_line") or "")
+                mine = _line_score(item["line"], words)
+                if not mine:
+                    return False, f"{sp['written']} is {ref} ({item['line']}); the sentence writes it under '{words}'", none
+                other = _other_line_named(contract, item["line"], words, mine)
+                if other is not None:
+                    return False, (f"'{words}' names {other} as closely as {item['line']}: the line words read for {sp['written']} do not tell "
+                                   "which line it is; copy the name written at its place"), none
+        elif not at and len(declared) > 1:
+            return False, f"the sentence writes no period for {sp['written']} and the claim declares {len(declared)}", none
+        if str(r.get("under_line") or "").strip():
+            run = _amount_run(text, sp["start"]) or [sp]
+            ok, why = _reading_line_at(text, sp, run[0]["start"], str(r.get("under_line")))
+            if not ok:
+                return False, why, none
+        period = (fact_periods[0] if fact_periods else None) or next(
+            (p for p in contract.periods if at and mention_matches(at[0], p)), None) or (declared[-1] if declared else None)
+        # what the sentence does with the figure, from the words between it and what it writes before it in its clause
+        clause = max([m.end() for m in re.finditer(r"[。；;]", text[:sp["start"]])] or [0])
+        lo = max([clause] + [a["end"] for a in spans if a["end"] <= sp["start"]])
+        before = text[lo:sp["start"]]
+        sum_at = _SUM_AT.search(before)
+        if sum_at and item is not None and _bare(item.get("line")).endswith(sum_at.group(1)) and \
+                text[:lo + sum_at.end(1)].rstrip().endswith(_bare(item.get("line"))):
+            sum_at = None       # "成本费用截止性调整合计44.0万元": 合计 ends the name of the row the figure is (the verifier's own_row)
+        change_at = _CHANGE_AT.search(before)
+        if ref == "rest" or role == "rest" or _REST_AT.search(before):
+            op = "rest"
+        elif ref == "sum" or (sum_at and not _has(text, ("等", "主要"))):
+            op = "sum"
+        elif ref == "movement" or (item is not None and item.get("kind") == KIND_MOVEMENT) or (
+                change_at and _COMPARED.search(text[clause:sp["start"]])):
+            op = "change"
+            if item is not None and item.get("basis") != BASIS_DERIVED:
+                return False, (f"{sp['written']} is written as a change ({change_at.group(1) if change_at else 'movement'}) and is read as {ref}, "
+                               "a figure of one period: a change is read as the change (movement) or as the computed change it cites"), none
+        else:
+            op = ""
+        rows.append({"sp": sp, "r": r, "ref": ref, "role": role, "item": item, "period": period, "at": bool(at), "mentions": at, "op": op, "lo": lo,
+                     "clause": clause, "bracketed": any(b0 <= sp["start"] < b1 for b0, b1 in shut)})
+    # roles: a figure read as part of another is held to that figure, resolved by place (the nearest one before it written so)
+    by_start = {row["sp"]["start"]: row for row in rows}
+
+    def parent_of(row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        of = _norm_figure(row["r"].get("of"))
+        if not of:
+            return None
+        named = [x for x in rows if _norm_figure(x["sp"]["written"]) == of and x is not row]
+        earlier = [x for x in named if x["sp"]["start"] < row["sp"]["start"]]
+        return max(earlier, key=lambda x: x["sp"]["start"]) if earlier else (named[0] if named else None)
+
+    children: Dict[int, List[float]] = {}
+    nested: set = set()                 # figures read as a part of another figure the sentence writes
+    parts: Dict[str, List[Tuple[Dict[str, Any], float]]] = {}
+    for row in rows:
+        value = row["sp"]["value"]
+        if row["role"] in ("part", "subpart") and str(row["r"].get("of") or "").strip():
+            parent = parent_of(row)
+            if parent is None:
+                return False, f"{row['sp']['written']} is read as a part of {row['r'].get('of')}, which the sentence does not write", none
+            children.setdefault(parent["sp"]["start"], []).append(value)
+            nested.add(row["sp"]["start"])
+        elif row["role"] == "part":
+            parts.setdefault(str(row["period"]), []).append((row["sp"], value))
+        elif row["role"] == "subpart":
+            return False, f"{row['sp']['written']} is read as a subpart of nothing", none
+    for start, kids in children.items():
+        if sum(kids) > by_start[start]["sp"]["value"] * 1.05 + 1.0:
+            return False, f"the figures read as parts of {by_start[start]['sp']['written']} add up to {_fmt(sum(kids))} yuan, more than it", none
+    rest_periods = {str(row["period"]) for row in rows if row["op"] == "rest"}
     for period, items in parts.items():
-        base = contract.total(period)
-        if base is None or base <= 0:
+        base = contract.total(period) if period not in ("None", "") else None
+        if base is None or base <= 0 or period in rest_periods:
             continue
         made = sum(v for _sp, v in items)
-        if rest is not None and rest[1] == period:
-            slack = sum(sp["tolerance"] for sp, _v in items) + rest[0]["tolerance"] + max(1.0, 0.0005 * abs(base))
-            if abs(rest[0]["value"] - (base - made)) > slack:
-                return False, f"the rest is {_fmt(rest[0]['value'])} yuan, but the total {_fmt(base)} less the parts {_fmt(made)} is {_fmt(base - made)}"
-        elif made > base + max(0.10 * base, 10000.0):
-            return False, f"the parts add up to {_fmt(made)} yuan, more than the balance of {_fmt(base)}"
+        if made > base + max(0.10 * base, 10000.0):
+            return False, f"the parts add up to {_fmt(made)} yuan, more than the balance of {_fmt(base)}", none
+
+    def listed(row: Dict[str, Any], first: int, same_period: bool) -> List[Dict[str, Any]]:
+        """The figures the sentence writes from `first` up to `row` as what it operates on: not one read as part of another figure, not one in a
+        bracket, not the account's balance, not a change."""
+        return [x for x in rows if first <= x["sp"]["start"] < row["lo"] and x is not row and not x["bracketed"] and x["sp"]["start"] not in nested
+                and x["op"] != "change" and not (x["item"] is not None and x["item"].get("role") == ROLE_TOTAL)
+                and (not same_period or str(x["period"]) == str(row["period"]))]
+    # each proof names what it is about (PROOF_OF): a@<start> the figure written there, m@<start> the period written there, r<ref> a cited fact,
+    # l<line> a line the sentence names, p<period> that period's make-up; "flow" alone is about the sentence
+    proven = set()
+    sums = [row for row in rows if row["op"] == "sum"]
+    for row in sums:
+        sp = row["sp"]
+        first = max([row["clause"]] + [x["sp"]["end"] for x in rows if x["op"] in ("sum", "rest") and row["clause"] <= x["sp"]["start"] < sp["start"]])
+        items = listed(row, first, False)
+        box = next((b for b in shut if 0 <= b[0] - sp["end"] <= 2), None)
+        inside = [a for a in spans if box and box[0] <= a["start"] < box[1]]
+        if items:
+            signed = [_signed(text, x["sp"]) for x in items]
+            slack = sum(x["sp"]["tolerance"] for x in items) + sp["tolerance"] + 1.0
+            holds = min(abs(abs(sum(signed)) - sp["value"]), abs(sum(abs(v) for v in signed) - sp["value"])) <= slack
+        elif len(inside) >= 2:
+            holds = abs(sum(a["value"] for a in inside) - sp["value"]) <= sum(a["tolerance"] for a in inside) + sp["tolerance"] + 1.0
+        elif row["ref"] == "sum":
+            cited = [float(f["value"]) for f in _cited_components(contract, cites, row["period"])]
+            holds = bool(cited) and abs(sum(cited) - sp["value"]) <= sp["tolerance"] + 1.0
+        else:
+            continue                    # a total after 合计 with nothing written before it: the figure of the fact it is read as, no sum to prove
+        if not holds:
+            if row["ref"] == "sum":
+                return False, (f"{sp['written']} is read as a sum, but it is neither the total of the figures the sentence lists as its parts nor "
+                               f"of the cited lines of {row['period'] or 'its period'}"), none
+            return False, (f"{sp['written']} is written as the sum of {', '.join(x['sp']['written'] for x in items)} (合计), which add up to "
+                           f"{_fmt(abs(sum(_signed(text, x['sp']) for x in items)))} yuan: it is read as that sum, whatever fact it equals"), none
+        proven.add(f"sum@a{sp['start']}")
+    rests = [row for row in rows if row["op"] == "rest"]
+    for row in rests:
+        sp, period = row["sp"], row["period"]
+        base = contract.total(period, BASIS_RAW) if (period and _has(text, _BEFORE_ADJUSTMENT)) else None
+        if base is None and period:
+            base = contract.total(period)
+        opener = next((m for m in re.finditer(r"其中|主要为|主要包括|主要由|包括", text[row["clause"]:row["lo"]])
+                       if not any(b0 <= row["clause"] + m.start() < b1 for b0, b1 in shut)), None)
+        items = [x for x in listed(row, row["clause"] + opener.end() if opener else row["clause"], True) if x["op"] != "sum"
+                 and (base is None or abs(x["sp"]["value"] - abs(base)) > x["sp"]["tolerance"] + 1.0)]
+        if not items or base is None:
+            return False, f"{sp['written']} is read as the rest, but the sentence names no lines of {period or 'its period'} it is the rest of", none
+        made = sum(_signed(text, x["sp"]) for x in items)
+        slack = sum(x["sp"]["tolerance"] for x in items) + sp["tolerance"] + max(1.0, 0.0005 * abs(base))
+        if abs(_signed(text, sp) - (base - made)) > slack:
+            return False, f"the rest is {_fmt(sp['value'])} yuan, but the total {_fmt(base)} less the parts {_fmt(made)} is {_fmt(base - made)}", none
+        proven.add(f"rest@a{sp['start']}")
+        if row["item"] is not None:
+            proven.add(f"rest@r{row['ref']}")
+    changes = [row for row in rows if row["op"] == "change"]
+    latest = contract.periods[-1] if contract.periods else None
+    for row in changes:
+        if row["ref"] != "movement":
+            # a computed change it cites: its value, and its end at the period written at its place, were held above
+            if row["item"] is not None and row["item"].get("kind") == KIND_MOVEMENT and row["at"]:
+                proven.add(f"movement@r{row['ref']}")
+            continue
+        sp, end = row["sp"], row["period"]       # the period written at the change: its end (2025年末余额…增加) or its start (较2024年末增加)
+        before_words = text[max(0, sp["start"] - 24):sp["start"]]
+        up, down = _has(before_words, _UP), _has(before_words, _DOWN)
+        # the two ends are periods the sentence names (2026年6月末…较2025年末增加: not the change from 2024 to 2025, though 2025年末 is one of its ends)
+        stop = max(text.rfind(x, 0, sp["start"]) for x in "。；;") + 1
+        ahead = min([i for i in (text.find(x, sp["end"]) for x in "。；;") if i >= 0] or [len(text)])
+        named = {p for p in contract.periods for m in mentions if stop <= m["start"] < ahead and mention_matches(m, p)}
+        pairs = [(a, b) for a in contract.facts for b in contract.facts
+                 if a.get("ref") in cites and b.get("ref") in cites and a is not b and a.get("period") and b.get("period")
+                 and str(a.get("period")) < str(b.get("period")) and end in (a.get("period"), b.get("period"))
+                 and (len(named) < 2 or {a.get("period"), b.get("period")} <= named)
+                 and a.get("line") == b.get("line") and a.get("role") == b.get("role")
+                 and a.get("value") is not None and b.get("value") is not None
+                 and abs(abs(float(b["value"]) - float(a["value"])) - sp["value"]) <= sp["tolerance"] + 1.0]
+        pairs = [(a, b) for a, b in pairs if not (up and float(b["value"]) < float(a["value"])) and not (down and float(b["value"]) > float(a["value"]))]
+        if not pairs:
+            return False, (f"{sp['written']} is read as a change, but no two cited figures of one line, one of them {end or 'its period'}'s, "
+                           "differ by it in the direction the sentence says"), none
+        # the change ends in a period its clause names, or in the latest one, which is what a reader takes a change with no end written for (second
+        # review of 2026-12-18: 较2023年12月31日减少13.8万元, the change from 2023 to 2024 of three periods, read under 2023年12月31日 cleared the refusal
+        # that 2024 is written nowhere)
+        ends = [(a, b) for a, b in pairs if b.get("period") in named or b.get("period") == latest]
+        if not ends:
+            a, b = pairs[0]
+            return False, (f"{sp['written']} is the change from {a.get('period')} to {b.get('period')}, and the sentence does not write "
+                           f"{b.get('period')}: a change with no end written is read as the change to the latest balance ({latest})"), none
+        proven |= {f"movement@r{d.get('ref')}" for a, b in ends if b.get("period") in named for d in contract.derived
+                   if d.get("kind") == KIND_MOVEMENT and d.get("ref") in cites and list(d.get("periods") or []) == [a.get("period"), b.get("period")]}
+    for row in rows:
+        if row["at"] or len(declared) == 1:
+            proven.add(f"period@a{row['sp']['start']}")
+            if row["item"] is not None:
+                proven.add(f"period@r{row['ref']}")
+        proven |= {f"period@m{m['start']}" for m in row["mentions"]}
+    if flow and all(row["at"] for row in rows) and not text_percents(text):
+        proven.add("flow")
+    # a figure that is no line of the account (a total, a rest, a sum) read under a line's name: the sentence puts it on that line. A figure read with no
+    # line words proves its line only where the rules attach no line to it either (a figure written after 乙公司 and read with no line says nothing of it)
+    labels = [lab for lab in sorted({_bare(f["line"]) for f in contract.facts if f["role"] == ROLE_COMPONENT and f["line"]}, key=len, reverse=True)
+              if lab != account and lab not in account and account not in lab]
+    masked = mask_mentions(text, mentions)
+    for row in rows:
+        words = str(row["r"].get("under_line") or "").strip()
+        own = row["item"] is not None and row["item"].get("role") == ROLE_COMPONENT and row["item"].get("basis") != BASIS_DERIVED
+        if (own or _other_line_named(contract, (row["item"] or {}).get("line") or "", words, 2) is None) if words else \
+                attached_label(masked, row["sp"]["start"], labels) is None:
+            proven.add(f"line@a{row['sp']['start']}")
+    # a line of the account the sentence names is the line of a figure read as it (or holds one, or is held by one): a reading that leaves the line
+    # words empty says nothing about a name the sentence writes without citing it (LINE_NOT_CITED)
+    read_lines = [_squash(row["item"].get("line")) for row in rows
+                  if row["item"] is not None and row["item"].get("role") == ROLE_COMPONENT and row["item"].get("line")]
+    written_names = {_squash(f.get("line")) for f in contract.facts if f.get("role") == ROLE_COMPONENT and _bare(f.get("line"))
+                     and not _GENERIC_LINE.match(_bare(f.get("line"))) and _bare(f.get("line")) in text and _bare(f.get("line")) not in account}
+    proven |= {f"named@l{n}" for n in written_names if any(n == m or n.startswith(m) or m.startswith(n) for m in read_lines)}
+    # the lines a make-up names, per period: the written ones not read as part of another figure, and the cited ones not written
+    lines_of = [row for row in rows if row["item"] is not None and row["item"].get("role") == ROLE_COMPONENT
+                and row["item"].get("basis") != BASIS_DERIVED and not row["bracketed"] and row["sp"]["start"] not in nested]
+    written = {row["ref"] for row in rows}
+    for period in sorted({str(row["period"]) for row in lines_of}):
+        mine = list({row["ref"]: row["item"] for row in lines_of if str(row["period"]) == period}.values())
+        more = [f for f in _cited_components(contract, cites, period) if f.get("ref") not in written and not f.get("nested_in")]
+        kids = _prefix_children(mine + more)
+        made = sum(float(f["value"]) for f in mine + more if (f.get("id") or f.get("ref")) not in kids)
+        base = contract.total(period, BASIS_RAW) if _has(text, _BEFORE_ADJUSTMENT) else None
+        base = contract.total(period) if base is None else base
+        adjusted = contract.total(period, BASIS_ADJUSTED)
+        if base is not None and made <= base + max(0.10 * abs(base), 10000.0):
+            proven.add(f"parts@p{period}")
+        if adjusted is not None and abs(adjusted - made) <= max(1.0, 0.0005 * abs(adjusted)):
+            proven.add(f"basis@p{period}")
+    return True, "", frozenset(proven)
+
+
+def check_reading(claim: Dict[str, Any], reading: List[Dict[str, Any]], contracts: Dict[str, EvidenceContract]) -> Tuple[bool, str]:
+    """The agent read a sentence the verifier refused for how it read the prose: for each figure, which cited fact it is, the period
+    words and the line the sentence writes it under, and what it is (balance, part, subpart, rest, total, change). Python holds that
+    reading to the evidence: every figure is the value of a cited fact (or the rest / a change / a total Python computes again), the period
+    the sentence writes AT THAT FIGURE'S PLACE is that fact's, the line written at its place is that fact's, and the arithmetic of the roles
+    holds (parts no more than the balance, subparts no more than their part, the rest what is left, a total the sum of its parts). (True, '')
+    when it holds and proves the checker wrong about every refusal about reading the sentence has (reading_proofs, PROOF_OF); the figures'
+    own refusals (an amount no fact has, a unit, a sign, a percentage) are never cleared here.
+
+    2026-12-18 (docs/agentic-fdd/checks/review_cases.py, all reproduced before the change): the reading was a dict keyed by the written figure,
+    so one entry covered a figure written twice; the period words were only required to be somewhere in the sentence, so a reader that copied
+    the facts' dates cleared a sentence with its two years swapped; a figure read as 'sum', 'movement' or 'rest' was taken on trust. Now every
+    figure is read once per place it is written, the period and line words must be the ones written at that place, and a sum, a change and a
+    rest are computed again from the cited facts. Later the same day (AUDIT.md P0) a reading that held still cleared refusals it proved nothing
+    about: see reading_proofs. After the second review a proof is of the one thing a refusal is about, so the refusals left are the ones verify_claim
+    still raises with this reading held (verify_claim(reading=))."""
+    ok, why, _proven = reading_proofs(claim, reading, contracts)
+    if not ok:
+        return False, why
+    held = verify_claim({k: v for k, v in claim.items() if k != "judged"}, contracts, default_account=str(claim.get("account") or ""), reading=reading)
+    left = sorted({f["code"] for f in held["findings"] if f["severity"] in ("failed", "review") and f["code"] in JUDGEABLE})
+    if left:
+        return False, "the reading holds but does not show the checker wrong about " + "; ".join(
+            f"{code} (that needs {_PROOF_NEEDS[PROOF_OF[code]]})" for code in left) + (
+            "; a reading of the amounts proves nothing of a percentage written beside them: a refusal of a percentage stands until the sentence "
+            "is changed" if text_percents(str(claim.get("text") or "")) else "")
     return True, ""
 
 
@@ -1786,16 +2174,42 @@ def _states_basis(text: str, stage: str) -> bool:
 
 
 def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContract], *, default_account: str = "",
-                 index: int = 0) -> Dict[str, Any]:
+                 index: int = 0, reading: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+    """`reading`: check_reading's own call, the sentence verified with that reading held (nothing else passes one; a verdict comes in claim["judged"])."""
     claim = normalize_claim(raw_claim, default_account, index)
     account, text = claim["account"], claim["text"]
     contract = contracts.get(account)
     findings: List[ClaimFinding] = []
     checked: set = set()
-    cleared = claim["judged"] if (claim.get("judged") or {}).get("verdict") == "faithful" else None
+    # An agent's reading clears the reading refusals only while it holds: the figures it read are held to this sentence, its periods and its
+    # citations again each time (check_reading). A "faithful" with no reading behind it, one a model wrote into its own claim, or one carried
+    # to a sentence whose words or citations have since changed, clears nothing (2026-12-18, docs/agentic-fdd/PLAN.md B). A session saved
+    # before readings were kept has none: its sentence is back to the refusal, orange, for a person to check.
+    # Later the same day (docs/agentic-fdd/review/AUDIT.md P0): a reading bound to another sentence (its `of`) still cleared this one, and a reading
+    # that held cleared every refusal of the sentence. Now it must be bound to this sentence (judgement_key) and, when Python kept what the cited facts
+    # said when it was held, to the same facts (reading_basis); each refusal is cleared only by a proof of its own kind (reading_proofs, PROOF_OF).
+    # The second review the same day: a verdict with no record of what the facts said (no `evidence`) still cleared, and a proof cleared every refusal
+    # of its kind in the sentence. Now the record is required, and a proof clears only the refusal about the same figure, period, fact, line or make-up
+    # (fail(..., at=)); a refusal of a percentage is never cleared.
+    held = False
+    proven: frozenset = frozenset()
+    judged_now = claim.get("judged") or {}
+    if reading is not None:
+        held, _why, proven = reading_proofs(claim, reading, contracts)
+    elif (judged_now.get("verdict") == "faithful" and isinstance(judged_now.get("figures"), list) and judged_now["figures"]
+            and judged_now.get("of") == judgement_key(claim)
+            and judged_now.get("evidence") and judged_now.get("evidence") == reading_basis(claim, contracts)):
+        held, _why, proven = reading_proofs(claim, judged_now["figures"], contracts)
 
-    def fail(code: str, dim: str, message: str, contradicts: Optional[bool] = None) -> None:
-        if cleared is not None and code in JUDGEABLE:      # the reading was done by the agent and checked against the evidence (check_reading)
+    def read_wrong(code: str, at: Optional[str]) -> bool:
+        """The agent's reading proves the rule misread this refusal: a proof of its kind about what it is about (`at`), or about the sentence when
+        it is about no one thing. `at` starting '%' is a percentage, which no reading proves anything about."""
+        if not held or code not in JUDGEABLE or (at or "").startswith("%"):
+            return False
+        return (PROOF_OF.get(code, "") if at is None else f"{PROOF_OF.get(code, '')}@{at}") in proven
+
+    def fail(code: str, dim: str, message: str, contradicts: Optional[bool] = None, *, at: Optional[str] = None) -> None:
+        if read_wrong(code, at):
             findings.append(ClaimFinding("BINDING_JUDGED", dim, "info", f"{code}: {message[:200]} (read by the agent, checked by Python)"))
             return
         # a site that knows better than its code says so (AMOUNT_UNMATCHED against a note's own figure contradicts; against nothing it does not)
@@ -1805,9 +2219,9 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
     def info(code: str, dim: str, message: str) -> None:
         findings.append(ClaimFinding(code, dim, "info", message))
 
-    def review(code: str, dim: str, message: str) -> None:
+    def review(code: str, dim: str, message: str, *, at: Optional[str] = None) -> None:
         """Could not be tested. The claim is not failed and not verified: it waits for a person."""
-        if cleared is not None and code in JUDGEABLE:
+        if read_wrong(code, at):
             findings.append(ClaimFinding("BINDING_JUDGED", dim, "info", f"{code}: {message[:200]} (read by the agent, checked by Python)"))
             return
         findings.append(ClaimFinding(code, dim, "review", message))
@@ -2143,7 +2557,7 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
                 fail("REST_INCOMPLETE", "arithmetic",
                      f"{d['ref']} sums only the lines the evidence did not show; with the {len(named)} lines named it leaves "
                      f"{_fmt(gap)} yuan of {d.get('period')}'s total unaccounted for: name the other lines or call the rest by "
-                     "what it is" + (f". Lines shown and not named: {listed}" if listed else ""))
+                     "what it is" + (f". Lines shown and not named: {listed}" if listed else ""), at=f"r{d['ref']}")
 
     # -- percentages ----------------------------------------------------------------------
     # Bound like an amount: to the period the sentence writes it under, the line it names, and the
@@ -2228,9 +2642,11 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
                           and any(mention_matches(mention, p) for p in c["periods"])), None)
             fail("WRONG_PERIOD", "binding",
                  f"'{span['written']}' is written under {mention['text']}, but that ratio is the {', '.join(best['periods'])} one"
-                 + (f" ({other['pct']:.1f}% is the figure for {mention['text']}): the periods look swapped" if other is not None else ""))
+                 + (f" ({other['pct']:.1f}% is the figure for {mention['text']}): the periods look swapped" if other is not None else ""),
+                 at=f"%{span['start']}")
         if not line_ok:
-            fail("WRONG_LINE", "binding", f"the sentence attaches '{span['written']}' to '{named}', but that ratio is {best['line'] or 'the total'}'s")
+            fail("WRONG_LINE", "binding", f"the sentence attaches '{span['written']}' to '{named}', but that ratio is {best['line'] or 'the total'}'s",
+                 at=f"%{span['start']}")
         if not kind_ok:
             names = {"share": "share of the total", "change": "change between periods", "points": "difference of two shares in percentage points",
                      "ratio": "ratio the table states"}
@@ -2262,7 +2678,7 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
                 review("LINE_UNBOUND", "binding", f"'{span['written']}' is a share but the sentence does not say of which line")
             if best["kind"] in ("share", "ratio") and mention is None and not step and len(claim_periods) > 1:
                 review("PERIOD_UNBOUND", "binding",
-                       f"'{span['written']}' is not written under any period and the claim declares {len(claim_periods)}")
+                       f"'{span['written']}' is not written under any period and the claim declares {len(claim_periods)}", at=f"%{span['start']}")
         previous_end, previous_bound = span["end"], {"line": named, "cue": cue}
     for d in cited_derived:
         if d.get("kind") == KIND_MOVEMENT and not d.get("valid", True) and any(c["item"] is d for c in pct_candidates):
@@ -2282,7 +2698,8 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
                    f"periods and cite {total['ref']}, or take the period out of the sentence" if total is not None
                    else ": the evidence has no figure for it, take it out of the sentence" if have is None else "")
             fail("WRONG_PERIOD", "binding",
-                 f"the text names '{mention['text']}', which is not among the periods this claim declares ({', '.join(sorted(claim_periods))}){way}")
+                 f"the text names '{mention['text']}', which is not among the periods this claim declares ({', '.join(sorted(claim_periods))}){way}",
+                 at=f"m{mention['start']}")
         elif not claim_periods:
             fail("PERIODS_UNDECLARED", "binding", "the sentence names a period but the claim declares none")
             break
@@ -2299,12 +2716,12 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
             example = f" (e.g. {_cn_period(end)}较{_cn_period(begin)}…)" if begin else ""
             fail("MOVEMENT_END_UNSTATED", "binding",
                  f"{d['ref']} is the change into {end}, but the sentence does not name {end}: a reader takes it as the change to the "
-                 f"latest balance; name the period it ends in{example}")
+                 f"latest balance; name the period it ends in{example}", at=f"r{d['ref']}")
     for item in cited:
         periods = set(item.get("periods") or ([item["period"]] if item.get("period") else []))
         if claim_periods and periods and not periods <= claim_periods:
             fail("WRONG_PERIOD", "binding",
-                 f"'{item.get('ref')}' is from {', '.join(sorted(periods))}; the claim declares {', '.join(sorted(claim_periods))}")
+                 f"'{item.get('ref')}' is from {', '.join(sorted(periods))}; the claim declares {', '.join(sorted(claim_periods))}", at=f"r{item.get('ref')}")
     # Each amount belongs to the period the SENTENCE puts it under. Checking only that the amount is
     # somewhere in the cited set and the period somewhere in the declared set lets "2024年末130万元,
     # 2025年末100万元" pass when the two figures are the other way round.
@@ -2327,7 +2744,8 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
             if len(claim_periods) > 1 and source.get("role") in (ROLE_TOTAL, ROLE_COMPONENT, ROLE_SUPPORT, "sum"):
                 review("PERIOD_UNBOUND", "binding",
                        f"'{span['written']}' is not written under any period and the claim declares {len(claim_periods)}; "
-                       f"put the period next to each amount, or write one claim per period ({source.get('ref')} is the {', '.join(sorted(src_periods))} figure)")
+                       f"put the period next to each amount, or write one claim per period ({source.get('ref')} is the {', '.join(sorted(src_periods))} figure)",
+                       at=f"a{span['start']}")
             continue
         if any(mention_matches(mention, p) for p in src_periods):
             continue
@@ -2354,10 +2772,11 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
         if other is not None and abs(abs(other["value"]) - abs(span["value"])) > span["tolerance"]:
             fail("WRONG_PERIOD", "binding",
                  f"'{span['written']}' is written under {mention['text']}, but the cited {other['period']} figure is "
-                 f"{abs(other['value']) / 1e4:,.2f}万元 and this amount is the {source['period']} one: the periods look swapped")
+                 f"{abs(other['value']) / 1e4:,.2f}万元 and this amount is the {source['period']} one: the periods look swapped", at=f"a{span['start']}")
         else:
             fail("WRONG_PERIOD", "binding",
-                 f"'{span['written']}' is written under {mention['text']}, but the fact it matches is from {', '.join(sorted(src_periods))}")
+                 f"'{span['written']}' is written under {mention['text']}, but the fact it matches is from {', '.join(sorted(src_periods))}",
+                 at=f"a{span['start']}")
 
     # -- composition on the tab's basis --------------------------------------------------------
     # "由A和B构成" over every detail line of a period says they make up the balance. When the deck's balance is adjusted and the
@@ -2384,7 +2803,7 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
                 fail("COMPOSITION_BASIS", "binding",
                      f"{period}: the lines named are the tab's own and add up to {_fmt(adjusted - gap)} yuan, not to the balance of "
                      f"{_fmt(adjusted)} (a difference of {_fmt(gap)}, the adjustments): say they are before the adjustments, or do not "
-                     "call them its make-up")
+                     "call them its make-up", at=f"p{period}")
 
     # A make-up cannot be larger than what it makes up. "余额主要为仓库建造成本及土地成本，另有预提成本" over a balance of 4.86万 named lines of
     # 24,866万 and 5,850万: the lines were the tab's, before an adjustment that took most of the account away (a trial on four books,
@@ -2425,7 +2844,7 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
                      f"{period}: the {len(parts)} lines named add up to {made / 1e4:,.2f}万元, more than the balance of {base / 1e4:,.2f}万元{own}, "
                      "so they cannot be what it is made of. Lines that offset them are not named (credit balances, accumulated depreciation, "
                      "an adjustment), or they are the tab's own before an adjustment: name the offsetting lines too, say they are the tab's "
-                     "own (工作簿明细（未经调整）), or name fewer lines and do not call them its make-up")
+                     "own (工作簿明细（未经调整）), or name fewer lines and do not call them its make-up", at=f"p{period}")
 
     # -- binding: basis, line, permissions ----------------------------------------------------
     # A sentence may quote a total the deck did not adopt only when it is describing the gap itself: it states the
@@ -2490,7 +2909,7 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
             fail("WRONG_LINE", "binding",
                  f"the sentence attaches '{span['written']}' to '{named}' but cites the '{source['line']}' figure"
                  + (f"; '{named}' is {own_line['ref']} ({_fmt(own_line['value'])} yuan): cite that for it, and cite the lines under it separately"
-                    if own_line is not None else ""))
+                    if own_line is not None else ""), at=f"a{span['start']}")
     # A line the sentence names must have a figure behind it. Two lines that
     # happen to add up to the cited total are not thereby cited.
     masked, cited_lines = text, {_bare(f["line"]) for f in cited_facts if f["role"] in _LINE_ROLES} | {
@@ -2516,7 +2935,8 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
                 group = {f.get("ref") for f in contract.facts if f["role"] == ROLE_COMPONENT and _bare(f.get("line")) == label}
                 has_figure = any(f.get("nested_in") in group for f in cited_facts)
             if not has_figure and not about_note and (attached or (line_level and not as_cause)):
-                fail("LINE_NOT_CITED", "binding", f"the sentence names '{label}' but cites none of its figures" + _line_remedy(contract, label, claim_periods))
+                fail("LINE_NOT_CITED", "binding", f"the sentence names '{label}' but cites none of its figures" + _line_remedy(contract, label, claim_periods),
+                     at=f"l{_squash(label)}")
     if _has(text, _NIL):
         # the period a nil word is about is the one written before it: "2024年12月31日应付账款余额为0元，2025年12月31日增至281.1万元" calls
         # 2024 nil, and refusing it for 2025 (a Financials period) was a refusal of a right sentence
@@ -2696,8 +3116,9 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
         kids = _prefix_children([src for _s, src, _h in matched_sources])
         nested_starts = {span["start"] for span, src, _h in matched_sources if src.get("nested_in") or (src.get("id") or src.get("ref")) in kids}
         problem = _stated_rest_problem(text, amounts, total_word, rest_word, contract, claim_periods, nested_starts)
-        if problem:
-            fail("REST_NOT_REMAINDER", "arithmetic", problem)
+        if problem:                                     # about the rest it gives: the first amount after 合计 (_rest_analysis's `stated`)
+            fail("REST_NOT_REMAINDER", "arithmetic", problem,
+                 at=f"a{min(a['start'] for a in amounts if a['start'] >= total_word.end())}")
     elif total_word and not _has(text, ("等", "主要")):
         spans = sorted(amounts, key=lambda a: a["start"])
         after = [a for a in spans if a["start"] >= total_word.end()]
@@ -2720,7 +3141,7 @@ def verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContrac
             elif min(abs(abs(sum(signed)) - stated), abs(sum(abs(v) for v in signed) - stated)) > slack:
                 fail("SUM_STATED", "arithmetic", f"'{after[0]['written']}' is given as the total of "
                      f"{', '.join(a['written'] for a in parts)}, which add up to {abs(sum(signed)) / 1e4:,.1f}万元: name every part, "
-                     "or do not call it their total")
+                     "or do not call it their total", at=f"a{after[0]['start']}")
 
     # (7) a period's change put down to an adjustment larger than the change: "较上年末增加100.0万元，主要系管理层调整调增
     # 600.0万元所致". The adjustment is a period-end level; what it adds to the change is the difference from the one before.
@@ -3063,6 +3484,60 @@ UNCLEARABLE = frozenset({"CURRENCY_MISMATCH"})
 JUDGED_CONTRADICTS, JUDGED_NOT_CONTRADICTED = "contradicts", "not_contradicted"
 
 
+def judgement_key(claim: Dict[str, Any], account: str = "") -> str:
+    """What an agent's verdict on a sentence is bound to: its account, words, periods and citations (2026-12-18; the account since AUDIT.md P0 the same
+    day). `account` stands in for a claim that does not name its own (the verifier gives it the account it checks). A verdict whose `of` is not this key
+    is about another sentence, and one with no `of` was not written by Python (a model's own claim JSON, or a session saved before the key existed):
+    neither lowers what the codes say. Verdicts that only raise it (wrong, contradicts) need no key."""
+    import hashlib
+    import json
+    body = {"account": str(claim.get("account") or account), "text": re.sub(r"\s+", "", str(claim.get("text") or "")),
+            "periods": sorted(str(p) for p in claim.get("periods") or []),
+            "cites": sorted(str(c) for c in claim.get("cites") or []), "cause_cites": sorted(str(c) for c in claim.get("cause_cites") or [])}
+    return hashlib.sha256(json.dumps(body, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+
+
+def _canon(value: Any) -> Any:
+    """A field as reading_basis compares it: a number to six places (numpy's or Python's alike), a set in order, anything else that is not JSON as text."""
+    import json
+    if isinstance(value, dict):
+        return {str(k): _canon(v) for k, v in sorted(value.items(), key=lambda kv: str(kv[0]))}
+    if isinstance(value, (list, tuple)):
+        return [_canon(v) for v in value]
+    if isinstance(value, (set, frozenset)):
+        return sorted((_canon(v) for v in value), key=lambda v: json.dumps(v, ensure_ascii=False, sort_keys=True, default=str))
+    if value is None or isinstance(value, (bool, str)):
+        return value
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    return "nan" if number != number else round(number, 6) + 0.0
+
+
+def reading_basis(claim: Dict[str, Any], contracts: Dict[str, EvidenceContract], account: str = "") -> str:
+    """What the facts a sentence cites say: Python keeps it with a reading it held (judged["evidence"]), and the reading clears nothing once they say
+    something else, whatever their refs (2026-12-18, AUDIT.md P0: a session reopened on a workbook read again, or evidence that changed under the same
+    sentence). The second review the same day: it kept ten named fields, so a share whose total had moved (the same 70万元 over 150万元, not 130万元)
+    kept its reading, and so did a change of unit or stage. Now every field of each cited item is kept, and a derived figure's inputs are the facts
+    it is computed from, each in full."""
+    import hashlib
+    import json
+    contract = contracts.get(str(claim.get("account") or account))
+    items = {i.get("id"): i for i in (list(contract.facts) + list(contract.derived) if contract is not None else []) if i.get("id")}
+
+    def body(item: Dict[str, Any], depth: int = 0) -> Dict[str, Any]:
+        out = {k: _canon(v) for k, v in item.items() if k != "inputs"}
+        if "inputs" in item:
+            out["inputs"] = [body(items[i], depth + 1) if isinstance(i, str) and i in items and depth < 4 else _canon(i) for i in item.get("inputs") or []]
+        return out
+    rows = []
+    for ref in sorted({str(c) for c in claim.get("cites") or []}):
+        item = (contract.fact(ref) or next((d for d in contract.derived if d.get("ref") == ref), None)) if contract is not None else None
+        rows.append([ref, body(item) if item is not None else "(none)"])
+    return hashlib.sha256(json.dumps(rows, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:16]
+
+
 def finding_grade(finding: Dict[str, Any]) -> str:
     """"contradicts" or "unsupported" for a failed finding as a dict (a session saved before the grade existed has none: the code's own)."""
     return str(finding.get("grade") or ("contradicts" if finding.get("code") in GRADE_CONTRADICTS else "unsupported"))
@@ -3111,6 +3586,8 @@ def to_legacy_result(account: str, claims: List[Dict[str, Any]], outcome: Dict[s
         elif verdict["verdict"] in ("failed", "unverified"):
             failed = [f for f in verdict["findings"] if f["severity"] == "failed"]
             judged = (claim.get("judged") or {}).get("verdict")
+            if judged == JUDGED_NOT_CONTRADICTED and (claim.get("judged") or {}).get("of") != judgement_key(claim, account):
+                judged = None                       # not bound to this sentence by Python: it lowers nothing (judgement_key)
             confirmed = judged in ("wrong", JUDGED_CONTRADICTS)
             red = next((f for f in failed if f.get("dimension") in _RED_DIMENSIONS and (f.get("code") not in JUDGEABLE or confirmed)), None)
             # a second agent can say a sentence is not contradicted, but it cannot make a figure the book holds in yuan a figure in dollars: the

@@ -65,6 +65,10 @@ class Candidate:
     #: what a person should check in this text, set by the state when the paragraph was finished (controller._flags): material
     #: notes deferred, figures from a note's free text, causes not proven, basis and detail caveats, what is unresolved
     flags: List[Dict[str, Any]] = field(default_factory=list)
+    #: agent.adaptive_research: the record of the write that made this draft (controller._keep_account_record: what it looked up, what it cited of what the lookups found,
+    #: how it ended). It goes where the draft goes (kept, abandoned, undone, saved and opened again), so that the deck's sidecar reports the lookups behind the paragraph
+    #: the deck has (account_research_record; AUDIT.md P1, 2026-12-18). Empty: none was kept (the switch off, a draft another way made).
+    research: Dict[str, Any] = field(default_factory=dict)
 
     @property
     def validated(self) -> bool:

@@ -115,6 +115,32 @@ class Paths(unittest.TestCase):
     def run_policy(self, session, policy=investigator, **kw):
         return C.AgentController(session, Policy(policy)).run("应收账款的变动来自哪里？", **kw)
 
+    def test_a_verdict_the_model_puts_on_its_own_claims_is_kept_neither_by_the_tool_nor_by_the_answer(self):
+        """docs/agentic-fdd/PLAN.md B, 2026-12-18: `judged` is Python's, written after it held an agent's reading or the second reader's verdict to the evidence. A model that called
+        validate_candidate with a `judged` of its own on its claim (not_contradicted, even one bound to the sentence) had it stored on the candidate the deck is made from, and a figure no
+        fact has went from red to orange; the same in its final answer."""
+        from entity_trial import deck_marks
+        from fdd_utils.ai import claims as cl
+
+        def certified(view):
+            claim = {"account": "应收账款", "kind": "amount", "periods": [P2], "cites": [total_ref(view, P2)], "text": "2025年12月31日应收账款余额999.0万元"}
+            return dict(claim, judged={"verdict": "not_contradicted", "by": "model", "why": "the figure is fine", "of": cl.judgement_key(claim)})
+
+        def sure_of_itself(user, results):
+            view = evidence_of(results)
+            if view is None:
+                return tool("get_account_evidence", account="应收账款")
+            if "validate_candidate" not in [n for n, _ in results]:
+                return tool("validate_candidate", account="应收账款", claims=[certified(view)])
+            return {"answer": {"claims": [certified(view)], "unresolved": []}}
+        session = clean_session()
+        run = C.AgentController(session, Policy(sure_of_itself)).run("撰写应收账款", mode="edit", account="应收账款")
+        self.assertIn("validate_candidate", run.tool_path)
+        candidate = session.candidates["应收账款"]
+        self.assertNotIn("judged", candidate.claims[0], "a verdict is Python's to write")
+        self.assertEqual([m["colour"] for m in deck_marks("应收账款", candidate)], ["red"], "999.0万元 is no fact of the account")
+        self.assertFalse(any(c.get("judged") for c in (run.answer or {}).get("claims") or []))
+
     def test_clean_account_is_answered_after_looking_once(self):
         run = self.run_policy(clean_session())
         self.assertEqual(run.stop_reason, C.STOP_ANSWERED, run.steps)

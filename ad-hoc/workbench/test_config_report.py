@@ -84,6 +84,14 @@ class Redacted(unittest.TestCase):
         self.assertIn("dashscope_qwen3.7-max", copy)
 
 
+class Flags(unittest.TestCase):
+    def test_the_writer_that_looks_is_read_back_with_its_rounds(self):
+        """agent.adaptive_research (2026-12-18): the company machine's file is edited by hand before a paid run, and the report is how it is read back."""
+        self.assertIn("adaptive_research=False  research_rounds=1", "\n".join(cr.effective({})))
+        on = "\n".join(cr.effective({"agent": {"research": True, "adaptive_research": True, "research_rounds": 2}}))
+        self.assertIn("research=True  adaptive_research=True  research_rounds=2", on)
+
+
 def yaml_text(obj) -> str:
     import yaml
     return yaml.safe_dump(obj, allow_unicode=True, sort_keys=False)

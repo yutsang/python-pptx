@@ -202,7 +202,9 @@ def review_findings(session: SourceSession, accounts: Iterable[str]) -> List[Fin
         if gaps:
             # what the workbook does not say is not an error in the paragraph; the person checking it needs to know the paragraph is
             # silent because the source is, and not because it forgot
-            out.append(Finding("SOURCE_GAP", "review", "the workbook does not give: " + "; ".join(str(g.get("text") or "")[:110] for g in gaps[:4]), account))
+            # agent.adaptive_research: where the writer looked goes after the cut (a flag of the plain path has no `looked`, so its line is as it was)
+            out.append(Finding("SOURCE_GAP", "review", "the workbook does not give: " + "; ".join(
+                str(g.get("text") or "")[:110] + (f" ({str(g['looked'])[:220]})" if g.get("looked") else "") for g in gaps[:4]), account))
         contract = (getattr(session, "contracts", None) or {}).get(account)
         conflicts = cl.currency_conflicts(contract) if contract is not None else []
         if conflicts:
@@ -357,6 +359,11 @@ def export_session_deck(session: SourceSession, accounts: List[str], out_path: s
     from . import nav_qoe
     bridge_pages = nav_qoe.append_to_deck(session, target, str(template), delivery, "chinese" if is_chinese else "english",
                                           project_name=session.entity_name or Path(session.workbook_path).stem or None)
+    # agent.adaptive_research: what each account's writer looked up and how its write ended, beside the findings (it never moves the deck's status); nothing when the switch is off
+    from .controller import account_research_record
+    researched = account_research_record(session, accounts)
+    if researched:
+        delivery.extras["account_research"] = researched
 
     touched: Dict[str, List[int]] = {}
     for account in accounts:

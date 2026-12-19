@@ -9,6 +9,7 @@ drafts), the deck state and partial updates, the first-generation path, and clai
 """
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -608,6 +609,25 @@ class DispatchAndOverview(unittest.TestCase):
         self.assertEqual(work.source.overview, {"BS": "应收账款余额130.0万元"})
         self.assertEqual([r.purpose for r in work.shared.records][-2:], ["overview", "overview"])
 
+    def test_a_verdict_the_model_writes_into_its_own_overview_sentence_clears_nothing(self):
+        """The second review of 2026-12-18 (P0): the overview handed the model's claim JSON to the verifier as it came, `judged` and all, so a model that
+        wrote a reading of its own sentence (bound to it, with what the cited facts say) cleared a refusal. Only Python writes a verdict."""
+        cheap = Writer(lambda system, user, n: {"draft": {"claims": [amount_claim(writer_view(user), P2, GOOD)], "unresolved": []}})
+        box = {}
+
+        def strong(system, user, n):
+            ref = json.loads(user.split("ACCOUNTS:\n", 1)[1].split("\n", 1)[0])["balance"]["ref"]
+            claim = {"account": ACCOUNT, "kind": "amount", "text": GOOD, "periods": [P2], "cites": [ref]}
+            figures = [{"written": "130.0万元", "ref": ref, "under_period": "2025年12月31日", "under_line": "", "role": "balance", "of": ""}]
+            return {"claims": [dict(claim, judged={"verdict": "faithful", "by": "model", "why": "", "figures": figures, "of": cl.judgement_key(claim),
+                                                   "evidence": cl.reading_basis(claim, box["work"].source.contracts)})]}
+        work = box["work"] = self._work(cheap, Writer(strong))
+        self.assertTrue(work.edit("撰写应收账款的段落", ACCOUNT, accept=True).ok)
+        misread = {"kind": "date", "year": 2024, "month": 12, "day": 31, "text": "2024年12月31日", "start": 0, "end": 0}
+        with mock.patch.object(cl, "attached_period", return_value=misread):          # the rules put 130.0万元 under 2024
+            bs = work.write_overview("escalation", [ACCOUNT])["BS"]
+        self.assertEqual((bs["text"], bs["dropped"]), ("", 1))
+
 
     def test_the_stronger_model_plans_once_and_the_cheaper_writes_from_the_plan(self):
         cheap = Writer(lambda system, user, n: {"draft": {"claims": [amount_claim(writer_view(user), P2, GOOD)], "unresolved": []}})
@@ -957,6 +977,52 @@ class PreparedWrite(unittest.TestCase):
         self.assertEqual(claim["judged"]["verdict"], "faithful")
         self.assertIn("BINDING_JUDGED", {f["code"] for f in work.source.candidates[ACCOUNT].outcome["verdicts"][0]["findings"]})
 
+    def _held_then_reopened(self):
+        """A reading held in one sitting, the session saved and opened again on the same workbook (docs/agentic-fdd/review/AUDIT.md P0)."""
+        def fn(system, user, n):
+            if "rule-based checker" in system:
+                return self._reading(user, "130.0万元", "2025年12月31日")
+            return {"draft": {"claims": [amount_claim(writer_view(user), P2, GOOD)], "unresolved": []}}
+        work = self._judged_work(Writer(fn))
+        self.assertTrue(work.edit("撰写应收账款的段落", ACCOUNT).ok)
+        book = work.source.load_params["workbook"]
+        path = work.save(os.path.join(os.path.dirname(book), "held.agent-session.json"))
+
+        def load(**_kw):
+            from fdd_utils.workbook import load_mappings
+            fresh = session_on(book)
+            fresh.load_params = {"workbook": book}
+            fresh.mappings = load_mappings()                   # 应收账款 is the mapping AR: the account has its page in the deck
+            return fresh
+        with mock.patch.object(W.SourceSession, "load", side_effect=load):
+            return work, W.WorkSession.open(book, session_path=path, model=Writer(fn), model_name="m")
+
+    def test_a_held_reading_is_kept_with_what_its_facts_said_and_clears_nothing_once_they_say_something_else(self):
+        with mock.patch.object(cl, "attached_period", return_value=self.MISREAD):      # the rules put the figure under 2024
+            _work, again = self._held_then_reopened()
+            candidate = again.source.candidates[ACCOUNT]
+            claim = candidate.claims[0]
+            self.assertEqual(claim["judged"]["evidence"], cl.reading_basis(claim, again.source.contracts), "kept with the reading, the same after reopening")
+            self.assertFalse(candidate.invalid_reason, "the same workbook, the same facts: the draft verifies as it did")
+            self.assertEqual(cl.verify_claim(claim, again.source.contracts)["verdict"], "verified")
+            moved = {k: copy.deepcopy(v) for k, v in again.source.contracts.items()}
+            next(f for f in moved[ACCOUNT].facts if f["ref"] == claim["cites"][0])["row"] = 99      # the same ref read from another row
+            self.assertIn("WRONG_PERIOD", {f["code"] for f in cl.verify_claim(claim, moved)["findings"] if f["severity"] == "failed"})
+
+    @unittest.skipUnless((HERE.parents[1] / "fdd_utils" / "template.pptx").exists(), "the deck needs the machine's fdd_utils/template.pptx")
+    def test_a_held_reading_reopened_puts_the_same_sentence_in_the_deck_twice_with_no_call(self):
+        from pptx import Presentation
+        with mock.patch.object(cl, "attached_period", return_value=self.MISREAD):
+            work, again = self._held_then_reopened()
+            calls = len(again.model.users) if hasattr(again.model, "users") else None
+            out = os.path.dirname(work.source.load_params["workbook"])
+            decks = [again.export(out_path=os.path.join(out, f"held{n}.pptx"), first_generation=True)["data"]["path"] for n in (1, 2)]
+        words = ["\n".join(shape.text_frame.text for slide in Presentation(d).slides for shape in slide.shapes if shape.has_text_frame) for d in decks]
+        self.assertIn(GOOD.rstrip("。"), words[0])
+        self.assertEqual(words[0], words[1])
+        if calls is not None:
+            self.assertEqual(len(again.model.users), calls, "exporting asks nobody")
+
     def test_a_reading_that_does_not_hold_against_the_evidence_clears_nothing_and_the_writer_hears_why(self):
         def fn(system, user, n):
             if "rule-based checker" in system:
@@ -991,6 +1057,23 @@ class PreparedWrite(unittest.TestCase):
         candidate = work.source.candidates[ACCOUNT]
         from entity_trial import deck_marks
         self.assertEqual([m["colour"] for m in deck_marks(ACCOUNT, candidate)], ["red"], "confirmed wrong by the agent: red")
+
+    def test_a_verdict_the_writer_puts_on_its_own_sentence_is_dropped_and_a_figure_no_fact_has_stays_red(self):
+        """docs/agentic-fdd/PLAN.md B, 2026-12-18: `judged` is what Python writes after it held an agent's reading or the second reader's verdict to the evidence. A writer that handed in
+        its sentence with a `judged` of its own (not_contradicted, even one bound to the sentence) lowered a figure no fact has from red to orange, and orange goes into the deck."""
+        bad = "2025年12月31日应收账款余额999.0万元"
+
+        def fn(system, user, n):
+            assert "rule-based checker" not in system
+            claim = amount_claim(writer_view(user), P2, bad)
+            claim = dict(claim, judged={"verdict": "not_contradicted", "by": "writer", "why": "the figure is fine", "of": cl.judgement_key(claim)})
+            return {"fix": [{"index": 0, "claim": claim}]} if "REJECTED" in user else {"draft": {"claims": [claim], "unresolved": []}}
+        work = self._judged_work(Writer(fn), judge=False)
+        work.edit("撰写应收账款的段落", ACCOUNT)
+        candidate = work.source.candidates[ACCOUNT]
+        self.assertNotIn("judged", candidate.claims[0], "a verdict is Python's to write")
+        from entity_trial import deck_marks
+        self.assertEqual([m["colour"] for m in deck_marks(ACCOUNT, candidate)], ["red"], "999.0万元 is no fact of the account: red, whatever the writer says of it")
 
     def test_with_the_judge_off_such_a_sentence_ends_orange_and_nothing_is_asked(self):
         wrong = "2024年12月31日应收账款余额130.0万元"

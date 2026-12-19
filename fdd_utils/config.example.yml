@@ -268,6 +268,13 @@ agent:
   #   survey's hands too (grep, read, stages, map, lookup, bind); a bind files a support whose figures Python read, and the paragraph may cite them.
   # research_rounds: 1
   research_hands: false
+  # adaptive_research: the writer that may look (research above for an account, nav_qoe_research for the QoE / NAV pages) is offered its lookups whether or not a gap is listed,
+  #   writes at once when the evidence is enough, otherwise picks one lookup, reads the result and decides the next (another word, another tab, or stop); a repair may look too.
+  #   Python decides each lookup's outcome (found / nothing found / refused / cut short / repeat / no budget), a page may name the cell an item comes from and Python files it only
+  #   when it holds the item's amount in the item's own period, and the record of what was looked up is written to the .delivery.json (account_research, bridge_research).
+  #   Lookups, rounds and hands stay research_lookups / research_rounds / research_hands. To try it on a BS/IS account: research: true and adaptive_research: true
+  #   (research_rounds: 2 lets it look twice). false = everything as before.
+  adaptive_research: false
   # autoapply_wide: before a whole book is written every tab whose labels repeat is read for a better layout (item column and category column): Python's
   #   suggestion, else the agent's choice; applied only when it takes the repeats down, and taken back, with the reason, when any account's total moved.
   autoapply_wide: false

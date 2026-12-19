@@ -619,9 +619,13 @@ class AReasonThatSaysTheItemsNameAgain(unittest.TestCase):
         self.assertEqual(list(placed), ["Impairment of receivables"], "a footnote of the table's own tab is the databook's word")
 
 
-#: the row of another tab that holds the amount of "Impairment of receivables" (40 in 千元 in the 2023 column) and two figures of its own in the next columns (nothing else in the book is 7 or 3)
+#: the row of another tab that holds the amount of "Impairment of receivables" (40 in 千元 in the 2023 column) and two figures of its own in the next columns (nothing else in the book is 7 or 3).
+#: Found by its amount it is a lead and not a source (the item's FY2023 turned over, one amount: the second review of 2026-12-18, P0); it is what a formula `=-Receivables!C6` of the item reads
 TRACE_DIGEST = {"sheets": {"Receivables": {"cells": {"r": [5, 5, 5], "c": [2, 3, 4], "v": [40.0, 7.0, 3.0], "block": [0, 0, 0]}, "row_labels": {"5": "*Tenant A"}, "col_labels": {}, "texts": []}}}
-TRACE_ROW = "同一金额也写在Receivables表“*Tenant A”一行：2023年12月31日为4.0万元，2024年12月31日为0.7万元，2025年10月31日为0.3万元"
+#: the same row holding the item's FY2023 and FY2024 amounts, each with its sign in its own period (-40 and 10 in 千元; 3 is no amount of it): its source, C6:D6, and not E6
+TRACE_SERIES = {"sheets": {"Receivables": {"cells": {"r": [5, 5, 5], "c": [2, 3, 4], "v": [-40.0, 10.0, 3.0], "block": [0, 0, 0]}, "row_labels": {"5": "*Tenant A"}, "col_labels": {},
+                                           "texts": []}}}
+TRACE_ROW = "同一金额也写在Receivables表“*Tenant A”一行：2023年12月31日为-4.0万元，2024年12月31日为1.0万元"
 
 
 def fake_stage_columns(source, sheet):
@@ -635,8 +639,9 @@ def the_traced_row(sentence=TRACE_ROW, periods=None):
     from test_nav_qoe_write import P23
 
     def plan(contract):
-        refs = [f["ref"] for f in sorted(contract.facts, key=lambda f: f["period"]) if f.get("trace") == "Impairment of receivables"]
-        return [{"kind": "amount", "periods": periods or [P23, P24, P25], "cites": refs, "text": sentence}] if refs else []
+        facts = [f for f in sorted(contract.facts, key=lambda f: f["period"]) if f.get("trace") == "Impairment of receivables"]
+        refs = [f["ref"] for f in facts]
+        return [{"kind": "amount", "periods": periods or sorted({f["period"] for f in facts}), "cites": refs, "text": sentence}] if refs else []
     return plan
 
 
@@ -652,7 +657,7 @@ class AnAmountTracedAcrossTheTabs(Run):
         patch.start()
         self.addCleanup(patch.stop)
 
-    def run_traced(self, plan, agent=None, digest=TRACE_DIGEST):
+    def run_traced(self, plan, agent=None, digest=TRACE_SERIES):
         script = Script(plan, nav_claims, look=LOOK)
         result, work = self.run_book(script, agent=agent or PYTHON, before=lambda w: setattr(w.source, "digest", digest))
         return script, result, work
@@ -664,10 +669,11 @@ class AnAmountTracedAcrossTheTabs(Run):
         script, _result, work = self.run_traced(the_traced_row())
         filed = NQ.traces_of(work.source, "__QoE__")
         self.assertEqual(list(filed), ["Impairment of receivables"], "only the item whose amount is written in another tab")
-        self.assertEqual([(r["where"], r["row_label"], len(r["refs"])) for r in filed["Impairment of receivables"]], [("Receivables!C6:E6", "*Tenant A", 3)])
+        self.assertEqual([(r["where"], r["row_label"], len(r["refs"])) for r in filed["Impairment of receivables"]], [("Receivables!C6:D6", "*Tenant A", 2)],
+                         "the cells that hold the item's amounts, not E6 beside them")
         facts = [f for f in work.source.contracts["__QoE__"].facts if f.get("trace")]
-        self.assertEqual([(f["period"], f["value"], f["tie"], f["basis"]) for f in facts],
-                         [("2023-12-31", 40000.0, "not_comparable", "located_support"), ("2024-12-31", 7000.0, "not_comparable", "located_support"), ("2025-10-31", 3000.0, "not_comparable", "located_support")],
+        self.assertEqual([(f["period"], f["value"], f["tie"], f["basis"], f["trace_basis"]) for f in facts],
+                         [("2023-12-31", -40000.0, "not_comparable", "located_support", "series"), ("2024-12-31", 10000.0, "not_comparable", "located_support", "series")],
                          "the cells are read from the digest by Python, in yuan")
         shown = [t for t in script.views["__QoE__"].get("supporting_tables") or [] if t.get("found_for")]
         self.assertEqual([t["found_for"] for t in shown], ["Impairment of receivables"], "the writer's evidence has the row, said to be found for that item")
@@ -683,17 +689,17 @@ class AnAmountTracedAcrossTheTabs(Run):
         self.assertIn("待补充：调整原因、处理方式及影响", line, "and still says its reason is to be added: the row is where the amount is, not why it is there (the pages were eleven markers and nothing else)")
         self.assertLess(line.index("Receivables表"), line.index("待补充"), "the source first, then what is missing")
         finding = next(f for f in result.delivery["findings"] if f["code"] == "BRIDGE_SOURCES_TRACED" and "QoE" in f["message"])
-        self.assertIn("Impairment of receivables (Receivables!C6:E6)", finding["message"])
+        self.assertIn("Impairment of receivables (Receivables!C6:D6)", finding["message"])
         codes = [f["code"] for f in result.delivery["findings"] if "QoE" in f["message"]]
         self.assertNotIn("BRIDGE_CAUSES_FOUND", codes, "it is a source, not a reason: the delivery does not call it one")
         self.assertIn("Impairment of receivables", next(f for f in result.delivery["findings"] if f["code"] == "BRIDGE_ITEM_CAUSES_NOT_WRITTEN" and "QoE" in f["message"])["message"],
                       "and the delivery still lists the item as lacking its reason")
         record = NQ.research_record(work.source)["QoE"]
-        self.assertEqual(sidecar_of(result.deck_path)["bridge_research"]["QoE"]["items"][0]["traced"][0]["where"], "Receivables!C6:E6", "and the sidecar the company reads has it")
+        self.assertEqual(sidecar_of(result.deck_path)["bridge_research"]["QoE"]["items"][0]["traced"][0]["where"], "Receivables!C6:D6", "and the sidecar the company reads has it")
         item = next(i for i in record["items"] if i["item"] == "Impairment of receivables")
         self.assertEqual(item["status"], "traced")
-        self.assertEqual(item["cell"], "Receivables!C6:E6")
-        self.assertEqual(item["traced"], [{"where": "Receivables!C6:E6", "row_label": "*Tenant A", "written": True}])
+        self.assertEqual(item["cell"], "Receivables!C6:D6")
+        self.assertEqual(item["traced"], [{"where": "Receivables!C6:D6", "row_label": "*Tenant A", "written": True}])
         self.assertEqual(item["leads"], [{"where": "Receivables!C6", "row_label": "*Tenant A"}], "and what Python found is in the sidecar whether or not the writer used it")
         self.assertNotIn("formulas", item, "typed in, not calculated: no formula to show")
         other = next(i for i in record["items"] if i["item"] == "Cut-off accruals")
@@ -708,11 +714,13 @@ class AnAmountTracedAcrossTheTabs(Run):
         cut = next(i for i in record if i["item"] == "Cut-off accruals")
         self.assertNotIn("leads", cut)
         self.assertTrue(any("50,000.00" in line and "0 row(s)" in line for line in cut["no_lead"]), cut)
-        work.source.digest = {"sheets": {**TRACE_DIGEST["sheets"], **digest_cells("P7", {3: "Impairment"}, [(3, 2, 40.0)])["sheets"]}}
+        # P7's row holds the item's FY2023 amount turned over and its FY2024 amount with its sign (a lead as good as the Receivables row): no one reading gives two of its amounts
+        work.source.digest = {"sheets": {**TRACE_SERIES["sheets"], **digest_cells("P7", {3: "Impairment"}, [(3, 2, 40.0), (3, 3, 10.0)])["sheets"]}}
         work.source.text_cache.clear()
         item = next(i for i in NQ.research_record(work.source)["QoE"]["items"] if i["item"] == "Impairment of receivables")
         self.assertEqual([x["where"] for x in item["leads"]], ["Receivables!C6", "P7!C4"])
-        self.assertEqual(item["unfiled"], ["P7!C4"], "the period tab has no date row: no figure in the page's periods, so nothing is filed for it")
+        self.assertEqual(item["unfiled"], ["P7!C4"], "a lead that gave nothing to file")
+        self.assertIn("no one reading", item["unfiled_why"]["P7!C4"], "and why: 40 read as FY2023's is turned over, 10 as FY2024's is not")
 
     def test_the_sidecar_shows_the_formula_of_an_item_that_has_one(self):
         """2026-12-17, the reviewer: NAV items 2 and 3 were written one version and bare the next, and the sidecar could not say whether their formulas, their leads or the writer changed. An item
@@ -725,17 +733,17 @@ class AnAmountTracedAcrossTheTabs(Run):
     def test_a_figure_the_cells_do_not_have_is_refused_and_python_writes_the_line_from_the_cells(self):
         """The writer's sentence has a figure the row does not (0.9万元, the row has 0.7万元): the verifier refuses it. The item is not left bare for that, since the row and its figures are
         Python's: the line is written from the cells (2026-12-18, the same book gave the line one run and none the next, with identical leads)."""
-        wrong = TRACE_ROW.replace("0.7万元", "0.9万元")
+        wrong = TRACE_ROW.replace("1.0万元", "0.9万元")
         script, result, work = self.run_traced(the_traced_row(wrong))
         line = self.item_line(result)
         self.assertNotIn("0.9万元", line)
-        self.assertIn("对应Receivables中的Tenant A，FY2023为4万元，FY2024为7,000元，10M2025为3,000元", line, "the table's own period words, the row's name without its *, each amount from its cell")
+        self.assertIn("对应Receivables中的Tenant A，FY2023为-4万元，FY2024为1万元", line, "the table's own period words, the row's name without its *, each amount from its cell")
         self.assertLess(line.index("对应"), line.index("待补充"), "and the item still says its reason is to be added")
         finding = next(f for f in result.delivery["findings"] if f["code"] == "BRIDGE_SOURCES_TRACED" and "QoE" in f["message"])
         self.assertIn("1 of those lines are Python's", finding["message"])
         item = next(i for i in NQ.research_record(work.source)["QoE"]["items"] if i["item"] == "Impairment of receivables")
         self.assertEqual((item["status"], item["source_line"]), ("traced", "python"))
-        self.assertEqual(item["traced"], [{"where": "Receivables!C6:E6", "row_label": "*Tenant A", "written": True}])
+        self.assertEqual(item["traced"], [{"where": "Receivables!C6:D6", "row_label": "*Tenant A", "written": True}])
 
     def test_with_no_sentence_at_all_python_still_writes_the_line_and_the_writer_s_own_is_kept_when_it_landed(self):
         script, result, work = self.run_traced(lambda contract: [])
@@ -765,14 +773,14 @@ class AnAmountTracedAcrossTheTabs(Run):
         work.source.language = "Eng"
         work.source.bridge_trace_text = {}
         NQ.python_source_lines(work.source, "QoE", contract, {})
-        self.assertEqual(work.source.bridge_trace_text["QoE"]["Impairment of receivables"], "Corresponds to Tenant A in Receivables: FY2023: RMB 40,000; FY2024: RMB 7,000; 10M2025: RMB 3,000")
+        self.assertEqual(work.source.bridge_trace_text["QoE"]["Impairment of receivables"], "Corresponds to Tenant A in Receivables: FY2023: RMB -40,000; FY2024: RMB 10,000")
         for f in contract.facts:                                             # the same amount in each period: said once, from the first period to the last
             if f.get("trace"):
                 f["value"] = 411800.0
         work.source.language = "Chi"
         work.source.bridge_trace_text = {}
         NQ.python_source_lines(work.source, "QoE", contract, {})
-        self.assertEqual(work.source.bridge_trace_text["QoE"]["Impairment of receivables"], "对应Receivables中的Tenant A，FY2023至10M2025均为41.2万元")
+        self.assertEqual(work.source.bridge_trace_text["QoE"]["Impairment of receivables"], "对应Receivables中的Tenant A，FY2023至FY2024均为41.2万元")
         work.source.bridge_trace_text = {}
         NQ.python_source_lines(work.source, "QoE", contract, {"Impairment of receivables": "a reason"})
         self.assertEqual(work.source.bridge_trace_text["QoE"], {}, "an item that has a reason of its own is not given a source line")
@@ -792,7 +800,7 @@ class AnAmountTracedAcrossTheTabs(Run):
         work.save(path)
         fresh = book_read_again(work)
         fresh.bridge_located = B.Located(bridges={"QoE": bridge(), "NAV": nav_bridge()})
-        fresh.digest = TRACE_DIGEST
+        fresh.digest = TRACE_SERIES
         fresh.load_params = {"workbook": fresh.workbook_path}
         with mock.patch.object(SourceSession, "load", classmethod(lambda cls, **_k: fresh)):
             reopened = W.WorkSession.open(fresh.workbook_path, session_path=path, model=script, model_name="m")
@@ -808,27 +816,85 @@ class AnAmountTracedAcrossTheTabs(Run):
         self.assertFalse([f for f in work.source.contracts["__QoE__"].facts if f.get("trace")])
 
     def test_a_row_found_by_two_of_an_item_s_amounts_is_filed_once_and_a_row_with_no_period_is_filed_as_its_own_cell(self):
+        """A tab with no date row gives its cell only when the tab's NAME says the period (a period tab: 7M25, 2023) and it is the period the item has that amount in. 2026-12-18
+        (docs/agentic-fdd/PLAN.md B): a tab that says no period at all ('Receivables') was filed under whichever of the item's periods had the amount, as if it had been read there."""
         import copy
-        two = copy.deepcopy(TRACE_DIGEST)
-        two["sheets"]["Receivables"]["cells"]["v"] = [40.0, 5.0, 3.0]                  # 40 (2023) and 5 (2025) are both amounts of the item
-        script, _result, work = self.run_traced(the_traced_row(), digest=two)
+        three = copy.deepcopy(TRACE_SERIES)
+        three["sheets"]["Receivables"]["cells"]["v"] = [-40.0, 10.0, 5.0]               # the item's three amounts; 5 is also Cut-off accruals' 10M2025 in 千元 and its FY2023 turned over in 万元
+        script, _result, work = self.run_traced(the_traced_row(), digest=three)
         rows = NQ.traces_of(work.source, "__QoE__")["Impairment of receivables"]
-        self.assertEqual(len(rows), 1, "the same row, found twice, is one table of cells")
+        self.assertEqual([(r["where"], len(r["refs"])) for r in rows], [("Receivables!C6:E6", 3)], "the same row, found by three amounts, is one table of cells")
         self.assertEqual(sorted(NQ.traces_of(work.source, "__QoE__")), ["Impairment of receivables"], "one cell that reads as 5 thousand and as 50 thousand is not two of Cut-off accruals' amounts")
-        with mock.patch("fdd_utils.agent.explore.stage_columns", lambda source, sheet: {"sheet": sheet, "blocks": []}):
+        no_dates = lambda source, sheet: {"sheet": sheet, "blocks": []}                  # noqa: E731
+        with mock.patch("fdd_utils.agent.explore.stage_columns", no_dates):
+            work.source.text_cache.clear()
+            self.assertEqual(NQ.file_traces(work.source, "QoE", work.source.contracts["__QoE__"]), 0, "no date row and a name that says no period: the amount alone does not say which")
+            item = next(i for i in NQ.research_record(work.source)["QoE"]["items"] if i["item"] == "Impairment of receivables")
+            self.assertIn("no period", item["unfiled_why"]["Receivables!C6"])
+        # AUDIT.md P0, 2026-12-18: under a tab called 2023 the row '*Tenant A' is about nothing of the item's and holds its FY2023 turned over; it was filed until then. The second review the
+        # same day: a row whose name shares a word with the item's ('*Tenant A receivables') was filed as about the item, turned over or not. Only a row of the item's own name is filed on
+        # one amount, with the item's sign.
+        for label, first, why in (("*Tenant A", 40.0, "a sign turned over"), ("*Tenant A receivables", 40.0, "a sign turned over"), ("*Tenant A receivables", -40.0, "one amount"),
+                                  ("Impairment of receivables", 40.0, "a sign turned over")):
+            tab = copy.deepcopy(TRACE_DIGEST["sheets"]["Receivables"])
+            tab["row_labels"], tab["cells"]["v"] = {"5": label}, [first, 5.0, 3.0]
+            work.source.digest = {"sheets": {"2023": tab}}
+            with mock.patch("fdd_utils.agent.explore.stage_columns", no_dates):
+                work.source.text_cache.clear()
+                self.assertEqual(NQ.file_traces(work.source, "QoE", work.source.contracts["__QoE__"]), 0, (label, first))
+                item = next(i for i in NQ.research_record(work.source)["QoE"]["items"] if i["item"] == "Impairment of receivables")
+                self.assertIn(why, item["unfiled_why"]["2023!C6"], (label, first))
+        tab = copy.deepcopy(TRACE_DIGEST["sheets"]["Receivables"])
+        tab["row_labels"], tab["cells"]["v"] = {"5": "Impairment of receivables"}, [-40.0, 5.0, 3.0]
+        work.source.digest = {"sheets": {"2023": tab}}
+        with mock.patch("fdd_utils.agent.explore.stage_columns", no_dates):
             work.source.text_cache.clear()
             self.assertEqual(NQ.file_traces(work.source, "QoE", work.source.contracts["__QoE__"]), 1)
-            filed = [(f["period"], f["value"], f["where"]) for f in work.source.contracts["__QoE__"].facts if f.get("trace")]
-        self.assertEqual(filed, [("2023-12-31", 40000.0, "Receivables!C6")],
-                         "a tab whose columns have no period (a period tab: 7M25, 2023) still gives the cell, as the period of the item's own column whose amount it is")
+            filed = [(f["period"], f["value"], f["where"], f["trace_basis"]) for f in work.source.contracts["__QoE__"].facts if f.get("trace")]
+        self.assertEqual(filed, [("2023-12-31", -40000.0, "2023!C6", "same_name")], "a period tab gives the cell as the period its name says, which is the item's")
 
-    def test_a_cell_is_the_figure_of_a_period_only_when_one_period_of_the_item_has_its_amount(self):
-        from types import SimpleNamespace as NS
-        bridge, contract = NS(value_cols=["D", "E", "F"]), NS(periods=["2023-12-31", "2024-12-31", "2025-07-31"])
-        lead = {"cell": "I78", "row": 77, "col": 8, "value": -432000.0, "stage": None, "cols": ["F"]}
-        self.assertEqual(NQ._own_cell(bridge, contract, lead), [{"cell": "I78", "row": 77, "col": 8, "value": -432000.0, "stage": None, "period": "2025-07-31", "col_label": ""}])
-        self.assertEqual(NQ._own_cell(bridge, contract, dict(lead, cols=["E", "F"])), [], "the same amount in two periods: which one the cell is of is not said")
-        self.assertEqual(NQ._own_cell(bridge, contract, dict(lead, cols=[])), [])
+    def test_a_formula_that_reads_another_period_s_cell_keeps_both_ends_and_the_line_says_which(self):
+        """docs/agentic-fdd/PLAN.md B, 2026-12-18: the item's FY2023 is `=-Receivables!D6`, the FY2024 column of that tab. The whole row was filed under each cell's own period and Python's line
+        said 'FY2023为7,000元' beside an item whose FY2023 the formula takes from the FY2024 cell, which pairs the wrong periods. The cell the formula reads is filed under its own period with
+        both ends and the sign kept (the item is its negative, not its absolute value), and the line says which period of the item it is."""
+        import copy
+        from test_bridge_contract import qoe_rows
+        later = copy.deepcopy(TRACE_DIGEST)
+        later["sheets"]["Receivables"]["cells"]["v"] = [7.0, 40.0, 3.0]
+        rows = qoe_rows()
+        rows[2].formulas = {"D": "=-Receivables!D6"}
+        script = Script(lambda contract: [], nav_claims, look=LOOK)
+        _result, work = self.run_book(script, agent=PYTHON, bridges={"QoE": bridge(rows=rows), "NAV": nav_bridge()}, before=lambda w: setattr(w.source, "digest", later))
+        traced = [f for f in work.source.contracts["__QoE__"].facts if f.get("trace")]
+        self.assertEqual([(f["period"], f["value"], f["where"], f.get("trace_basis")) for f in traced], [("2024-12-31", 40000.0, "Receivables!D6", "formula")],
+                         "the cell the formula reads, under the period its column has")
+        link = traced[0]["trace_link"]
+        self.assertEqual((link["item"], link["item_value"], link["source_period"], link["source_value"], link["sign"]), ("2023-12-31", -40000.0, "2024-12-31", 40000.0, "reversed"))
+        self.assertEqual(work.source.bridge_trace_text["QoE"]["Impairment of receivables"], "对应Receivables中的Tenant A，FY2024为4万元（本项FY2023金额为该数的相反数）")
+        item = next(i for i in NQ.research_record(work.source)["QoE"]["items"] if i["item"] == "Impairment of receivables")
+        self.assertEqual(item["traced"][0]["link"]["sign"], "reversed", "the sidecar keeps both ends")
+
+    def test_a_lead_is_a_source_only_in_the_period_the_item_has_the_amount_in_and_of_this_entity(self):
+        """docs/agentic-fdd/PLAN.md B: the same amount is a lead, not a source. The row of another period, a tab named for another period, and a tab of another company are not filed and the
+        sidecar says why; the same period of the same entity is (the positive case stays)."""
+        import copy
+        later = copy.deepcopy(TRACE_DIGEST)
+        later["sheets"]["Receivables"]["cells"]["v"] = [7.0, 40.0, 3.0]                  # the item's FY2023 amount, in the FY2024 column
+        _script, _result, work = self.run_traced(the_traced_row(), digest=later)
+        self.assertEqual(NQ.traces_of(work.source, "__QoE__"), {}, "another period's cell is not the item's source")
+        item = next(i for i in NQ.research_record(work.source)["QoE"]["items"] if i["item"] == "Impairment of receivables")
+        self.assertIn("another period", item["unfiled_why"]["Receivables!D6"])
+        self.assertNotIn("traced", item)
+        self.assertNotEqual(item.get("status"), "traced")
+        other = {"sheets": {"Receivables - Other Holdings": copy.deepcopy(TRACE_SERIES["sheets"]["Receivables"])}}            # a source, were it this entity's
+        _script, _result, work = self.run_traced(the_traced_row(), digest=other)
+        work.source.entity_name = "Target Co"
+        work.source.text_cache.clear()
+        self.assertEqual(NQ.file_traces(work.source, "QoE", work.source.contracts["__QoE__"]), 0, "a tab of another company is not where this entity's item comes from")
+        item = next(i for i in NQ.research_record(work.source)["QoE"]["items"] if i["item"] == "Impairment of receivables")
+        self.assertIn("another entity", next(iter(item["unfiled_why"].values())))
+        _script, _result, work = self.run_traced(the_traced_row())
+        self.assertEqual(list(NQ.traces_of(work.source, "__QoE__")), ["Impairment of receivables"], "the same period of the same entity is still filed")
 
 
 class ATraceOnlyBelongsToItsItem(unittest.TestCase):
@@ -882,6 +948,218 @@ class ATraceOnlyBelongsToItsItem(unittest.TestCase):
         self.assertEqual((session.bridge_trace_text["QoE"], len(kept)), ({}, 1), "cells found for two items belong to neither")
         (kept, _k, _placed, _s), session = self.place("something else", [])
         self.assertEqual((session.bridge_trace_text["QoE"], len(kept)), ({}, 1))
+
+
+class ASourceIsProvedCellByCell(unittest.TestCase):
+    """AUDIT.md P0, 2026-12-18 (docs/agentic-fdd/review/regression_cases.py Sources), and its second review the same day: each rule of confirm_leads, plan_traces and file_traces with a
+    case it refuses and one it still files. The page is
+    test_bridge_contract's QoE in 千元 (Impairment of receivables -40, 10, 5; Cut-off accruals -50, 20, 5 over FY2023, FY2024, 10M2025); each tab of the digest has one row (row 6, C:E)
+    whose three columns are the page's three periods (fake_stage_columns), unless a test says its tab has no date row."""
+
+    ITEM, SECOND = "Impairment of receivables", "Cut-off accruals"
+    NO_DATES = staticmethod(lambda source, sheet: {"sheet": sheet, "blocks": []})
+
+    def setUp(self):
+        patch = mock.patch("fdd_utils.agent.explore.stage_columns", fake_stage_columns)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    @staticmethod
+    def session(*tabs):
+        """A session whose digest has one row per tab: (tab, the row's name, its three values)."""
+        import copy
+        from types import SimpleNamespace as NS
+        from fdd_utils.ai.bridge_contract import build_bridge_contract
+        sheets = {}
+        for sheet, label, values in tabs:
+            one = copy.deepcopy(TRACE_DIGEST["sheets"]["Receivables"])
+            one["row_labels"] = {"5": label}
+            one["cells"]["v"] = [float(v) for v in values]
+            sheets[sheet] = one
+        b = bridge()
+        return NS(language="Chi", workspace=NS(config={}), source_version="v1", bridge_located=NS(bridges={"QoE": b}), text_cache={}, digest={"sheets": sheets},
+                  contracts={"__QoE__": build_bridge_contract(b, "QoE")})
+
+    def propose(self, session, where, item=None):
+        return NQ.propose_source(session, "__QoE__", item or self.ITEM, where)
+
+    @staticmethod
+    def filed(session):
+        """{ref: (item, tab, row, column, period, amount)} of the cells filed as a source."""
+        return {f["ref"]: (f["trace"], f["sheet"], f["row"], f["column_index"], f["period"], f["value"]) for f in session.contracts["__QoE__"].facts if f.get("trace")}
+
+    def line(self, s):
+        """Python's source line of the item from what is filed (python_source_lines)."""
+        NQ.python_source_lines(s, "QoE", s.contracts["__QoE__"], {})
+        return ((getattr(s, "bridge_trace_text", None) or {}).get("QoE") or {}).get(self.ITEM, "")
+
+    def test_the_cell_named_is_held_to_itself_and_not_to_the_rest_of_its_row(self):
+        s = self.session(("Ledger", "Tenant A", [7, 40, 5]))
+        out = self.propose(s, "Ledger!D6")
+        self.assertFalse(out["ok"], "D6 is FY2024's 40, which is the item's FY2023: E6 being the item's 10M2025 says nothing for D6")
+        self.assertIn("another period", out["why"])
+        self.assertEqual(self.filed(s), {})
+        out = self.propose(s, "Ledger!E6")
+        self.assertFalse(out["ok"], "E6 is the item's 10M2025 amount with its sign, and the only one of its amounts on the row (the second review of 2026-12-18: one amount is a lead)")
+        self.assertIn("one amount", out["why"])
+        s = self.session(("Ledger", "Tenant A", [-40, 7, 5]))
+        out = self.propose(s, "Ledger!D6")
+        self.assertFalse(out["ok"], "D6 holds 7, which is none of the item's amounts, on a row whose C6 and E6 are")
+        self.assertTrue(self.propose(s, "Ledger!E6")["ok"], "E6 and C6 are the item's 10M2025 and FY2023 amounts read one way")
+        self.assertEqual(set(self.filed(s).values()), {(self.ITEM, "Ledger", 5, 2, "2023-12-31", -40000.0), (self.ITEM, "Ledger", 5, 4, "2025-10-31", 5000.0)},
+                         "the cells that hold the amounts, never D6 between them")
+
+    def test_a_word_in_common_with_the_item_files_nothing(self):
+        """The second review of 2026-12-18 (P0): each row holds the item's FY2023 amount turned over and nothing else of it, and shares a word with it (impairment, receivable, or the tab's
+        name). Each was filed with its whole row, by Python's own search and by the writer's choice, and Python's line said '对应Ledger中的Impairment of machinery，FY2023为4万元，FY2024为
+        7,000元，10M2025为3,000元'. The words rank leads; they file nothing."""
+        for tab, label in (("Ledger", "Impairment of machinery"), ("Ledger", "Trade receivables"), ("Receivables", "Office electricity"), ("Ledger", "Office electricity"),
+                           ("Ledger", "Receivables impairment - Tenant A")):
+            s = self.session((tab, label, [40, 7, 3]))
+            self.assertEqual(NQ.file_traces(s, "QoE", s.contracts["__QoE__"]), 0, (tab, label))
+            self.assertEqual(self.line(s), "", (tab, label))
+            out = self.propose(s, f"{tab}!C6")
+            self.assertFalse(out["ok"], (tab, label))
+            self.assertIn("a sign turned over", out["why"], (tab, label))
+            self.assertEqual((self.filed(s), getattr(s, "bridge_proposed", {}) or {}), ({}, {}), "not filed, and not kept to be judged again")
+
+    def test_one_amount_in_its_own_period_is_a_lead_even_when_the_writer_names_it(self):
+        """The second review (P0): the writer named D6 of a row about electricity, which holds the item's FY2024 amount with its sign in its own period, and it was filed and written on
+        the slide as the item's source. One amount is a lead: the writer is told so and nothing is filed."""
+        s = self.session(("Ledger", "Office electricity", [7, 10, 3]))
+        out = self.propose(s, "Ledger!D6")
+        self.assertFalse(out["ok"])
+        self.assertIn("one amount", out["why"])
+        self.assertEqual((self.filed(s), getattr(s, "bridge_proposed", {}) or {}, self.line(s)), ({}, {}, ""))
+
+    def test_amounts_turned_over_in_two_periods_are_a_source_and_the_line_says_the_item_is_their_negative(self):
+        s = self.session(("Ledger", "Office electricity", [40, -10, 3]))
+        self.assertEqual(NQ.file_traces(s, "QoE", s.contracts["__QoE__"]), 1)
+        self.assertEqual(set(self.filed(s).values()), {(self.ITEM, "Ledger", 5, 2, "2023-12-31", 40000.0), (self.ITEM, "Ledger", 5, 3, "2024-12-31", -10000.0)},
+                         "as read, never made absolute, and not E6")
+        facts = [f for f in s.contracts["__QoE__"].facts if f.get("trace")]
+        self.assertEqual({(f["trace_basis"], f["trace_link"]["sign"], f["trace_link"]["source_period"] == f["trace_link"]["item"]) for f in facts}, {("series", "reversed", True)})
+        self.assertEqual(self.line(s), "对应Ledger中的Office electricity，FY2023为4万元，FY2024为-1万元（本项金额为该数的相反数）")
+
+    def test_a_row_called_by_the_item_s_name_is_its_source_on_one_amount_with_the_item_s_sign(self):
+        s = self.session(("Ledger", "*Impairment of receivables", [-40, 7, 3]))
+        self.assertEqual(NQ.file_traces(s, "QoE", s.contracts["__QoE__"]), 1)
+        self.assertEqual(set(self.filed(s).values()), {(self.ITEM, "Ledger", 5, 2, "2023-12-31", -40000.0)}, "the cell, not its row")
+        self.assertEqual({f["trace_basis"] for f in s.contracts["__QoE__"].facts if f.get("trace")}, {"same_name"})
+        s = self.session(("Ledger", "Impairment of receivables", [40, 7, 3]))
+        self.assertEqual(NQ.file_traces(s, "QoE", s.contracts["__QoE__"]), 0, "turned over, the name is not enough")
+
+    def test_a_row_is_read_one_way_whatever_cell_is_named_first(self):
+        """The second review (P0): a row was read in the scale that fitted the cell named first. In [-40, 1, 3] C6 is the item's FY2023 in 千元 and D6 its FY2024 in 万元: naming C6 then D6
+        filed -40,000 / 1,000 / 3,000, and D6 then C6 -400,000 / 10,000 / 30,000. Neither reading gives two of its amounts, so neither order files anything; and a row that reads one
+        way files the same cells whichever is named first."""
+        both = {(self.ITEM, "Ledger", 5, 2, "2023-12-31", -40000.0), (self.ITEM, "Ledger", 5, 3, "2024-12-31", 10000.0)}
+        for values, expected in (([-40, 1, 3], set()), ([-40, 10, 3], both)):
+            got = []
+            for order in (("Ledger!C6", "Ledger!D6"), ("Ledger!D6", "Ledger!C6")):
+                s = self.session(("Ledger", "Tenant A", values))
+                answers = [self.propose(s, where) for where in order]
+                NQ.file_traces(s, "QoE", s.contracts["__QoE__"])
+                got.append(set(self.filed(s).values()))
+                cells = [(x[1], x[2], x[3]) for x in self.filed(s).values()]
+                self.assertEqual(len(cells), len(set(cells)), "a cell is filed once, with one value")
+                self.assertEqual([a["ok"] for a in answers], [bool(expected)] * 2, (values, order, answers))
+                if not expected:
+                    self.assertIn("no one reading", answers[-1]["why"])
+            self.assertEqual(got[0], got[1], values)
+            self.assertEqual(got[0], expected, values)
+
+    def test_a_row_read_in_two_scales_for_two_items_is_filed_for_neither(self):
+        """One row, one reading: C6:D6 read in 千元 are Impairment of receivables' FY2023 and FY2024, and E6 read in 万元 is Cut-off accruals' 10M2025 on a row of that name. Each would be
+        filed alone; together they read the row two ways, so it is filed for neither, and both say why."""
+        s = self.session(("Ledger", "Cut-off accruals", [-40, 10, 0.5]))
+        self.assertEqual(NQ.file_traces(s, "QoE", s.contracts["__QoE__"]), 0)
+        plan = NQ.plan_traces(s, "QoE", s.contracts["__QoE__"])
+        for item in (self.ITEM, self.SECOND):
+            self.assertEqual(plan[item]["filed"], [], item)
+            self.assertTrue(any("read two ways" in w for w in plan[item]["why"].values()), plan[item]["why"])
+        s = self.session(("Ledger", "Cut-off accruals", [-40, 10, 3]))
+        self.assertEqual(NQ.file_traces(s, "QoE", s.contracts["__QoE__"]), 1, "read one way it is the first item's")
+
+    def test_a_tab_that_says_no_period_gives_a_cell_none_by_the_amount_it_holds(self):
+        """`_own_cell` (2026-12-18, the company's run) gave a cell of a tab with no date row the period of the one amount of the item it held; AUDIT.md P0 the same day: the amount choosing
+        its own period proves nothing. A cell is read under its column's date or the period its tab's name says, and under nothing else."""
+        s = self.session(("Ledger", "Impairment of receivables", [6, 7, 5]))
+        with mock.patch("fdd_utils.agent.explore.stage_columns", self.NO_DATES):
+            self.assertEqual(NQ.file_traces(s, "QoE", s.contracts["__QoE__"]), 0, "5 is the item's 10M2025 alone, and that says nothing of the cell's period")
+            self.assertIn("no period", NQ.plan_traces(s, "QoE", s.contracts["__QoE__"])[self.ITEM]["why"]["Ledger!E6"])
+
+    def test_a_formula_s_cell_with_no_date_files_nothing_of_its_row(self):
+        """The second review (P0): `=-Ledger!C6`, where C is the one column of the row with no date. The formula proves C6 and its sign, not its period, and the dated cells beside it are
+        not what it reads; D6 and E6 were filed as its source."""
+        def dated_but_c(source, sheet):
+            return {"sheet": sheet, "blocks": [{"stage_row": 0, "date_row": 0, "columns": [{"col": c, "stage": "Indicative adjusted", "period": p} for c, p in ((3, P24), (4, P25))]}]}
+        s = self.session(("Ledger", "Tenant A", [40, 7, 3]))
+        s.bridge_located.bridges["QoE"].rows[2].formulas = {"D": "=-Ledger!C6"}
+        contract = s.contracts["__QoE__"]
+        with mock.patch("fdd_utils.agent.explore.stage_columns", dated_but_c):
+            NQ.file_traces(s, "QoE", contract)
+            line = self.line(s)
+            self.assertEqual((self.filed(s), line), ({}, ""))
+            self.assertIn("no period", NQ.plan_traces(s, "QoE", contract)[self.ITEM]["why"]["Ledger!C6"])
+
+    def test_python_s_own_search_files_a_row_about_nothing_of_the_item_s_only_on_two_of_its_amounts_with_their_signs(self):
+        s = self.session(("Ledger", "Office electricity", [40, 10, 3]))           # FY2024's 10 with its sign; FY2023's 40 turned over
+        self.assertEqual(NQ.file_traces(s, "QoE", s.contracts["__QoE__"]), 0)
+        item = next(i for i in NQ.research_record(s)["QoE"]["items"] if i["item"] == self.ITEM)
+        self.assertIn("no one reading", " ".join(item.get("unfiled_why", {}).values()), "40 is FY2023's turned over and 10 FY2024's with its sign: two readings, neither with two amounts")
+        s = self.session(("Ledger", "Office electricity", [-40, 10, 3]))          # FY2023 and FY2024, each with its sign: no coincidence
+        self.assertEqual(NQ.file_traces(s, "QoE", s.contracts["__QoE__"]), 1)
+        self.assertTrue({(self.ITEM, "Ledger", 5, 2, "2023-12-31", -40000.0), (self.ITEM, "Ledger", 5, 3, "2024-12-31", 10000.0)} <= set(self.filed(s).values()))
+
+    def test_a_tab_s_name_gives_a_period_only_when_its_window_is_the_page_s(self):
+        for tab, files in (("FY2025", False), ("10M25", True)):
+            s = self.session((tab, "Impairment of receivables", [6, 7, 5]))
+            with mock.patch("fdd_utils.agent.explore.stage_columns", self.NO_DATES):
+                out = self.propose(s, f"{tab}!E6")
+            self.assertEqual(out["ok"], files, (tab, out.get("why")))
+            if not files:
+                self.assertIn("another period", out["why"], "twelve months of 2025 are not the page's ten")
+
+    def formula(self, tab, cell, values):
+        s = self.session((tab, "Impairment of receivables", values))
+        s.bridge_located.bridges["QoE"].rows[2].formulas = {"D": f"=-'{tab}'!{cell}"}
+        contract = s.contracts["__QoE__"]
+        with mock.patch("fdd_utils.agent.explore.stage_columns", self.NO_DATES):
+            NQ.file_traces(s, "QoE", contract)
+            NQ.python_source_lines(s, "QoE", contract, {})
+        return [f for f in contract.facts if f.get("trace") == self.ITEM], (getattr(s, "bridge_trace_text", {}) or {}).get("QoE", {}).get(self.ITEM, "")
+
+    def test_a_formula_proves_its_cell_and_its_sign_and_only_its_tab_says_the_period(self):
+        facts, line = self.formula("Receivables", "C6", [40, 7, 3])
+        self.assertEqual(facts, [], "no date row and a name that names no period: the formula's own column is not the cell's period")
+        self.assertNotIn("FY2023为4万元", line)
+        facts, line = self.formula("FY2024", "C6", [40, 7, 3])
+        self.assertEqual([(f["period"], f["value"], f["trace_basis"]) for f in facts], [("2024-12-31", 40000.0, "formula")], "the tab's name says FY2024")
+        link = facts[0]["trace_link"]
+        self.assertEqual((link["item"], link["item_value"], link["source_period"], link["sign"]), ("2023-12-31", -40000.0, "2024-12-31", "reversed"))
+        self.assertNotIn("FY2023为4万元", line)
+        self.assertIn("FY2024", line)
+
+    def test_a_ref_keeps_its_cell_when_another_item_is_filed_and_a_proposal_answers_with_its_own_refs(self):
+        """Each row holds two of an item's amounts (the second review of 2026-12-18: one amount is no source, and the rows this test named until then held one each). Python's search keeps
+        the Receivables row for the first item (its words rank it above One and Three, which then only the writer names) and Two for the second."""
+        s = self.session(("Receivables", "Impairment provision", [-40, 10, 3]), ("One", "Part A", [-40, 10, 3]), ("Two", "Part B", [-50, 20, 4]), ("Three", "Part C", [-40, 10, 3]))
+        second = self.propose(s, "Two!D6", self.SECOND)
+        self.assertTrue(second["ok"] and second["refs"])
+        before = {r: self.filed(s)[r] for r in second["refs"]}
+        first = self.propose(s, "One!D6")
+        self.assertTrue(first["ok"])
+        self.assertEqual({r: self.filed(s)[r] for r in second["refs"]}, before, "the item filed before it took none of its refs")
+        self.assertEqual({self.filed(s)[r][1] for r in first["refs"]}, {"One"})
+        third = self.propose(s, "Three!D6")
+        self.assertTrue(third["ok"])
+        self.assertEqual({self.filed(s)[r][1] for r in third["refs"]}, {"Three"}, "the proposal of One is not answered again")
+        everything = self.filed(s)
+        NQ.file_traces(s, "QoE", s.contracts["__QoE__"])
+        self.assertEqual(self.filed(s), everything, "the contract built again: every ref, its cell")
+        given = s.bridge_trace_refs["__QoE__"]["refs"]
+        self.assertEqual(len(set(given.values())), len(given), "a number is given once")
 
 
 if __name__ == "__main__":

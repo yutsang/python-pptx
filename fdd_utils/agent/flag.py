@@ -247,6 +247,17 @@ def research_hands(config: Optional[Dict[str, Any]] = None) -> bool:
     return bool(_agent_block(config).get("research_hands"))
 
 
+def adaptive_research(config: Optional[Dict[str, Any]] = None) -> bool:
+    """agent.adaptive_research (default false, 2026-12-18, docs/agentic-fdd/PLAN.md C): the writer that may look (agent.research for an account, agent.nav_qoe_research for the two
+    pages) works as an analyst. With enough evidence it writes at once; with a doubt it picks one lookup that tells the explanations apart, reads what came back, and decides whether to go
+    on (another word, another tab, or stop). The lookups are offered whether or not knowledge.py lists a gap (the list becomes a hint), a repair may look too, every lookup's outcome is
+    Python's (found, nothing found, refused, cut short, a repeat, no budget left), the same lookup is not run twice, and a reply that brings nothing new ends the lookups. A page may also
+    name the cell an item's amount comes from (`source`): Python reads it and files it only when it can show the cell is the item's (a formula of the item reads it, its row holds the
+    item's amounts in two periods read one way, or the row has the item's own name), of this entity (nav_qoe.confirm_leads). What was looked up, in what order and to what end is kept beside the findings (`.delivery.json`: account_research, bridge_research), never moving the deck's
+    status. The lookups, rounds and hands are still agent.research_lookups, research_rounds and research_hands (a page's are nav_qoe_research's). Off: prompts, lookups and deck as before."""
+    return bool(_agent_block(config).get("adaptive_research"))
+
+
 def investigate_refusals(config: Optional[Dict[str, Any]] = None) -> bool:
     """agent.investigate_refusals (default false): a sentence the verifier refused is not sent straight back to the writer with the checker's
     message. The agent looks into it first, with the hands of the survey (map, grep, stages, read, lookup, and bind for a support), over up to

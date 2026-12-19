@@ -234,6 +234,7 @@ def effective(config: Dict[str, Any]) -> List[str]:
                                                 f"max_output={r['max_output']}" if r["provider"] else "not set (the dropdown's model writes)"))
     flags = {"prepared_write": flag.prepared_write(config), "lead_write": flag.lead_write(config), "plan_first": flag.plan_first(config),
              "tool_loop_on_repeat": flag.tool_loop_on_repeat(config), "research": flag.research(config),
+             "adaptive_research": flag.adaptive_research(config), "research_rounds": flag.research_rounds(config),      # read back before a run with the writer that looks (2026-12-18)
              "repair_inference": flag.repair_inference(config), "judge_binding": flag.judge_binding(config),
              "seed_facts": flag.seed_facts(config), "review_meaning": flag.review_meaning(config)}
     lines.append("agent flags: " + "  ".join(f"{k}={v}" for k, v in flags.items()))

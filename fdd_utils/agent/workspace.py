@@ -323,7 +323,7 @@ class WorkSession:
                                explore=F.explore(self.config), investigate=F.investigate_refusals(self.config),
                                inquiry_rounds=F.inquiry_rounds(self.config), inquiry_max=F.inquiry_max(self.config),
                                research_rounds=F.research_rounds(self.config), research_hands=F.research_hands(self.config),
-                               research_pages=F.pages_research(self.config))
+                               research_pages=F.pages_research(self.config), adaptive=F.adaptive_research(self.config))
 
     def _start_strong(self, account: str) -> bool:
         return bool(account) and self.plan.get(self.source.resolve_account(account) or account) == "pro"
@@ -1177,7 +1177,7 @@ class WorkSession:
             "candidates": {a: {"claims": c.claims, "outcome": c.outcome, "source_version": c.source_version, "claims_digest": c.claims_digest,
                                "origin": c.origin, "accepted": c.accepted, "invalid_reason": c.invalid_reason, "cite_ids": c.cite_ids,
                                "turn": c.turn, "carried": c.carried, "context": c.context, "context_changes": c.context_changes,
-                               "review": c.review, "flags": c.flags}
+                               "review": c.review, "flags": c.flags, **({"research": c.research} if c.research else {})}
                            for a, c in self.source.candidates.items()},
             "exports": [{k: e.get(k) for k in ("path", "ok", "source_version", "touched_slide_numbers", "candidates")} | {"delivery": (e.get("delivery") or {}).get("status")}
                         for e in self.source.exports],
@@ -1194,8 +1194,11 @@ class WorkSession:
         }
 
     #: what the NAV and QoE pages' search left on the session (agent/nav_qoe.write), kept with the file so a reopened session knows what was asked, what was looked up and why a page stopped
-    #: (2026-12-17: it was lost on reopen, and the pages were asked about again, or had no commentary until they were)
-    BRIDGE_STATE = ("bridge_asked", "bridge_lookups", "bridge_stops", "bridge_remarks")
+    #: (2026-12-17: it was lost on reopen, and the pages were asked about again, or had no commentary until they were). agent.adaptive_research adds two (2026-12-18): the cells a
+    #: page's writer named as an item's source (`bridge_proposed`, judged again by Python whenever the page is built) and what each account's writer looked up (`account_research`).
+    #: Like the rest, they come back only for the same reading of the workbook; a session saved without them opens as before. `bridge_trace_refs` (AUDIT.md P0, 2026-12-18): the refs the
+    #: cells filed as an item's source were given, so that a reopened session's sentences cite the same cells.
+    BRIDGE_STATE = ("bridge_asked", "bridge_lookups", "bridge_stops", "bridge_remarks", "bridge_proposed", "account_research", "bridge_trace_refs")
 
     def _bridge_state(self) -> Dict[str, Any]:
         return {k: getattr(self.source, k) for k in self.BRIDGE_STATE if getattr(self.source, k, None)}
@@ -1297,7 +1300,8 @@ class WorkSession:
                 a, c["claims"], c["outcome"], c["source_version"], c["claims_digest"], origin=c.get("origin", "edit"),
                 accepted=bool(c.get("accepted")), invalid_reason=c.get("invalid_reason", ""), cite_ids=c.get("cite_ids") or {},
                 turn=int(c.get("turn") or 0), carried=bool(c.get("carried")), context=c.get("context") or {},
-                context_changes=list(c.get("context_changes") or []), review=c.get("review") or {}, flags=list(c.get("flags") or []))
+                context_changes=list(c.get("context_changes") or []), review=c.get("review") or {}, flags=list(c.get("flags") or []),
+                research=dict(c.get("research") or {}))
         for e in data.get("exports") or []:
             self.source.exports.append({**e, "delivery": {"status": e.get("delivery")}, "restored": True})
         if not same:

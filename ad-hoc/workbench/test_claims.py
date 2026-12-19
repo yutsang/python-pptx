@@ -14,6 +14,7 @@ from __future__ import annotations
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import pandas as pd
 
@@ -1074,18 +1075,349 @@ class ReadingChecks(unittest.TestCase):
         self.assertIn("the rest is", cl.check_reading(claim_bad, read_bad, {"其他应付款": c})[1])
 
     def test_a_faithful_judgement_clears_only_refusals_about_reading_never_a_figure_no_fact_has(self):
-        P = P2
+        """A reading clears the rules' misreading only while Python can hold it to the sentence again (2026-12-18): the reading is kept with the
+        verdict and checked at every verification. Before, a bare {"verdict": "faithful"} cleared WRONG_PERIOD on a sentence whose year really was wrong."""
+        from unittest import mock
         c = build(notes=[])
-        text = "2025年12月31日应收账款余额131.0万元"
+        good = {"account": c.account, "kind": "amount", "text": "2025年12月31日应收账款余额130.0万元", "periods": [P2], "cites": [ref(c, P2)]}
+        reading = [{"written": "130.0万元", "ref": ref(c, P2), "under_period": "2025年12月31日", "under_line": "", "role": "balance", "of": ""}]
+        misread = {"kind": "date", "year": 2024, "month": 12, "day": 31, "text": "2024年12月31日", "start": 0, "end": 0}
+        with mock.patch.object(cl, "attached_period", return_value=misread):          # the rules put the figure under 2024
+            self.assertIn("WRONG_PERIOD", codes(cl.verify_claim(good, {c.account: c})))
+            cleared = cl.verify_claim(dict(good, judged={"verdict": "faithful", "by": "x", "why": "", "figures": reading, "of": cl.judgement_key(good),
+                                                         "evidence": cl.reading_basis(good, {c.account: c})}),
+                                      {c.account: c})
+            self.assertNotIn("WRONG_PERIOD", codes(cleared))
+            self.assertIn("BINDING_JUDGED", {f["code"] for f in cleared["findings"]})
+            self.assertIn("WRONG_PERIOD", codes(cl.verify_claim(dict(good, judged={"verdict": "faithful", "by": "x", "why": "", "figures": reading}),
+                                                               {c.account: c})),
+                          "the same reading with no key binding it to the sentence (AUDIT.md P0) clears nothing")
+            bare = dict(good, judged={"verdict": "faithful", "by": "x", "why": ""})
+            self.assertIn("WRONG_PERIOD", codes(cl.verify_claim(bare, {c.account: c})),
+                          "a verdict with no reading behind it (a model's own claim JSON, a session saved before readings were kept) clears nothing")
         wrong_period = {"account": c.account, "kind": "amount", "text": "2024年12月31日应收账款余额130.0万元", "periods": [P2], "cites": [ref(c, P2)]}
         self.assertIn("WRONG_PERIOD", codes(cl.verify_claim(wrong_period, {c.account: c})))
-        judged = dict(wrong_period, judged={"verdict": "faithful", "by": "x", "why": ""})
-        cleared = cl.verify_claim(judged, {c.account: c})
-        self.assertNotIn("WRONG_PERIOD", codes(cleared))
-        self.assertIn("BINDING_JUDGED", {f["code"] for f in cleared["findings"]})
-        off = {"account": c.account, "kind": "amount", "text": text, "periods": [P2], "cites": [ref(c, P2)],
-               "judged": {"verdict": "faithful", "by": "x", "why": ""}}
+        facts_dates = [dict(reading[0], under_period="2024年12月31日")]
+        self.assertIn("WRONG_PERIOD", codes(cl.verify_claim(dict(wrong_period, judged={"verdict": "faithful", "by": "x", "why": "", "figures": facts_dates,
+                                                                                    "of": cl.judgement_key(wrong_period)}),
+                                                           {c.account: c})), "the year really is wrong: no reading holds")
+        off = {"account": c.account, "kind": "amount", "text": "2025年12月31日应收账款余额131.0万元", "periods": [P2], "cites": [ref(c, P2)],
+               "judged": {"verdict": "faithful", "by": "x", "why": "", "figures": [dict(reading[0], written="131.0万元")]}}
+        off["judged"]["of"] = cl.judgement_key(off)
         self.assertIn("AMOUNT_UNMATCHED", codes(cl.verify_claim(off, {c.account: c})), "a figure no cited fact has is never cleared by a reading")
+
+
+class ReadingHeldToItsPlace(unittest.TestCase):
+    """docs/agentic-fdd/PLAN.md B (2026-12-18): a reading clears a refusal only when each figure is read once for each place it is written, under the period
+    and line words written at that place, and a sum, a change or a rest is computed again from the cited facts. Each refused reading below held before
+    (docs/agentic-fdd/checks/review_cases.py reproduced the swap, the figure written twice and the sum); each is next to a reading that must still hold."""
+
+    def setUp(self):
+        self.c = build(notes=[])                                     # 甲公司 60/70, 乙公司 40/30, 丙公司 0/30, total 100/130 (万元) at 2024 and 2025 year-end
+
+    def claim(self, text, cites, periods=(P1, P2)):
+        return {"account": self.c.account, "kind": "amount", "text": text, "periods": list(periods), "cites": list(cites)}
+
+    @staticmethod
+    def read(written, ref_, period, line="", role="balance", of=""):
+        return {"written": written, "ref": ref_, "under_period": period, "under_line": line, "role": role, "of": of}
+
+    def held(self, claim, reading):
+        return cl.check_reading(claim, reading, {self.c.account: self.c})
+
+    def test_two_years_swapped_do_not_hold_when_the_reader_copies_the_facts_dates(self):
+        c, both = self.c, [ref(self.c, P1), ref(self.c, P2)]
+        ok, why = self.held(self.claim("2024年末余额130.0万元，2025年末余额100.0万元", both),
+                            [self.read("130.0万元", ref(c, P2), "2025年末"), self.read("100.0万元", ref(c, P1), "2024年末")])
+        self.assertFalse(ok)
+        self.assertIn("where it stands in the sentence", why)
+        self.assertTrue(self.held(self.claim("2024年末余额100.0万元，2025年末余额130.0万元", both),
+                                  [self.read("100.0万元", ref(c, P1), "2024年末"), self.read("130.0万元", ref(c, P2), "2025年末")])[0])
+        self.assertFalse(self.held(self.claim("2024年末及2025年末余额分别为130.0万元及100.0万元", both),
+                                   [self.read("130.0万元", ref(c, P2), "2025年末"), self.read("100.0万元", ref(c, P1), "2024年末")])[0], "分别: the first figure is the first period's")
+        self.assertTrue(self.held(self.claim("2024年末及2025年末余额分别为100.0万元及130.0万元", both),
+                                  [self.read("100.0万元", ref(c, P1), "2024年末"), self.read("130.0万元", ref(c, P2), "2025年末")])[0])
+
+    def test_two_lines_swapped_do_not_hold(self):
+        c = self.c
+        lines = [ref(c, P2, "甲公司"), ref(c, P2, "乙公司")]
+        swapped = [self.read("30.0万元", ref(c, P2, "乙公司"), "2025年末", "乙公司", "part"), self.read("70.0万元", ref(c, P2, "甲公司"), "2025年末", "甲公司", "part")]
+        self.assertFalse(self.held(self.claim("2025年末甲公司30.0万元、乙公司70.0万元", lines, (P2,)), swapped)[0])
+        self.assertFalse(self.held(self.claim("2025年末甲公司及乙公司分别为30.0万元及70.0万元", lines, (P2,)), swapped)[0])
+        right = [self.read("70.0万元", ref(c, P2, "甲公司"), "2025年末", "甲公司", "part"), self.read("30.0万元", ref(c, P2, "乙公司"), "2025年末", "乙公司", "part")]
+        self.assertTrue(self.held(self.claim("2025年末甲公司及乙公司分别为70.0万元及30.0万元", lines, (P2,)), right)[0])
+
+    def test_a_figure_written_twice_is_read_twice(self):
+        c = self.c
+        claim = self.claim("2025年末余额130.0万元，与2025年末报表数130.0万元一致", [ref(c, P2)], (P2,))
+        once = [self.read("130.0万元", ref(c, P2), "2025年末")]
+        ok, why = self.held(claim, once)
+        self.assertFalse(ok)
+        self.assertIn("2. time", why)
+        self.assertTrue(self.held(claim, once * 2)[0])
+
+    def test_a_sum_is_the_sum_of_what_it_adds_up(self):
+        c = self.c
+        lines = [ref(c, P2, "甲公司"), ref(c, P2, "乙公司")]
+        parts = [self.read("70.0万元", ref(c, P2, "甲公司"), "2025年末", "甲公司", "part"), self.read("30.0万元", ref(c, P2, "乙公司"), "2025年末", "乙公司", "part")]
+        self.assertTrue(self.held(self.claim("2025年末甲公司70.0万元、乙公司30.0万元，合计100.0万元", lines, (P2,)), parts + [self.read("100.0万元", "sum", "2025年末", role="total")])[0])
+        ok, why = self.held(self.claim("2025年末甲公司70.0万元、乙公司30.0万元，合计130.0万元", lines, (P2,)), parts + [self.read("130.0万元", "sum", "2025年末", role="total")])
+        self.assertFalse(ok)
+        self.assertIn("read as a sum", why)
+        balances = self.claim("2024年末余额130万元，2025年末余额100万元", [ref(c, P1), ref(c, P2)])
+        self.assertFalse(self.held(balances, [self.read("130万元", "sum", "2024年末", role="total"), self.read("100万元", "sum", "2025年末", role="total")])[0],
+                         "a balance is not a sum Python never made")
+
+    def test_a_change_is_computed_again_in_the_direction_written(self):
+        c, both = self.c, [ref(self.c, P1), ref(self.c, P2)]
+        balance = self.read("130.0万元", ref(c, P2), "2025年末")
+        for words in ("2025年末", "2024年末"):                        # the end of the change, or the words at its place (较2024年末增加)
+            self.assertTrue(self.held(self.claim("2025年末余额130.0万元，较2024年末增加30.0万元", both), [balance, self.read("30.0万元", "movement", words, role="change")])[0], words)
+        self.assertFalse(self.held(self.claim("2025年末余额130.0万元，较2024年末减少30.0万元", both), [balance, self.read("30.0万元", "movement", "2024年末", role="change")])[0])
+        self.assertFalse(self.held(self.claim("2025年末余额130.0万元，较2024年末增加40.0万元", both), [balance, self.read("40.0万元", "movement", "2025年末", role="change")])[0])
+        q = (P1, P2, "2026-06-30")
+        t = build([("甲", "detail", dict(zip(q, (1000000, 1300000, 1500000)))), ("Total", "total", dict(zip(q, (1000000, 1300000, 1500000))))], notes=[], periods=q)
+        three = {"account": t.account, "text": "2026年6月末余额150.0万元，较2025年末增加30.0万元", "periods": list(q), "cites": [ref(t, p) for p in q]}
+        self.assertFalse(cl.check_reading(three, [self.read("150.0万元", ref(t, q[2]), "2026年6月末"), self.read("30.0万元", "movement", "2025年末", role="change")], {t.account: t})[0],
+                         "30.0万元 is the change from 2024 to 2025, not the one the sentence names")
+
+    def test_a_negative_figure_is_not_a_positive_fact(self):
+        c = self.c
+        ok, why = self.held(self.claim("2025年末余额为-130.0万元", [ref(c, P2)], (P2,)), [self.read("-130.0万元", ref(c, P2), "2025年末")])
+        self.assertFalse(ok)
+        self.assertIn("negative", why)
+
+    def test_a_flow_is_written_under_the_period_it_covers(self):
+        q = (P1, P2)
+        s = build([("主营业务收入", "detail", dict(zip(q, (1000000, 1300000)))), ("Total", "total", dict(zip(q, (1000000, 1300000))))],
+                  notes=[], periods=q, account="营业收入", statement="IS", sheet="Rev")
+
+        def held(text, words):
+            claim = {"account": s.account, "kind": "amount", "text": text, "periods": [P2], "cites": [ref(s, P2)]}
+            return cl.check_reading(claim, [self.read("130.0万元", ref(s, P2), words)], {s.account: s})
+        self.assertTrue(held("2025年度营业收入为130.0万元", "2025年度")[0])
+        self.assertTrue(held("截至2025年12月31日止年度营业收入为130.0万元", "2025年12月31日")[0])
+        self.assertFalse(held("2025年12月31日营业收入为130.0万元", "2025年12月31日")[0], "a year's revenue at a balance date")
+
+
+class ReadingProvesEachRefusal(unittest.TestCase):
+    """docs/agentic-fdd/review/AUDIT.md P0 (2026-12-18): each refused reading below cleared its sentence before (the earlier ReadingHeldToItsPlace did
+    not cover them), each is next to a reading that must still clear. A reading is bound to its sentence, account and cited facts, and it clears a
+    refusal only by a proof of that refusal's kind (claims.PROOF_OF)."""
+
+    MISREAD = {"kind": "date", "year": 2024, "month": 12, "day": 31, "text": "2024年12月31日", "start": 0, "end": 0}
+
+    def setUp(self):
+        self.c = build(notes=[])                                     # 甲公司 60/70, 乙公司 40/30, 丙公司 0/30, total 100/130 (万元)
+
+    @staticmethod
+    def read(written, ref_, period, line="", role="balance", of=""):
+        return {"written": written, "ref": ref_, "under_period": period, "under_line": line, "role": role, "of": of}
+
+    def claim(self, text, cites, periods=(P2,), contract=None):
+        return {"account": (contract or self.c).account, "kind": "amount", "text": text, "periods": list(periods), "cites": list(cites)}
+
+    def judged(self, claim, figures, contract=None, **extra):
+        """The verdict after Python held the reading: bound to the claim, with what it read and what the cited facts said (a verdict without that
+        record clears nothing since the second review of 2026-12-18, ReadingProvesTheFigureItIsAbout)."""
+        contract = contract or self.c
+        held = dict({"verdict": "faithful", "by": "x", "why": "", "figures": figures, "of": cl.judgement_key(claim),
+                     "evidence": cl.reading_basis(claim, {contract.account: contract})}, **extra)
+        return cl.verify_claim(dict(claim, judged=held), {contract.account: contract})
+
+    def test_the_period_written_at_a_figure_is_read_and_read_whole(self):
+        total = ref(self.c, P2)
+        wrong_year = self.claim("2024年12月31日应收账款余额130.0万元", [total])
+        empty = [self.read("130.0万元", total, "")]
+        ok, why = cl.check_reading(wrong_year, empty, {self.c.account: self.c})
+        self.assertFalse(ok)
+        self.assertIn("names no period", why)
+        self.assertEqual(self.judged(wrong_year, empty)["verdict"], "failed", "an empty period is no reading of 2024年12月31日")
+        s = build([("主营业务收入", "detail", {P1: 1000000, P2: 1300000}), ("Total", "total", {P1: 1000000, P2: 1300000})], notes=[], account="营业收入",
+                  statement="IS", sheet="Rev")
+        at_date = self.claim("2025年12月31日营业收入为130万元", [ref(s, P2)], contract=s)
+        year_only = [self.read("130万元", ref(s, P2), "2025年")]
+        self.assertFalse(cl.check_reading(at_date, year_only, {s.account: s})[0], "'2025年' is a part of the date written, not its reading")
+        self.assertIn("FLOW_AS_BALANCE_DATE", codes(self.judged(at_date, year_only, contract=s)))
+        over_year = self.claim("2025年度营业收入为130万元", [ref(s, P2)], contract=s)
+        self.assertTrue(cl.check_reading(over_year, [self.read("130万元", ref(s, P2), "2025年度")], {s.account: s})[0])
+        right = self.claim("2025年12月31日应收账款余额130.0万元", [total])
+        with mock.patch.object(cl, "attached_period", return_value=self.MISREAD):    # the rules put the figure under 2024
+            self.assertIn("WRONG_PERIOD", codes(cl.verify_claim(right, {self.c.account: self.c})))
+            self.assertEqual(self.judged(right, [self.read("130.0万元", total, "2025年12月31日")])["verdict"], "verified")
+
+    def test_line_words_name_the_cited_line_and_no_other(self):
+        a, b = ref(self.c, P2, "甲公司"), ref(self.c, P2, "乙公司")
+        claim = self.claim("2025年末乙公司余额70万元", [a, b])
+        self.assertIn("WRONG_LINE", codes(cl.verify_claim(claim, {self.c.account: self.c})))
+        generic = [self.read("70万元", a, "2025年末", "公司")]
+        ok, why = cl.check_reading(claim, generic, {self.c.account: self.c})
+        self.assertFalse(ok)
+        self.assertIn("as closely as", why)
+        self.assertIn("WRONG_LINE", codes(self.judged(claim, generic)), "'公司' names 甲公司, 乙公司 and 丙公司 alike")
+        own = self.claim("2025年末乙公司余额30万元", [a, b])
+        self.assertTrue(cl.check_reading(own, [self.read("30万元", b, "2025年末", "乙公司")], {self.c.account: self.c})[0])
+
+    def test_a_figure_after_heji_is_the_sum_of_what_is_written_before_it_whatever_the_reader_calls_it(self):
+        c = self.c
+        a, b, d, total = ref(c, P2, "甲公司"), ref(c, P2, "乙公司"), ref(c, P2, "丙公司"), ref(c, P2)
+        wrong = self.claim("2025年末甲公司70万元、乙公司30万元，合计130万元", [a, b, total])
+        as_balance = [self.read("70万元", a, "2025年末", "甲公司", "part"), self.read("30万元", b, "2025年末", "乙公司", "part"),
+                      self.read("130万元", total, "2025年末", role="total")]
+        self.assertIn("SUM_STATED", codes(cl.verify_claim(wrong, {c.account: c})))
+        ok, why = cl.check_reading(wrong, as_balance, {c.account: c})
+        self.assertFalse(ok)
+        self.assertIn("written as the sum", why)
+        self.assertIn("SUM_STATED", codes(self.judged(wrong, as_balance)), "the balance it equals does not make 70 and 30 add up to 130")
+        # the rule counts the balance written first as one of the parts (260 against 130): a reading Python computes again clears that
+        right = self.claim("2025年末余额130万元，其中甲公司70万元、乙公司30万元、丙公司30万元，合计130万元", [a, b, d, total])
+        self.assertIn("SUM_STATED", codes(cl.verify_claim(right, {c.account: c})))
+        figures = [self.read("130万元", total, "2025年末"), self.read("70万元", a, "2025年末", "甲公司", "part"),
+                   self.read("30万元", b, "2025年末", "乙公司", "part"), self.read("30万元", d, "2025年末", "丙公司", "part"),
+                   self.read("130万元", total, "2025年末", role="total")]
+        self.assertTrue(cl.check_reading(right, figures, {c.account: c})[0])
+        self.assertEqual(self.judged(right, figures)["verdict"], "verified")
+
+    def test_a_change_is_read_as_a_change_not_as_the_balance_it_equals(self):
+        c, both = self.c, [ref(self.c, P1), ref(self.c, P2)]
+        wrong = self.claim("2025年末余额130万元，较2024年末增加100万元", both, (P1, P2))
+        as_balance = [self.read("130万元", ref(c, P2), "2025年末"), self.read("100万元", ref(c, P1), "2024年末")]
+        self.assertTrue(codes(cl.verify_claim(wrong, {c.account: c})) & cl.JUDGEABLE)
+        ok, why = cl.check_reading(wrong, as_balance, {c.account: c})
+        self.assertFalse(ok)
+        self.assertIn("written as a change", why)
+        self.assertNotIn(self.judged(wrong, as_balance)["verdict"], ("verified", "verified_inference"), "the change is 30万元, not the 2024 balance")
+        right = self.claim("2025年末余额130万元，较2024年末增加30万元", both, (P1, P2))
+        self.assertTrue(cl.check_reading(right, [self.read("130万元", ref(c, P2), "2025年末"), self.read("30万元", "movement", "2024年末", role="change")],
+                                         {c.account: c})[0])
+
+    def test_a_reading_is_bound_to_its_sentence_its_account_and_what_its_facts_say(self):
+        c, total = self.c, ref(self.c, P2)
+        claim = self.claim("2025年12月31日应收账款余额130.0万元", [total])
+        figures = [self.read("130.0万元", total, "2025年12月31日")]
+        held = cl.reading_basis(claim, {c.account: c})
+        with mock.patch.object(cl, "attached_period", return_value=self.MISREAD):
+            self.assertEqual(self.judged(claim, figures, evidence=held)["verdict"], "verified")
+            stale = dict(figures=figures, verdict="faithful", of=cl.judgement_key(dict(claim, text="2025年12月31日余额130.0万元")))
+            self.assertIn("WRONG_PERIOD", codes(cl.verify_claim(dict(claim, judged=stale), {c.account: c})), "a verdict for another sentence")
+            elsewhere = dict(stale, of=cl.judgement_key(dict(claim, account="其他应收款")))
+            self.assertIn("WRONG_PERIOD", codes(cl.verify_claim(dict(claim, judged=elsewhere), {c.account: c})), "a verdict for another account")
+            moved = build(notes=[])
+            next(f for f in moved.facts if f["ref"] == total)["row"] = 99          # the same ref, read again from another row
+            self.assertNotEqual(cl.reading_basis(claim, {moved.account: moved}), held)
+            self.assertIn("WRONG_PERIOD", codes(self.judged(claim, figures, contract=moved, evidence=held)),
+                          "the facts it was held against say something else now")
+
+    def test_each_refusal_is_cleared_only_by_a_proof_of_its_own_kind(self):
+        c, total = self.c, ref(self.c, P2)
+        claim = self.claim("2025年12月31日乙公司等应收账款余额130.0万元", [total])
+        figures = [self.read("130.0万元", total, "2025年12月31日")]
+        with mock.patch.object(cl, "attached_period", return_value=self.MISREAD):
+            self.assertEqual(codes(cl.verify_claim(claim, {c.account: c})), {"WRONG_PERIOD", "LINE_NOT_CITED"})
+            after = self.judged(claim, figures)
+            ok, why = cl.check_reading(claim, figures, {c.account: c})
+        self.assertEqual(codes(after), {"LINE_NOT_CITED"}, "the period is proven at its place; nothing in the reading cites 乙公司")
+        self.assertIn("BINDING_JUDGED", {f["code"] for f in after["findings"]})
+        self.assertFalse(ok)
+        self.assertIn("LINE_NOT_CITED", why)
+
+
+class ReadingProvesTheFigureItIsAbout(unittest.TestCase):
+    """The second review of 2026-12-18 (P0): a reading proved its kinds for the whole sentence, so a reading of the amounts alone cleared a refusal of a
+    percentage written beside them (a share put on 乙公司, or under 2024年末), and a change read under the period it starts from cleared
+    MOVEMENT_END_UNSTATED though the period it ends in is written nowhere. A verdict with no record of what its facts said still cleared, and that record
+    left out what a ratio divides by. Each refusal below cleared before; each is next to a reading that must still clear."""
+
+    MISREAD = ReadingProvesEachRefusal.MISREAD
+    read = staticmethod(ReadingProvesEachRefusal.read)
+
+    def setUp(self):
+        self.c = build(notes=[])                                     # 甲公司 60/70, 乙公司 40/30, 丙公司 0/30, total 100/130 (万元)
+
+    def claim(self, text, cites, periods=(P2,), contract=None):
+        return {"account": (contract or self.c).account, "kind": "amount", "text": text, "periods": list(periods), "cites": list(cites)}
+
+    def judged(self, claim, figures, contract=None, **extra):
+        return ReadingProvesEachRefusal.judged(self, claim, figures, contract, **extra)
+
+    def test_a_reading_of_the_amounts_clears_nothing_said_of_a_percentage(self):
+        c, total = self.c, ref(self.c, P2)
+        s1, s2, o2 = (cl.derive_share(c, line, p)["ref"] for line, p in (("甲公司", P1), ("甲公司", P2), ("乙公司", P2)))
+        figures = [self.read("130万元", total, "2025年末")]
+        right = self.claim("2025年末应收账款余额130万元，甲公司占比53.8%", [total, s2])
+        self.assertEqual(cl.verify_claim(right, {c.account: c})["verdict"], "verified")
+        self.assertEqual(self.judged(right, figures)["verdict"], "verified")
+        on_another_line = self.claim("2025年末应收账款余额130万元，乙公司占比53.8%", [total, s2, o2])
+        under_another_year = self.claim("2025年末应收账款余额130万元，2024年末甲公司占比53.8%", [total, s1, s2], (P1, P2))
+        for claim, code in ((on_another_line, "WRONG_LINE"), (under_another_year, "WRONG_PERIOD")):
+            self.assertIn(code, codes(cl.verify_claim(claim, {c.account: c})))
+            self.assertIn(code, codes(self.judged(claim, figures)), f"{claim['text']}: a reading of 130万元 says nothing of 53.8%")
+            ok, why = cl.check_reading(claim, figures, {c.account: c})
+            self.assertFalse(ok, claim["text"])
+            self.assertIn(code, why)
+        real = cl.attached_period
+
+        def misread_the_amount(text, start, end, mentions):
+            return self.MISREAD if text[start:end].startswith("130") else real(text, start, end, mentions)
+        with mock.patch.object(cl, "attached_period", side_effect=misread_the_amount):  # the rules put 130万元, and only it, under 2024
+            self.assertIn("WRONG_PERIOD", codes(cl.verify_claim(right, {c.account: c})))
+            self.assertEqual(self.judged(right, figures)["verdict"], "verified", "the amount's own refusal is still cleared by its reading")
+
+    def test_a_change_is_cleared_only_where_the_sentence_names_the_period_it_ends_in(self):
+        p0 = "2023-12-31"
+        rows = [("甲公司", "detail", {p0: 1000000, P1: 862000, P2: 929000}), ("Total", "total", {p0: 1000000, P1: 862000, P2: 929000})]
+        m = build(rows=rows, periods=(p0, P1, P2), notes=[])
+        cl.standard_derived(m)
+        d1 = next(d["ref"] for d in m.derived if d.get("kind") == cl.KIND_MOVEMENT and d["periods"] == [p0, P1])
+        unstated = dict(self.claim("较2023年12月31日减少13.8万元", [d1, ref(m, p0), ref(m, P1)], (p0, P1), contract=m), kind="movement")
+        self.assertIn("MOVEMENT_END_UNSTATED", codes(cl.verify_claim(unstated, {m.account: m})))
+        for figures in ([self.read("13.8万元", "movement", "2023年12月31日", role="change")], [self.read("13.8万元", d1, "2023年12月31日", role="change")]):
+            self.assertIn("MOVEMENT_END_UNSTATED", codes(self.judged(unstated, figures, contract=m)),
+                          f"read as {figures[0]['ref']}: the change ends in 2024, written nowhere, and a reader takes it as the change to 2025")
+            self.assertFalse(cl.check_reading(unstated, figures, {m.account: m})[0], figures[0]["ref"])
+        named = dict(unstated, text="2024年12月31日较2023年12月31日减少13.8万元")
+        self.assertEqual(cl.verify_claim(named, {m.account: m})["verdict"], "verified")
+        for words in ("2024年12月31日", "2023年12月31日"):
+            ok, why = cl.check_reading(named, [self.read("13.8万元", "movement", words, role="change")], {m.account: m})
+            self.assertTrue(ok, f"{words}: {why}")
+
+    def test_a_verdict_with_no_record_of_what_its_facts_said_clears_nothing(self):
+        c, total = self.c, ref(self.c, P2)
+        claim = self.claim("2025年12月31日应收账款余额130.0万元", [total])
+        figures = [self.read("130.0万元", total, "2025年12月31日")]
+        bare = {"verdict": "faithful", "by": "x", "why": "", "figures": figures, "of": cl.judgement_key(claim)}
+        with mock.patch.object(cl, "attached_period", return_value=self.MISREAD):    # the rules put the figure under 2024
+            self.assertEqual(self.judged(claim, figures)["verdict"], "verified")
+            self.assertIn("WRONG_PERIOD", codes(cl.verify_claim(dict(claim, judged=bare), {c.account: c})), "no evidence at all")
+            for evidence in (None, ""):
+                self.assertIn("WRONG_PERIOD", codes(self.judged(claim, figures, evidence=evidence)), repr(evidence))
+
+    def test_what_a_ratio_divides_by_is_part_of_what_its_reading_was_held_against(self):
+        c = self.c
+        a, s2 = ref(c, P2, "甲公司"), cl.derive_share(c, "甲公司", P2)
+        claim = self.claim("2025年12月31日甲公司余额70.0万元", [a, s2["ref"]])
+        figures = [self.read("70.0万元", a, "2025年12月31日", "甲公司")]
+        held = cl.reading_basis(claim, {c.account: c})
+        rows = [("丙公司", "detail", {P1: 0, P2: 500000}) if r[0] == "丙公司" else ("Total", "total", {P1: 1000000, P2: 1500000}) if r[1] == "total" else r
+                for r in ROWS]
+        moved = build(rows, notes=[])
+        share = cl.derive_share(moved, "甲公司", P2)
+        self.assertEqual((share["ref"], share["value"]), (s2["ref"], s2["value"]), "the same ref and the same 70万元 over another total")
+        self.assertNotEqual(cl.reading_basis(claim, {moved.account: moved}), held, "70 over 150 is not 70 over 130")
+        with mock.patch.object(cl, "attached_period", return_value=self.MISREAD):
+            self.assertEqual(self.judged(claim, figures, evidence=held)["verdict"], "verified")
+            self.assertIn("WRONG_PERIOD", codes(self.judged(claim, figures, contract=moved, evidence=held)))
+
+    def test_every_refusal_a_reading_may_clear_says_what_it_is_about(self):
+        """A refusal raised with no `at` is cleared by a proof about the whole sentence, the hole this class closes. Only FLOW_AS_BALANCE_DATE is about
+        the sentence (a date written against a flow word, whatever figure follows). A new refusal of a JUDGEABLE code says what it is about, or this fails."""
+        import ast
+        tree = ast.parse(Path(cl.__file__).read_text(encoding="utf-8"))
+        sites = [(node.lineno, node.args[0].value, {k.arg for k in node.keywords}) for node in ast.walk(tree)
+                 if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("fail", "review") and node.args
+                 and isinstance(node.args[0], ast.Constant) and node.args[0].value in cl.JUDGEABLE]
+        self.assertGreaterEqual(len(sites), 16)
+        self.assertEqual([(line, code) for line, code, kw in sites if "at" not in kw and code != "FLOW_AS_BALANCE_DATE"], [])
 
 
 class NestedDetail(unittest.TestCase):
@@ -2778,13 +3110,15 @@ class Grade20261210(unittest.TestCase):
     """agent.harness "grade" (the owner, 2026-12-10): orange is a sentence the workbook does not support, red is one a fact of the workbook contradicts."""
 
     @staticmethod
-    def legacy(code, *, judged=None, grade=True, grade_of=None, dim="amounts"):
+    def legacy(code, *, judged=None, grade=True, grade_of=None, dim="amounts", bound=True):
         finding = {"code": code, "dimension": dim, "severity": "failed", "message": "m"}
         if grade_of is not None:
             finding["grade"] = grade_of
         claim = {"text": "营业收入为100万元。", "id": "c1"}
         if judged:
-            claim["judged"] = {"verdict": judged}
+            # a verdict Python wrote is bound to its sentence and account (cl.judgement_key, as grading.apply binds it); bound=False is one a model or an
+            # old session wrote
+            claim["judged"] = {"verdict": judged, **({"of": cl.judgement_key(claim, "营业收入")} if bound else {})}
         outcome = {"verdicts": [{"verdict": "failed", "claim_id": "c1", "findings": [finding]}], "ok": False}
         return cl.to_legacy_result("营业收入", [claim], outcome, grade=grade)["agent_4_validation"]["clause_reviews"][0]["category"]
 
@@ -2813,6 +3147,16 @@ class Grade20261210(unittest.TestCase):
         self.assertEqual(self.legacy("AMOUNT_UNMATCHED", judged=cl.JUDGED_CONTRADICTS), "hallucination")
         self.assertEqual(self.legacy("SIGN_ERROR", judged=cl.JUDGED_NOT_CONTRADICTED), "reasoning")
         self.assertEqual(self.legacy("SIGN_ERROR", judged=cl.JUDGED_NOT_CONTRADICTED, grade=False), "hallucination", "off, nothing changes")
+
+    def test_a_verdict_python_did_not_bind_to_the_sentence_lowers_nothing(self):
+        """2026-12-18 (docs/agentic-fdd/PLAN.md B): `judged` came from the claim JSON, so a model's own validate_candidate call or chat answer could carry
+        not_contradicted and turn a contradicted figure orange. Only a verdict Python bound to these words, periods and citations lowers red."""
+        self.assertEqual(self.legacy("SIGN_ERROR", judged=cl.JUDGED_NOT_CONTRADICTED, bound=False), "hallucination")
+        self.assertEqual(self.legacy("AMOUNT_UNMATCHED", judged=cl.JUDGED_CONTRADICTS, bound=False), "hallucination", "a verdict that only raises needs no binding")
+        claim = {"text": "营业收入为100万元。", "id": "c1", "cites": ["F1"]}
+        moved = dict(claim, cites=["F2"])
+        self.assertNotEqual(cl.judgement_key(claim), cl.judgement_key(moved), "a verdict on one citation is not a verdict on another")
+        self.assertEqual(cl.judgement_key(claim), cl.judgement_key(dict(claim, text="营业收入为 100万元。")), "spaces are not words")
 
     def test_the_real_verifier_grades_what_it_finds(self):
         rows = [("营业收入", "detail", {P1: 1_000_000, P2: 2_000_000}), ("Total", "total", {P1: 1_000_000, P2: 2_000_000})]
