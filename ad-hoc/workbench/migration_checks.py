@@ -120,6 +120,7 @@ SUITES = [
     "test_nav_qoe_auto",         # agent.nav_qoe_research: a page with an item that has no reason is asked for the reasons alone, the agent looks in the workbook first and the reason it finds reaches the deck
     "test_nav_qoe_research",     # the search for the reasons holds up: a draft that looked nowhere, evidence kept across a second write and a reopened session, the sidecar, the leads of an amount and the cells traced for an item
     "test_adaptive_research",    # agent.adaptive_research: through run_book, a scripted writer that reads what its last lookup came to before choosing the next; an account and the QoE page, budget, refusals, data that reads as an order, reopened session
+    "test_swap_survival",        # the third review's measurement: of the sentences the unit tests verify, how many still pass with two amounts exchanged; printed, and no worse than 7490578
     "test_nav_qoe_step",         # the review's NAV & QoE step (AppTest): the tables, the tick, the button that starts the agent in the background
     "test_pages_compare",        # the QoE and NAV pages held against the team's own report (fdd_agent.py pages --original): figures compared after unit conversion, the report's pages found by title, coverage, the command
     "test_workspace_flows",      # real workbook + archived run named by FDD_FLOW_WORKBOOK / FDD_FLOW_BASE_RUN; skipped without them
@@ -246,6 +247,8 @@ def run_suite(name: str, module=None, shard=None, plan=None) -> dict:
         "failed_ids": failed,
         "seconds": round(time.perf_counter() - started, 2),
         "unit_seconds": {k: round(v, 2) for k, v in result.unit_seconds.items()},
+        # a measurement the gate prints (test_swap_survival: the review's exchange rates, 2026-12-20); a suite's output otherwise goes to its log
+        "notes": [str(n)[:400] for n in getattr(module, "GATE_NOTES", None) or []],
     }
 
 
@@ -372,7 +375,7 @@ def merge_reports(name: str, parts: list) -> dict:
     return {"suite": name, "status": status, "tests": tests, "skipped": sum(p.get("skipped", 0) for p in parts),
             "failures": [f for p in parts for f in p["failures"]], "errors": [e for p in parts for e in p["errors"]],
             "failed_ids": [i for p in parts for i in p.get("failed_ids", [])], "seconds": round(sum(p["seconds"] for p in parts), 2),
-            "unit_seconds": units, "shards": len(parts)}
+            "unit_seconds": units, "shards": len(parts), "notes": [n for p in parts for n in p.get("notes") or []]}
 
 
 def merge_snapshots(snapshots: list) -> dict:
@@ -600,6 +603,8 @@ def main() -> int:
         skipped = f"  ({r['skipped']} SKIPPED: needs material this machine run did not name)" if r.get("skipped") else ""
         cut = f"  in {r['shards']} processes" if r.get("shards") else ""
         print(f"{mark} {r['suite']:34s} {r['tests']:3d} test(s)  {r['seconds']:6.2f}s{cut}{skipped}")
+        for note in r.get("notes") or []:
+            print(f"       {note}")
         for item in r["failures"] + r["errors"]:
             print(f"       x {item['test']}: {item['message']}")
     for name in flaky:

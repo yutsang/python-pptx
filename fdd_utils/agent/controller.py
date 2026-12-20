@@ -848,6 +848,21 @@ def required_figures(refs: List[str], view: Dict[str, Any], chinese: bool = True
     return "; ".join(out)
 
 
+def ref_key(session: Any, account: str, owner: str, ref: str) -> str:
+    """How a ref is written in a write's research record (new_refs, cited): bare when it is the account's own, `account:ref` when another account's. Refs are numbered per account, so
+    another account's F11 and this one's are two refs (the third review of 7490578, 2026-12-20, P1)."""
+    return str(ref) if owner == account else f"{owner}:{ref}"
+
+
+def cited_key(session: Any, account: str, ref: str) -> str:
+    """The research record's key (ref_key) of a ref a claim of `account` cites: the account's own when it has the ref, else the first other account that has it, as the verifier
+    reads a cited ref (claims._lookup)."""
+    contracts = getattr(session, "contracts", None) or {}
+    has = lambda c: c is not None and (c.fact(ref) is not None or c.note(ref) is not None)          # noqa: E731
+    owner = account if has(contracts.get(account)) else next((a for a, c in contracts.items() if has(c)), account)
+    return ref_key(session, account, owner, ref)
+
+
 def account_research_record(session: Any, accounts: Any) -> Dict[str, Any]:
     """{account: what its writer looked up and how the write ended} for the delivery's sidecar (`.delivery.json`, key account_research): agent.adaptive_research only, and only
     what was found at this reading of the workbook. Beside the findings; it never moves the deck's status. {} when nothing was kept (the switch off).
@@ -865,7 +880,8 @@ def account_research_record(session: Any, accounts: Any) -> Dict[str, Any]:
         own = dict(getattr(draft, "research", None) or {})
         if own.get("version") == version and own.get("claims_digest") and own.get("claims_digest") == getattr(draft, "claims_digest", None):
             new = set(own.get("new_refs") or [])
-            own["cited"] = sorted({r for c in draft.claims for r in list(c.get("cites") or []) + list(c.get("cause_cites") or []) if r in new})
+            own["cited"] = sorted({k for c in draft.claims for r in list(c.get("cites") or []) + list(c.get("cause_cites") or [])
+                                   for k in [cited_key(session, a, r)] if k in new})
             out[a] = {k: v for k, v in own.items() if k not in ("version", "claims_digest")}
         else:
             out[a] = {"lookups": [], "new_refs": [], "cited": [], "open": [], "stop": "", "unconfirmed": True,
@@ -1467,6 +1483,9 @@ class AgentController:
                 flags.append({"kind": "note_wording_unchecked", "claim": n, "text": str(v.get("text"))[:160]})
             if "DETAIL_NESTING_UNKNOWN" in codes:
                 flags.append({"kind": "detail_caveat", "claim": n, "text": str(v.get("text"))[:160]})
+            if "READ_BY_SECOND_MODEL" in codes:
+                # verified because a second model's reading cleared its refusals: a person reads it (the third review of 2026-12-20, decision B)
+                flags.append({"kind": "read_by_second_model", "claim": n, "text": str(v.get("text"))[:160]})
         for p, perm in (view.get("permissions") or {}).items():
             if not perm.get("describe_total", True) or (view.get("checks") or {}).get(p, {}).get("total_vs_financials") == "mismatch":
                 flags.append({"kind": "basis_caveat", "period": p, "text": "tab and Financials differ in this period"})
@@ -2759,6 +2778,28 @@ class AgentController:
         walk(view or {}, 0)
         return found
 
+    def _returned(self, account: str, args: Dict[str, Any], data: Any) -> set:
+        """{(account, ref)} of the refs (F, D, N) a tool's result returned, each under the account the result says it is of: the nearest 'account' above it in the result, else the
+        account the lookup was asked for, else the write's own (the third review of 7490578, 2026-12-20, P1: refs are numbered per account)."""
+        found: set = set()
+        resolve = lambda a: (self.session.resolve_account(str(a)) or str(a)) if a else ""              # noqa: E731
+
+        def walk(x: Any, owner: str, depth: int) -> None:
+            if depth > 8:
+                return
+            if isinstance(x, dict):
+                owner = resolve(x.get("account")) or owner if isinstance(x.get("account"), str) else owner
+                for r in [x.get("ref")] + (x.get("refs") if isinstance(x.get("refs"), list) else []):
+                    if isinstance(r, str) and r[:1] in ("F", "D", "N") and r[1:].isdigit():
+                        found.add((owner, r))
+                for v in x.values():
+                    walk(v, owner, depth + 1)
+            elif isinstance(x, list):
+                for v in x[:400]:
+                    walk(v, owner, depth + 1)
+        walk(data, resolve(args.get("account")) or account, 0)
+        return found
+
     def _filed_refs(self, account: str) -> set:
         """The refs of what the account's contract holds (facts, derived figures, notes): what one lookup filed is what this holds after it ran and did not before."""
         contract = (getattr(self.session, "contracts", None) or {}).get(account)
@@ -2805,7 +2846,7 @@ class AgentController:
         mine = candidate if candidate is not None and candidate is not before else None
         claims = list(getattr(mine, "claims", None) or [])
         new = [r for st in run.steps for r in st.get("new_refs") or []]
-        cited = sorted({r for c in claims for r in list(c.get("cites") or []) + list(c.get("cause_cites") or []) if r in new})
+        cited = sorted({k for c in claims for r in list(c.get("cites") or []) + list(c.get("cause_cites") or []) for k in [cited_key(self.session, account, r)] if k in new})
         open_ = [str(f.get("text") or "")[:160] for f in (getattr(mine, "flags", None) or []) if f.get("kind") in ("unresolved", "source_gap", "research_open")]
         steps = [f"{t['tool']}({t['args']}) -> {t['outcome']}" + (f" [{t['detail']}]" if t.get("detail") else "") + (" (Python)" if t.get("by") == "python" else "")
                  for t in self._lookup_trail]
@@ -2846,6 +2887,9 @@ class AgentController:
             reserved = [k for k in ("action", "tool") if k in clean]
             if reserved:
                 return "hands", clean, ("RESERVED_ARGUMENT", f"'{reserved[0]}' is not an argument of {name}: the request's 'tool' names what runs. Ask for another tool by its own name")
+            unknown = IQ.unknown_args(name, clean)
+            if unknown:                                       # dropped without a word until the third review of 7490578 (2026-12-20, P1): see inquiry.unknown_args
+                return "hands", clean, ("BAD_ARGS", f"{name} takes no {', '.join(unknown)}; it takes {', '.join(IQ._HAND_ARGS.get(name, ())) or 'nothing'}. Ask again without it")
             op = IQ._args_for(name, clean, IQ.line_name(self.session, account))
             if name == "bind" and clean.get("role"):
                 op["role"] = clean["role"]                    # run_action refuses a headline from what was asked
@@ -2901,8 +2945,9 @@ class AgentController:
                 self._look_turns += 1
             before = self._shown_refs(self._view) if adaptive else set()
             looked: List[Dict[str, Any]] = []
-            made: Dict[int, set] = {}            # what each lookup that ran filed or returned, by its place in `looked`
+            made: Dict[int, set] = {}            # what each lookup that ran filed or returned, by its place in `looked`: (account, ref)
             pre: set = set()
+            sources: List[Tuple[int, int, Dict[str, Any], str]] = []          # the places this reply names: (its place in `looked`, in the research log, args, as shown)
             for item in look:
                 if not isinstance(item, dict):
                     continue
@@ -2930,17 +2975,14 @@ class AgentController:
                     looked.append({"tool": name, "ok": False, "error": refusal[0], "args": shown, "detail": refusal[1][:120], **({"outcome": "refused"} if adaptive else {})})
                     continue
                 if route == "source":
-                    # a page's writer names where an item's amount comes from; Python reads the cell and decides (nav_qoe.propose_source, confirm_leads)
-                    from . import nav_qoe as NQ
-                    pre = self._filed_refs(account)
-                    got = NQ.propose_source(self.session, account, str(args.get("item") or ""), str(args.get("where") or ""))
+                    # a page's writer names where an item's amount comes from; Python reads the cell and decides (nav_qoe.propose_sources, confirm_leads). The places of one
+                    # reply are judged together once its other lookups have run (below); each is answered in the place it was asked. One at a time until the third review of
+                    # 7490578 (2026-12-20, P0-6): of two items naming one cell, the first kept it
                     shown = f"item={str(args.get('item') or '')[:40]}, where={str(args.get('where') or '')[:40]}"
-                    self._research_log.append(f"- source({shown}): " + str(got.get("text") or "")[:RESEARCH_RESULT_CHARS])
                     self.transcript.append({"tool": "source", "args": args, "by": "writer_hands"})
-                    looked.append({"tool": "source", "ok": bool(got.get("ok")), "hands": True, "args": shown, "outcome": got.get("outcome") or "",
-                                   **({"error": got.get("code")} if not got.get("ok") else {}), **({"refs": got["refs"]} if got.get("refs") else {}),
-                                   "detail": str(got.get("why") or "")[:120]})
-                    made[len(looked) - 1] = (self._filed_refs(account) - pre) | set(got.get("refs") or [])
+                    looked.append({"tool": "source"})
+                    self._research_log.append("")
+                    sources.append((len(looked) - 1, len(self._research_log) - 1, args, shown))
                     continue
                 if route == "hands":
                     # the survey's hands (agent.research_hands): the same code the inquiry runs; a refusal is a result the writer reads. The tool's name comes last: an
@@ -2957,7 +2999,7 @@ class AgentController:
                                      **({"hits": info["hits"]} if "hits" in info else {}), **({"refs": info["refs"]} if info.get("refs") else {}),
                                      **({"cut_short": True} if info.get("cut_short") else {}))
                     looked.append(entry)
-                    made[len(looked) - 1] = (self._filed_refs(account) - pre) | set((info or {}).get("refs") or [])
+                    made[len(looked) - 1] = {(account, r) for r in (self._filed_refs(account) - pre) | set((info or {}).get("refs") or [])}
                     continue
                 if route != "lookup":
                     self._research_log.append(f"- {name or '(no tool)'}: not a lookup you may ask for ({', '.join(RESEARCH_TOOLS + (IQ.HANDS if self._hands_of(account) else ()))})")
@@ -2980,7 +3022,16 @@ class AgentController:
                     err = result.error or {}
                     self._research_log.append(f"- {name}({shown}): refused, {err.get('code')}: {str(err.get('message'))[:200]}")
                     looked.append({"tool": name, "ok": False, "error": err.get("code"), "args": shown[:90], **({"outcome": "refused"} if adaptive else {})})
-                made[len(looked) - 1] = (self._filed_refs(account) - pre) | set(result.basis or [])
+                made[len(looked) - 1] = {(account, r) for r in self._filed_refs(account) - pre} | (self._returned(account, args, result.data) if result.ok else set())
+            if sources:
+                from . import nav_qoe as NQ
+                answers = NQ.propose_sources(self.session, account, [(str(a.get("item") or ""), str(a.get("where") or "")) for _n, _l, a, _s in sources])
+                for (n, line, _args, shown), got in zip(sources, answers):
+                    self._research_log[line] = f"- source({shown}): " + str(got.get("text") or "")[:RESEARCH_RESULT_CHARS]
+                    looked[n] = {"tool": "source", "ok": bool(got.get("ok")), "hands": True, "args": shown, "outcome": got.get("outcome") or "",
+                                 **({"error": got.get("code")} if not got.get("ok") else {}), **({"refs": got["refs"]} if got.get("refs") else {}),
+                                 "detail": str(got.get("why") or "")[:120]}
+                    made[n] = {(account, r) for r in got.get("refs") or []}
             for asked_item, entry in zip([i for i in look if isinstance(i, dict)], looked):
                 if seeded and asked_item.get("item"):                           # a lookup Python ran for an item says which (_demand_a_look); a writer's says none
                     entry["item"], entry["seeded"] = str(asked_item["item"]), True
@@ -2990,18 +3041,20 @@ class AgentController:
             if fresh is not None:
                 self._view = fresh
             if adaptive:
-                # what each lookup made citable is what it filed or returned that the evidence now shows and did not before, said of that lookup (the first to bring it), and
-                # the reply's new refs are those. Until the second review of 2026-12-18 (P1) it was every ref-like word the evidence's text gained, said of the last lookup
-                order = lambda r: (r[0], int(r[1:]))                       # noqa: E731
-                new, said = self._shown_refs(self._view) - before, set()
+                # what each lookup made citable is what it filed or returned, by account and ref, that the evidence did not show before the reply, said of that lookup (the first to
+                # bring it), and the reply's new refs are those. Until the second review of 2026-12-18 (P1) it was every ref-like word the evidence's text gained, said of the last
+                # lookup; until the third review of 7490578 (2026-12-20, P1) only what the evidence SHOWED after the reply, so a page of lines past the view's limit, which it still
+                # does not show, was never new, and another account's F11 was this one's
+                order = lambda k: (k[0] != account, k[0], k[1][0], int(k[1][1:]))            # noqa: E731
+                shown_before, said = {(account, r) for r in before}, set()
                 for n, entry in enumerate(looked):
-                    mine = sorted((made.get(n) or set()) & new - said, key=order)
+                    mine = sorted((made.get(n) or set()) - shown_before - said, key=order)
                     said |= set(mine)
                     detail = entry.get("detail") or (f"{entry['hits']} hit(s)" if entry.get("hits") else "") or (f"refs {', '.join(entry['refs'][:4])}" if entry.get("refs") else "")
                     if mine:
-                        detail = (detail + "; " if detail else "") + "now citable: " + ", ".join(mine[:6])
+                        detail = (detail + "; " if detail else "") + "now citable: " + ", ".join(ref_key(self.session, account, *k) for k in mine[:6])
                     self._trail(dict(entry, detail=detail or (entry.get("error") or "")), by="python" if entry.get("seeded") else "writer")
-                record["new_refs"] = sorted(said, key=order)
+                record["new_refs"] = [ref_key(self.session, account, *k) for k in sorted(said, key=order)]
                 if looked and all(e.get("outcome") in ("repeat", "no_budget") for e in looked):
                     # nothing was looked up that had not been: asking again brings nothing new, so the lookups end and the writer writes from what it has
                     self._lookups_left = 0

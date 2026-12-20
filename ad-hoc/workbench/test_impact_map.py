@@ -264,6 +264,17 @@ class Sharding(unittest.TestCase):
         self.assertEqual(keys, ["Broken.test_d", "Fixture", "Quick.test_c", "Slow.test_a", "Slow.test_b"],
                          "a test with no fixture is a unit, a class with a setUpClass is one unit whole")
 
+    def test_a_line_a_suite_leaves_for_the_gate_is_in_its_report_whatever_shard_wrote_it(self):
+        """test_swap_survival's rates (2026-12-20): what a suite prints goes to its log, so a measurement the gate shows is left in GATE_NOTES."""
+        module = self.module()
+        module.GATE_NOTES = ["swap survival: 1 of 9"]
+        one = self.mc.run_suite("shard_probe", module)
+        self.assertEqual(one["notes"], ["swap survival: 1 of 9"])
+        parts = [dict(one, notes=["a"]), dict(one, notes=[]), dict(one, notes=["b"])]
+        self.assertEqual(self.mc.merge_reports("shard_probe", parts)["notes"], ["a", "b"])
+        del module.GATE_NOTES
+        self.assertEqual(self.mc.run_suite("shard_probe", module)["notes"], [])
+
     def test_a_class_with_a_fixture_is_never_cut(self):
         units = self.mc.shard_units(unittest.defaultTestLoader.loadTestsFromModule(self.module()))
         by_key = {k.split("<locals>.")[-1]: n for k, _, n in units}

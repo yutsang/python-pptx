@@ -197,7 +197,7 @@ def review_findings(session: SourceSession, accounts: Iterable[str]) -> List[Fin
             out.append(Finding("REVIEW_PENDING", "review", f"a review of this paragraph's meaning was due and did not happen: {str(review.get('why') or '')[:160]}", account))
         flags = [f for f in ((candidate.flags if candidate is not None else []) or [])
                  if f.get("kind") in ("deferred_note", "cause_not_proven", "note_wording_unchecked", "lead_left_to_person", "open_fix",
-                                      "review_objection", "review_missing", "period_label_suspect")]
+                                      "review_objection", "review_missing", "period_label_suspect", "read_by_second_model")]
         gaps = [f for f in ((candidate.flags if candidate is not None else []) or []) if f.get("kind") in ("source_gap", "research_open")]
         if gaps:
             # what the workbook does not say is not an error in the paragraph; the person checking it needs to know the paragraph is

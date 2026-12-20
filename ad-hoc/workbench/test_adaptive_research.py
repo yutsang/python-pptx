@@ -531,6 +531,55 @@ class ALookupAsItRuns(Offline):
             self.assertNotIn(fake, said, "a ref quoted in a remark's text is no ref")
         self.assertEqual(work.source.account_research[ACCOUNT]["new_refs"], filed)
 
+    def test_what_a_lookup_returned_is_new_by_account_and_ref_and_a_page_of_lines_not_shown_counts(self):
+        """The third review of 7490578 (2026-12-20, P1): what a lookup made citable was what the evidence SHOWED after it and not before, so the lines get_account_components
+        returns past the view's limit (still not shown after) were never new, and a draft citing one said it cited nothing the lookups found. And refs are numbered per account, so
+        another account's F11 and this one's were one ref. It is now what each call returned, by (account, ref), less what the evidence showed before the reply."""
+        from fdd_utils.ai import claims as cl
+        own = account_work(lambda *a: {}, {"agent": dict(ADAPTIVE)}).source.contracts[ACCOUNT]
+        second = next(f["ref"] for f in own.facts if f.get("line") == "乙公司" and f["period"] == P2)
+        hidden = sorted((f["ref"] for f in own.facts if f.get("line") in ("乙公司", "丙公司")), key=lambda r: int(r[1:]))
+
+        def fn(view, user, n):
+            if n == 1:
+                return {"look": [{"tool": "get_account_components", "args": {"account": OTHER}}, {"tool": "get_account_components", "args": {}}]}
+            return {"draft": {"claims": [{"kind": "amount", "periods": [P2], "cites": [second], "text": "2025年12月31日乙公司余额30.0万元"}], "unresolved": []}}
+        with mock.patch.object(cl.evidence_view, "__kwdefaults__", dict(cl.evidence_view.__kwdefaults__, max_lines=1, min_lines=1)):     # 甲公司 shown, 乙 and 丙 left out
+            result, work, mine = self.run_account(fn)
+        record = work.source.account_research[ACCOUNT]
+        self.assertEqual([r for r in record["new_refs"] if ":" not in r], hidden, "this account's lines the evidence did not show, and not 甲公司's, which it did")
+        self.assertTrue(record["new_refs"][len(hidden):] and all(r.startswith(f"{OTHER}:F") for r in record["new_refs"][len(hidden):]), record["new_refs"])
+        self.assertEqual(record["cited"], [second], "the draft cites one of them")
+        lookups = record["lookups"]
+        self.assertIn(f"now citable: {OTHER}:F", lookups[0]["detail"], "the other account's refs are said with their account")
+        self.assertIn("now citable: " + ", ".join(hidden), lookups[1]["detail"])
+        self.assertEqual(C.account_research_record(work.source, [ACCOUNT])[ACCOUNT]["cited"], [second], "and the sidecar reads it again from the draft the same way")
+
+    def test_an_argument_a_hand_does_not_take_is_refused_and_not_dropped(self):
+        """The third review of 7490578 (2026-12-20, P1): the hands kept the arguments a hand takes and dropped the rest without a word, so grep with include_financials and read with
+        max_cells ran as if neither had been asked. 'why', which the brief asks a bind for, is a comment on any hand."""
+        from fdd_utils.agent import inquiry as IQ
+        work = account_work(lambda *a: {}, {"agent": dict(ADAPTIVE, research_hands=True)})
+        for action, word in (({"action": "grep", "query": "免租期", "include_financials": True}, "include_financials"), ({"action": "read", "sheet": "AR", "row": 9, "max_cells": 400}, "max_cells"),
+                             ({"action": "search_notes", "query": "免租期", "deep": True}, "deep")):
+            info = {}
+            with mock.patch.object(T, "call_tool", wraps=T.call_tool) as called:
+                text = IQ.run_action(work.source, ACCOUNT, action, "", [], out=info)
+            self.assertEqual((info.get("outcome"), info.get("code")), ("refused", "BAD_ARGS"), text)
+            self.assertIn(word, text)
+            self.assertEqual(called.call_count, 0, "nothing ran")
+        info = {}
+        IQ.run_action(work.source, ACCOUNT, {"action": "grep", "query": "免租期", "why": "the cause of the rise"}, "", [], out=info)
+        self.assertNotEqual(info.get("outcome"), "refused")
+
+        def fn(view, user, n):
+            return {"look": [{"tool": "grep", "args": {"query": "免租期", "include_financials": True}}]} if n == 1 else self.draft_now(view)
+        result, work, mine = self.run_account(fn, agent=dict(ADAPTIVE, research_hands=True))
+        lookups = work.source.account_research[ACCOUNT]["lookups"]
+        self.assertEqual((lookups[0]["tool"], lookups[0]["outcome"]), ("grep", "refused"))
+        self.assertIn("takes no include_financials", lookups[0]["detail"])
+        self.assertIn("refused, BAD_ARGS: grep takes no include_financials", section(mine[1], "WORKBOOK DATA ("), "the writer reads why")
+
     def test_a_request_is_keyed_by_the_defaults_its_tool_states(self):
         """tools.canonical_args: an argument given as null or at the default the tool's definition states is one not given; another value, or a value of another type, is kept."""
         self.assertEqual(T.canonical_args("grep", {"query": "x", "max_hits": 20, "unit": "yuan", "sheet": None}), {"query": "x"})
@@ -668,7 +717,8 @@ class Pages(Run, Offline):
         self.assertTrue(facts and all(f.get("trace_proposed") for f in facts))
         self.assertEqual([(f["period"], f["value"]) for f in facts][:1], [("2023-12-31", -40000.0)])
         self.assertEqual(self.item(work)["traced"][0]["proposed_by"], "writer")
-        self.assertIn("对应Ledger中的Bad debt provision - Tenant A，FY2023为-4万元", self.item_line(result), "the line is Python's, from the cells it read")
+        # in the words of a series since the third review of 7490578 (2026-12-20, B.6); the line began '对应Ledger中的…' until then
+        self.assertIn("与Ledger中的Bad debt provision - Tenant A同期金额一致，FY2023为-4万元", self.item_line(result), "the line is Python's, from the cells it read")
 
     def test_a_cell_the_writer_names_with_the_sign_turned_over_on_a_row_not_about_the_item_stays_a_lead(self):
         """AUDIT.md P0, 2026-12-18 (the test above named this cell until then): the item's amount turned over, on a row called after a tenant in a tab called Ledger. Neither the row nor
@@ -677,7 +727,8 @@ class Pages(Run, Offline):
         self.assertIn("not filed: Ledger!C6 holds the amount, but Ledger!C6 holds 40,000 and the item's 2023-12-31 amount is -40,000: a sign turned over",
                       section(script.users["__QoE__"][1], "WORKBOOK DATA ("))
         self.assertEqual(NQ.traces_of(work.source, "__QoE__"), {})
-        self.assertEqual(getattr(work.source, "bridge_proposed", None) or {}, {}, "a cell not filed is not kept to be judged again")
+        # kept with the reading of the workbook, filed or not, since the third review of 7490578 (2026-12-20, P0-6): dropping it lost the record of a conflict between two items
+        self.assertEqual([p["where"] for p in work.source.bridge_proposed["__QoE__"]], ["Ledger!C6"])
         self.assertIn("source(item=Impairment of receivables, where=Ledger!C6) -> not_a_source", NQ.research_record(work.source)["QoE"]["decision"])
         self.assertNotIn("Ledger", self.item_line(result))
 
@@ -691,6 +742,25 @@ class Pages(Run, Offline):
         data = section(script.users["__QoE__"][1], "WORKBOOK DATA (")
         self.assertIn("refused: Receivables!Z99 holds no number", data)
         self.assertIn("refused: the page has no item named 'No such item'", data)
+
+    def test_the_places_one_reply_names_are_judged_together_and_each_answered_where_it_was_asked(self):
+        """The third review of 7490578 (2026-12-20, P0-6): each place a reply named was judged as it came, so of two items naming one cell the first kept it. A reply's places are
+        judged together, once its other lookups have run (nav_qoe.propose_sources), and each is answered from that one judgement in the place it was asked."""
+        def decide(contract, user):
+            if "source(" not in section(user, "LOOKED SO FAR ("):
+                return {"look": [{"tool": "source", "args": {"item": "Impairment of receivables", "where": "Ledger!C6"}}, {"tool": "search_notes", "args": {"query": "Tenant"}},
+                                 {"tool": "source", "args": {"item": "Impairment of receivables", "where": "Ledger!D6"}}]}
+            return {"draft": {"claims": qoe_claims(contract)[:1], "unresolved": []}}
+        with mock.patch.object(NQ, "propose_sources", wraps=NQ.propose_sources) as judged, mock.patch.object(NQ, "propose_source", wraps=NQ.propose_source) as alone:
+            script, result, work = self.run_page(decide, digest=PROVISION)
+        self.assertEqual([c.args[2] for c in judged.call_args_list], [[("Impairment of receivables", "Ledger!C6"), ("Impairment of receivables", "Ledger!D6")]])
+        self.assertEqual(alone.call_count, 0)
+        data = section(script.users["__QoE__"][1], "WORKBOOK DATA (")
+        lines = [l for l in data.splitlines() if l.startswith("- ")]
+        self.assertEqual([l.split("(")[0] for l in lines], ["- source", "- search_notes", "- source"], lines)
+        self.assertTrue(lines[0].startswith("- source(item=Impairment of receivables, where=Ledger!C6): filed: Ledger!C6"), lines[0])
+        self.assertTrue(lines[2].startswith("- source(item=Impairment of receivables, where=Ledger!D6): filed: Ledger!D6"), lines[2])
+        self.assertIn("source(item=Impairment of receivables, where=Ledger!C6) -> filed", NQ.research_record(work.source)["QoE"]["decision"])
 
     def test_a_person_s_remark_is_a_note_the_writer_may_cite_at_once_and_nothing_the_lookups_do_changes_it(self):
         def decide(contract, user):
@@ -732,7 +802,7 @@ class Pages(Run, Offline):
         texts = [[texts_of(s) for s in Presentation(d["path"]).slides] for d in decks]
         self.assertEqual(texts[0], texts[1], "the same session and config give the same deck")
         self.assertEqual(stable_view(decks[0]["path"]), stable_view(decks[1]["path"]), "each sentence, its facts, its marks and the delivery (AUDIT.md acceptance)")
-        self.assertIn("对应Ledger中的Bad debt provision - Tenant A", self.qoe_text(texts[0]), "the cell the writer named is filed again, judged again by Python")
+        self.assertIn("与Ledger中的Bad debt provision - Tenant A同期金额一致", self.qoe_text(texts[0]), "the cell the writer named is filed again, judged again by Python")
         self.assertEqual(script.asked, asked, "and nobody was asked")
         sidecars = [sidecar_of(d["path"]) for d in decks]
         self.assertEqual(sidecars[0]["bridge_research"], sidecars[1]["bridge_research"])

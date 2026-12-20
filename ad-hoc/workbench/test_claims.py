@@ -14,6 +14,7 @@ from __future__ import annotations
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import pandas as pd
@@ -1034,7 +1035,9 @@ class ReadingChecks(unittest.TestCase):
         labels = ["2024年度", "2025年度", "2026年1-6月"]
         out = []
         for i, (written, q) in enumerate(zip(("179.2万元", "155.3万元", "73.9万元"), Q)):
-            out.append({"written": written, "ref": ref(c, q, "物管"), "under_period": labels[i], "under_line": "物管成本", "role": "balance", "of": ""})
+            # the line's name as the sentence writes it inside 物管成本 (until the third review of 2026-12-20 the reading's words were 物管成本: line words
+            # are now the line's name or a short name the rules know, whole, ReadingsHeldToWhatTheRulesAdmit)
+            out.append({"written": written, "ref": ref(c, q, "物管"), "under_period": labels[i], "under_line": "物管", "role": "balance", "of": ""})
         for i, (written, q) in enumerate(zip(("108.1万元", "107.4万元", "47.6万元"), Q)):
             out.append({"written": written, "ref": ref(c, q, "物管-物业费"), "under_period": labels[i], "under_line": "物业费", "role": "subpart",
                         "of": ("179.2万元", "155.3万元", "73.9万元")[i]})
@@ -1253,7 +1256,8 @@ class ReadingProvesEachRefusal(unittest.TestCase):
         generic = [self.read("70万元", a, "2025年末", "公司")]
         ok, why = cl.check_reading(claim, generic, {self.c.account: self.c})
         self.assertFalse(ok)
-        self.assertIn("as closely as", why)
+        # until the third review of 2026-12-20 refused as naming 乙公司 "as closely as" 甲公司; '公司' is now no name of 甲公司 at all, which is checked first
+        self.assertIn("not that line's name", why)
         self.assertIn("WRONG_LINE", codes(self.judged(claim, generic)), "'公司' names 甲公司, 乙公司 and 丙公司 alike")
         own = self.claim("2025年末乙公司余额30万元", [a, b])
         self.assertTrue(cl.check_reading(own, [self.read("30万元", b, "2025年末", "乙公司")], {self.c.account: self.c})[0])
@@ -1418,6 +1422,221 @@ class ReadingProvesTheFigureItIsAbout(unittest.TestCase):
                  and isinstance(node.args[0], ast.Constant) and node.args[0].value in cl.JUDGEABLE]
         self.assertGreaterEqual(len(sites), 16)
         self.assertEqual([(line, code) for line, code, kw in sites if "at" not in kw and code != "FLOW_AS_BALANCE_DATE"], [])
+
+
+#: words between a line's name and the figure, long enough that the rules no longer take the name for the figure's (claims: written_own looks 60 characters back)
+FAR = "已于报告期内就其全部往来款项向本公司出具书面确认函并经管理层访谈及函证程序复核相关回函均已收回且与账面记录核对一致未发现重大差异"
+
+
+class ReadingsHeldToWhatTheRulesAdmit(unittest.TestCase):
+    """The third review of 7490578 (2026-12-20, P0-1 and P0-2, each reproduced before the change): a reading chose a period the rules had set aside as a
+    date something happens on (到期日为2025年12月31日 in a bracket, 于2025年12月31日到期, 2025年末亦同 in a bracket), and line words that are a piece of a line's
+    name ('甲', copied from 经甲方确认) cleared WRONG_LINE for a figure written after 乙公司. A sentence a second model's reading cleared is now marked for a
+    person (READ_BY_SECOND_MODEL): orange in the deck, a human check in the delivery, and still accepted. Each refused reading is next to one that must clear."""
+
+    MISREAD = ReadingProvesEachRefusal.MISREAD
+    read = staticmethod(ReadingProvesEachRefusal.read)
+
+    def setUp(self):
+        self.c = build(notes=[])                                     # 甲公司 60/70, 乙公司 40/30, 丙公司 0/30, total 100/130 (万元)
+        self.books = {self.c.account: self.c}
+
+    def claim(self, text, cites, periods=(P1, P2)):
+        return {"account": self.c.account, "kind": "amount", "text": text, "periods": list(periods), "cites": list(cites)}
+
+    def held(self, claim, figures):
+        return dict(claim, judged={"verdict": "faithful", "by": "x", "why": "", "figures": figures, "of": cl.judgement_key(claim),
+                                   "evidence": cl.reading_basis(claim, self.books)})
+
+    def judged(self, claim, figures):
+        return cl.verify_claim(self.held(claim, figures), self.books)
+
+    def test_a_reading_chooses_among_the_periods_the_rules_admit_at_the_figure(self):
+        t2 = ref(self.c, P2)
+        for text, words in (("2024年末应收账款余额（到期日为2025年12月31日）为130.0万元", "2025年12月31日"),
+                            ("2024年末应收账款余额中于2025年12月31日到期的部分为130.0万元", "2025年12月31日"),
+                            ("2024年末应收账款余额（2025年末亦同）为130.0万元", "2025年末")):
+            claim = self.claim(text, [t2])
+            self.assertIn("WRONG_PERIOD", codes(cl.verify_claim(claim, self.books)), text)
+            figures = [self.read("130.0万元", t2, words)]
+            ok, why = cl.check_reading(claim, figures, self.books)
+            self.assertFalse(ok, f"{text}: {words} is a date the rules set aside at 130.0万元")
+            self.assertIn("WRONG_PERIOD", codes(self.judged(claim, figures)), text)
+        # the period the rules misread is still the reader's to correct, when the rules admit it at the figure
+        right = self.claim("2025年12月31日应收账款余额130.0万元", [t2], (P2,))
+        with mock.patch.object(cl, "attached_period", return_value=self.MISREAD):
+            self.assertIn("WRONG_PERIOD", codes(cl.verify_claim(right, self.books)))
+            self.assertEqual(self.judged(right, [self.read("130.0万元", t2, "2025年12月31日")])["verdict"], "verified")
+
+    def test_a_period_the_sentence_names_that_nothing_it_cites_is_of_is_never_proven(self):
+        t1, t2 = ref(self.c, P1), ref(self.c, P2)
+        claim = self.claim("2024年末应收账款余额，与2025年末相同，为130.0万元", [t2])
+        figures = [self.read("130.0万元", t2, "2025年末")]
+        ok, why, proven = cl.reading_proofs(claim, figures, self.books)
+        self.assertTrue(ok, why)
+        self.assertEqual(sorted(p for p in proven if p.startswith("period")), [], "2024年末 is named and nothing the sentence cites is of 2024")
+        with mock.patch.object(cl, "attached_period", return_value=self.MISREAD):
+            self.assertIn("WRONG_PERIOD", codes(self.judged(claim, figures)))
+        both = self.claim("2024年末应收账款余额100.0万元，2025年末为130.0万元", [t1, t2])
+        read_both = [self.read("100.0万元", t1, "2024年末"), self.read("130.0万元", t2, "2025年末")]
+        with mock.patch.object(cl, "attached_period", return_value=self.MISREAD):
+            self.assertIn("WRONG_PERIOD", codes(cl.verify_claim(both, self.books)))
+            self.assertEqual(self.judged(both, read_both)["verdict"], "verified", "each period named is a cited fact's")
+
+    def test_line_words_are_the_lines_name_and_the_nearest_line_named_before_the_figure_is_its_own(self):
+        a2, b2 = ref(self.c, P2, "甲公司"), ref(self.c, P2, "乙公司")
+        piece = self.claim("经甲方确认，2025年末乙公司余额70万元", [a2, b2], (P2,))
+        self.assertIn("WRONG_LINE", codes(cl.verify_claim(piece, self.books)))
+        figures = [self.read("70万元", a2, "2025年末", "甲")]
+        self.assertFalse(cl.check_reading(piece, figures, self.books)[0], "'甲' is a piece of 甲公司's name, written in 甲方")
+        self.assertIn("WRONG_LINE", codes(self.judged(piece, figures)))
+        far = self.claim("甲公司" + FAR + "，2025年末乙公司余额70万元", [a2, b2], (P2,))
+        self.assertIn("WRONG_LINE", codes(cl.verify_claim(far, self.books)), "甲公司 is written too far back for the rules to take it for 70万元")
+        figures = [self.read("70万元", a2, "2025年末", "甲公司")]
+        ok, why = cl.check_reading(far, figures, self.books)
+        self.assertFalse(ok, "the line named nearest before 70万元 is 乙公司")
+        self.assertIn("乙公司", why)
+        self.assertIn("WRONG_LINE", codes(self.judged(far, figures)))
+        # the line's own name, nearest before the figure, still clears a WRONG_LINE the rules raised for a name they took from nowhere
+        own = self.claim("乙公司" + FAR + "，2025年末余额30万元", [b2], (P2,))
+        with mock.patch.object(cl, "attached_label", return_value="甲公司"):
+            self.assertIn("WRONG_LINE", codes(cl.verify_claim(own, self.books)))
+            self.assertEqual(self.judged(own, [self.read("30万元", b2, "2025年末", "乙公司")])["verdict"], "verified")
+
+    def test_a_sentence_a_second_model_cleared_is_marked_for_a_person_and_still_accepted(self):
+        from fdd_utils.agent.export import review_findings
+        t2 = ref(self.c, P2)
+        right = self.claim("2025年12月31日应收账款余额130.0万元", [t2], (P2,))
+        claim = self.held(right, [self.read("130.0万元", t2, "2025年12月31日")])
+        with mock.patch.object(cl, "attached_period", return_value=self.MISREAD):
+            outcome = cl.verify_candidate([claim], self.books)
+        v = outcome["verdicts"][0]
+        self.assertTrue(outcome["ok"], "accepted: the writer is not sent back to rewrite a sentence whose reading Python held")
+        self.assertEqual(v["verdict"], "verified")
+        self.assertIn("READ_BY_SECOND_MODEL", {f["code"] for f in v["findings"] if f["severity"] == "info"})
+        review = cl.to_legacy_result(self.c.account, [claim], outcome)["agent_4_validation"]["clause_reviews"][0]
+        self.assertEqual((review["category"], review["supported"], review["code"]), ("reasoning", False, "READ_BY_SECOND_MODEL"))
+        plain = cl.verify_candidate([right], self.books)
+        self.assertNotIn("READ_BY_SECOND_MODEL", {f["code"] for f in plain["verdicts"][0]["findings"]}, "verified by the rules alone")
+        self.assertEqual(cl.to_legacy_result(self.c.account, [right], plain)["agent_4_validation"]["clause_reviews"][0]["category"], "data-backed")
+        # the delivery: a person checks it (HUMAN_CHECK, review), as it checks a cause nothing proves
+        flags = [{"kind": "read_by_second_model", "claim": 0, "text": right["text"]}]
+        session = SimpleNamespace(candidates={self.c.account: SimpleNamespace(review={}, flags=flags)}, contracts={})
+        found = review_findings(session, [self.c.account])
+        self.assertEqual([(f.code, f.severity) for f in found], [("HUMAN_CHECK", "review")])
+        self.assertIn("read by second model", found[0].message)
+
+
+class StructuralRulesNoticeWhatTheVerdictPasses(unittest.TestCase):
+    """The third review of 7490578 (2026-12-20, §3.4; stage 0 A.4 and A.5): fourteen wrong sentences the verifier passes. A period the sentence names that no
+    fact or figure it cites is of (R_PERIOD); a cited line's figure written under another line's name, the nearest one before it or the one at its place in a
+    list (R_LINE); two figures that can change places and still pass (SWAP_SURVIVES). They are recorded beside the verdict (verdict['structural']) and change
+    nothing; claims.STRUCTURAL_SEVERITY = "review" is the switch that makes R_PERIOD and R_LINE wait for a person instead."""
+
+    def setUp(self):
+        self.c = c = build(notes=[])                                 # 甲公司 60/70, 乙公司 40/30, 丙公司 0/30, total 100/130 (万元)
+        self.books = {c.account: c}
+        t1, t2 = ref(c, P1), ref(c, P2)
+        a2, b2, d2 = (ref(c, P2, x) for x in ("甲公司", "乙公司", "丙公司"))
+        self.wrong = [
+            ("2024年末应收账款余额自2025年12月31日起计息的部分为130.0万元", [t2], "amount", "R_PERIOD"),
+            ("2024年末应收账款余额，与2025年末相同，为130.0万元", [t2], "amount", "R_PERIOD"),
+            ("2024年末应收账款余额高于2025年末，为130.0万元", [t2], "amount", "R_PERIOD"),
+            ("2024年末应收账款余额在2025年末之前已达130.0万元", [t2], "amount", "R_PERIOD"),
+            ("2025年末，除甲公司外，乙公司余额为70万元", [a2, b2], "amount", "R_LINE"),
+            ("2025年末甲公司已结清，乙公司余额为70万元", [a2, b2], "amount", "R_LINE"),
+            ("2025年末与甲公司不同，乙公司余额为70万元", [a2, b2], "amount", "R_LINE"),
+            ("2025年末不含甲公司的乙公司余额为70万元", [a2, b2], "amount", "R_LINE"),
+            ("2025年末甲公司的关联方乙公司余额为70万元", [a2, b2], "amount", "R_LINE"),
+            ("2025年末甲公司及乙公司余额分别为30万元及70万元", [a2, b2], "composition", "R_LINE"),
+            ("2025年末乙公司及甲公司余额分别为70万元及30万元", [a2, b2], "composition", "R_LINE"),
+            ("2025年末乙公司、甲公司及丙公司余额分别为70万元、30万元及30万元", [a2, b2, d2], "composition", "R_LINE"),
+            ("2025年末余额30.0万元，较2024年末增加130.0万元", [t2, t1], "movement", "SWAP_SURVIVES"),
+            ("2025年末应收账款余额为70.0万元，其中甲公司130.0万元、乙公司30.0万元", [t2, a2, b2], "composition", "SWAP_SURVIVES")]
+        self.right = [
+            ("2025年末应收账款余额为130.0万元", [t2], "amount"),
+            ("2025年末甲公司及乙公司余额分别为70万元及30万元", [a2, b2], "composition"),
+            ("2025年末，除甲公司外，乙公司余额为30万元", [a2, b2], "amount"),
+            ("2025年末余额130.0万元，较2024年末增加30.0万元", [t2, t1], "movement"),
+            ("2025年末应收账款余额为130.0万元，其中甲公司70.0万元、乙公司30.0万元", [t2, a2, b2], "composition"),
+            ("2025年末乙公司及甲公司余额分别为30万元及70万元", [a2, b2], "composition"),
+            ("2024年末应收账款余额100.0万元，2025年末为130.0万元", [t1, t2], "amount"),
+            ("2025年末应收账款余额（到期日为2025年12月31日）为130.0万元", [t2], "amount")]
+
+    def verdict(self, text, cites, kind):
+        return cl.verify_claim({"account": self.c.account, "kind": kind, "text": text, "periods": [P1, P2], "cites": list(cites)}, self.books)
+
+    @staticmethod
+    def noticed(v):
+        return {s["code"] for s in v.get("structural") or []}
+
+    def test_wrong_sentences_the_verdict_passes_are_noticed_and_the_verdict_is_as_it_was(self):
+        for text, cites, kind, code in self.wrong:
+            v = self.verdict(text, cites, kind)
+            self.assertEqual(v["verdict"], "verified", text)
+            self.assertIn(code, self.noticed(v), text)
+            self.assertNotIn(code, {f["code"] for f in v["findings"]}, "beside the findings: the baseline, the colours and the review file are as they were")
+
+    def test_right_sentences_are_not_put_under_another_period_or_line(self):
+        swapped = []
+        for text, cites, kind in self.right:
+            v = self.verdict(text, cites, kind)
+            self.assertEqual(v["verdict"], "verified", text)
+            self.assertEqual(self.noticed(v) & {"R_PERIOD", "R_LINE"}, set(), text)
+            if "SWAP_SURVIVES" in self.noticed(v):
+                swapped.append(text)
+        # the rules cannot tell these two from the wrong sentences they turn into (the last two of self.wrong): noticed, neither refused
+        self.assertEqual(swapped, [self.right[3][0], self.right[4][0]])
+
+    def test_upgraded_to_review_the_two_rules_hold_the_wrong_sentences_for_a_person(self):
+        with mock.patch.object(cl, "STRUCTURAL_SEVERITY", "review"):
+            for text, cites, kind, code in self.wrong:
+                v = self.verdict(text, cites, kind)
+                if code == "SWAP_SURVIVES":
+                    self.assertEqual(v["verdict"], "verified", f"{text}: an exchange is information only")
+                    continue
+                self.assertEqual(v["verdict"], "unverified", text)
+                self.assertIn(code, {f["code"] for f in v["findings"] if f["severity"] == "review"}, text)
+            for text, cites, kind in self.right:
+                self.assertEqual(self.verdict(text, cites, kind)["verdict"], "verified", text)
+
+    def test_a_line_whose_name_carries_the_account_s_is_known_by_its_last_part(self):
+        """其他应付款-押金 is written 押金 (the verifier's own short name, _line_names). The rules skipped every line whose name holds the account's, so
+        R_LINE could not see a figure written under 押金 or 保证金 at all (found by the paper exercise of stage 1a, 2026-12-20)."""
+        rows = [("其他应付款-押金", "detail", {P1: 600000, P2: 700000}), ("其他应付款-保证金", "detail", {P1: 400000, P2: 300000}),
+                ("Total", "total", {P1: 1000000, P2: 1000000})]
+        c = build(rows=rows, notes=[], account="其他应付款")
+        books = {c.account: c}
+        deposit, bond = ref(c, P2, "其他应付款-押金"), ref(c, P2, "其他应付款-保证金")
+
+        def v(text):
+            return cl.verify_claim({"account": c.account, "kind": "amount", "text": text, "periods": [P1, P2], "cites": [deposit, bond]}, books)
+
+        wrong, right = v("2025年末，除押金外，保证金余额为70万元"), v("2025年末，除押金外，保证金余额为30万元")
+        self.assertEqual((wrong["verdict"], right["verdict"]), ("verified", "verified"))
+        self.assertIn("R_LINE", self.noticed(wrong), "押金's 70万元 written under 保证金")
+        self.assertNotIn("R_LINE", self.noticed(right))
+
+    def test_a_reading_held_again_and_a_sentence_already_refused_are_not_exchanged(self):
+        t1, t2 = ref(self.c, P1), ref(self.c, P2)
+        claim = {"account": self.c.account, "kind": "movement", "text": "2025年末余额130.0万元，较2024年末增加30.0万元", "periods": [P1, P2], "cites": [t2, t1]}
+        calls = []
+        real = cl._verify_claim
+
+        def counted(*a, **k):
+            calls.append(a[0]["text"])
+            return real(*a, **k)
+        with mock.patch.object(cl, "_verify_claim", side_effect=counted):
+            self.assertIn("SWAP_SURVIVES", self.noticed(cl.verify_claim(claim, self.books)))
+            self.assertEqual(len(calls), 2, "the sentence and its one exchange, each verified once: an exchange is not exchanged again")
+            calls.clear()
+            reading = [ReadingProvesEachRefusal.read("130.0万元", t2, "2025年末"), ReadingProvesEachRefusal.read("30.0万元", "movement", "2025年末", role="change")]
+            cl.verify_claim(claim, self.books, reading=reading)
+            self.assertEqual(len(calls), 1, "check_reading's own verification is not exchanged")
+            calls.clear()
+            refused = dict(claim, text="2024年末余额130.0万元，较2023年末增加30.0万元")
+            self.assertNotEqual(cl.verify_claim(refused, self.books)["verdict"], "verified")
+            self.assertEqual(len(calls), 1, "only a verified sentence is exchanged")
 
 
 class NestedDetail(unittest.TestCase):

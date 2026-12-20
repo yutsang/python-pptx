@@ -15,8 +15,13 @@ WHAT A ROW EXPECTS (`want`):
   verified(...)    the verdict is `verified`
   refused(c, ..)   the verdict is not `verified` and every code named is among the failed findings
   not_verified()   the verdict is not `verified`, for whatever reason (a figure that is no one's)
-  clear_of(c, ..)  none of the codes is found, at any severity: the sentence is not what that rule is about
+  clear_of(c, ..)  none of the codes is found, at any severity or beside the verdict (`structural`): the sentence is not what that rule is about
   flagged(c, ..)   every code named is among the `review` findings (marked for a person, not refused)
+  noticed(c, ..)   the verdict is `verified` and every code named is recorded beside it (verdict["structural"]: R_PERIOD, R_LINE, SWAP_SURVIVES of the
+                   third review, 2026-12-20): a wrong sentence the rules pass and the structural rules notice
+
+A row may carry the second model's reading of its sentence (`reading=`, (written, cite spec, period words, line words) per figure): it is bound to the
+sentence as the controller binds it (judgement_key, reading_basis), so the row says what the verifier does with that reading held.
 
 `TwoSided` proves the table can fail on both sides: a verifier that lets everything through must fail every row that expects a refusal, and one that refuses
 everything must fail every row that expects `verified`.
@@ -63,6 +68,10 @@ def clear_of(*codes):
 
 def flagged(*codes):
     return ("flagged", frozenset(codes))
+
+
+def noticed(*codes):
+    return ("noticed", frozenset(codes))
 
 
 # ---------------------------------------------------------------------------------------------------------------- fixtures: a book each
@@ -185,6 +194,8 @@ FIXTURES = {
     "adjustment_cn_line": lambda: build([("押金及保证金调整后余额", "detail", {P1: 0, P2: 800_000}), ("审计调整", "detail", {P1: 800_000, P2: 0}),
                                          ("其他", "detail", {P1: 4_000_000, P2: 4_780_000}), ("Total", "total", {P1: 4_800_000, P2: 5_580_000})],
                                         notes=[], account="其他应付款", sheet="OP"),
+    "op_named_after_account": lambda: build([("其他应付款-押金", "detail", {P1: 600_000, P2: 700_000}), ("其他应付款-保证金", "detail", {P1: 400_000, P2: 300_000}),
+                                             ("Total", "total", {P1: 1_000_000, P2: 1_000_000})], notes=[], account="其他应付款", sheet="OP"),
     "adjustment_english": _adj_en,
     "adjustment_cn": _adj_cn,
     "deficit_grows": lambda: _deficit(-63_621_000, -70_677_000),
@@ -247,6 +258,7 @@ R_PAGES = "company-machine run of the QoE and NAV pages held against the team's 
 R_RATIO = "review of 42dae4e (neon, 2026-12-14): the QoE page's EBITDA% rows"
 M23, M24, M25 = ("ratio", QP23, MARGIN), ("ratio", QP24, MARGIN), ("ratio", QP25, MARGIN)
 R_BAND_RATIO = "company-machine run of the QoE page, 2026-12-16: the band's margin sentence, periods listed first and the figures after 分别, was refused WRONG_PERIOD"
+R3 = "third review of 7490578, 2026-12-20 (P0-1, P0-2, the structural rules of stage 0)"
 CASES = [
     # a ratio the table states (agent.nav_qoe): its figure is the cell's, bound by its period; a wrong figure, a wrong period, a wrong direction and a ratio that is not its own inputs are refused
     case("ratio_stated_flat", R_RATIO, "qoe_ratios", "In FY2024 the normalised EBITDA margin was 12.9%.", (M24,), [QP24], verified()),
@@ -384,6 +396,31 @@ CASES = [
          "2025年1-7月，其中调增税金及附加截止性调整及补计提43.2万元，调减还原无法收回的租户租金及物管费411.8万元，调增计提应收账款坏账减值411.8万元。",
          (("fact", "2025-07-31", "税金及附加截止性调整及补计提"), ("fact", "2025-07-31", "还原无法收回的租户租金及物管费"), ("fact", "2025-07-31", "计提应收账款坏账减值")),
          ["2025-07-31"], refused("DIRECTION_UNSUPPORTED")),
+    # -- a reading chooses only among the periods the rules admit at the figure, its line words are a line's name; the structural rules beside the verdict --
+    case("a_reading_of_a_maturity_date_written_in_a_bracket", R3, "ar_plain", "2024年末应收账款余额（到期日为2025年12月31日）为130.0万元", (P2,), [P1, P2],
+         refused("WRONG_PERIOD"), reading=(("130.0万元", P2, "2025年12月31日", ""),)),
+    case("a_reading_of_one_character_of_a_lines_name", R3, "ar_plain", "经甲方确认，2025年末乙公司余额70万元", ((P2, "甲公司"), (P2, "乙公司")), [P2],
+         refused("WRONG_LINE"), reading=(("70万元", (P2, "甲公司"), "2025年末", "甲"),)),
+    case("a_maturity_date_that_is_the_balances_own_period", R3, "ar_plain", "2025年末应收账款余额（到期日为2025年12月31日）为130.0万元", (P2,), [P1, P2],
+         verified()),
+    case("a_period_named_that_nothing_cited_is_of", R3, "ar_plain", "2024年末应收账款余额，与2025年末相同，为130.0万元", (P2,), [P1, P2], noticed("R_PERIOD")),
+    case("each_period_named_is_a_cited_facts", R3, "ar_plain", "2024年末应收账款余额100.0万元，2025年末为130.0万元", (P1, P2), [P1, P2],
+         clear_of("R_PERIOD", "R_LINE", "SWAP_SURVIVES")),
+    case("a_lines_figure_after_another_lines_name", R3, "ar_plain", "2025年末，除甲公司外，乙公司余额为70万元", ((P2, "甲公司"), (P2, "乙公司")), [P1, P2],
+         noticed("R_LINE")),
+    case("a_lines_figure_after_its_own_name_past_another", R3, "ar_plain", "2025年末，除甲公司外，乙公司余额为30万元", ((P2, "甲公司"), (P2, "乙公司")), [P1, P2],
+         clear_of("R_LINE")),
+    case("two_lines_of_a_list_exchanged", R3, "ar_plain", "2025年末甲公司及乙公司余额分别为30万元及70万元", ((P2, "甲公司"), (P2, "乙公司")), [P1, P2],
+         noticed("R_LINE"), kind="composition"),
+    case("a_list_in_its_own_order", R3, "ar_plain", "2025年末甲公司及乙公司余额分别为70万元及30万元", ((P2, "甲公司"), (P2, "乙公司")), [P1, P2],
+         clear_of("R_LINE", "SWAP_SURVIVES"), kind="composition"),
+    case("a_balance_and_its_change_exchanged", R3, "ar_plain", "2025年末余额30.0万元，较2024年末增加130.0万元", (P2, P1), [P1, P2], noticed("SWAP_SURVIVES"),
+         kind="movement"),
+    # a line named after the account is known by its last part (其他应付款-押金 is 押金): the rules skipped such lines until stage 1a
+    case("a_figure_under_the_short_name_of_a_line_named_after_the_account", R3, "op_named_after_account", "2025年末，除押金外，保证金余额为70万元",
+         ((P2, "其他应付款-押金"), (P2, "其他应付款-保证金")), [P1, P2], noticed("R_LINE")),
+    case("a_figure_under_its_own_short_name_past_another", R3, "op_named_after_account", "2025年末，除押金外，保证金余额为30万元",
+         ((P2, "其他应付款-押金"), (P2, "其他应付款-保证金")), [P1, P2], clear_of("R_LINE")),
 ]
 
 
@@ -393,22 +430,33 @@ def _codes(verdict_, severity=None):
     return {f["code"] for f in verdict_["findings"] if severity is None or f["severity"] == severity}
 
 
+def _noticed(verdict_):
+    return {s.get("code") for s in verdict_.get("structural") or []}
+
+
 def check(row, verify=cl.verify_claim):
     """None when the row holds, else one line saying what the verifier did instead."""
     c = FIXTURES[row.fixture]()
-    claim = {"account": c.account, "kind": row.kind, "text": row.text, "periods": list(row.periods), "cites": cites_of(c, row.cites), **row.extra}
+    extra = dict(row.extra)
+    reading = extra.pop("reading", None)
+    claim = {"account": c.account, "kind": row.kind, "text": row.text, "periods": list(row.periods), "cites": cites_of(c, row.cites), **extra}
+    if reading:
+        figures = [{"written": w, "ref": cites_of(c, [spec])[0], "under_period": p, "under_line": line, "role": "balance", "of": ""} for w, spec, p, line in reading]
+        claim["judged"] = {"verdict": "faithful", "by": "corpus", "why": "", "figures": figures, "of": cl.judgement_key(claim),
+                           "evidence": cl.reading_basis(claim, {c.account: c})}
     v = verify(claim, {c.account: c})
     kind, wanted = row.want
-    failed, review, anywhere = _codes(v, "failed"), _codes(v, "review"), _codes(v)
+    failed, review, anywhere, beside = _codes(v, "failed"), _codes(v, "review"), _codes(v), _noticed(v)
     ok = {"verified": v["verdict"] == "verified",
           "not_verified": v["verdict"] != "verified",
           "refused": v["verdict"] != "verified" and wanted <= failed,
-          "clear_of": not (wanted & anywhere),
-          "flagged": wanted <= review}[kind]
+          "clear_of": not (wanted & (anywhere | beside)),
+          "flagged": wanted <= review,
+          "noticed": v["verdict"] == "verified" and wanted <= beside}[kind]
     if ok:
         return None
-    return (f"{row.id} [{row.source}] expected {kind} {sorted(wanted) or ''}: got verdict {v['verdict']}, failed {sorted(failed)}, review {sorted(review)}"
-            f"\n    {row.text}")
+    return (f"{row.id} [{row.source}] expected {kind} {sorted(wanted) or ''}: got verdict {v['verdict']}, failed {sorted(failed)}, review {sorted(review)}, "
+            f"noticed {sorted(beside)}\n    {row.text}")
 
 
 class Corpus(unittest.TestCase):
@@ -444,7 +492,7 @@ class TwoSided(unittest.TestCase):
         self.assertEqual(set(FIXTURES) - {row.fixture for row in CASES}, set(), "a fixture no row uses")
 
     def test_a_verifier_that_lets_everything_through_fails_every_row_that_expects_a_refusal(self):
-        expects_a_refusal = {row.id for row in CASES if row.want[0] in ("refused", "not_verified", "flagged")}
+        expects_a_refusal = {row.id for row in CASES if row.want[0] in ("refused", "not_verified", "flagged", "noticed")}
         self.assertEqual(self.failing(LET_EVERYTHING_THROUGH), expects_a_refusal)
 
     def test_a_verifier_that_refuses_everything_fails_every_row_that_expects_verified(self):
@@ -458,7 +506,7 @@ class TwoSided(unittest.TestCase):
         at least one row, and every row that names it must go red."""
         named = {}
         for row in CASES:
-            if row.want[0] in ("refused", "flagged"):
+            if row.want[0] in ("refused", "flagged", "noticed"):
                 for code in row.want[1]:
                     named.setdefault(code, set()).add(row.id)
         self.assertGreaterEqual(len(named), 5, sorted(named))
@@ -467,11 +515,12 @@ class TwoSided(unittest.TestCase):
                 v = cl.verify_claim(claim, contracts, **kw)
                 findings = [f for f in v["findings"] if f["code"] != _code]
                 still_failed = any(f["severity"] == "failed" for f in findings)
-                return {**v, "findings": findings, "verdict": v["verdict"] if still_failed or v["verdict"] == "verified" else "verified"}
+                return {**v, "findings": findings, "structural": [s for s in v.get("structural") or [] if s.get("code") != _code],
+                        "verdict": v["verdict"] if still_failed or v["verdict"] == "verified" else "verified"}
             self.assertLessEqual(rows, self.failing(without), f"the rows that name {code} are not all red with {code} taken out")
 
     def test_each_side_is_a_real_part_of_the_table(self):
-        refuse_side = sum(1 for row in CASES if row.want[0] in ("refused", "not_verified", "flagged"))
+        refuse_side = sum(1 for row in CASES if row.want[0] in ("refused", "not_verified", "flagged", "noticed"))
         keep_side = len(CASES) - refuse_side
         self.assertGreaterEqual(refuse_side, 15)
         self.assertGreaterEqual(keep_side, 15)

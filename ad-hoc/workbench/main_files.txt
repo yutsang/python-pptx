@@ -89,6 +89,7 @@ ad-hoc/workbench/score_reference.py
 ad-hoc/workbench/score_review.py
 ad-hoc/workbench/slim_compare.py
 ad-hoc/workbench/stale_files.py
+ad-hoc/workbench/swap_survival.py
 ad-hoc/workbench/test_acceptance_findings.py
 ad-hoc/workbench/test_adaptive_research.py
 ad-hoc/workbench/test_agent_controller.py
@@ -157,6 +158,7 @@ ad-hoc/workbench/test_state.py
 ad-hoc/workbench/test_static_names.py
 ad-hoc/workbench/test_subtable_selection.py
 ad-hoc/workbench/test_summary_budget.py
+ad-hoc/workbench/test_swap_survival.py
 ad-hoc/workbench/test_tab_context.py
 ad-hoc/workbench/test_text_transfer.py
 ad-hoc/workbench/test_ui_bottom.py

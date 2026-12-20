@@ -305,34 +305,123 @@ def _row_text(session: Any, sheet: str, row: int) -> str:
     return ""
 
 
+#: the shapes of a formula whose cell Python reads as the source of an item's amount (the third review of 7490578, 2026-12-20, P0-3): one reference with its sign, times or divided by a
+#: number (`=-固定资产!Q21`, `=Ledger!C6/1000`, `=-1*Ledger!C6`), or references added and subtracted, each written once. Anything else (a number added beside a reference, a function,
+#: brackets, a reference written twice) is no formula Python reads: the cells it names are leads, judged like any other (confirm_leads)
+_REF = r"(?:'(?:[^']|'')+'|[A-Za-z0-9_.\u4e00-\u9fff]+)!\$?[A-Z]{1,3}\$?\d+"
+_NUM = r"\d+(?:\.\d+)?"
+_ONE_REF = re.compile(rf"\s*([+-]?)\s*(?:({_NUM})\s*\*\s*)?({_REF})\s*(?:([*/])\s*({_NUM}))?\s*")
+_REF_SUM = re.compile(rf"\s*[+-]?\s*{_REF}(?:\s*[+-]\s*{_REF})+\s*")
+
+
+def _cell_of(ref: str) -> Optional[Tuple[str, int, int]]:
+    """(tab, row, column), both from 0, of one reference (`'My tab'!$C$6`), or None."""
+    m = _CELL_REF.fullmatch(ref.strip())
+    if not m:
+        return None
+    quoted, bare, letters, number = m.groups()
+    col = 0
+    for ch in letters:
+        col = col * 26 + (ord(ch) - 64)
+    return (quoted.replace("''", "'") if quoted else bare), int(number) - 1, col - 1
+
+
+def _formula_terms(formula: Any) -> Optional[List[Tuple[float, str, int, int]]]:
+    """[(the number a cell is multiplied by: its sign, k or 1/k; tab; row; column)] of a formula of a shape Python reads (_ONE_REF, _REF_SUM), or None for any other."""
+    text = str(formula or "").strip()
+    if not text.startswith("="):
+        return None
+    body = text[1:]
+    one = _ONE_REF.fullmatch(body)
+    if one:
+        sign, before, ref, op, k = one.groups()
+        if before and op:
+            return None
+        factor = -1.0 if sign == "-" else 1.0
+        number = float(before or k or 1.0)
+        if number == 0:
+            return None
+        factor = factor / number if op == "/" else factor * number
+        terms = [(factor, ref)]
+    elif _REF_SUM.fullmatch(body):
+        terms = [(-1.0 if sign == "-" else 1.0, ref) for sign, ref in re.findall(rf"([+-]?)\s*({_REF})", body)]
+    else:
+        return None
+    out = []
+    for factor, ref in terms:
+        cell = _cell_of(ref)
+        if cell is None:
+            return None
+        out.append((factor,) + cell)
+    if len({t[1:] for t in out}) != len(out):
+        return None                                                    # a reference written twice: =-40+C6-C6 adds nothing of C6, and Python does not cancel terms to find that out
+    return out
+
+
+def _direct_term(session: Any, terms: List[Tuple[float, str, int, int]], amount: float, multiplier: float, skip: set) -> Optional[Tuple[float, str, int, int, float]]:
+    """(factor, tab, row, column, the scale of the cell) of the one reference of a formula (_formula_terms) that gives the item's figure, or None. Every cell is read (an empty cell of a
+    visible tab is 0, as it is to the workbook; a tab the digest does not show makes the formula unreadable), the formula is worked out from them, and it must come to the item's figure
+    in the page's own unit. One reference must carry all of it (any other is 0), on a tab that may be a source, and its factor must turn the page's unit into yuan, 千元 or 万元: the
+    cell's own unit, which is the scale its amount is filed in. A factor that is no unit (*0.25, /12) is a computation, which leaves the cell's unit unknown."""
+    from . import explore as X
+    values = []
+    for _factor, sheet, r, c in terms:
+        if not _visible_sheet(session, sheet):
+            return None
+        value = _digest_value(session, sheet, r, c)
+        values.append(0.0 if value is None else float(value))
+    worked = sum(t[0] * v for t, v in zip(terms, values))
+    if abs(worked - amount) * multiplier > max(1.0, abs(amount * multiplier) * 0.0005):
+        return None
+    carrying = [t for t, v in zip(terms, values) if v]
+    if len(carrying) != 1 or carrying[0][1] in skip:
+        return None
+    factor, sheet, r, c = carrying[0]
+    scale = next((k for k in X.NUMBER_SCALES if abs(multiplier * abs(factor) - k) <= 1e-6 * k), None)
+    return None if scale is None else (factor, sheet, r, c, scale)
+
+
 def formula_leads(session: Any, bridge: Any, row: Any, multiplier: float) -> List[Dict[str, Any]]:
     """The cells another tab's formula of the item's own row reads (`=-固定资产!Q21`): where the databook itself says the item's figure comes from, which needs no search by number and is no
     coincidence. Kept when the cell, scaled (千元, 万元, yuan), is the amount the item's column has; a formula that adds or scales several cells reads none of them as the amount, and gives no lead.
-    The page's own tab and the other bridge's are left out, as in the search by number. 2026-12-17, the reviewer: NAV item 2 reads a cell of 固定资产 directly and was still looked for by its amount."""
+    The page's own tab and the other bridge's are left out, as in the search by number. 2026-12-17, the reviewer: NAV item 2 reads a cell of 固定资产 directly and was still looked for by its amount.
+
+    The third review of 7490578 (2026-12-20, P0-3): the formula was never read, only searched for cell names, so a cell whose name was in it and whose value matched was the source even
+    where it added nothing (`=-40+0*Ledger!C6`, `=-40+Ledger!C6-Ledger!C6`, `=IF(Ledger!C6>0,-40,0)`, `=-40*(Ledger!C6/Ledger!C6)`, `=-SUM(Ledger!C6,0)+0`). A cell is now the formula's
+    (`formula: True`) only through a formula of a shape Python reads (_formula_terms) that, worked out from the cells, gives the item's figure, with the cell carrying all of it (_direct_term);
+    its scale is the formula's, not the first that fits. The cells any other formula names that hold the amount are leads like any other (`formula: False`), which confirm_leads judges by
+    the rows they are on. The formulas are read in the order of the page's columns, so the leads do not depend on the order the workbook stored them in (the review's P1)."""
     from . import explore as X
     skip = _bridge_sheets(session) | set(X.financial_sheets(session))                 # the statements are not a place the page names: their line is the schedule's own total
     out: List[Dict[str, Any]] = []
-    for col, formula in (getattr(row, "formulas", None) or {}).items():
+    order = {c: n for n, c in enumerate(getattr(bridge, "value_cols", None) or [])}
+    for col, formula in sorted((getattr(row, "formulas", None) or {}).items(), key=lambda kv: (order.get(kv[0], len(order)), str(kv[0]))):
         amount = (getattr(row, "values", None) or {}).get(col)
         if not isinstance(amount, (int, float)) or not amount:
             continue
         target = abs(float(amount) * multiplier)
-        for quoted, bare, letters, number in _CELL_REF.findall(str(formula or "")):
-            sheet = (quoted.replace("''", "'") if quoted else bare)
-            if not sheet or sheet in skip:
-                continue
-            c = 0
-            for ch in letters:
-                c = c * 26 + (ord(ch) - 64)
-            r, c = int(number) - 1, c - 1
+        terms = _formula_terms(formula)
+        direct = _direct_term(session, terms, float(amount), multiplier, skip) if terms else None
+        if direct is not None:
+            places = [(direct[1], direct[2], direct[3], direct[4], True)]
+        else:
+            places = []
+            for quoted, bare, letters, number in _CELL_REF.findall(str(formula or "")):
+                cell = _cell_of(f"'{quoted}'!{letters}{number}" if quoted else f"{bare}!{letters}{number}")
+                if cell is None or cell[0] in skip:
+                    continue
+                value = _digest_value(session, *cell)
+                scale = next((k for k in X.NUMBER_SCALES if value and abs(abs(value) * k - target) <= max(1.0, target * 0.0005)), None)
+                if scale is not None:
+                    places.append(cell + (scale, False))
+        for sheet, r, c, scale, by_formula in places:
             value = _digest_value(session, sheet, r, c)
-            scale = next((k for k in X.NUMBER_SCALES if value and abs(abs(value) * k - target) <= max(1.0, target * 0.0005)), None)
             label = str((_visible_sheet(session, sheet).get("row_labels") or {}).get(str(r)) or "")[:50] or _row_text(session, sheet, r)
-            if scale is None or not label:
+            if value is None or not label:
                 continue
             stage, period = X._stage_lookup(session, sheet, {})(r, c)
             out.append({"where": f"{sheet}!{X.a1(r, c)}", "sheet": sheet, "cell": X.a1(r, c), "row_label": label, "period": str(period or ""), "row": r, "scale": scale, "stage": stage,
-                        "formula": True, "col": c, "value": float(value) * scale, "cols": [col], "item_value": float(amount) * multiplier})
+                        "formula": by_formula, "col": c, "value": float(value) * scale, "cols": [col], "item_value": float(amount) * multiplier})
     return out
 
 
@@ -483,8 +572,10 @@ def amount_leads(session: Any, kind: str, lead: str) -> List[Dict[str, str]]:
                 for line in lines[:LEAD_CHILDREN]:
                     note: List[str] = []
                     found = [x for x in _leads_of(session, bridge, line, multiplier, skip, f"{lead} {line.label}", note) if x["row_label"]]
-                    # the first lead, and the rows of other tabs that carry the same name (the line's amount of the other periods: 2023 and 2024 sit in their own tabs)
-                    mine = [x for n, x in enumerate(found) if x["row_label"] == found[0]["row_label"] and (x["sheet"], x.get("row")) not in {(y["sheet"], y.get("row")) for y in found[:n]}][:LEAD_CHILD_ROWS]
+                    # the first lead, and the rows of other tabs that carry the same name (the line's amount of the other periods: 2023 and 2024 sit in their own tabs); a cell once
+                    # (two formulas of the line can read two cells of one row: the third review of 7490578, P1)
+                    mine = [x for n, x in enumerate(found) if x["row_label"] == found[0]["row_label"]
+                            and (x["sheet"], x.get("row"), x.get("col")) not in {(y["sheet"], y.get("row"), y.get("col")) for y in found[:n]}][:LEAD_CHILD_ROWS]
                     leads += [dict(entry, child=line.label) for entry in mine]
                     if not mine:
                         why += [f"line '{line.label}': {x}" for x in note] or [f"line '{line.label}': no amount"]
@@ -492,10 +583,12 @@ def amount_leads(session: Any, kind: str, lead: str) -> List[Dict[str, str]]:
             else:
                 leads = _leads_of(session, bridge, row, multiplier, skip, lead, why)
                 cap = LEAD_PER_ITEM
+            # each CELL once, in the order found (formula_leads reads the formulas in the page's column order). Until the third review of 7490578 (2026-12-20, P1) each row once:
+            # {D: =Ledger!C6, E: =Ledger!D6} kept the cell of whichever formula the workbook stored first, and the page said FY2023 or FY2024 by that order
             seen: set = set()
             for entry in leads:
-                if entry["row_label"] and (entry["sheet"], entry["row"]) not in seen:
-                    seen.add((entry["sheet"], entry["row"]))
+                if entry["row_label"] and (entry["sheet"], entry["row"], entry.get("col")) not in seen:
+                    seen.add((entry["sheet"], entry["row"], entry.get("col")))
                     out.append(entry)
             out = out[:cap]
     except Exception as error:                                         # noqa: BLE001 -- a lead is a help, never a reason to stop: the search by words goes on without it
@@ -529,9 +622,14 @@ def file_traces(session: Any, kind: str, contract: Any) -> int:
 
     The second review the same day (P0): what is filed is plan_traces's, which is what the sidecar and a proposal are answered from too; only the cells that hold the item's amounts
     are filed, never the rest of their row (a row holding one of the item's amounts put its other two cells on the slide as the item's FY2024 and 10M2025)."""
+    contract.facts[:] = [f for f in contract.facts if not f.get("trace")]
+    return _file_plan(session, kind, contract, plan_traces(session, kind, contract))
+
+
+def _file_plan(session: Any, kind: str, contract: Any, plan: Dict[str, Dict[str, Any]]) -> int:
+    """file_traces with the plan already made (propose_sources answers from the same plan it files)."""
     from ..ai import evidence_contract as ec
     contract.facts[:] = [f for f in contract.facts if not f.get("trace")]
-    plan = plan_traces(session, kind, contract)
     if not plan:
         return 0
     account = ACCOUNT_OF[kind]
@@ -574,7 +672,11 @@ def plan_traces(session: Any, kind: str, contract: Any) -> Dict[str, Dict[str, A
 
     One row has one reading at this reading of the workbook (the second review of 2026-12-18, P0): a row's cells read in 千元 for one item and in 万元 for another (or for the same item through
     two of its leads) are read neither way, and none of that row is filed. Before, the scale was the first one that fitted the cell the lead started from, so the same cell was filed as
-    -40,000 or -400,000 depending on which cell the writer named first. {} without the page or the digest."""
+    -40,000 or -400,000 depending on which cell the writer named first. {} without the page or the digest.
+
+    The third review of 7490578 (2026-12-20, P0-5): the cells of a row read two ways were taken out of what confirm_leads had filed, after it had counted them, so S2's FY2024 stayed
+    filed as a series it had made with S1's FY2023 (S2 alone files nothing). The leads on such a row are now taken out and the items they were leads of judged again, until no row is
+    read two ways: what is filed is what the leads that are left give, judged from scratch."""
     from ..pptx.bridge_slides import item_schedule
     bridge = (getattr(ensure_bridges(session), "bridges", None) or {}).get(kind)
     if bridge is None or contract is None or not getattr(session_of(session), "digest", None):
@@ -587,13 +689,21 @@ def plan_traces(session: Any, kind: str, contract: Any) -> Dict[str, Dict[str, A
         leads = amount_leads(session, kind, part["lead"]) + _proposed_leads(session, bridge, account, part["lead"])
         filed, why = confirm_leads(session, bridge, contract, part["lead"], leads)
         plan[part["lead"]] = {"filed": filed, "why": why, "leads": leads}
-    scales: Dict[Tuple[str, Any], set] = {}
+    torn: Dict[Tuple[str, Any], set] = {}
+    while True:
+        scales: Dict[Tuple[str, Any], set] = {}
+        for planned in plan.values():
+            for x in planned["filed"]:
+                scales.setdefault((x["sheet"], x["row"]), set()).add(float(x["scale"]))
+        more = {k: s for k, s in scales.items() if len(s) > 1 and k not in torn}
+        if not more:
+            break
+        torn.update(more)
+        for item, planned in plan.items():
+            if any((lead.get("sheet"), lead.get("row")) in more for lead in planned["leads"]):
+                left = [lead for lead in planned["leads"] if (lead.get("sheet"), lead.get("row")) not in torn]
+                planned["filed"], planned["why"] = confirm_leads(session, bridge, contract, item, left)
     for planned in plan.values():
-        for x in planned["filed"]:
-            scales.setdefault((x["sheet"], x["row"]), set()).add(float(x["scale"]))
-    torn = {k: s for k, s in scales.items() if len(s) > 1}
-    for planned in plan.values():
-        planned["filed"] = [x for x in planned["filed"] if (x["sheet"], x["row"]) not in torn]
         for lead in planned["leads"]:
             k = (lead.get("sheet"), lead.get("row"))
             if k in torn:
@@ -663,13 +773,14 @@ def _lead_at(session: Any, bridge: Any, item: str, where: str) -> Tuple[Optional
 
 
 def _proposed_leads(session: Any, bridge: Any, account: str, item: str) -> List[Dict[str, Any]]:
-    """The cells the page's writer named for an item at this reading of the workbook (propose_source), read again: judged again by confirm_leads each time the contract is built."""
+    """The cells the page's writer named for an item at this reading of the workbook (propose_sources), read again: judged again by confirm_leads each time the contract is built. In
+    the order of their places, whatever the order they were named in (the third review of 7490578, 2026-12-20, P0-6)."""
     session = session_of(session)
     out = []
-    for p in ((getattr(session, "bridge_proposed", None) or {}).get(account) or []):
-        if p.get("item") != item or p.get("version") != getattr(session, "source_version", None):
-            continue
-        lead, _why = _lead_at(session, bridge, item, str(p.get("where") or ""))
+    places = sorted({str(p.get("where") or "") for p in ((getattr(session, "bridge_proposed", None) or {}).get(account) or [])
+                     if p.get("item") == item and p.get("version") == getattr(session, "source_version", None)})
+    for where in places:
+        lead, _why = _lead_at(session, bridge, item, where)
         if lead is not None:
             out.append(lead)
     return out
@@ -679,45 +790,60 @@ def propose_source(session: Any, account: str, item: str, where: str) -> Dict[st
     """agent.adaptive_research (2026-12-18, docs/agentic-fdd/PLAN.md C4): the page's writer names the cell an item's amount comes from (a cell a formula of the item reads, a place it was
     shown, or a cell it read with its hands). The model proposes a place; Python reads the cell (_lead_at) and its row, and files the cell as the item's source only when confirm_leads,
     judging it with the item's other leads exactly as it judges Python's own (plan_traces), files that cell: a proposal adds a place to look at, never a reason to file. Kept on the session
-    (`bridge_proposed`, with the reading of the workbook) and judged again whenever the contract is built (file_traces); a proposal of another reading is not used, and a cell that is not
-    filed is not kept. {ok, outcome: filed | not_a_source | refused, code, text, why, refs}: the text is what the writer reads next.
+    (`bridge_proposed`, with the reading of the workbook) and judged again whenever the contract is built (file_traces); a proposal of another reading is not used.
+    {ok, outcome: filed | not_a_source | refused, code, text, why, refs}: the text is what the writer reads next. One proposal: propose_sources of one.
 
     The second review of 2026-12-18 (P0): a proposal was judged alone, cell by cell, and filed when the cell held the item's amount in the item's period with its sign, so the writer filed a
     row about something else (Office electricity, FY2024 +10,000) by naming it; and a row was read in the first scale that fitted the cell named first, so naming C6 then D6 filed one row as
-    -40,000 / 1,000 / 3,000 and D6 then C6 as -400,000 / 10,000 / 30,000, the same cell under two refs and two values."""
+    -40,000 / 1,000 / 3,000 and D6 then C6 as -400,000 / 10,000 / 30,000, the same cell under two refs and two values. A cell that was not filed was then not kept (7490578); the third
+    review (2026-12-20, P0-6) found that this lost the record of a conflict: R!C6 named for two items in two scales was filed for whichever came first, since the second, not filed, was
+    dropped and the first stood alone again. Every proposal of this reading is now kept, filed or not."""
+    return propose_sources(session, account, [(item, where)])[0]
+
+
+def propose_sources(session: Any, account: str, places: List[Tuple[str, str]]) -> List[Dict[str, Any]]:
+    """The places one reply of the page's writer names for its items, [(item, Tab!A1)], judged together (the third review of 7490578, 2026-12-20, P0-6): each is read (_lead_at) and kept,
+    filed or not (`bridge_proposed`, with the reading of the workbook, so a conflict stays on record until the workbook is read again); then the page's sources are planned and filed once
+    (plan_traces, which judges every lead of every item at once and in a fixed order), and each place is answered from that one plan, in the order given. What is filed depends on which
+    places were named at this reading, never on their order or on how many replies named them. [{ok, outcome, code, text, why, refs}] as propose_source's."""
     session = session_of(session)
     kind = next((k for k, a in ACCOUNT_OF.items() if a == account), "")
     bridge = (getattr(ensure_bridges(session), "bridges", None) or {}).get(kind) if kind else None
     contract = (getattr(session, "contracts", None) or {}).get(account)
     if bridge is None or contract is None:
-        return {"ok": False, "outcome": "refused", "code": "NO_PAGE", "text": "refused: this write is not a page's", "why": "not a page"}
-    lead, why = _lead_at(session, bridge, item, where)
-    if lead is None:
-        return {"ok": False, "outcome": "refused", "code": "NOT_A_CELL_OF_THE_ITEM", "text": f"refused: {why}", "why": why}
-    previous = getattr(session, "bridge_proposed", None)
-    proposals = dict(previous or {})
-    mine = [dict(p) for p in proposals.get(account) or []]
-    entry = {"item": item, "where": lead["where"], "version": getattr(session, "source_version", ""), "entity": str(getattr(session, "entity_name", "") or "")}
-    if entry not in mine:
-        mine.append(entry)
-    proposals[account] = mine
-    session.bridge_proposed = proposals
-    planned = plan_traces(session, kind, contract).get(item) or {"filed": [], "why": {}}
-    if not any(x["sheet"] == lead["sheet"] and x["cell"] == lead["cell"] for x in planned["filed"]):
-        if previous is None:                                       # not filed, so not kept: the session is as it was before the proposal
-            try:
-                del session.bridge_proposed
-            except AttributeError:
-                pass
-        else:
-            session.bridge_proposed = previous
-        why = planned["why"].get(lead["where"]) or f"{lead['where']} is not among the cells that hold the item's amounts"
-        return {"ok": False, "outcome": "not_a_source", "code": "NOT_A_SOURCE", "text": f"not filed: {lead['where']} holds the amount, but {why}", "why": why}
-    file_traces(session, kind, contract)
-    # the refs of the row this proposal filed, and only those: every row a proposal ever filed for the item came back with the next one (AUDIT.md P0, 2026-12-18)
-    refs = [f["ref"] for f in contract.facts if f.get("trace") == item and f.get("sheet") == lead["sheet"] and f.get("row") == lead.get("row")]
-    return {"ok": True, "outcome": "filed", "code": "", "refs": refs, "why": "",
-            "text": f"filed: {lead['where']} ('{lead['row_label']}') is the source of '{item}'; cite {', '.join(refs) or 'its refs in EVIDENCE'} to say where the amount comes from"}
+        return [{"ok": False, "outcome": "refused", "code": "NO_PAGE", "text": "refused: this write is not a page's", "why": "not a page"} for _ in places]
+    read = []
+    for item, where in places:
+        lead, why = _lead_at(session, bridge, item, where)
+        read.append((item, lead, why))
+        if lead is None:
+            continue
+        proposals = dict(getattr(session, "bridge_proposed", None) or {})
+        mine = [dict(p) for p in proposals.get(account) or []]
+        entry = {"item": item, "where": lead["where"], "version": getattr(session, "source_version", ""), "entity": str(getattr(session, "entity_name", "") or "")}
+        if entry not in mine:
+            mine.append(entry)
+        proposals[account] = mine
+        session.bridge_proposed = proposals
+    plan: Dict[str, Dict[str, Any]] = {}
+    if any(lead is not None for _item, lead, _why in read):
+        plan = plan_traces(session, kind, contract)
+        _file_plan(session, kind, contract, plan)
+    out = []
+    for item, lead, why in read:
+        if lead is None:
+            out.append({"ok": False, "outcome": "refused", "code": "NOT_A_CELL_OF_THE_ITEM", "text": f"refused: {why}", "why": why})
+            continue
+        planned = plan.get(item) or {"filed": [], "why": {}}
+        if not any(x["sheet"] == lead["sheet"] and x["cell"] == lead["cell"] for x in planned["filed"]):
+            why = planned["why"].get(lead["where"]) or f"{lead['where']} is not among the cells that hold the item's amounts"
+            out.append({"ok": False, "outcome": "not_a_source", "code": "NOT_A_SOURCE", "text": f"not filed: {lead['where']} holds the amount, but {why}", "why": why})
+            continue
+        # the refs of the row this proposal filed, and only those: every row a proposal ever filed for the item came back with the next one (AUDIT.md P0, 2026-12-18)
+        refs = [f["ref"] for f in contract.facts if f.get("trace") == item and f.get("sheet") == lead["sheet"] and f.get("row") == lead.get("row")]
+        out.append({"ok": True, "outcome": "filed", "code": "", "refs": refs, "why": "",
+                    "text": f"filed: {lead['where']} ('{lead['row_label']}') is the source of '{item}'; cite {', '.join(refs) or 'its refs in EVIDENCE'} to say where the amount comes from"})
+    return out
 
 
 def _same_period(tab: Tuple[str, Optional[float]], period: str, months: Optional[float] = None) -> bool:
@@ -852,6 +978,14 @@ def _why_not_filed(lead: Dict[str, Any], readings: List[Dict[str, Any]], own: Op
         return f"no period: the column of {where} has no date, and the other cells of its row say nothing for it"
     if filed_here:
         return f"{where} is not one of the cells of its row that read as the item's amounts ({', '.join(filed_here)}): only those are filed"
+    ways: Dict[Tuple[float, int], List[Dict[str, Any]]] = {}
+    for x in readings:
+        ways.setdefault((float(x["scale"]), int(x["sign"])), []).append(x)
+    for (scale, sign), xs in ways.items():
+        if len({x["period"] for x in xs}) >= SOURCE_SERIES and len({round(float(x["value"]), 2) for x in xs}) == 1:
+            return (f"the same amount every time: its row reads {float(xs[0]['value']):,.0f} as the item's amount in {', '.join(sorted({x['period'] for x in xs}))} (in "
+                    f"{_UNIT_WORD.get(scale, scale)}{', turned over' if sign < 0 else ''}); an amount that is the same in each period it matches says nothing of where the item "
+                    "comes from, so it is a lead")
     mine = [x for x in readings if x["cell"] == own["cell"]]
     if len({x["period"] for x in readings}) >= 2:
         said = "; ".join(f"{lead['sheet']}!{x['cell']} as its {x['period']} amount in {_UNIT_WORD.get(x['scale'], x['scale'])}" + (", turned over" if x["sign"] < 0 else "")
@@ -870,6 +1004,13 @@ def _why_not_filed(lead: Dict[str, Any], readings: List[Dict[str, Any]], own: Op
                 f"turned over in {SOURCE_SERIES} periods of one row, and this row has one")
     return (f"one amount: {where} holds the item's {x['period']} amount ({x['value']:,.0f}, in {_UNIT_WORD.get(x['scale'], x['scale'])}) and no other cell of its row, or of a row of its "
             f"name, holds another of its amounts so read: one amount in one period is a lead, not a source, however the row or the tab is named")
+
+
+def _lead_order(lead: Dict[str, Any]) -> Tuple[Any, ...]:
+    """One order for the leads of an item, whoever found them and in whatever order (confirm_leads)."""
+    number = lambda v: int(v) if isinstance(v, (int, float)) else -1                 # noqa: E731
+    return (str(lead.get("sheet") or ""), number(lead.get("row")), number(lead.get("col")), str(lead.get("where") or ""), not lead.get("formula"),
+            bool(lead.get("proposed")), str(lead.get("child") or ""))
 
 
 def confirm_leads(session: Any, bridge: Any, contract: Any, item: str, leads: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], Dict[str, str]]:
@@ -894,27 +1035,35 @@ def confirm_leads(session: Any, bridge: Any, contract: Any, item: str, leads: Li
         is its negative;
       * `same_name`: a cell with the item's sign on a row called by the item's own name (or its line's), marks and case aside (_norm_name).
     One amount in one period is a lead, however the row or tab is named and whoever named the cell; only the cells that read as the amounts are filed, never the rest of their row; another
-    company's tab or row never is. plan_traces then holds one reading per row across the page's items."""
+    company's tab or row never is. plan_traces then holds one reading per row across the page's items.
+
+    The third review of 7490578 (2026-12-20): the cells of a series were grouped by the row's NAME, so two rows called Trade receivables in one tab, C6 the item's FY2023 and D7 its
+    FY2024, were one series (P0-4); and an item of -300 in every period met a row of bank charges, a headcount read in 千元 and days read in 万元 at -300 twice, which is one coincidence
+    that happened twice (3.3). A series is now the cells of ONE row (tab and row), and its amounts are not all the same; amounts that are all the same are a lead, unless the row is
+    called by the item's own name (`same_name`). The rows of one name in the tabs of the periods (税金及附加 in 2023, 2024 and 7M25) are no longer one series: each is filed only as
+    `same_name`, with the item's sign, and otherwise is a lead. The leads are read in one fixed order and what is filed comes out in one, so the answer is the same whatever order
+    they are given in."""
     filed: List[Dict[str, Any]] = []
-    groups: Dict[Tuple[str, str, float, int], List[Dict[str, Any]]] = {}
+    groups: Dict[Tuple[str, str, int, float, int], List[Dict[str, Any]]] = {}
     read: List[Tuple[Dict[str, Any], List[Dict[str, Any]], str, Optional[Dict[str, Any]]]] = []
-    for lead in leads:
+    for lead in sorted(leads, key=_lead_order):
         readings, reason, own = _lead_readings(session, bridge, contract, item, lead)
         read.append((lead, readings, reason, own))
         for x in readings:
             if x["basis"] == "formula":
                 filed.append(x)
             else:
-                groups.setdefault((x["target"], _norm_name(x["label"]) or f"{x['sheet']}|{x['row']}", float(x["scale"]), int(x["sign"])), []).append(x)
-    for (target, name, _scale, sign), cells in groups.items():
-        if len({x["period"] for x in cells}) >= SOURCE_SERIES:
+                groups.setdefault((x["target"], x["sheet"], int(x["row"]), float(x["scale"]), int(x["sign"])), []).append(x)
+    for (target, _sheet, _row, _scale, sign), cells in groups.items():
+        cells = list({x["cell"]: x for x in cells}.values())           # two leads on one row read the same cells
+        if len({x["period"] for x in cells}) >= SOURCE_SERIES and len({round(float(x["value"]), 2) for x in cells}) > 1:
             filed += [dict(x, basis="series") for x in cells]
-        elif sign > 0 and name == _norm_name(target):
+        elif sign > 0 and _norm_name(cells[0]["label"]) == _norm_name(target):
             filed += [dict(x, basis="same_name") for x in cells]
     kept: Dict[Tuple[str, str, float], Dict[str, Any]] = {}
     for x in filed:                                                # a cell read twice the same way (two leads on one row) is one; read in two scales it is left to plan_traces
         kept.setdefault((x["sheet"], x["cell"], float(x["scale"])), x)
-    filed = list(kept.values())
+    filed = sorted(kept.values(), key=lambda x: (x["basis"] != "formula", x["sheet"], int(x["row"]), int(x["col"]), float(x["scale"])))
     done = {(x["sheet"], x["cell"]) for x in filed}
     why: Dict[str, str] = {}
     for lead, readings, reason, own in read:
@@ -1407,7 +1556,8 @@ def research_findings(session: Any, kind: str, account: str, causes: Dict[str, s
     if filed:
         out.append(("BRIDGE_SOURCES_TRACED", "info", f"the {kind} page: the amount of {len(filed)} item(s) is also written in another tab, and Python filed that row as cells the page can cite; "
                     + (f"{len(traced)} of them have the tab and row written under the item, with no reason given for it ({'; '.join(f'{lead} ({where})' for lead, where in traced.items())})"
-                       + (f"; {sum(1 for v in by_whom.values() if v == 'python')} of those lines are Python's, from the cells, because the writer's own sentence for that item did not land" if "python" in by_whom.values() else "")
+                       + (f"; {sum(1 for v in by_whom.values() if v == 'python')} of those lines are Python's, from the cells and in the words of the source's level (a formula, "
+                          "the same-period amounts of one row, the item's own name)" if "python" in by_whom.values() else "")
                        if traced else "none was written under its item")
                     + ("; not written: " + "; ".join(f"{lead} ({', '.join(r['where'] for r in rows)})" for lead, rows in filed.items() if lead not in traced) if any(lead not in traced for lead in filed) else "")))
     looked = (getattr(session, "bridge_lookups", None) or {}).get(account)
@@ -1504,6 +1654,25 @@ def place_causes(session: Any, kind: str, passed: List[str], kinds: List[str], c
 
 #: a tab that is a period and not an account (2023, 7M25, FY24): "对应7M25中的税金及附加" would name the period as if it were the account, so the line leaves it out
 _PERIOD_TAB = re.compile(r"^(?:\d{4}|\d{1,2}M\d{2,4}|FY\d{2,4}|\d{4}[-_]?\d{1,2})$", re.I)
+#: the levels of a source the page writes (confirm_leads's bases); anything else is a lead and is not written (the third review of 7490578, 2026-12-20)
+_SOURCE_LEVELS = ("formula", "series", "same_name")
+
+
+def _source_clause(level: str, name: str, sheet: str, negative: bool, tail: str, chinese: bool, own_name: bool) -> str:
+    """One clause of an item's source line in the words of its level (python_source_lines): only a formula says the amount is taken from the cell. `own_name`: the row is called by the
+    item's own name, which a same-name clause then does not repeat."""
+    where_zh, where_en = (f"{sheet}中的" if sheet else ""), (f" in {sheet}" if sheet else "")
+    if level == "formula":
+        if chinese:
+            return f"取自{where_zh}{name}（公式引用），{tail}" + ("（本项金额为该数的相反数）" if negative else "")
+        return f"Taken from {name}{where_en} (by formula): {tail}" + (" (the item's amount is its negative)" if negative else "")
+    if level == "series":
+        if chinese:
+            return f"与{where_zh}{name}同期金额{'互为相反数' if negative else '一致'}，{tail}"
+        return f"Same-period amounts {'are the negative of' if negative else 'agree with'} {name}{where_en}: {tail}"
+    if chinese:
+        return f"与{where_zh}同名项目{'' if own_name else name}同额，{tail}"
+    return f"Same amount as the item of the same name{'' if own_name else ' (' + name + ')'}{where_en}: {tail}"
 
 
 def python_source_lines(session: Any, kind: str, contract: Any, causes: Dict[str, str]) -> int:
@@ -1511,7 +1680,13 @@ def python_source_lines(session: Any, kind: str, contract: Any, causes: Dict[str
     not pass it), written by Python from the filed cells: `对应固定资产中的电子设备，2025年7月31日为116元`, the row's name as the databook has it and each period's amount, in the table's own period words.
     The page said it for an item one run and left it bare the next (2026-12-17 21:14 and 2026-12-18 11:48 on the same book: the leads were identical both times), because the sentence was the
     writer's to write; the figures were never the writer's. The writer's sentence stays when it landed (it can say `均为`, and one name for three lines), and an item that has a reason of its own
-    or a remark does not get one. Nothing is asked of a model. Returns how many items got a line; `bridge_trace_by[kind]` says which came from Python."""
+    or a remark does not get one. Nothing is asked of a model. Returns how many items got a line; `bridge_trace_by[kind]` says which came from Python.
+
+    The third review of 7490578 (2026-12-20, B.6): the line says what Python can show of the source, by its level (confirm_leads's basis), and nothing stronger. `formula`: 取自 the
+    cell (公式引用), the only level that says the amount is taken from it; `series`: the same-period amounts agree with the row's (同期金额一致, or 互为相反数); `same_name`: the same
+    amount as the row of the item's name (同名项目同额). A lead is never written. Every source line on the page is now Python's, the writer's too where one landed: whether a writer's
+    sentence claims more than its level could only be read from its words, by a list of words, which this round was told not to add. An item with a reason of its own still gets none,
+    unless the writer wrote one for it, which is then written in its level's words."""
     from ..pptx.bridge_slides import _amount_text, _chinese, item_schedule
     session = session_of(session)
     bridge = (getattr(ensure_bridges(session), "bridges", None) or {}).get(kind)
@@ -1530,27 +1705,27 @@ def python_source_lines(session: Any, kind: str, contract: Any, causes: Dict[str
     wanted = {p["lead"] for p in item_schedule(bridge, language, yi_from) if p["type"] == "item" and p["lead"] and not p.get("why")}
     made = 0
     for lead, rows in filed.items():
-        if lead in texts or lead in causes or lead not in wanted:
+        if lead not in wanted or (lead in causes and lead not in texts):
             continue
         clauses = []
-        # (name, tab, turned over) -> the figures; the rows of one name in the period tabs are one line (税金及附加: 2023, 2024 and 7M25). Each figure by its own link (confirm_leads): a row
-        # holding the item's amounts turned over says so (the second review of 2026-12-18: the line gave '4万元' beside an item of -4万元 and said nothing)
-        merged: Dict[Tuple[str, str, bool], List[Dict[str, Any]]] = {}
+        # (level, name, tab, turned over) -> the figures; the rows of one name in the period tabs are one line (税金及附加: 2023, 2024 and 7M25). Each figure by its own link (confirm_leads):
+        # a row holding the item's amounts turned over says so (the second review of 2026-12-18: the line gave '4万元' beside an item of -4万元 and said nothing)
+        merged: Dict[Tuple[str, str, str, bool], List[Dict[str, Any]]] = {}
         crossed: List[Tuple[str, str, Dict[str, Any], Dict[str, Any]]] = []   # a cell the item's formula reads in ANOTHER period (confirm_leads's link): its own clause, which says the item's period
         for row in rows:
             name, sheet = str(row.get("row_label") or ""), str(row.get("sheet") or "")
             tab = "" if _PERIOD_TAB.match(sheet) else sheet
             for f in (contract.fact(ref) for ref in row["refs"]):
-                if f is None or not f.get("value"):
+                if f is None or not f.get("value") or f.get("trace_basis") not in _SOURCE_LEVELS:
                     continue
                 link = f.get("trace_link") or {}
                 if link.get("source_period") and link["source_period"] != link.get("item"):
                     crossed.append((tab, name, f, link))
                     continue
-                kept = merged.setdefault((name, tab, link.get("sign") == "reversed"), [])
+                kept = merged.setdefault((str(f["trace_basis"]), name, tab, link.get("sign") == "reversed"), [])
                 if f.get("period") not in {k.get("period") for k in kept}:
                     kept.append(f)
-        for (name, sheet, negative), facts in merged.items():
+        for (level, name, sheet, negative), facts in merged.items():
             facts = sorted(facts, key=lambda f: str(f.get("period")))
             if not facts:
                 continue
@@ -1558,16 +1733,16 @@ def python_source_lines(session: Any, kind: str, contract: Any, causes: Dict[str
             if chinese:
                 amounts = [_amount_text(v, yi_from) for _p, v in per]
                 tail = f"{per[0][0]}至{per[-1][0]}均为{amounts[0]}" if len(per) > 1 and len(set(amounts)) == 1 else "，".join(f"{p}为{a}" for (p, _v), a in zip(per, amounts))
-                clauses.append(f"对应{sheet + '中的' if sheet else ''}{name}，{tail}" + ("（本项金额为该数的相反数）" if negative else ""))
             else:
                 tail = "; ".join(f"{p}: RMB {v:,.0f}" for p, v in per)
-                clauses.append(f"Corresponds to {name}{' in ' + sheet if sheet else ''}: {tail}" + (" (the item's amount is its negative)" if negative else ""))
+            clauses.append(_source_clause(level, name, sheet, negative, tail, chinese, _norm_name(name) == _norm_name(lead)))
         for sheet, name, f, link in crossed:
             src, mine, negative = words.get(str(f["period"])) or str(f["period"]), words.get(str(link.get("item"))) or str(link.get("item") or ""), link.get("sign") == "reversed"
             if chinese:
-                clauses.append(f"对应{sheet + '中的' if sheet else ''}{name}，{src}为{_amount_text(float(f['value']), yi_from)}（本项{mine}金额{'为该数的相反数' if negative else '取自该数'}）")
+                clauses.append(f"取自{sheet + '中的' if sheet else ''}{name}（公式引用），{src}为{_amount_text(float(f['value']), yi_from)}（本项{mine}金额{'为该数的相反数' if negative else '即该数'}）")
             else:
-                clauses.append(f"Corresponds to {name}{' in ' + sheet if sheet else ''}: {src}: RMB {float(f['value']):,.0f} (the item's {mine} amount is {'its negative' if negative else 'taken from it'})")
+                clauses.append(f"Taken from {name}{' in ' + sheet if sheet else ''} (by formula): {src}: RMB {float(f['value']):,.0f} "
+                               f"(the item's {mine} amount is {'its negative' if negative else 'that amount'})")
         if clauses:
             texts[lead] = clean_trace(("；" if chinese else "; ").join(clauses))
             traced[lead] = ", ".join(str(r["where"]) for r in rows)

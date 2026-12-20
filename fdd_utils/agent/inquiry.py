@@ -99,9 +99,23 @@ def line_name(session: Any, account: str) -> str:
         return ""
 
 
+#: the arguments each hand takes; a key of an action outside them and outside _NOT_ARGUMENTS is refused (unknown_args)
+_HAND_ARGS = {"map": (), "grep": ("query", "number", "unit", "sheet", "max_hits"), "stages": ("sheet",), "read": ("sheet", "range", "row", "around", "block"),
+              "lookup": ("sheet", "where", "sum", "by", "line"), "bind": ("sheet", "range", "kind", "why")}
+#: the keys of an action that are no argument of the hand: the hand's name, a comment (the brief asks a bind for 'why'), and the role a bind is refused for (run_action)
+_NOT_ARGUMENTS = ("action", "tool", "why", "role")
+
+
+def unknown_args(kind: str, action: Dict[str, Any], takes: Any = None) -> List[str]:
+    """The keys of an action its hand (or lookup, `takes`: its arguments) does not take, given a value. The third review of 7490578 (2026-12-20, P1): _args_for kept the arguments a
+    hand takes and dropped the rest without a word, so grep with include_financials and read with max_cells ran as if neither had been asked, and the model read the result as an
+    answer to what it asked. Such an action is refused, with the arguments the hand does take."""
+    takes = tuple(takes if takes is not None else _HAND_ARGS.get(kind, ()))
+    return sorted(k for k, v in action.items() if k not in takes and k not in _NOT_ARGUMENTS and v not in (None, ""))
+
+
 def _args_for(kind: str, action: Dict[str, Any], line: str) -> Dict[str, Any]:
-    keys = {"map": (), "grep": ("query", "number", "unit", "sheet", "max_hits"), "stages": ("sheet",), "read": ("sheet", "range", "row", "around", "block"),
-            "lookup": ("sheet", "where", "sum", "by", "line"), "bind": ("sheet", "range", "kind", "why")}[kind]
+    keys = _HAND_ARGS[kind]
     args = {k: action[k] for k in keys if action.get(k) not in (None, "")}
     if "number" in args:
         args["number"] = str(args["number"])
@@ -133,6 +147,10 @@ def run_action(session: Any, account: str, action: Dict[str, Any], line: str, fi
         if kind == "bind" and not line:
             note.update(ok=False, code="NO_LINE", outcome="refused")
             return "BIND refused: this account has no Financials line in the book's state, so there is nothing to bind a support to"
+        unknown = unknown_args(kind, action)
+        if unknown:
+            note.update(ok=False, code="BAD_ARGS", outcome="refused")
+            return f"{kind.upper()} refused: BAD_ARGS: {kind} takes no {', '.join(unknown)}; it takes {', '.join(_HAND_ARGS[kind]) or 'nothing'}. Ask again without it"
         args = _args_for(kind, action, line)
         result = T.call_tool(session, kind, args)
         text = _tool_text(kind, args, result)
@@ -152,6 +170,10 @@ def run_action(session: Any, account: str, action: Dict[str, Any], line: str, fi
         return text[:RESULT_CHARS]
     if kind in LOOKUPS:
         spec = T.TOOLS[kind].args
+        unknown = unknown_args(kind, action, spec)
+        if unknown:
+            note.update(ok=False, code="BAD_ARGS", outcome="refused")
+            return f"{kind.upper()} refused: BAD_ARGS: {kind} takes no {', '.join(unknown)}; it takes {', '.join(spec) or 'nothing'}. Ask again without it"
         args = {k: v for k, v in action.items() if k in spec and v not in (None, "")}
         if "account" in spec and not args.get("account"):
             args["account"] = account

@@ -94,6 +94,11 @@ CLASS: Dict[str, str] = {
     "NOT_KEPT": FORMAT, "NO_PLAYBOOK": FORMAT, "HARNESS_OFF": FORMAT,
     # -- recorded, nothing to do ------------------------------------------------------------------------------------------------
     "DETAIL_NESTING_UNKNOWN": INFO, "DETAIL_BEFORE_ADJUSTMENT": INFO, "BINDING_JUDGED": INFO, "CAUSE_NOTE_RELATED_UNCHECKED": INFO, "CAUSE_INFERENCE": INFO, "CAUSE_FROM_NOTE": INFO, "CAUSE_IS_LINE_MOVEMENT": INFO, "NIL_AS_DECK_BALANCE": INFO,
+    # the third review of 2026-12-20: a sentence a second model's reading cleared is marked for a person, nothing for the writer to do
+    "READ_BY_SECOND_MODEL": INFO,
+    # claims.STRUCTURAL_SEVERITY = "review" only (information beside the verdict otherwise): a period named that nothing cited is of, a line's figure
+    # written under another line. The sentence says something its citations do not: change it
+    "R_PERIOD": REWRITE, "R_LINE": REWRITE,
 }
 
 #: codes that wrap others: the classes are read from what they carry
