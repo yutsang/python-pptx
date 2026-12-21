@@ -234,6 +234,34 @@ class Gates(unittest.TestCase):
         self.assertEqual(run.steps[0].get("controller_fetched"), ["应收账款"])
         self.assertEqual(run.tool_path, ["inspect_sources"])
 
+    def test_a_ref_another_account_returned_is_not_one_this_account_may_cite(self):
+        """The third feedback on 126e613 (2026-12-21, Finding 6.1, reproduced before the change). Refs are numbered per account, and seen_refs held the refs alone: once one account's
+        F1 had been returned, a claim of another account citing ITS F1 passed the UNSEEN_REF gate, which says "a tool returned this" of a ref no tool had returned for that account. It holds
+        (account, ref), and says so when the ref number was returned for another account."""
+        from fdd_utils.agent import tools as T
+        session = clean_session()
+        other = "其他应收款"
+        session.contracts[other] = build(account=other)
+        ctl = C.AgentController(session, Policy(lambda user, results: {}))
+        shown = {a: T.call_tool(session, "get_account_evidence", {"account": a}) for a in ("应收账款", other)}
+        ref = total_ref(shown["应收账款"].data, P2)
+        self.assertEqual(ref, total_ref(shown[other].data, P2), "the two accounts number their facts alike: the case of the finding")
+
+        def claim(account):
+            return {"claims": [{"account": account, "kind": "amount", "periods": [P2], "cites": [ref], "text": f"2025年12月31日{account}余额130.0万元"}], "unresolved": []}
+        ctl._absorb("get_account_evidence", {"account": "应收账款"}, shown["应收账款"])
+        accepted, said, _ = ctl._gate_answer(claim(other))
+        self.assertEqual((accepted, ctl._gate_codes), (False, ["UNSEEN_REF"]), "应收账款's F was returned; the other account's was not")
+        self.assertIn("应收账款", said, "and the model is told whose it was returned for")
+        ctl._gate_answer(claim("应收账款"))
+        self.assertNotIn("UNSEEN_REF", ctl._gate_codes, "the account whose evidence was returned may cite it")
+        ctl._absorb("get_account_evidence", {"account": other}, shown[other])
+        ctl._gate_answer(claim(other))
+        self.assertNotIn("UNSEEN_REF", ctl._gate_codes, "and the other, once its own was")
+        ctl.seen_refs.clear()
+        ctl._absorb("get_account_evidence", {}, shown["应收账款"])
+        self.assertEqual({a for a, _r in ctl.seen_refs}, {"应收账款"}, "a result says whose its refs are")
+
     def test_a_blocking_issue_must_be_investigated_or_named(self):
         def naive(user, results):
             view = evidence_of(results)

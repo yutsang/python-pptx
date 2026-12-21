@@ -114,17 +114,35 @@ def unknown_args(kind: str, action: Dict[str, Any], takes: Any = None) -> List[s
     return sorted(k for k, v in action.items() if k not in takes and k not in _NOT_ARGUMENTS and v not in (None, ""))
 
 
+#: the arguments of a hand that are whole numbers
+_WHOLE = ("row", "around", "block", "max_hits")
+
+
+def unreadable_args(kind: str, action: Dict[str, Any]) -> List[str]:
+    """The whole-number arguments (row, around, block, max_hits) of an action its hand takes whose value is no whole number ("all", "the first"). The third feedback on 126e613
+    (2026-12-21, Finding 6.2): _args_for dropped such an argument without a word, so grep with max_hits "all" ran as if none was asked and the model read the result as the answer
+    to what it asked; unknown_args refused the arguments a hand does not take, and this is the same refusal for one it does take with a value that cannot be read."""
+    bad = []
+    for k in _HAND_ARGS.get(kind, ()):
+        if k in _WHOLE and action.get(k) not in (None, ""):
+            try:
+                int(action[k])
+            except (TypeError, ValueError):
+                bad.append(k)
+    return bad
+
+
 def _args_for(kind: str, action: Dict[str, Any], line: str) -> Dict[str, Any]:
     keys = _HAND_ARGS[kind]
     args = {k: action[k] for k in keys if action.get(k) not in (None, "")}
     if "number" in args:
         args["number"] = str(args["number"])
-    for k in ("row", "around", "block", "max_hits"):
+    for k in _WHOLE:
         if k in args:
             try:
                 args[k] = int(args[k])
             except (TypeError, ValueError):
-                args.pop(k)
+                args.pop(k)                                                # run_action refuses these first (unreadable_args): kept for a caller that does not
     if kind == "bind":
         args["line"], args["role"] = line, "support"                       # always a support of this account's line: a headline is a person's
         if not line:
@@ -144,6 +162,10 @@ def run_action(session: Any, account: str, action: Dict[str, Any], line: str, fi
         if kind == "bind" and str(action.get("role") or "support").lower() == "headline":
             note.update(ok=False, code="HEADLINE", outcome="refused")
             return "BIND refused: a headline is not changed here; bind a support"
+        if kind == "bind" and str(action.get("role") or "support").strip().lower() != "support":
+            # the third feedback on 126e613 (2026-12-21, Finding 6.2): the role of a bind was set to support whatever was written, so 'primary' ran as a support and was never said to be refused
+            note.update(ok=False, code="BAD_ARGS", outcome="refused")
+            return f"BIND refused: BAD_ARGS: a bind is always a support of this account's line; role '{str(action.get('role'))[:30]}' is not one it takes. Ask again without it"
         if kind == "bind" and not line:
             note.update(ok=False, code="NO_LINE", outcome="refused")
             return "BIND refused: this account has no Financials line in the book's state, so there is nothing to bind a support to"
@@ -151,6 +173,10 @@ def run_action(session: Any, account: str, action: Dict[str, Any], line: str, fi
         if unknown:
             note.update(ok=False, code="BAD_ARGS", outcome="refused")
             return f"{kind.upper()} refused: BAD_ARGS: {kind} takes no {', '.join(unknown)}; it takes {', '.join(_HAND_ARGS[kind]) or 'nothing'}. Ask again without it"
+        unreadable = unreadable_args(kind, action)
+        if unreadable:
+            note.update(ok=False, code="BAD_ARGS", outcome="refused")
+            return f"{kind.upper()} refused: BAD_ARGS: {', '.join(unreadable)} must be a whole number, not {', '.join(repr(str(action[k])[:20]) for k in unreadable)}. Ask again with one, or without it"
         args = _args_for(kind, action, line)
         result = T.call_tool(session, kind, args)
         text = _tool_text(kind, args, result)

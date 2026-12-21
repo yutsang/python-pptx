@@ -105,7 +105,7 @@ class Classification(unittest.TestCase):
         controller = C.AgentController(session, Policy(lambda u, r: tool("inspect_sources")))
         every = [ref(contract, P1, "甲公司"), ref(contract, P2, "甲公司"),
                  cl.derive_share(contract, "甲公司", P1)["ref"], cl.derive_share(contract, "甲公司", P2)["ref"]]
-        controller.seen_refs |= set(every)
+        controller.seen_refs |= {(ACCOUNT, r) for r in every}                  # (account, ref): refs are numbered per account
         controller.consulted.append(ACCOUNT)
 
         def answer(text, cites, kind):

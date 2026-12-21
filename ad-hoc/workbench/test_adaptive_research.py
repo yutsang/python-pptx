@@ -555,6 +555,35 @@ class ALookupAsItRuns(Offline):
         self.assertIn("now citable: " + ", ".join(hidden), lookups[1]["detail"])
         self.assertEqual(C.account_research_record(work.source, [ACCOUNT])[ACCOUNT]["cited"], [second], "and the sidecar reads it again from the draft the same way")
 
+    def test_a_hand_argument_that_cannot_be_read_and_a_role_it_does_not_take_are_refused_and_not_dropped(self):
+        """The third feedback on 126e613 (2026-12-21, Finding 6.2, reproduced before the change). The hands refused an argument they do not take, but row, around, block and max_hits that
+        were no whole number were dropped without a word (grep with max_hits 'all' ran as if none was asked), and a bind's role, which is always a support, was set to it whatever
+        the model wrote (only 'headline' was refused). Each is a result the model reads."""
+        from fdd_utils.agent import inquiry as IQ
+        work = account_work(lambda *a: {}, {"agent": dict(ADAPTIVE, research_hands=True)})
+        refused = (({"action": "grep", "query": "免租期", "max_hits": "all"}, "max_hits"), ({"action": "read", "sheet": "AR", "row": "nine"}, "row"),
+                   ({"action": "read", "sheet": "AR", "row": 9, "around": "a few"}, "around"), ({"action": "read", "sheet": "AR", "block": "the first"}, "block"),
+                   ({"action": "bind", "sheet": "AR", "range": "A4:C5", "kind": "reason", "role": "primary"}, "role"))
+        for action, word in refused:
+            info = {}
+            with mock.patch.object(T, "call_tool", wraps=T.call_tool) as called:
+                text = IQ.run_action(work.source, ACCOUNT, action, "应收账款", [], out=info)
+            self.assertEqual((info.get("outcome"), info.get("code")), ("refused", "BAD_ARGS"), text)
+            self.assertIn(word, text)
+            self.assertEqual(called.call_count, 0, "nothing ran")
+        for action in ({"action": "grep", "query": "免租期", "max_hits": 5}, {"action": "grep", "query": "免租期", "max_hits": "5"}, {"action": "read", "sheet": "AR", "row": "9"},
+                       {"action": "grep", "query": "免租期", "max_hits": None}, {"action": "grep", "query": "免租期", "max_hits": ""}):
+            info = {}
+            IQ.run_action(work.source, ACCOUNT, action, "应收账款", [], out=info)
+            self.assertNotEqual(info.get("code"), "BAD_ARGS", action)
+        for role in ("support", "Support", "", None):
+            info = {}
+            IQ.run_action(work.source, ACCOUNT, {"action": "bind", "sheet": "AR", "range": "A4:C5", "kind": "reason", "role": role}, "应收账款", [], out=info)
+            self.assertNotEqual(info.get("code"), "BAD_ARGS", role)
+        info = {}
+        IQ.run_action(work.source, ACCOUNT, {"action": "bind", "sheet": "AR", "range": "A4:C5", "kind": "reason", "role": "headline"}, "应收账款", [], out=info)
+        self.assertEqual(info.get("code"), "HEADLINE", "a headline keeps its own refusal")
+
     def test_an_argument_a_hand_does_not_take_is_refused_and_not_dropped(self):
         """The third review of 7490578 (2026-12-20, P1): the hands kept the arguments a hand takes and dropped the rest without a word, so grep with include_financials and read with
         max_cells ran as if neither had been asked. 'why', which the brief asks a bind for, is a comment on any hand."""

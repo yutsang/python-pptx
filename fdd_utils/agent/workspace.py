@@ -1160,6 +1160,14 @@ class WorkSession:
             raise ValueError(f"{path} is inside the repo and not git-ignored. A session file holds figures and commentary from the workbook: "
                              f"use a path under fdd_utils/output/ (ignored) or outside the repo.")
 
+    def _seen_by_account(self) -> Dict[str, List[str]]:
+        """{account: its refs, in order} of what the memory has seen, for the session file; the refs of nobody's (account "") are the flat list's alone."""
+        out: Dict[str, List[str]] = {}
+        for account, ref in sorted(self.memory.seen_refs):
+            if account:
+                out.setdefault(account, []).append(ref)
+        return out
+
     def to_dict(self) -> Dict[str, Any]:
         from . import flag as F
         derived = {a: [m for m in (self._recipe(d) for d in c.derived)] for a, c in self.source.contracts.items() if c.derived}
@@ -1171,7 +1179,8 @@ class WorkSession:
             "source": {"binding": self.source.binding.to_dict(), "load_params": self.source.load_params,
                        "workbook": os.path.basename(self.source.workbook_path), "source_version": self.source.source_version},
             "turns": [t.to_dict() for t in self.turns],
-            "memory": {"seen_refs": sorted(self.memory.seen_refs), "consulted": list(self.memory.consulted),
+            # seen_refs stays the flat list of refs a build that reads the shape before the third feedback on 126e613 (2026-12-21) expects; seen_by_account holds whose they are
+            "memory": {"seen_refs": sorted({r for _a, r in self.memory.seen_refs}), "seen_by_account": self._seen_by_account(), "consulted": list(self.memory.consulted),
                        "issues": {k: v.to_dict() for k, v in self.memory.issues.items()}, "history": self.memory.history},
             "derived": derived, "searched": searched,
             "candidates": {a: {"claims": c.claims, "outcome": c.outcome, "source_version": c.source_version, "claims_digest": c.claims_digest,
@@ -1290,7 +1299,11 @@ class WorkSession:
                 for n in notes:
                     if contract is not None and not any(x.get("ref") == n.get("ref") for x in contract.notes):
                         self._refile_note(contract, {"text": n.get("text"), "query": n.get("query")})
-            self.memory.seen_refs |= set(mem.get("seen_refs") or [])
+            by_account = {str(a): [str(r) for r in refs or []] for a, refs in (mem.get("seen_by_account") or {}).items()}
+            self.memory.seen_refs |= {(a, r) for a, refs in by_account.items() for r in refs}
+            # a ref the flat list holds and no account claims is one an older file had, or one no result said whose it was: seen for any account (Memory.seen_refs)
+            claimed = {r for refs in by_account.values() for r in refs}
+            self.memory.seen_refs |= {("", str(r)) for r in mem.get("seen_refs") or [] if str(r) not in claimed}
             self.memory.consulted.extend(mem.get("consulted") or [])
         if data.get("book_state") and F.explore(self.config):
             self._restore_state(data["book_state"])

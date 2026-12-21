@@ -210,6 +210,23 @@ class Persistence(unittest.TestCase):
         with mock.patch.object(SourceSession, "load", classmethod(lambda cls, **_k: source)):
             return W.WorkSession.open(self.book, session_path=path, model=answer_policy(), **kw)
 
+    def test_what_a_session_has_seen_is_kept_by_account_and_a_session_saved_before_that_still_opens(self):
+        """The third feedback on 126e613 (2026-12-21, Finding 6.1): seen_refs holds (account, ref). The file keeps the refs flat as it always did, for a build that reads that shape,
+        and by account beside them. A file with the flat list alone, saved before, opens with those refs seen for any account, as they were: nothing it had read is asked for again."""
+        path = os.path.join(self.tmp, "seen.agent-session.json")
+        work = W.WorkSession(self.fresh_load(), model=answer_policy(), path=path, budget=C.Budget(max_steps=6))
+        work.memory.seen_refs |= {(ACCOUNT, "F1"), (ACCOUNT, "F2"), (OTHER, "F1"), ("", "F9")}
+        data = work.to_dict()
+        self.assertEqual(data["memory"]["seen_refs"], ["F1", "F2", "F9"])
+        self.assertEqual(data["memory"]["seen_by_account"], {ACCOUNT: ["F1", "F2"], OTHER: ["F1"]})
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+        self.assertEqual(self.open_with(self.fresh_load(), path).memory.seen_refs, work.memory.seen_refs, "the same pairs come back, the one that is nobody's too")
+        del data["memory"]["seen_by_account"]
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+        self.assertEqual(self.open_with(self.fresh_load(), path).memory.seen_refs, {("", "F1"), ("", "F2"), ("", "F9")})
+
     def test_a_saved_session_resumes_with_its_drafts_derived_figures_and_the_open_question(self):
         path = os.path.join(self.tmp, "s.agent-session.json")
         work = W.WorkSession(self.fresh_load(), model=answer_policy(), path=path, budget=C.Budget(max_steps=6))

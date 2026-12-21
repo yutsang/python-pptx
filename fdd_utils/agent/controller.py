@@ -138,7 +138,9 @@ class AgentRun:
 class Memory:
     """What carries from one turn of a working session to the next (workspace.py owns it between turns).
 
-    `seen_refs` is what the model may cite without fetching again; `issues` are the open questions the tool results
+    `seen_refs` is what the model may cite without fetching again, as {(account, ref)}: refs are numbered per account, so another account's F11 is not this one's (the third
+    feedback on 126e613, 2026-12-21, Finding 6.1). An account of "" is a ref a result did not say whose it is, and one an older session file held: seen for any account, as it was;
+    `issues` are the open questions the tool results
     raised, with what has since been resolved; `history` is the compact record of earlier turns the prompt shows. The
     controller reads and extends these objects in place, so a turn that ends early still leaves what it learned."""
     seen_refs: set = field(default_factory=set)
@@ -854,13 +856,16 @@ def ref_key(session: Any, account: str, owner: str, ref: str) -> str:
     return str(ref) if owner == account else f"{owner}:{ref}"
 
 
-def cited_key(session: Any, account: str, ref: str) -> str:
-    """The research record's key (ref_key) of a ref a claim of `account` cites: the account's own when it has the ref, else the first other account that has it, as the verifier
-    reads a cited ref (claims._lookup)."""
+def cited_owner(session: Any, account: str, ref: str) -> str:
+    """The account whose ref a claim of `account` cites: its own when it has the ref, else the first other account that has it, as the verifier reads a cited ref (claims._lookup)."""
     contracts = getattr(session, "contracts", None) or {}
     has = lambda c: c is not None and (c.fact(ref) is not None or c.note(ref) is not None)          # noqa: E731
-    owner = account if has(contracts.get(account)) else next((a for a, c in contracts.items() if has(c)), account)
-    return ref_key(session, account, owner, ref)
+    return account if has(contracts.get(account)) else next((a for a, c in contracts.items() if has(c)), account)
+
+
+def cited_key(session: Any, account: str, ref: str) -> str:
+    """The research record's key (ref_key) of a ref a claim of `account` cites (cited_owner)."""
+    return ref_key(session, account, cited_owner(session, account, ref), ref)
 
 
 def account_research_record(session: Any, accounts: Any) -> Dict[str, Any]:
@@ -3150,15 +3155,27 @@ class AgentController:
                        + ". Cite only refs it shows.")
         return fetched
 
-    def _unseen_context(self, claims: List[Dict[str, Any]], unseen: List[str], default_account: str) -> None:
-        """For refs no tool returned: do they exist in the account the claim names (refs are numbered per account), and if they do,
+    def _unseen_refs(self, claims: List[Dict[str, Any]], default_account: str) -> set:
+        """{(account, ref)} the claims cite that no tool returned for that account: the account is the one whose ref it is (cited_owner), the claim's own when it has the ref. A ref
+        a result did not say whose it was (an account of "") has been seen for any."""
+        out = set()
+        for claim in claims:
+            account = self.session.resolve_account(str(claim.get("account") or default_account)) or ""
+            for ref in list(claim.get("cites") or []) + list(claim.get("cause_cites") or []):
+                owner = cited_owner(self.session, account, ref)
+                if (owner, ref) not in self.seen_refs and ("", ref) not in self.seen_refs:
+                    out.add((owner, ref))
+        return out
+
+    def _unseen_context(self, claims: List[Dict[str, Any]], unseen: set, default_account: str) -> None:
+        """For refs no tool returned for their account (_unseen_refs): do they exist in the account the claim names (refs are numbered per account), and if they do,
         were they among the components the evidence view left out (so paging, not a stronger model, would show them)?"""
         exist, accounts, paging = True, set(), False
         for claim in claims:
             account = self.session.resolve_account(str(claim.get("account") or default_account)) or ""
             contract = self.session.contracts.get(account)
             for ref in list(claim.get("cites") or []) + list(claim.get("cause_cites") or []):
-                if ref not in unseen:
+                if (cited_owner(self.session, account, ref), ref) not in unseen:
                     continue
                 item = (contract.fact(ref) or contract.note(ref)) if contract is not None else None
                 if item is None:
@@ -3351,7 +3368,10 @@ class AgentController:
                 len(self.session.exports))
 
     def _absorb(self, name: str, args: Dict[str, Any], result: T.ToolResult) -> None:
-        self.seen_refs |= set(result.basis)
+        if result.ok:
+            # (account, ref): the account the result says a ref is of, else the one the lookup was asked for, else the only account consulted (_gate_answer's default), else nobody's:
+            # seen for any account, as every ref was before the third feedback on 126e613 (2026-12-21, Finding 6.1)
+            self.seen_refs |= self._returned(self.consulted[0] if len(self.consulted) == 1 else "", args, result.data)
         if not result.ok:
             key = f"{name}|{json.dumps(args, sort_keys=True, ensure_ascii=False, default=str)}|{(result.error or {}).get('code')}"
             self._tool_failures[key] = self._tool_failures.get(key, 0) + 1
@@ -3443,14 +3463,18 @@ class AgentController:
             return False, "the answer is empty: give claims, or say what is unresolved." + R.next_step_hint(self._gate_codes), None
         default_account = self.consulted[0] if len(self.consulted) == 1 else ""
         stamped = [dict(c, source_version=c.get("source_version") or self.session.source_version) for c in claims]
-        unseen = sorted({r for c in stamped for r in list(c.get("cites") or []) + list(c.get("cause_cites") or [])
-                         if r not in self.seen_refs})
-        if unseen:
-            self._unseen_context(stamped, unseen, default_account)
+        pairs = self._unseen_refs(stamped, default_account)
+        if pairs:
+            unseen = sorted({r for _a, r in pairs})
+            self._unseen_context(stamped, pairs, default_account)
             self._gate_codes = ["UNSEEN_REF"]
             self.last_draft = {"claims": stamped, "objections": [f"UNSEEN_REF: {unseen}"]}
+            # a ref number that was returned for another account is the confusing case (the model fetched an F11 and cites an F11): say whose it was
+            elsewhere = sorted({f"{r} was returned for {', '.join(sorted(a for a, x in self.seen_refs if x == r and a and a != owner))}, not for {owner}"
+                                for owner, r in pairs if owner and any(x == r and a and a != owner for a, x in self.seen_refs)})
             return False, (f"UNSEEN_REF: you cite {unseen}, which no tool returned in this conversation. "
-                           "Fetch the evidence (get_account_evidence / compute_analysis) and cite what it returns."
+                           + (f"({'; '.join(elsewhere)}: refs are numbered per account.) " if elsewhere else "")
+                           + "Fetch the evidence (get_account_evidence / compute_analysis) and cite what it returns."
                            + R.next_step_hint(self._gate_codes)), None
         outcome = {"verdicts": [], "ok": True, "failed": 0, "verified": 0, "inference": 0, "by_code": {}}
         if stamped:
