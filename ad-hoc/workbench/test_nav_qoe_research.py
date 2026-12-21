@@ -1206,6 +1206,12 @@ class SourcesByLevelInAnyOrder(unittest.TestCase):
         return cls.tab({r: label}, [(r, 2 + i, v) for i, v in enumerate(values)])
 
     @staticmethod
+    def stating(tab, *markers):
+        """The tab as the digest holds one that heads its numbers with a unit (`unit_markers`, found in its first rows). Only some units are found that way: CNY'000, 人民币千元, million,
+        百万. A tab in 万元 or in yuan carries none, so a marker of either here is the test's own."""
+        return dict(tab, unit_markers=list(markers))
+
+    @staticmethod
     def session(sheets, rows=None, formulas=None):
         from types import SimpleNamespace as NS
         from fdd_utils.ai.bridge_contract import build_bridge_contract
@@ -1240,9 +1246,13 @@ class SourcesByLevelInAnyOrder(unittest.TestCase):
             self.assertEqual((self.lines(s).get(self.ITEM), self.filed(s)), (None, set()), formula)
 
     def test_a_formula_of_a_shape_python_reads_that_gives_the_amount_is_the_source_and_says_so(self):
-        for formula, values, value in (("=-Ledger!C6", [40, 7, 3], 40000.0), ("=-Ledger!C6/1000", [40000, 7, 3], 40000.0), ("=-Ledger!C6*10", [4, 7, 3], 40000.0),
-                                       ("=-Ledger!C6-Ledger!C7", [40, 7, 3], 40000.0), ("=-1*Ledger!C6", [40, 7, 3], 40000.0)):
-            s = self.session({"Ledger": self.one("Office electricity", values)}, formulas={self.ITEM: {"D": formula}})
+        # a factor that is a unit (/1000 from yuan, *10 from 万元) turns the tab's own unit into the page's, so the tab says which: the two tabs that are not in the page's unit state theirs
+        # (the third feedback on 126e613, 2026-12-21, T8: a tab that states a unit is read in it)
+        in_yuan, in_wan = ("人民币元",), ("人民币万元",)
+        for formula, values, value, marks in (("=-Ledger!C6", [40, 7, 3], 40000.0, ()), ("=-Ledger!C6/1000", [40000, 7, 3], 40000.0, in_yuan),
+                                              ("=-Ledger!C6*10", [4, 7, 3], 40000.0, in_wan), ("=-Ledger!C6-Ledger!C7", [40, 7, 3], 40000.0, ()),
+                                              ("=-1*Ledger!C6", [40, 7, 3], 40000.0, ())):
+            s = self.session({"Ledger": self.stating(self.one("Office electricity", values), *marks)}, formulas={self.ITEM: {"D": formula}})
             line = self.lines(s).get(self.ITEM)
             self.assertEqual(self.filed(s), {(self.ITEM, "Ledger", 5, 2, "2023-12-31", value, "formula")}, formula)
             self.assertEqual(line, "取自Ledger中的Office electricity（公式引用），FY2023为4万元（本项金额为该数的相反数）", formula)
@@ -1250,6 +1260,52 @@ class SourcesByLevelInAnyOrder(unittest.TestCase):
             s = self.session({"Ledger": self.one("Office electricity", values)}, formulas={self.ITEM: {"D": formula}})
             self.lines(s)
             self.assertEqual(self.filed(s), set(), f"{formula}: not the cell's amount ({values}), a factor that is no unit, two cells that add up to it, or a shape Python does not read")
+
+    UNIT_ROW = "取自Ledger中的Office electricity（公式引用），FY2023为4万元（本项金额为该数的相反数）"
+
+    def test_a_tab_that_states_its_unit_is_read_in_it_and_a_formula_that_contradicts_it_files_nothing(self):
+        """The third feedback on 126e613 (2026-12-21, T8, reproduced before the change). The page is in 千元. The scale a formula's cell was filed in was the one its factor made of
+        the page's unit, whatever the tab said of itself: =-Ledger!C6*10 over a tab headed 千元 filed 4 as 4万元, and a tab headed in millions, which the factor 1000 turns into
+        the page's unit, was filed nowhere, as no scale of the three was a million. A tab that states a unit is read in it; a factor that is not the one from that unit to the page's
+        files nothing."""
+        def run(formula, values, *marks):
+            s = self.session({"Ledger": self.stating(self.one("Office electricity", values), *marks)}, formulas={self.ITEM: {"D": formula}})
+            line = self.lines(s).get(self.ITEM)                     # the lines are what files the sources: read them first
+            return self.filed(s), line
+        filed_in_wan = {(self.ITEM, "Ledger", 5, 2, "2023-12-31", 40000.0, "formula")}
+        self.assertEqual(run("=-Ledger!C6*10", [4, 7, 3], "人民币千元"), (set(), None), "a tab in 千元 is not what *10 turns into the page's 千元")
+        self.assertEqual(run("=-Ledger!C6/1000", [40000, 7, 3], "CNY'000"), (set(), None), "nor is it what /1000 turns it into")
+        self.assertEqual(run("=-Ledger!C6*1000", [0.04, 0.007, 0.003], "million"), (filed_in_wan, self.UNIT_ROW), "a tab in millions, *1000 into the page's 千元")
+        self.assertEqual(run("=-Ledger!C6*1000", [0.04, 0.007, 0.003], "人民币千元"), (set(), None), "the same factor over a tab in 千元")
+        self.assertEqual(run("=-Ledger!C6", [40, 7, 3], "人民币千元"), (filed_in_wan, self.UNIT_ROW), "a tab in the page's unit, factor 1: as before")
+        self.assertEqual(run("=-Ledger!C6", [40, 7, 3], "人民币千元", "million"), (filed_in_wan, self.UNIT_ROW), "two units stated: the factor says which of them")
+        self.assertEqual(run("=-Ledger!C6", [0.04, 7, 3], "million"), (set(), None), "a tab in millions, factor 1, over a page in 千元")
+
+    def test_a_cell_in_a_tab_that_states_its_unit_is_read_in_it_whoever_named_it(self):
+        """The same for the cells a search, a proposal or a formula Python does not read gives: they were read in each of yuan, 千元 and 万元, so a tab headed 千元 whose cells hold
+        -4 and 1 had them filed as the item's -40 and 10 (千元) in 万元, and a tab headed in millions had none."""
+        def proposed(values, *marks):
+            s = self.session({"Ledger": self.stating(self.one("Trade receivables", values), *marks)})
+            answers = NQ.propose_sources(s, "__QoE__", [(self.ITEM, "Ledger!C6"), (self.ITEM, "Ledger!D6")])
+            return [a["outcome"] for a in answers], {x[3] for x in self.filed(s) if x[0] == self.ITEM}
+        self.assertEqual(proposed([-4, 1, 0.3]), (["filed", "filed"], {2, 3}), "a tab that states no unit: read in the one that fits, as before")
+        self.assertEqual(proposed([-4, 1, 0.3], "人民币千元"), (["refused", "refused"], set()), "a tab in 千元 does not hold them in 万元")
+        s = self.session({"Ledger": self.stating(self.one("Trade receivables", [-4, 1, 0.3]), "人民币千元")})
+        said = NQ.propose_sources(s, "__QoE__", [(self.ITEM, "Ledger!C6")])[0]["text"]
+        self.assertIn("千元", said, "the refusal says which unit the tab was read in")
+        self.assertEqual(proposed([-40, 10, 3], "人民币千元"), (["filed", "filed"], {2, 3}), "and holds them as they are")
+        self.assertEqual(proposed([-0.04, 0.01, 0.003], "million"), (["filed", "filed"], {2, 3}), "a tab in millions holds them in millions")
+
+    @unittest.expectedFailure
+    def test_a_tab_that_states_no_unit_and_a_formula_with_a_factor_files_nothing(self):
+        """WAITING for the owner (the third feedback on 126e613, 2026-12-21, T8). A digest finds a unit only where the tab heads its numbers with CNY'000, 人民币千元, million or 百万: a tab in
+        万元 or in yuan states none. Where it states none, the factor of a formula (*10, /1000) is the only thing that says what unit the cell is in, and Python takes it at its word, as it
+        always has. The feedback's conservative reading is that a cell whose unit nothing but the formula's own factor gives is filed nowhere. Nothing is changed until the owner says
+        which: this test is that reading, expected to fail, and the test above holds the two cases with the unit stated."""
+        for formula, values in (("=-Ledger!C6*10", [4, 7, 3]), ("=-Ledger!C6/1000", [40000, 7, 3])):
+            s = self.session({"Ledger": self.one("Office electricity", values)}, formulas={self.ITEM: {"D": formula}})
+            self.lines(s)
+            self.assertEqual(self.filed(s), set(), formula)
 
     def test_two_rows_of_one_name_are_never_one_series(self):
         """P0-4: two rows called Trade receivables in one tab, C6 the item's FY2023 and D7 its FY2024, were filed as one series. A series is one row."""

@@ -133,7 +133,7 @@ af78c5a2d4947a16  ad-hoc/workbench/test_label_normalization.py
 95ae11f5df47ba68  ad-hoc/workbench/test_layout.py
 cbaed6c1cb113aed  ad-hoc/workbench/test_nav_qoe_auto.py
 326dd952135946b9  ad-hoc/workbench/test_nav_qoe_pages.py
-a3ad30e9b357194d  ad-hoc/workbench/test_nav_qoe_research.py
+bf880b1dfb73ca61  ad-hoc/workbench/test_nav_qoe_research.py
 962c8c072e45dccc  ad-hoc/workbench/test_nav_qoe_step.py
 34cbe9fbda9319da  ad-hoc/workbench/test_nav_qoe_toggle.py
 59612d13f5b934e6  ad-hoc/workbench/test_nav_qoe_write.py
@@ -201,7 +201,7 @@ a84abc305c47f663  fdd_utils/agent/issues.py
 5304d9a04a1576cb  fdd_utils/agent/layout.py
 f2d44aa664d79241  fdd_utils/agent/layout_pass.py
 4430d127323d844d  fdd_utils/agent/lengths.py
-0a5b39a7cf352124  fdd_utils/agent/nav_qoe.py
+861e6ef4350ff343  fdd_utils/agent/nav_qoe.py
 da769d860dd0ea3b  fdd_utils/agent/overview.py
 6338bc8c012670c8  fdd_utils/agent/overview_fit.py
 27515e486a1b488f  fdd_utils/agent/pages_compare.py

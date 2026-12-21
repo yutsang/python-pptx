@@ -294,6 +294,20 @@ def _digest_value(session: Any, sheet: str, row: int, col: int) -> Optional[floa
     return None
 
 
+def _tab_units(session: Any, sheet: str) -> List[float]:
+    """The units, in yuan, a tab says its numbers are in: the markers its digest found in its first rows (CNY'000, 人民币千元, million, 百万), each read alone by unit_multiplier; [] when it
+    states none. That is not yuan: the digest looks for those few, and a tab in 万元 or in yuan is marked by nothing it finds. The third feedback on 126e613 (2026-12-21, T8): the scale
+    a cell of a source tab was filed in was whichever of yuan, 千元 and 万元 fitted (or the one the formula's factor made of the page's unit), whatever the tab said of itself. A tab that
+    states a unit is read in it; one that states none is read as before."""
+    from ..ai.bridge_contract import unit_multiplier
+    out: List[float] = []
+    for marker in _visible_sheet(session, sheet).get("unit_markers") or []:
+        k = unit_multiplier(marker)
+        if k is not None and float(k) not in out:
+            out.append(float(k))
+    return sorted(out)
+
+
 def _row_text(session: Any, sheet: str, row: int) -> str:
     """The name of a row of another tab when the digest found none: the leftmost text cell of the row that has letters in it. The digest takes the text nearest to the LEFT of the row's first number
     as its label, and a tab whose first column is an account code stored as a number (6401000000, then the name in the next column) has no text left of it, so no label (2026-12-18, the company's
@@ -377,7 +391,10 @@ def _direct_term(session: Any, terms: List[Tuple[float, str, int, int]], amount:
     if len(carrying) != 1 or carrying[0][1] in skip:
         return None
     factor, sheet, r, c = carrying[0]
-    scale = next((k for k in X.NUMBER_SCALES if abs(multiplier * abs(factor) - k) <= 1e-6 * k), None)
+    # the factor turns the cell's unit into the page's, so the page's unit times it is the cell's. A tab that states its unit has it, and a factor that makes another is a formula that
+    # contradicts the tab (=-Ledger!C6*10 over a tab headed 千元: not 4万元) or a tab in a unit the three never held (million, *1000): the third feedback, T8
+    implied = multiplier * abs(factor)
+    scale = next((k for k in (_tab_units(session, sheet) or X.NUMBER_SCALES) if abs(implied - k) <= 1e-6 * k), None)
     return None if scale is None else (factor, sheet, r, c, scale)
 
 
@@ -411,7 +428,7 @@ def formula_leads(session: Any, bridge: Any, row: Any, multiplier: float) -> Lis
                 if cell is None or cell[0] in skip:
                     continue
                 value = _digest_value(session, *cell)
-                scale = next((k for k in X.NUMBER_SCALES if value and abs(abs(value) * k - target) <= max(1.0, target * 0.0005)), None)
+                scale = next((k for k in (_tab_units(session, cell[0]) or X.NUMBER_SCALES) if value and abs(abs(value) * k - target) <= max(1.0, target * 0.0005)), None)
                 if scale is not None:
                     places.append(cell + (scale, False))
         for sheet, r, c, scale, by_formula in places:
@@ -755,10 +772,11 @@ def _lead_at(session: Any, bridge: Any, item: str, where: str) -> Tuple[Optional
     multiplier = unit_multiplier(getattr(bridge, "unit", "")) or 1.0
     by_number = {x.row: x for x in bridge.rows}
     lines = [by_number[n] for n in (bridge.rows_adding_up_to(row.row) or []) if n != row.row and n in by_number]
+    stated = _tab_units(session, sheet)                            # a tab that states its unit is read in it (T8); one that states none, in each of the three
     for mine in [row] + lines:
         amounts = {k: abs(float(v) * multiplier) for k, v in (getattr(mine, "values", None) or {}).items() if isinstance(v, (int, float)) and v}
         signed = {k: float(v) * multiplier for k, v in (getattr(mine, "values", None) or {}).items() if isinstance(v, (int, float)) and v}
-        for scale in X.NUMBER_SCALES:
+        for scale in stated or X.NUMBER_SCALES:
             found = abs(float(value)) * scale
             cols = [k for k, a in amounts.items() if abs(a - found) <= max(1.0, found * 0.0005)]
             if cols:
@@ -769,7 +787,8 @@ def _lead_at(session: Any, bridge: Any, item: str, where: str) -> Tuple[Optional
                 if mine is not row:
                     lead["child"] = mine.label
                 return lead, ""
-    return None, f"{sheet}!{letters}{number} holds {float(value):,.2f}, which is none of the amounts of '{item}' or of its lines, in yuan, 千元 or 万元"
+    in_words = ", ".join(_UNIT_WORD.get(k, f"x{k:g}") for k in stated) if stated else "yuan, 千元 or 万元"
+    return None, f"{sheet}!{letters}{number} holds {float(value):,.2f}, which is none of the amounts of '{item}' or of its lines, in {in_words}" + (" (the tab says its numbers are in it)" if stated else "")
 
 
 def _proposed_leads(session: Any, bridge: Any, account: str, item: str) -> List[Dict[str, Any]]:
@@ -871,7 +890,7 @@ def _page_months(bridge: Any, contract: Any) -> Dict[str, Optional[float]]:
 #: in how many of the page's periods the cells of a row (or of the rows of one name in the tabs of the periods) must read as the item's amounts, under one scale and one sign, to be its
 #: source with no formula of the item that reads them: one amount in one period is a coincidence until something else says otherwise (the second review of 2026-12-18, P0)
 SOURCE_SERIES = 2
-_UNIT_WORD = {1.0: "yuan", 1000.0: "千元", 10000.0: "万元"}
+_UNIT_WORD = {1.0: "yuan", 1000.0: "千元", 10000.0: "万元", 1_000_000.0: "百万"}
 
 
 def _norm_name(text: Any) -> str:
@@ -959,7 +978,7 @@ def _lead_readings(session: Any, bridge: Any, contract: Any, item: str, lead: Di
         a = signed.get(x["period"])
         if a is None or abs(a) < X.MIN_NUMBER:
             continue
-        for scale in X.NUMBER_SCALES:
+        for scale in _tab_units(session, sheet) or X.NUMBER_SCALES:        # a tab that states its unit is read in it (T8)
             value = float(x["value"]) * scale
             for sign in (1, -1):
                 if abs(value - sign * a) <= max(1.0, abs(a) * 0.0005):
