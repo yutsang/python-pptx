@@ -820,6 +820,16 @@ def propose_source(session: Any, account: str, item: str, where: str) -> Dict[st
     return propose_sources(session, account, [(item, where)])[0]
 
 
+def _traced_refs_in(refs: Any) -> List[str]:
+    """Refs in the order of their numbers (F2 before F10)."""
+    return sorted(refs, key=lambda r: (int(r[1:]) if r[1:].isdigit() else 10 ** 9, r))
+
+
+def _traced_refs(contract: Any) -> List[str]:
+    """The refs of the cells filed as an item's source (file_traces, _file_plan), in the order of their numbers."""
+    return _traced_refs_in({str(f["ref"]) for f in contract.facts if f.get("trace") and f.get("ref")})
+
+
 def propose_sources(session: Any, account: str, places: List[Tuple[str, str]]) -> List[Dict[str, Any]]:
     """The places one reply of the page's writer names for its items, [(item, Tab!A1)], judged together (the third review of 7490578, 2026-12-20, P0-6): each is read (_lead_at) and kept,
     filed or not (`bridge_proposed`, with the reading of the workbook, so a conflict stays on record until the workbook is read again); then the page's sources are planned and filed once
@@ -845,6 +855,7 @@ def propose_sources(session: Any, account: str, places: List[Tuple[str, str]]) -
         proposals[account] = mine
         session.bridge_proposed = proposals
     plan: Dict[str, Dict[str, Any]] = {}
+    filed_before = set(_traced_refs(contract))
     if any(lead is not None for _item, lead, _why in read):
         plan = plan_traces(session, kind, contract)
         _file_plan(session, kind, contract, plan)
@@ -862,6 +873,15 @@ def propose_sources(session: Any, account: str, places: List[Tuple[str, str]]) -
         refs = [f["ref"] for f in contract.facts if f.get("trace") == item and f.get("sheet") == lead["sheet"] and f.get("row") == lead.get("row")]
         out.append({"ok": True, "outcome": "filed", "code": "", "refs": refs, "why": "",
                     "text": f"filed: {lead['where']} ('{lead['row_label']}') is the source of '{item}'; cite {', '.join(refs) or 'its refs in EVIDENCE'} to say where the amount comes from"})
+    # what this ruling took back: a ref an earlier reply was told to cite that the page no longer holds (the same row read two ways by a later reply, a cell another item now has). The third
+    # feedback on 126e613 (2026-12-21, Finding 5.1): the reply said nothing of them, the writer cited them and learnt that they were gone when the sentence was refused. Every reply of the
+    # call says it, so the writer need not remember which refs are still good; a ruling that takes none back adds nothing to a reply.
+    gone = [r for r in _traced_refs_in(filed_before) if r not in set(_traced_refs(contract))]
+    if gone:
+        said = f"{', '.join(gone)} {'is' if len(gone) == 1 else 'are'} withdrawn: do not cite {'it' if len(gone) == 1 else 'them'}"
+        for answer in out:
+            answer["withdrawn"] = list(gone)
+            answer["text"] = f"{answer['text']}. {said}"
     return out
 
 

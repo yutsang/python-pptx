@@ -1368,6 +1368,38 @@ class SourcesByLevelInAnyOrder(unittest.TestCase):
         s.source_version = "v2"
         self.assertNotIn("R!C6", NQ.plan_traces(s, "QoE", s.contracts["__QoE__"])[self.ITEM]["why"], "another reading of the workbook starts without them")
 
+    def test_a_reply_that_takes_back_what_an_earlier_one_filed_says_which_refs_are_gone(self):
+        """The third feedback on 126e613 (2026-12-21, Finding 5.1, reproduced before the change). Reply 1 named R!C6 for one item and was answered 'cite F..'; reply 2 named it for the
+        other, the row now read two ways, and neither item keeps it: the contract no longer held the refs of reply 1, and reply 2 said nothing of them. A writer that kept them cites a
+        ref that is not there and learns it when the sentence is refused. The reply that rules says which refs it took back, in the order of the refs, whichever item came first; a reply
+        that takes none back says nothing, and the next one does not say it again."""
+        for first, second in ((self.ITEM, self.SECOND), (self.SECOND, self.ITEM)):
+            s = self.claimed_twice()
+            one = NQ.propose_sources(s, "__QoE__", [(first, "R!C6")])[0]
+            self.assertEqual(one["outcome"], "filed", first)
+            given = list(one["refs"])
+            self.assertTrue(given)
+            self.assertNotIn("withdrawn", one["text"], "nothing was taken back by the first")
+            self.assertNotIn("withdrawn", one)
+            two = NQ.propose_sources(s, "__QoE__", [(second, "R!C6")])[0]
+            self.assertEqual(two["outcome"], "not_a_source", first)
+            held = {f["ref"] for f in s.contracts["__QoE__"].facts}
+            self.assertEqual(set(given) & held, set(), "the contract holds none of what reply 1 was told to cite")
+            self.assertEqual(two["withdrawn"], given, "the refs reply 1 gave, in the order of their numbers")
+            self.assertIn(f"{', '.join(given)} are withdrawn: do not cite them", two["text"])
+            again = NQ.propose_sources(s, "__QoE__", [(first, "R!C6")])[0]
+            self.assertNotIn("withdrawn", again, "they were taken back once; this ruling takes back nothing")
+            self.assertNotIn("withdrawn", again["text"])
+        s = self.claimed_twice()
+        NQ.propose_sources(s, "__QoE__", [(self.ITEM, "R!C6")])
+        two = NQ.propose_sources(s, "__QoE__", [(self.SECOND, "R!C6"), (self.ITEM, "Nowhere!A1")])
+        self.assertEqual([a["outcome"] for a in two], ["not_a_source", "refused"])
+        self.assertTrue(two[0]["withdrawn"] and two[0]["withdrawn"] == two[1]["withdrawn"], "every reply of the call carries what the call took back")
+        s = self.claimed_twice()
+        NQ.propose_sources(s, "__QoE__", [(self.ITEM, "R!C6")])
+        refused = NQ.propose_sources(s, "__QoE__", [(self.SECOND, "Nowhere!A1")])[0]
+        self.assertNotIn("withdrawn", refused, "a reply that names no cell rules nothing")
+
     def test_two_formulas_on_the_item_s_row_are_both_read_whatever_their_order(self):
         """P1: amount_leads kept one cell per row, so {D: =Ledger!C6, E: =Ledger!D6} gave FY2023 or FY2024 by the order of the formulas."""
         got = []
