@@ -449,6 +449,23 @@ def _event_date(text: str, m: Dict[str, Any], start: int, shut: List[Tuple[int, 
                 or re.match(r"[^，。；;（(]{0,4}(?:完工|竣工|转固|成立|设立|签署|签订|取得|开业|收购|投入使用|启用|交付|入账|到期|起息)", text[m["end"]:m["end"] + 8]))
 
 
+def _two_periods(text: str, start: int, mention: Dict[str, Any], mentions: List[Dict[str, Any]], periods: Iterable[str]) -> Optional[Tuple[Dict[str, Any], Dict[str, Any]]]:
+    """(the period written before a bracket, `mention` alone in that bracket) when both stand before the amount at `start`, the amount is outside the bracket, and they are
+    different periods of the account: two periods written for one amount ("2024年末应收账款余额（2025年12月31日）为130.0万元"). The same rule on both sides: the rules hold such a
+    sentence for a person (PERIOD_UNBOUND) and a reading does not choose between the two (reading_proofs). The third feedback on 126e613 (2026-12-21, T6): the period in the
+    bracket was the one the amount was written under, so the sentence passed for the 2025 balance with 2024年末 written first."""
+    shut = [b for b in _bracket_spans(text) if b[0] <= mention["start"] < b[1] and not b[0] <= start < b[1]]
+    if not shut:
+        return None
+    b0 = shut[0][0]
+    edge = max([0] + [sp["end"] for sp in text_amounts(text) if sp["end"] <= b0] + [i + 1 for i, ch in enumerate(text[:b0]) if ch in "。；;"])
+    outside = [m for m in _admitted(text, start, [m for m in mentions if edge <= m["start"] and m["end"] <= b0])
+               if not _BASE_CUE.search(text[max(0, m["start"] - 3):m["start"]])]
+    mine = {p for p in periods if mention_matches(mention, p)}
+    other = [m for m in outside if {p for p in periods if mention_matches(m, p)} - mine]
+    return (other[-1], mention) if other else None
+
+
 def _admitted(text: str, start: int, before: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """The mentions before the amount at `start` the rules take for a period it can be written under: every one that is not a date something happened on,
     or all of them when each is one."""
@@ -2076,6 +2093,10 @@ def reading_proofs(claim: Dict[str, Any], reading: List[Dict[str, Any]],
         under = str(r.get("under_period") or "").strip()
         said = period_mentions(under)
         place = _reading_periods(text, sp, mentions)
+        two = next((t for t in (_two_periods(text, sp["start"], m, mentions, contract.periods) for m in place) if t), None)
+        if two:
+            return False, (f"{sp['written']} is written after {two[0]['text']} and after {two[1]['text']} in a bracket: two periods for one figure, and a reading does "
+                           "not choose between them"), none
         if place and not said:
             return False, (f"{sp['written']} is written under {' / '.join(m['text'] for m in place)} where it stands in the sentence, and the "
                            "reading names no period for it: copy the period words written at its place"), none
@@ -3009,6 +3030,11 @@ def _verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContra
                      at=f"a{span['start']}")
                 continue
         mention = attached_period(text, span["start"], span["end"], mentions)
+        two = _two_periods(text, span["start"], mention, mentions, contract.periods) if mention is not None else None
+        if two:
+            review("PERIOD_UNBOUND", "binding", f"'{span['written']}' is written after {two[0]['text']} and after {two[1]['text']} in a bracket: two periods for one amount; "
+                   "write the one it is of next to it", at=f"a{span['start']}")
+            continue
         if mention is None:
             # "较2025年末减少187.6万元，主要系当期净利润-187.6万元": 当期 and the change from an earlier period's end are the latest period
             latest_said = (re.search(r"(?:当期|本期|本年度?|报告期|期内)[^，,。；;]{0,8}$", text[:span["start"]])
@@ -3038,8 +3064,12 @@ def _verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContra
             # figure, which is what it matched (a right sentence refused WRONG_PERIOD, a book in the app, 2026-12-07). "2025年度年化…" with
             # nothing between still puts it under 2025.
             continue
-        if re.search(r"[至达]", between) and source.get("period") == latest_declared:
-            continue                                    # "由2024年末的100万元增至130万元": the amount after 至 is the later period
+        if re.search(r"[至达]", between) and source.get("period") == latest_declared and any(mention["end"] <= sp2["start"] < span["start"] for sp2 in text_amounts(text)):
+            # "由2024年末的100万元增至130万元": the amount after 至 is the later period, when another amount stands between the period and it, which the period then belongs to.
+            # Until the third feedback on 126e613 (2026-12-21, T6) the word alone was enough, and 2024年末应收账款余额达130.0万元 (the 2025 balance written under 2024年末) passed with 达.
+            # Known cost, measured the same day and left as it is (the feedback's rule): the period after its own amount (从100.0万元（2024年末）增至130.0万元) or with no amount
+            # near it (自2024年末起增至130.0万元) has no amount between, and these two right sentences are refused; they are the tests that wait in test_verifier_corpus.
+            continue
         if re.search(r"[由从]\s*(?:的)?\s*$", text[max(0, span["start"] - 4):span["start"]]) and \
                 re.match(r"\s*(?:增加|减少|上升|下降|回升|回落|下滑|增|降|减|升)[至到]", text[span["end"]:span["end"] + 6]) and \
                 any(mention_matches(mention, p) and p > str(source.get("period") or "") for p in contract.periods):

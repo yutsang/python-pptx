@@ -1579,6 +1579,24 @@ class ReadingsHeldToWhatTheRulesAdmit(unittest.TestCase):
             self.assertTrue(ok, f"{how}: {why}")
             self.assertNotIn("WRONG_PERIOD", codes(self.judged(self.claim(right, cites), figures)), how)
 
+    def test_a_reading_does_not_choose_between_two_periods_written_for_one_figure(self):
+        """The third feedback on 126e613 (2026-12-21, T6, reproduced before the change): 2024年末应收账款余额（2025年12月31日）为130.0万元 writes two periods for the one amount, a
+        bracket's and the one before it. The rules hold it for a person (PERIOD_UNBOUND), and the reader who copies the bracket's date, which is written at the figure's place and
+        is the balance's own, would have cleared that: a reading does not choose between two periods the sentence writes for a figure. The same period twice is not two."""
+        t1, t2 = ref(self.c, P1), ref(self.c, P2)                    # both balances cited: no period the sentence names is left without a fact, so only the two periods are what it lacks
+        two = self.claim("2024年末应收账款余额（2025年12月31日）为130.0万元", [t1, t2])
+        anywhere = lambda verdict: {f["code"] for f in verdict["findings"]}                                                           # noqa: E731
+        self.assertIn("PERIOD_UNBOUND", anywhere(cl.verify_claim(two, self.books)))
+        figures = [self.read("130.0万元", t2, "2025年12月31日")]
+        ok, why = cl.check_reading(two, figures, self.books)
+        self.assertFalse(ok, "a reading chose the bracket's date")
+        self.assertIn("two periods", why)
+        judged = self.judged(two, figures)
+        self.assertIn("PERIOD_UNBOUND", anywhere(judged), "a reading does not clear what the rules hold for a person")
+        self.assertNotEqual(judged["verdict"], "verified")
+        same = self.claim("2025年末应收账款余额（2025年12月31日）为130.0万元", [t2])
+        self.assertTrue(cl.check_reading(same, [self.read("130.0万元", t2, "2025年末")], self.books)[0], "the same period written twice is one period")
+
 
 class StructuralRulesNoticeWhatTheVerdictPasses(unittest.TestCase):
     """The third review of 7490578 (2026-12-20, §3.4; stage 0 A.4 and A.5): fourteen wrong sentences the verifier passes. A period the sentence names that no

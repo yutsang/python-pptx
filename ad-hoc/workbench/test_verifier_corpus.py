@@ -182,6 +182,8 @@ FIXTURES = {
     "ar_policy_notes": lambda: build(notes=["房屋建筑物按直线法20年折旧，预计净残值率10%；土地使用权按直线法20年摊销，预计净残值率5.75%。", "本公司按预期信用损失模型计提坏账准备"]),
     "ar_plain": lambda: build(notes=[]),
     "ar_moves": lambda: _with_moves(build(notes=[])),
+    "rev_two_years": lambda: build([("主营业务收入", "detail", {P1: 1_000_000, P2: 1_300_000}), ("Total", "total", {P1: 1_000_000, P2: 1_300_000})],
+                                   notes=[], account="营业收入", statement="IS", sheet="Rev"),
     "cash_two": lambda: _cash(*CASH_CN),
     "cash_three": lambda: _cash(*CASH_THREE),
     "cash_english": lambda: _cash(("Deposits with banks", {P1: 4_000_000, P2: 4_570_000}), ("Other monetary funds", {P1: 3_000_000, P2: 3_331_000})),
@@ -463,6 +465,38 @@ CASES = [
     case("a_change_written_as_compared_with_a_period", R3F, "ar_moves", "2025年末应收账款余额130.0万元，与2024年末相比增加30.0万元", TWO_TOTALS, [P1, P2], verified(), "movement"),
     case("an_english_change_from_the_period_it_starts_in", R3F, "ar_moves", "This was an increase of CNY0.3 million from 31 December 2024.", TWO_TOTALS, [P1, P2], verified(),
          "movement"),
+    # T6, the waiver of 至 and 达: the amount after one is the later period's only when another amount stands between the period and it (由2024年末的100万元增至130万元). It was
+    # the later period's whenever the word was there, so the 2025 balance written under 2024年末 passed with 达
+    case("a_later_balance_written_after_da_under_the_earlier_period", R3F, "ar_plain", "2024年末应收账款余额达130.0万元", (P2,), [P1, P2], refused("WRONG_PERIOD")),
+    case("a_later_balance_written_after_zengzhi_under_the_earlier_period", R3F, "ar_plain", "2024年末应收账款余额增至130.0万元", (P1, P2), [P1, P2], refused("WRONG_PERIOD")),
+    case("a_later_balance_written_after_dadao_and_a_comma_under_the_earlier_period", R3F, "ar_plain", "2024年末，应收账款余额达到130.0万元", (P2,), [P1, P2], refused("WRONG_PERIOD")),
+    case("a_rise_from_the_earlier_balance_to_the_later", R3F, "ar_plain", "应收账款余额由2024年末的100.0万元增至130.0万元", (P1, P2), [P1, P2], verified()),
+    case("a_rise_from_the_earlier_balance_to_the_later_each_under_its_period", R3F, "ar_plain", "应收账款余额自2024年末的100.0万元增长至2025年末的130.0万元", (P1, P2), [P1, P2],
+         verified()),
+    case("an_earlier_balance_then_the_later_after_zhi", R3F, "ar_plain", "2024年末应收账款余额100.0万元，至2025年末达130.0万元", (P1, P2), [P1, P2], verified()),
+    case("a_balance_after_da_under_its_own_period", R3F, "ar_plain", "2025年末应收账款余额达130.0万元", (P2,), [P1, P2], verified()),
+    case("a_balance_after_zengzhang_zhi_in_a_range_of_periods", R3F, "ar_plain", "2024年末至2025年末，应收账款余额增长至130.0万元", (P1, P2), [P1, P2], verified()),
+    case("a_rise_from_a_balance_written_after_jiao", R3F, "ar_plain", "较2024年末的100.0万元增至130.0万元", (P1, P2), [P1, P2], verified()),
+    case("a_rise_by_30_from_the_earlier_balance_to_the_later", R3F, "ar_moves", "应收账款余额由2024年末的100.0万元增长30.0万元至130.0万元", TWO_TOTALS, [P1, P2], verified(),
+         "movement"),
+    case("an_income_statement_rise_from_year_to_year", R3F, "rev_two_years", "营业收入由2024年度的100.0万元增至2025年度的130.0万元", (P1, P2), [P1, P2], verified()),
+    case("an_income_statement_rise_from_the_earlier_year_to_the_later", R3F, "rev_two_years", "营业收入由2024年度的100.0万元增至130.0万元", (P1, P2), [P1, P2], verified()),
+    case("an_income_statement_year_after_da", R3F, "rev_two_years", "2025年度营业收入达130.0万元", (P2,), [P1, P2], verified()),
+    # T6, a period alone in a bracket before the amount, after another period of the account written in the clause, is two periods for the one amount: the rules hold such a
+    # sentence for a person (PERIOD_UNBOUND), and a reading does not choose between them
+    case("a_period_alone_in_a_bracket_after_another_period", R3F, "ar_plain", "2024年末应收账款余额（2025年12月31日）为130.0万元", (P2,), [P1, P2], flagged("PERIOD_UNBOUND")),
+    case("a_year_end_alone_in_a_bracket_after_another_period", R3F, "ar_plain", "2024年末应收账款余额（2025年末）为130.0万元", (P2,), [P1, P2], flagged("PERIOD_UNBOUND")),
+    case("a_reading_of_a_period_alone_in_a_bracket_after_another_period", R3F, "ar_plain", "2024年末应收账款余额（2025年12月31日）为130.0万元", (P2,), [P1, P2],
+         flagged("PERIOD_UNBOUND"), reading=(("130.0万元", P2, "2025年12月31日", ""),)),
+    case("the_same_period_in_a_bracket_after_it", R3F, "ar_plain", "2025年末应收账款余额（2025年12月31日）为130.0万元", (P2,), [P1, P2], verified()),
+    case("a_period_in_a_bracket_with_no_other_before_it", R3F, "ar_plain", "应收账款余额（2025年12月31日）为130.0万元", (P2,), [P1, P2], verified()),
+    case("a_period_in_a_bracket_after_the_amount_it_names", R3F, "ar_plain", "2025年末应收账款余额130.0万元（2025年12月31日）", (P2,), [P1, P2], verified()),
+    case("an_earlier_balance_in_a_bracket_after_the_amount", R3F, "ar_plain", "2025年末应收账款余额为130.0万元（2024年末：100.0万元）", (P2, P1), [P1, P2], verified()),
+    case("an_earlier_balance_with_its_amount_in_a_bracket_before_the_amount", R3F, "ar_plain", "2025年末应收账款余额（2024年末：100.0万元）为130.0万元", (P2, P1), [P1, P2], verified()),
+    case("the_base_of_a_change_in_a_bracket", R3F, "ar_moves", "2025年末应收账款余额（较2024年末）增加30.0万元", TWO_TOTALS, [P1, P2], verified(), "movement"),
+    case("the_same_balance_date_written_twice_before_the_amount", R3F, "ar_plain", "2025年12月31日（2025年末）应收账款余额为130.0万元", (P2,), [P1, P2], verified()),
+    case("a_date_explained_in_a_bracket", R3F, "ar_plain", "2025年末（即2025年12月31日）应收账款余额为130.0万元", (P2,), [P1, P2], verified()),
+    case("last_year_end_in_a_bracket_after_a_change_from_last_year", R3F, "ar_plain", "2025年末应收账款余额为130.0万元，较上年末（2024年末）增加30.0万元", (P2, P1), [P1, P2], verified()),
     case("a_reading_of_a_change_from_the_period_it_starts_in", R3F, "ar_moves", "2025年末应收账款余额130.0万元，较2024年末增加30.0万元", TWO_TOTALS, [P1, P2],
          verified(), "movement", reading=(("130.0万元", P2, "2025年末", ""), ("30.0万元", "moves_total", "2025年末", ""))),
 ]
@@ -537,7 +571,6 @@ class ThirdFeedbackRows(unittest.TestCase):
         self.rows("a_nil_balance_stated_for_a_line_that_holds_30", "a_nil_total_stated_for_a_balance_that_holds_130", "two_nils_for_a_line_that_was_nil_once",
                   "a_nil_balance_the_line_holds", "a_nil_then_30_in_a_series_in_its_order", "30_then_a_nil_in_a_series_out_of_its_order", "a_price_per_area_of_nil_is_no_amount")
 
-
     def test_a_change_is_the_movement_that_starts_at_its_base_and_ends_where_it_is_written(self):
         self.rows("a_change_from_the_period_it_ends_in", "a_change_from_the_period_after_its_own_balance", "a_change_from_a_year_that_is_neither_end",
                   "a_change_from_the_period_it_ends_in_with_no_movement_cited", "a_reading_of_a_change_from_the_period_it_ends_in",
@@ -545,6 +578,20 @@ class ThirdFeedbackRows(unittest.TestCase):
                   "a_change_after_the_balance_of_its_start", "a_change_between_two_periods_written_as_a_range", "a_change_written_under_the_period_it_ends_in",
                   "a_change_from_last_year_names_no_period", "a_reading_of_a_change_from_the_period_it_starts_in", "a_change_since_a_period_written_with_yilai",
                   "a_change_since_a_period_written_with_qi", "a_change_written_as_compared_with_a_period", "an_english_change_from_the_period_it_starts_in")
+
+    def test_the_amount_after_zhi_or_da_is_the_later_period_only_after_another_amount(self):
+        self.rows("a_later_balance_written_after_da_under_the_earlier_period", "a_later_balance_written_after_zengzhi_under_the_earlier_period",
+                  "a_later_balance_written_after_dadao_and_a_comma_under_the_earlier_period", "a_rise_from_the_earlier_balance_to_the_later",
+                  "a_rise_from_the_earlier_balance_to_the_later_each_under_its_period", "an_earlier_balance_then_the_later_after_zhi", "a_balance_after_da_under_its_own_period",
+                  "a_balance_after_zengzhang_zhi_in_a_range_of_periods", "a_rise_from_a_balance_written_after_jiao", "a_rise_by_30_from_the_earlier_balance_to_the_later",
+                  "an_income_statement_rise_from_year_to_year", "an_income_statement_rise_from_the_earlier_year_to_the_later", "an_income_statement_year_after_da")
+
+    def test_a_period_alone_in_a_bracket_after_another_period_is_two_periods_for_the_amount(self):
+        self.rows("a_period_alone_in_a_bracket_after_another_period", "a_year_end_alone_in_a_bracket_after_another_period",
+                  "a_reading_of_a_period_alone_in_a_bracket_after_another_period", "the_same_period_in_a_bracket_after_it", "a_period_in_a_bracket_with_no_other_before_it",
+                  "a_period_in_a_bracket_after_the_amount_it_names", "an_earlier_balance_in_a_bracket_after_the_amount",
+                  "an_earlier_balance_with_its_amount_in_a_bracket_before_the_amount", "the_base_of_a_change_in_a_bracket", "the_same_balance_date_written_twice_before_the_amount",
+                  "a_date_explained_in_a_bracket", "last_year_end_in_a_bracket_after_a_change_from_last_year")
 
 
 # T5 (a change is written under the period it ENDS in) is not in the verifier: the feedback's trial rule, "unless another amount stands between the period and the change",
@@ -558,12 +605,23 @@ WAITING = [
 ]
 
 
-class TheEndOfAChangeWaitsForTheOwner(unittest.TestCase):
-    """The two wrong sentences T5 was for (see WAITING). Each is expected to fail."""
+# T6's waiver of 至 and 达 is the feedback's rule too, and refuses two right sentences its exception does not reach: the period written after its own amount and the amount before it
+# (从100.0万元（2024年末）增至130.0万元), and a period with no amount near it (自2024年末起增至130.0万元). It is in, because Python's own sentences are not among them and the hole it
+# closes is the 2025 balance written under 2024年末; the cost waits here as the tests that fail. Reaching them takes "the period belongs to another amount" in place of "another
+# amount stands after it", which loosens the feedback's rule, and the feedback asked that it not be loosened: the decision is the owner's.
+WAITING_T6 = [
+    case("a_rise_from_an_amount_with_its_period_in_a_bracket_after_it", R3F, "ar_plain", "应收账款余额从100.0万元（2024年末）增至130.0万元", (P1, P2), [P1, P2], verified()),
+    case("a_rise_since_a_period_with_no_amount_near_it", R3F, "ar_plain", "应收账款余额自2024年末起增至130.0万元", (P1, P2), [P1, P2], verified()),
+]
 
 
-for _row in WAITING:
-    setattr(TheEndOfAChangeWaitsForTheOwner, "test_" + _row.id, unittest.expectedFailure(_make(_row)))
+class WaitingForTheOwner(unittest.TestCase):
+    """The two wrong sentences T5 was for (WAITING), and the two right ones T6 refuses (WAITING_T6). Each is expected to fail; when one passes, unittest reports an unexpected
+    success and the decorator comes off."""
+
+
+for _row in WAITING + WAITING_T6:
+    setattr(WaitingForTheOwner, "test_" + _row.id, unittest.expectedFailure(_make(_row)))
 
 
 class TwoSided(unittest.TestCase):
