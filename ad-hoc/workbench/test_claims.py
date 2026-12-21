@@ -1561,6 +1561,24 @@ class ReadingsHeldToWhatTheRulesAdmit(unittest.TestCase):
         self.assertEqual([(f.code, f.severity) for f in found], [("HUMAN_CHECK", "review")])
         self.assertIn("read by second model", found[0].message)
 
+    def test_a_reading_of_a_change_is_held_to_the_period_the_sentence_measures_it_from(self):
+        """The third feedback on 126e613 (2026-12-21, T4, reproduced before the change). 2025年末应收账款余额130.0万元，较2025年末增加30.0万元 measures the change from
+        2025年末, and the movement that starts there is not the one the figure is (2024 to 2025). The reader who copies 2025年末 for it (it is written there, and is where the
+        movement ends) cleared the refusal, as a reading of the change as the one two cited figures make did."""
+        cl.standard_derived(self.c)
+        t1, t2 = ref(self.c, P1), ref(self.c, P2)
+        move = next(d["ref"] for d in self.c.derived if d.get("kind") == cl.KIND_MOVEMENT and not d.get("line") and list(d["periods"]) == [P1, P2])
+        wrong, right = "2025年末应收账款余额130.0万元，较2025年末增加30.0万元", "2025年末应收账款余额130.0万元，较2024年末增加30.0万元"
+        for how, change, cites in (("a cited movement", move, [t2, move]), ("the change two cited figures make", "movement", [t1, t2])):
+            figures = [self.read("130.0万元", t2, "2025年末"), self.read("30.0万元", change, "2025年末")]
+            ok, why = cl.check_reading(self.claim(wrong, cites), figures, self.books)
+            self.assertFalse(ok, f"{how}: the sentence measures the change from 2025年末")
+            self.assertIn("2025年末", why)
+            self.assertIn("WRONG_PERIOD", codes(self.judged(self.claim(wrong, cites), figures)), f"{how}: a reading does not clear what the rules refuse")
+            ok, why = cl.check_reading(self.claim(right, cites), figures, self.books)
+            self.assertTrue(ok, f"{how}: {why}")
+            self.assertNotIn("WRONG_PERIOD", codes(self.judged(self.claim(right, cites), figures)), how)
+
 
 class StructuralRulesNoticeWhatTheVerdictPasses(unittest.TestCase):
     """The third review of 7490578 (2026-12-20, §3.4; stage 0 A.4 and A.5): fourteen wrong sentences the verifier passes. A period the sentence names that no

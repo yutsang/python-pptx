@@ -181,6 +181,7 @@ FIXTURES = {
     "tax": _tax,
     "ar_policy_notes": lambda: build(notes=["房屋建筑物按直线法20年折旧，预计净残值率10%；土地使用权按直线法20年摊销，预计净残值率5.75%。", "本公司按预期信用损失模型计提坏账准备"]),
     "ar_plain": lambda: build(notes=[]),
+    "ar_moves": lambda: _with_moves(build(notes=[])),
     "cash_two": lambda: _cash(*CASH_CN),
     "cash_three": lambda: _cash(*CASH_THREE),
     "cash_english": lambda: _cash(("Deposits with banks", {P1: 4_000_000, P2: 4_570_000}), ("Other monetary funds", {P1: 3_000_000, P2: 3_331_000})),
@@ -208,7 +209,7 @@ FIXTURES = {
     "revenue_three_years": _revenue_three_years,
 }
 
-# how a row names what its sentence cites: a period (the account's total then), (period, line), ("fact", period, line), ("note", i), "moves" (every movement derived) or "moves_total"
+# how a row names what its sentence cites: a period (the account's total then), (period, line), ("fact", period, line), ("note", i), ("move", from, to), "moves" (every movement derived) or "moves_total"
 CITES_TOTAL = P2
 TWO_TOTALS = (P1, P2, "moves_total")
 
@@ -222,6 +223,8 @@ def cites_of(c, spec):
             out += [d["ref"] for d in c.derived if d.get("kind") == cl.KIND_MOVEMENT and not d.get("line")]
         elif isinstance(item, tuple) and item[0] == "note":
             out.append(c.notes[item[1]]["ref"])
+        elif isinstance(item, tuple) and item[0] == "move":                 # ("move", from, to): the change of the account total between two periods
+            out.append(next(d["ref"] for d in c.derived if d.get("kind") == cl.KIND_MOVEMENT and not d.get("line") and list(d["periods"]) == [item[1], item[2]]))
         elif isinstance(item, tuple) and item[0] == "ratio":                # ("ratio", period, the row's label): a ratio the table states
             out.append(next(d["ref"] for d in c.derived if d.get("kind") == cl.KIND_RATIO and d["period"] == item[1] and d["line"] == item[2]))
         elif isinstance(item, tuple) and item[0] == "fact":                 # ("fact", period, line): a fact of any role (a row under "other considerations" is no component)
@@ -251,6 +254,7 @@ DEF_CITES = (P1, P2, "moves")
 DEF = "截至2025年12月31日，未分配利润为累计亏损{bal}万元，较上年末{word}705.6万元。"
 GA = "2025年度管理费用为233.4万元，较上年增加264.3万元"
 REV_CITES = (*P3, "moves_total")
+REV_LAST_CITES = (*P3, ("move", P3[1], P3[2]))                      # the three years and the one change a sentence about 2025 over 2024 is about
 
 QP23, QP24, QP25 = "2023-12-31", "2024-12-31", "2025-10-31"
 MARGIN = "Normalised EBITDA margin"
@@ -433,6 +437,34 @@ CASES = [
     case("30_then_a_nil_in_a_series_out_of_its_order", R3F, "ar_plain", "2024年末及2025年末丙公司余额分别为30万元及0元", ((P1, "丙公司"), (P2, "丙公司")), [P1, P2],
          refused("WRONG_PERIOD")),
     case("a_price_per_area_of_nil_is_no_amount", R3F, "ar_plain", "2025年末丙公司余额为30万元，免租面积的单价为0元/平方米", ((P2, "丙公司"),), [P2], verified()),
+    # T4 and T5: a change is the movement that starts where 较 puts its base and ends in the period the sentence writes it under. Until now the movement matched when the
+    # sentence named either of its two ends, so 较2025年末增加 held for the change from 2024 to 2025 (a sentence that says the balance grew from where it stands)
+    case("a_change_from_the_period_it_ends_in", R3F, "ar_moves", "2025年末应收账款余额130.0万元，较2025年末增加30.0万元", TWO_TOTALS, [P1, P2], refused("WRONG_PERIOD"), "movement"),
+    case("a_change_from_the_period_after_its_own_balance", R3F, "ar_moves", "2024年末应收账款余额100.0万元，较2025年末增加30.0万元", TWO_TOTALS, [P1, P2],
+         refused("WRONG_PERIOD"), "movement"),
+    case("a_change_from_a_year_that_is_neither_end", R3F, "revenue_three_years", "2025年度营业收入2,779.2万元，较2023年度增加414.7万元。", REV_LAST_CITES, list(P3),
+         refused("WRONG_PERIOD"), "movement"),
+    case("a_change_from_the_period_it_ends_in_with_no_movement_cited", R3F, "ar_plain", "2025年末应收账款余额130.0万元，较2025年末增加30.0万元", (P1, P2), [P1, P2],
+         refused("WRONG_PERIOD"), "movement"),
+    case("a_reading_of_a_change_from_the_period_it_ends_in", R3F, "ar_moves", "2025年末应收账款余额130.0万元，较2025年末增加30.0万元", TWO_TOTALS, [P1, P2],
+         refused("WRONG_PERIOD"), "movement", reading=(("130.0万元", P2, "2025年末", ""), ("30.0万元", "moves_total", "2025年末", ""))),
+    case("a_change_from_the_period_it_starts_in", R3F, "ar_moves", "2025年末应收账款余额130.0万元，较2024年末增加30.0万元", TWO_TOTALS, [P1, P2], verified(), "movement"),
+    case("a_change_from_the_year_it_starts_in", R3F, "revenue_three_years", "2025年度营业收入2,779.2万元，较2024年度增加414.7万元。", REV_LAST_CITES, list(P3), verified(), "movement"),
+    case("a_change_from_a_period_with_its_amount_between", R3F, "ar_moves", "2025年末应收账款余额130.0万元，较2024年末的100.0万元增加30.0万元", TWO_TOTALS, [P1, P2],
+         verified(), "movement"),
+    case("a_change_after_the_balance_of_its_start", R3F, "ar_moves", "2024年末应收账款余额100.0万元，之后增加30.0万元", TWO_TOTALS, [P1, P2], verified(), "movement"),
+    case("a_change_between_two_periods_written_as_a_range", R3F, "ar_moves", "2024年末至2025年末应收账款余额增加30.0万元", TWO_TOTALS, [P1, P2], verified(), "movement"),
+    case("a_change_written_under_the_period_it_ends_in", R3F, "ar_moves", "2025年末应收账款余额增加30.0万元", TWO_TOTALS, [P1, P2], verified(), "movement"),
+    case("a_change_from_last_year_names_no_period", R3F, "ar_moves", "2025年末应收账款余额130.0万元，较上年末增加30.0万元", TWO_TOTALS, [P1, P2], verified(), "movement"),
+    # the rows that kept T5's `end` rule out of the verifier (see _verify_claim, "NOT DONE, T5"): each is right, each is a change written from the period it starts in, and each
+    # was refused by that rule
+    case("a_change_since_a_period_written_with_yilai", R3F, "ar_moves", "应收账款余额自2024年末以来增加30.0万元", TWO_TOTALS, [P1, P2], verified(), "movement"),
+    case("a_change_since_a_period_written_with_qi", R3F, "ar_moves", "应收账款余额自2024年末起增加30.0万元", TWO_TOTALS, [P1, P2], verified(), "movement"),
+    case("a_change_written_as_compared_with_a_period", R3F, "ar_moves", "2025年末应收账款余额130.0万元，与2024年末相比增加30.0万元", TWO_TOTALS, [P1, P2], verified(), "movement"),
+    case("an_english_change_from_the_period_it_starts_in", R3F, "ar_moves", "This was an increase of CNY0.3 million from 31 December 2024.", TWO_TOTALS, [P1, P2], verified(),
+         "movement"),
+    case("a_reading_of_a_change_from_the_period_it_starts_in", R3F, "ar_moves", "2025年末应收账款余额130.0万元，较2024年末增加30.0万元", TWO_TOTALS, [P1, P2],
+         verified(), "movement", reading=(("130.0万元", P2, "2025年末", ""), ("30.0万元", "moves_total", "2025年末", ""))),
 ]
 
 
@@ -504,6 +536,34 @@ class ThirdFeedbackRows(unittest.TestCase):
     def test_a_nil_is_a_figure_like_any_other(self):
         self.rows("a_nil_balance_stated_for_a_line_that_holds_30", "a_nil_total_stated_for_a_balance_that_holds_130", "two_nils_for_a_line_that_was_nil_once",
                   "a_nil_balance_the_line_holds", "a_nil_then_30_in_a_series_in_its_order", "30_then_a_nil_in_a_series_out_of_its_order", "a_price_per_area_of_nil_is_no_amount")
+
+
+    def test_a_change_is_the_movement_that_starts_at_its_base_and_ends_where_it_is_written(self):
+        self.rows("a_change_from_the_period_it_ends_in", "a_change_from_the_period_after_its_own_balance", "a_change_from_a_year_that_is_neither_end",
+                  "a_change_from_the_period_it_ends_in_with_no_movement_cited", "a_reading_of_a_change_from_the_period_it_ends_in",
+                  "a_change_from_the_period_it_starts_in", "a_change_from_the_year_it_starts_in", "a_change_from_a_period_with_its_amount_between",
+                  "a_change_after_the_balance_of_its_start", "a_change_between_two_periods_written_as_a_range", "a_change_written_under_the_period_it_ends_in",
+                  "a_change_from_last_year_names_no_period", "a_reading_of_a_change_from_the_period_it_starts_in", "a_change_since_a_period_written_with_yilai",
+                  "a_change_since_a_period_written_with_qi", "a_change_written_as_compared_with_a_period", "an_english_change_from_the_period_it_starts_in")
+
+
+# T5 (a change is written under the period it ENDS in) is not in the verifier: the feedback's trial rule, "unless another amount stands between the period and the change",
+# refused two wrong sentences and four right ones, among them the English sentence Python writes itself (_seed_claims dropped it from the paragraph, which the gate showed). The four
+# are rows to keep above; the two it was for wait here as the tests that fail. What would let the right ones through is a list of the words that start a change (自/从/由, 以来/起,
+# 与…相比, from/since/compared with), and the feedback asked that no list be added: the decision is the owner's. When a rule refuses these two without refusing the four, they
+# pass, unittest reports an unexpected success, and the decorator comes off.
+WAITING = [
+    case("a_change_written_under_the_period_it_starts_in", R3F, "ar_moves", "应收账款2024年末增加30.0万元", TWO_TOTALS, [P1, P2], refused("WRONG_PERIOD"), "movement"),
+    case("a_period_that_is_the_base_of_its_own_change", R3F, "ar_moves", "2024年末较2024年末增加30.0万元", TWO_TOTALS, [P1, P2], refused("WRONG_PERIOD"), "movement"),
+]
+
+
+class TheEndOfAChangeWaitsForTheOwner(unittest.TestCase):
+    """The two wrong sentences T5 was for (see WAITING). Each is expected to fail."""
+
+
+for _row in WAITING:
+    setattr(TheEndOfAChangeWaitsForTheOwner, "test_" + _row.id, unittest.expectedFailure(_make(_row)))
 
 
 class TwoSided(unittest.TestCase):

@@ -456,6 +456,27 @@ def _admitted(text: str, start: int, before: List[Dict[str, Any]]) -> List[Dict[
     return [m for m in before if not _event_date(text, m, start, shut)] or before
 
 
+_BASE_CUE = re.compile(r"(?:较|比|相比|相较|对比)\s*$")
+
+
+def _change_base(text: str, start: int, mentions: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The period the amount at `start` is a change FROM, when the sentence writes one: the last period before it that follows 较/比/相比/相较/对比, with a word of a change
+    (增加, 减少...) between it and the amount and no sentence end ("较2024年末增加30.0万元": the change that starts at 2024年末). _single_period sets such a period aside as the
+    one an amount is written under, on the same words. The third feedback on 126e613 (2026-12-21, T4) holds the movement the amount matches to it, and a reading too
+    (reading_proofs), which both left to the period the movement is written under: 较2025年末增加30.0万元 passed for the change from 2024 to 2025 because 2025年末 is one of its ends."""
+    bases = [m for m in mentions if m["end"] <= start and _BASE_CUE.search(text[max(0, m["start"] - 3):m["start"]])
+             and _has(text[m["end"]:start], _UP + _DOWN) and "。" not in text[m["end"]:start]]
+    return bases[-1] if bases else None
+
+
+def _movement_ends(item: Dict[str, Any]) -> Optional[Tuple[str, str]]:
+    """(the period a movement starts in, the one it ends in); None for any other fact or derived figure."""
+    periods = [str(p) for p in item.get("periods") or []]
+    if (item.get("role") == "movement" or item.get("kind") == KIND_MOVEMENT) and len(periods) == 2 and periods[0] != periods[1]:
+        return periods[0], periods[1]
+    return None
+
+
 def _single_period(text: str, start: int, end: int, mentions: List[Dict[str, Any]], before: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """attached_period for an amount that is no member of a series (the rest of it, unchanged)."""
     # "较2025年末减少705.67万元": the period after 较 is what the change is measured from, not the period of an amount written
@@ -2088,6 +2109,12 @@ def reading_proofs(claim: Dict[str, Any], reading: List[Dict[str, Any]],
             elif declared and fact_periods and declared[0] not in fact_periods:
                 return False, (f"the sentence writes no period for {sp['written']}, which leaves it under the period the claim declares ({declared[0]}); "
                                f"{ref} is a figure of {', '.join(str(p) for p in fact_periods)}"), none
+            move = _movement_ends(item)
+            base = _change_base(text, sp["start"], mentions) if move is not None else None
+            if base is not None and not mention_matches(base, move[0]):
+                # the rules hold the movement a change matches to the period it is written from (WRONG_PERIOD at the figure), and a reading may not clear what they refuse by the
+                # period the change ends in (the third feedback on 126e613, 2026-12-21, T4)
+                return False, (f"{sp['written']} is {ref}, the change from {move[0]} to {move[1]}; the sentence writes it as the change from {base['text']}"), none
             if item.get("role") == ROLE_COMPONENT and item.get("line") and item.get("basis") != BASIS_DERIVED:
                 # the line words are the line's name or a short name the rules know for it (_registered), whole: until the third review of 2026-12-20
                 # (P0-2) one character in common was enough, and '甲' copied from 经甲方确认 cleared WRONG_LINE for 甲公司's 70万元 written after 乙公司
@@ -2255,6 +2282,15 @@ def reading_proofs(claim: Dict[str, Any], reading: List[Dict[str, Any]],
                  and a.get("value") is not None and b.get("value") is not None
                  and abs(abs(float(b["value"]) - float(a["value"])) - sp["value"]) <= sp["tolerance"] + 1.0]
         pairs = [(a, b) for a, b in pairs if not (up and float(b["value"]) < float(a["value"])) and not (down and float(b["value"]) > float(a["value"]))]
+        base = _change_base(text, sp["start"], mentions)
+        if base is not None:
+            # 较2024年末增加: the two figures start in the period the sentence measures it from (T4, as for a cited movement above)
+            from_base = [(a, b) for a, b in pairs if mention_matches(base, a.get("period"))]
+            if pairs and not from_base:
+                a, b = pairs[0]
+                return False, (f"{sp['written']} is written as the change from {base['text']}, and no two cited figures of one line start there and differ by it "
+                               f"({a.get('period')} to {b.get('period')} is the nearest)"), none
+            pairs = from_base
         if not pairs:
             return False, (f"{sp['written']} is read as a change, but no two cited figures of one line, one of them {end or 'its period'}'s, "
                            "differ by it in the direction the sentence says"), none
@@ -2955,6 +2991,23 @@ def _verify_claim(raw_claim: Dict[str, Any], contracts: Dict[str, EvidenceContra
         src_periods = set(source.get("periods") or ([source["period"]] if source.get("period") else []))
         if not src_periods:
             continue
+        # a change is the movement that starts where 较 puts its base (the third feedback on 126e613, 2026-12-21, T4). Both ends of a movement were taken for the period the
+        # amount is written under, so 较2025年末增加30.0万元 held for the change from 2024 to 2025. A period a change is measured from (较…) is no period it is written under
+        # (_single_period), and it is the movement's start.
+        # NOT DONE, T5, tried and measured the same day: that a change is written under the period it ENDS in, unless another amount stands between the period and it (the
+        # feedback's trial `end`). It refuses 应收账款2024年末增加30.0万元, which is wrong, and also what is right: 自2024年末以来/起增加30.0万元, 2025年末余额130.0万元，与2024年末相比增加
+        # 30.0万元, and the sentence Python writes itself in English, "This was an increase of CNY0.3 million from 31 December 2024." (the period is after the amount, and
+        # `from` is not a word _BASE_CUE holds), which _seed_claims then dropped from the paragraph without a word (test_agent_workflow, the gate). What lets those through is
+        # a list of the words that start a change (自/从/由, 以来/起, 与…相比, from/since/compared with), which the feedback asked not to add here: the decision is the owner's,
+        # and the rows of both kinds are in test_verifier_corpus (a_change_written_under_the_period_it_starts_in is the one that waits).
+        move = _movement_ends(source)
+        if move is not None:
+            base = _change_base(text, span["start"], mentions)
+            # a base the claim does not declare is refused where the periods are checked (the text names a period the claim does not declare): one finding of the one error
+            if base is not None and not mention_matches(base, move[0]) and (not claim_periods or any(mention_matches(base, p) for p in claim_periods)):
+                fail("WRONG_PERIOD", "binding", f"'{span['written']}' is written as the change from {base['text']}, but the change it matches is from {move[0]} to {move[1]}",
+                     at=f"a{span['start']}")
+                continue
         mention = attached_period(text, span["start"], span["end"], mentions)
         if mention is None:
             # "较2025年末减少187.6万元，主要系当期净利润-187.6万元": 当期 and the change from an earlier period's end are the latest period
