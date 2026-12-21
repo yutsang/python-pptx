@@ -80,7 +80,7 @@ d549e3d09860d9cc  ad-hoc/workbench/portfolio_trial.py
 6ccb0e926580cb9c  ad-hoc/workbench/recheck_session.py
 c6f0eed2578c77e9  ad-hoc/workbench/repair_pack.py
 08f1e1441d7bb734  ad-hoc/workbench/report_lengths.py
-4c4c57dfef6b0255  ad-hoc/workbench/research_report.py
+1340dc389722c35c  ad-hoc/workbench/research_report.py
 fe67fcb350da49cb  ad-hoc/workbench/review_inputs.py
 68ea5275c46a1ecf  ad-hoc/workbench/score_reference.py
 4f5515290586a941  ad-hoc/workbench/score_review.py
@@ -88,7 +88,7 @@ f94af30a9d2a1b79  ad-hoc/workbench/slim_compare.py
 5a74f0fb3c097238  ad-hoc/workbench/stale_files.py
 a47e9e360072425b  ad-hoc/workbench/swap_survival.py
 78b404b14d8cecae  ad-hoc/workbench/test_acceptance_findings.py
-5d56fbde10079e3d  ad-hoc/workbench/test_adaptive_research.py
+8221f5b64823d915  ad-hoc/workbench/test_adaptive_research.py
 82694a3aa866491f  ad-hoc/workbench/test_agent_controller.py
 7391aadf88c1162d  ad-hoc/workbench/test_agent_flows.py
 a82fb3d4daac66c8  ad-hoc/workbench/test_agent_panel.py

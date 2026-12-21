@@ -907,6 +907,21 @@ class ResearchReport(unittest.TestCase):
         self.assertIn("accounts : no record (the accounts of a statement keep one only with agent.research and agent.adaptive_research both on", text)
         self.assertIn("pages    : no record", text)
 
+    def test_the_findings_that_hold_the_deck_are_named_by_code_and_the_blocked_ones_by_account(self):
+        """The first real run (2026-12-21) came back BLOCKED with 3 blocked and 13 review findings, and the report said only the counts: which codes, and where, is the next question."""
+        import research_report as RR
+        findings = [{"code": "ACCOUNT_NOT_ACCEPTED", "severity": "blocked", "account": "应收账款", "message": "a figure the databook does not hold"},
+                    {"code": "SOURCE_GAP", "severity": "review", "account": "应收账款", "message": "m"},
+                    {"code": "SOURCE_GAP", "severity": "review", "account": "存货", "message": "m"},
+                    {"code": "UNIT_NOTE", "severity": "info", "account": "", "message": "m"}]
+        lines = RR.report(self.write(self.sidecar(status="blocked", findings=findings)))
+        self.assertIn("blocked  : ACCOUNT_NOT_ACCEPTED 1", lines)
+        self.assertIn("           应收账款  ACCOUNT_NOT_ACCEPTED  a figure the databook does not hold", lines, "a blocked finding says where and what")
+        self.assertIn("review   : SOURCE_GAP 2", lines)
+        self.assertFalse([x for x in lines if "UNIT_NOTE" in x], "an info finding is counted in the deck line and not listed")
+        quiet = RR.report(self.write(self.sidecar(findings=[findings[3]])))
+        self.assertFalse([x for x in quiet if x.startswith(("blocked", "review"))], "a deck with nothing held back has no such lines")
+
     def test_against_says_how_the_delivery_moved(self):
         import research_report as RR
         before = self.sidecar(status="blocked", accounts={"应收账款": "blocked", "存货": "ready"},

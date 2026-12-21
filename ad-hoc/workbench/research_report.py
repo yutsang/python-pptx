@@ -67,6 +67,12 @@ def report(path: str, show_all: bool = False, against: Optional[str] = None) -> 
     out = [f"sidecar  : {os.path.basename(path)}",
            f"deck     : {side.get('deck', '?')}   code revision {side.get('code_revision', '?')}   delivery {str(side.get('status', '?')).upper()} "
            f"(findings: blocked {sev.get('blocked', 0)}, review {sev.get('review', 0)}, info {sev.get('info', 0)})"]
+    for severity in ("blocked", "review"):          # what holds the deck back: the codes, and for a blocked one where and what (an info finding is only counted above)
+        held = [f for f in side.get("findings") or [] if f.get("severity") == severity]
+        if held:
+            out.append(f"{severity:<9}: {_count(f.get('code') for f in held)}")
+            if severity == "blocked":
+                out.extend(f"           {f.get('account') or '-'}  {f.get('code')}  {str(f.get('message') or '')[:110]}" for f in held)
     accounts = side.get("account_research") or {}
     if not accounts:
         out.append("accounts : no record (the accounts of a statement keep one only with agent.research and agent.adaptive_research both on, and only at the reading of the workbook the deck has)")
