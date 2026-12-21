@@ -96,7 +96,7 @@ a82fb3d4daac66c8  ad-hoc/workbench/test_agent_panel.py
 e7a70a286ee8c29d  ad-hoc/workbench/test_agent_tools.py
 96bfb59a06b045ad  ad-hoc/workbench/test_agent_workflow.py
 f75bbcb16a629c8e  ad-hoc/workbench/test_app_book.py
-9a6edec886bdb6f4  ad-hoc/workbench/test_app_flows.py
+8f7c588fe7f473f9  ad-hoc/workbench/test_app_flows.py
 93c8a12adde24845  ad-hoc/workbench/test_baseline_pack.py
 cda039ee17153432  ad-hoc/workbench/test_baseline_snapshot.py
 7b60b3785710cfbc  ad-hoc/workbench/test_book.py
@@ -262,7 +262,7 @@ e38874aaa939b5ce  fdd_utils/ui/jobs_view.py
 ac334b7b9f9acd67  fdd_utils/ui/pptx_export.py
 db03b72f649c4f25  fdd_utils/ui/processed.py
 abcd72910bf6f534  fdd_utils/ui/review_flow.py
-ec8ddfa0198e48cd  fdd_utils/ui/sidebar.py
+542e2cf3cee168f4  fdd_utils/ui/sidebar.py
 88840a64f2d9883e  fdd_utils/ui/state.py
 34ba070ccd213c27  fdd_utils/ui/views.py
 a380cad8f6129707  fdd_utils/usage_ledger.py

@@ -215,5 +215,54 @@ class Flows(unittest.TestCase):
         self.assertTrue(state["batch_combined_pptx"], "two decks are merged into one")
 
 
+def tiny_workbook(extra_cells: int = 0) -> bytes:
+    """A workbook of a few cells: enough for the page to open it, nothing a model could write about."""
+    import io
+    import openpyxl
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.append(["item", 2024, 2025])
+    sheet.append(["revenue", 1, 2])
+    for n in range(extra_cells):
+        sheet.append([f"line {n}", n, n])
+    buffer = io.BytesIO()
+    book.save(buffer)
+    return buffer.getvalue()
+
+
+class UploadsOfOneFile(unittest.TestCase):
+    """The same databook twice in the uploader (2026-12-21, a company run). The batch page keys each file's widgets by name and size, and two files of one key
+    stopped it on StreamlitWidgetAlreadyInstantiatedError. A workbook of a few cells, no model, no template: only the page runs, so this needs no databook."""
+
+    def page(self, uploads):
+        import streamlit as st
+        from streamlit.testing.v1 import AppTest
+        patch = mock.patch.object(st, "file_uploader", side_effect=lambda *a, **k: uploads if k.get("key") == "file_uploader" else None)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return AppTest.from_file(str(ROOT / "fdd_app.py"), default_timeout=120).run()
+
+    @staticmethod
+    def entity_boxes(at):
+        return [t for t in at.text_input if t.label == "Entity name"]
+
+    def test_the_same_file_twice_is_one_file_and_the_page_is_the_single_file_page(self):
+        data = tiny_workbook()
+        at = self.page([Upload("Book.xlsx", data), Upload("Book.xlsx", data)])
+        self.assertFalse(at.exception, [e.value[:200] for e in at.exception])
+        self.assertFalse(at.session_state["batch_mode"], "one file is left, so the page is the single-file one")
+        self.assertTrue(any(c.value.startswith("Ignored a repeat of Book.xlsx") for c in at.sidebar.caption), [c.value for c in at.sidebar.caption])
+
+    def test_files_that_differ_in_name_or_in_size_are_still_two_entities(self):
+        for uploads in ([Upload("Book A.xlsx", tiny_workbook()), Upload("Book B.xlsx", tiny_workbook())],
+                        [Upload("Book.xlsx", tiny_workbook()), Upload("Book.xlsx", tiny_workbook(extra_cells=3))]):
+            with self.subTest(names=[u.name for u in uploads], sizes=[u.size for u in uploads]):
+                at = self.page(uploads)
+                self.assertFalse(at.exception, [e.value[:200] for e in at.exception])
+                self.assertTrue(at.session_state["batch_mode"])
+                self.assertEqual(len(self.entity_boxes(at)), 2)
+                self.assertFalse(any(c.value.startswith("Ignored a repeat") for c in at.sidebar.caption))
+
+
 if __name__ == "__main__":
     unittest.main()

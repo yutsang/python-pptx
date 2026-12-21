@@ -117,6 +117,26 @@ def _screen_uploads(files: list, session_state: Any) -> list:
     return kept
 
 
+def _slot_id(name: Any, size: Any) -> str:
+    """The key one uploaded file's widgets and temp path are filed under: its name and size, made safe. The batch page builds the same string for the same file."""
+    return re.sub(r"[^\w\-]", "_", f"{name}_{size}")
+
+
+def _without_repeats(files: list) -> tuple[list, list]:
+    """The files to read, and the names of the copies left out. A file with the name and size of one already in the uploader is the same file: the batch page keys
+    every widget of a file by that name and size, and two files of one key stopped it on StreamlitWidgetAlreadyInstantiatedError (2026-12-21, a company run)."""
+    kept, seen, left_out = [], set(), []
+    for f in files:
+        slot = _slot_id(f.name, getattr(f, "size", None))
+        if slot in seen:
+            if f.name not in left_out:
+                left_out.append(f.name)
+            continue
+        seen.add(slot)
+        kept.append(f)
+    return kept, left_out
+
+
 def _render_admin_panel(session_state: Any) -> None:
     """Usage report and log download, for a session unlocked by _screen_uploads."""
     if not session_state.get("admin_unlocked"):
@@ -217,7 +237,9 @@ def render_sidebar_upload(session_state: Any, get_model_display_name: Callable[[
                  "batch-process them (one PPTX per entity, no extra mode toggle needed).",
             key="file_uploader",
         )
-        uploaded_files = _screen_uploads(uploaded_files or [], session_state)
+        uploaded_files, repeats = _without_repeats(_screen_uploads(uploaded_files or [], session_state))
+        if repeats:
+            st.caption("Ignored a repeat of " + ", ".join(repeats) + " (the same name and size was uploaded twice).")
         _render_admin_panel(session_state)
         render_nav_qoe_toggle(session_state)
 
@@ -232,7 +254,7 @@ def render_sidebar_upload(session_state: Any, get_model_display_name: Callable[[
             session_state.batch_mode = True
             persisted_slots = []
             for f in uploaded_files:
-                slot_id = re.sub(r"[^\w\-]", "_", f"{f.name}_{f.size}")
+                slot_id = _slot_id(f.name, f.size)
                 slot_temp_path = persist_uploaded_workbook(
                     uploaded_name=f.name,
                     uploaded_bytes=f.getvalue(),
