@@ -850,5 +850,94 @@ class Pages(Run, Offline):
         self.assertEqual(getattr(older.source, "account_research", None) or {}, {})
 
 
+class ResearchReport(unittest.TestCase):
+    """research_report.py (2026-12-21): the page of the app shows nothing of what the writer looked up, so the sidecar beside the deck is read for it, in lines a person can paste back.
+    The records below have the shape of the ones a real run wrote (account_research: lookups, new_refs, cited, open, stop, decision; bridge_research: asked, result, stop, lookups, items)."""
+
+    @staticmethod
+    def sidecar(**extra):
+        side = {"deck": "E_20261221_101500_REVIEW.pptx", "code_revision": "abcb0a2", "status": "review_required", "deliverable": False, "accounts": {"应收账款": "review_required", "存货": "ready"},
+                "findings": [{"code": "SOURCE_GAP", "severity": "review", "account": "应收账款", "message": "m"}, {"code": "BRIDGE_CAUSES_FOUND", "severity": "info", "account": "", "message": "m"}]}
+        side.update(extra)
+        return side
+
+    ACCOUNTS = {"应收账款": {"lookups": [{"tool": "search_notes", "args": "query=逾期", "ok": True, "outcome": "nothing_found"},
+                                      {"tool": "search_notes", "args": "query=免租期", "ok": True, "outcome": "found", "detail": "1 hit(s); now citable: N1"}],
+                         "new_refs": ["N1"], "cited": ["N1"], "open": ["ageing of the balance"], "stop": "done",
+                         "decision": "search_notes(query=逾期) -> nothing_found -> search_notes(query=免租期) -> found -> wrote, citing N1 that the lookups found"},
+                "存货": {"lookups": [], "new_refs": [], "cited": [], "open": [], "stop": "done", "decision": "wrote from the evidence, no lookup"},
+                "预付款项": {"lookups": [], "new_refs": [], "cited": [], "open": [], "stop": "", "unconfirmed": True, "decision": "cannot confirm: no record of lookups was kept with the paragraph in the deck"}}
+    PAGES = {"QoE": {"asked": True, "why": "", "result": "searched", "stop": "done", "stop_detail": "", "budget": False, "lookups": 5, "seeded_by_python": 2,
+                     "items": [{"item": "Impairment of receivables", "status": "found", "cell": "AR!A9"}, {"item": "Cut-off accruals", "status": "no_hit"}, {"item": "Tax exposure", "status": "no_hit"}],
+                     "decision": "search_notes(query=Tenant) -> nothing_found -> search_notes(query=免租期) -> found"},
+             "NAV": {"asked": False, "why": "", "result": "", "stop": "", "stop_detail": "", "budget": False, "lookups": 0, "seeded_by_python": 0, "items": []}}
+
+    def write(self, side, name="E.pptx" + "." + "delivery.json", folder=None):
+        folder = folder or tempfile.mkdtemp(prefix="rr_")
+        path = os.path.join(folder, name)
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(side, handle, ensure_ascii=False)
+        return path
+
+    def test_it_says_what_was_looked_up_and_what_came_of_it_and_leaves_out_the_accounts_that_wrote_at_once(self):
+        import research_report as RR
+        text = "\n".join(RR.report(self.write(self.sidecar(account_research=self.ACCOUNTS, bridge_research=self.PAGES))))
+        self.assertIn("delivery REVIEW_REQUIRED (findings: blocked 0, review 1, info 1)", text)
+        self.assertIn("accounts : 3 with a record   looked at least once 1   wrote at once, no lookup 1   unconfirmed 1", text)
+        self.assertIn("lookups  : 2 in all (nothing_found 1, found 1)   cited a ref a lookup found: 1 in 1 account(s)", text)
+        self.assertIn("应收账款 | 2 lookup(s) | cited N1 | end: done | open: 1", text)
+        self.assertIn("-> wrote, citing N1 that the lookups found", text)
+        self.assertIn("预付款项 | 0 lookup(s)", text, "a record nobody can confirm is shown, whatever it holds")
+        self.assertNotIn("存货", text, "an account that wrote at once is counted and not listed")
+        self.assertIn("pages    : QoE   asked yes, result searched, stop done   lookups 5 (2 by Python)   items: no_hit 2, found 1", text)
+        self.assertIn("pages    : NAV   asked no", text)
+
+    def test_all_lists_every_account_and_every_lookup_in_order(self):
+        import research_report as RR
+        text = "\n".join(RR.report(self.write(self.sidecar(account_research=self.ACCOUNTS, bridge_research=self.PAGES)), show_all=True))
+        self.assertIn("存货 | 0 lookup(s)", text)
+        self.assertLess(text.index(". search_notes(query=逾期) -> nothing_found"), text.index(". search_notes(query=免租期) -> found"), "in the order they were made")
+        self.assertIn("[1 hit(s); now citable: N1]", text)
+        self.assertIn("open: ageing of the balance", text)
+        self.assertIn(". Impairment of receivables: found at AR!A9", text)
+
+    def test_a_deck_with_no_record_says_which_switches_make_one(self):
+        import research_report as RR
+        text = "\n".join(RR.report(self.write(self.sidecar())))
+        self.assertIn("accounts : no record (the accounts of a statement keep one only with agent.research and agent.adaptive_research both on", text)
+        self.assertIn("pages    : no record", text)
+
+    def test_against_says_how_the_delivery_moved(self):
+        import research_report as RR
+        before = self.sidecar(status="blocked", accounts={"应收账款": "blocked", "存货": "ready"},
+                              findings=[{"code": "SOURCE_GAP", "severity": "review", "account": "应收账款", "message": "m"}, {"code": "ACCOUNT_NOT_ACCEPTED", "severity": "blocked", "account": "应收账款", "message": "m"}])
+        text = "\n".join(RR.report(self.write(self.sidecar(), "now.delivery.json"), against=self.write(before, "was.delivery.json")))
+        self.assertIn("delivery BLOCKED -> REVIEW_REQUIRED   review findings 1 -> 1, blocked 1 -> 0", text)
+        self.assertIn("accounts whose delivery moved: 应收账款: blocked -> review_required", text)
+        self.assertIn("only before: ACCOUNT_NOT_ACCEPTED (+1)", text)
+
+    def test_the_target_is_a_deck_its_sidecar_a_folder_or_nothing(self):
+        import research_report as RR
+        folder = tempfile.mkdtemp(prefix="rr_")
+        old = self.write(self.sidecar(), "A.pptx.delivery.json", folder)
+        new = self.write(self.sidecar(), "B.pptx.delivery.json", folder)
+        os.utime(old, (1, 1))
+        self.assertEqual(RR.find_sidecar(os.path.join(folder, "A.pptx")), old, "the deck: its sidecar is beside it")
+        self.assertEqual(RR.find_sidecar(old), old)
+        self.assertEqual(RR.find_sidecar(folder), new, "a folder: its newest")
+        with self.assertRaises(SystemExit):
+            RR.find_sidecar(tempfile.mkdtemp(prefix="rr_empty_"))
+
+    def test_main_prints_chinese_names_and_succeeds(self):
+        import contextlib
+        import io
+        import research_report as RR
+        path = self.write(self.sidecar(account_research=self.ACCOUNTS))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(RR.main([path]), 0)
+        self.assertIn("应收账款", out.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
