@@ -1,0 +1,108 @@
+# What is not verified, and what this product does not do
+
+Everything in `docs/ACCEPTANCE.md` parts A to D was shown on one machine, offline. This page is the rest: what that cannot show, what was
+measured only as an estimate, and what the design leaves to a person.
+
+## Not verified
+
+### A real model
+
+No request has been sent to a provider from this product. Every run so far had a scripted stand-in in the model's place. Unknown until
+the first paid run (`docs/ACCEPTANCE.md`, part E):
+
+- whether the chosen model, through the company's gateway, takes native tool calls. If the gateway refuses the `tools` parameter the
+  adapter changes to the JSON protocol once and says so in the run record; that path is tested against a fake gateway only;
+- whether the gateway accepts `temperature: 0.1` and `max_tokens: 8000` (`agent.model_settings`), and whether a model that returns
+  `reasoning_content` needs it sent back, which the adapter does;
+- how well a model decides: what it looks into, when it stops, how it writes. The scripted analysts show what the runtime does with
+  decisions. They say nothing about a model's.
+
+### What a run costs
+
+Measured as estimates only, with the stand-in:
+
+| Run | Requests | Tokens (estimate) |
+|---|---|---|
+| the synthetic databook, plain writing | 31 | about 0.20 million |
+| the synthetic databook, with lookups, a mapping, a second pass on two accounts and three trial decks | 54 | about 0.62 million |
+| four real databooks of 9 to 24 accounts, plain writing with no lookup | 24 to 54 | 0.16 to 1.02 million each |
+
+These leave out the tool schemas, about 3,500 tokens on every request, and a stand-in's replies are shorter than a model's.
+
+Every request carries the conversation so far, so tokens grow faster than calls. The conversation is cut back when it passes
+`agent.context_tokens` (60,000 by default): older tool results leave the model's view and what they showed stays citable. A model that
+investigates will make more requests than the plain runs above, each nearer that limit. On a real databook the default budget of
+4,000,000 tokens may run out before the report is handed over. A run that stops on its budget keeps what is written and can be
+continued, and `agent.budget` in `config.yml` sets the room.
+
+What lowers the cost, none of it tried on a real model: a provider that caches a repeated prompt prefix (the conversation only grows
+between two cut-backs, and `review` prints the cached tokens the provider reports); a smaller `agent.context_tokens`; a model that makes
+several calls in one turn.
+
+The product holds no price list. `python fdd_agent.py review SESSION --price IN OUT` multiplies.
+
+### The company's machine
+
+- **Windows.** Not run there. `start_app.bat` and the console guard are written for it and untested.
+- **Python.** The gate passed on 3.13 and on 3.9, each in a new environment made from `requirements.txt` alone (`README.md`,
+  "Verified on"). On 3.9 the two page tests that upload a file are skipped: the Streamlit pip installs there has a test harness that
+  cannot upload. `requirements.txt` carries the first product's lower bounds; they were not tried one by one.
+- **The company's template.** The four real databooks and the synthetic one were drawn on this machine's copy of the template with no
+  layout problem by the product's own measure. The copy on the company's machine may differ.
+- **Real PowerPoint.** The trial deck and the inspector measure with font metrics. Where the lines break is known only to PowerPoint. A
+  clean measure here is not a clean page there.
+- **The page beside the first product's.** The page was driven through Streamlit's test harness, which reads elements and draws
+  nothing. It was not compared with the first product's page at the same window size, and no screenshot was taken.
+- **The Stop button.** The harness cannot press a button while a run is in progress. The button calls `product.cancel`, and that call
+  is what the test of a stopped and continued run makes.
+
+### Real databooks
+
+Four real databooks were read and written up by the stand-in on this machine, each to a deck. None of them has a QoE or NAV tab the
+reader locates, so the bridge pages have run on the synthetic databook only.
+
+One of the four showed a fault that came over with the renderer: an account with 29 non-zero component facts was left out of the deck by
+the renderer's own test of "no period carries a balance". That test no longer decides for an account the agent wrote
+(`pptx/payloads.py`, `keep_without_balance`). The reading of that tab is still the first product's: what its reader misreads, this
+product misreads, and the agent sees the misreading as its evidence.
+
+## What Python does not check
+
+Python holds every figure: a number in a paragraph is a fact, a computed figure or a pinned cell, printed by Python, in the period and
+the direction the evidence has. Two things it cannot hold.
+
+- **That a cited text supports the cause stated.** A paragraph that gives a cause says where it is from (`databook`, with the note or
+  the pinned text; `inference`, printed as one). Python checks that the source exists and is words from the workbook. Whether those
+  words mean what the sentence says is read by a person.
+- **That the words around a figure describe it.** `{{AR:F15}}` prints the right amount for that ref. A sentence can still call it by
+  the wrong name. The lineage beside the deck gives the line and the cell of every figure so that a reader can check.
+
+## Known behaviour
+
+- **A page can stay a few lines over.** The packer folds a nearly empty last slot back into the one before it, which can leave a slot at
+  about 110% instead of opening a continuation page. The trial deck reports it as `LAYOUT_OVERFLOW` with the accounts in the slot and
+  what each holds, and the agent shortens. The packing rules are the first product's and were left alone.
+- **A bridge column headed by a date** prints the date as `2024-09-30` on the QoE and NAV pages.
+- **The inspector's `PARTIAL row` warnings** on the QoE and NAV tables are its reading of the tables' spacer column.
+- **One databook per run on the page.** The first product's batch of several files is not here. A roll-up workbook that holds the
+  Financials can be given beside the databook.
+- **One model writes a report.** There are no roles and no second model. The page offers the models of the `workbench`, `dashscope`
+  and `local` blocks of `config.yml`, as the first product's page does. A filled-in `deepseek` or `openai` block is reached by name
+  from the command line only (`--model deepseek`); it is never the default.
+- **The synthetic databook has no account with a breakdown table**, so the choice to show or hide one is tested on small cases. The
+  real databooks have them (1 to 10 accounts each) and their decks drew them.
+- **The offline demo analyst is a stand-in.** It writes the plainest paragraph the evidence supports and looks nowhere. Its deck is
+  marked `OFFLINE_DEMO_MODEL` and is never `ready`.
+
+## Private data
+
+`data/` holds client figures: uploaded workbooks, sessions, decks and their sidecars, logs. `events.jsonl` in a session folder has every
+tool result in full. None of it is in git or in the package, and `make_package.py` stops when a private file is among what it was told
+to pack. A session folder is not something to send to anyone who should not see the databook.
+
+Opening a session for reading adds a line to its log (`session_opened`) and changes nothing else.
+
+Comments copied from the first product quote figures and row labels from real runs. On 2026-12-21 the text of the workbooks on the
+development machine, and the names known there, were matched against every file an `add` of this folder would take, and none of
+those names is in it. That scan knows only those workbooks. Before a commit, the guard that matters is the maintainer's own list of
+names.

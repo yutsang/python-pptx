@@ -1,0 +1,268 @@
+"""The Report Session: one workbook reading, one report, everything that happened to them, kept in one folder.
+
+    data/sessions/<id>/session.json    the report, the evidence ledger, the conversation, the budget, the outcome
+    data/sessions/<id>/events.jsonl    every model turn and every tool call with its result, in order (the tool trace)
+
+A session can be stopped at any point and opened again: the workbook is read again from the same sources, the report and the ledger are put
+back, and every paragraph is checked against the workbook as it reads now. Opening a session and exporting it calls no model."""
+from __future__ import annotations
+
+import json
+import os
+import time
+import uuid
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from .. import paths
+from ..version import code_fingerprint
+from .evidence import Evidence
+from .state import Report, build_sections
+
+SESSION_VERSION = 1
+MAX_LOGGED_RESULT = 20_000
+
+
+WORKBOOK_CHANGED = ("the workbook file is not the one this report was written from (it changed on disk): every paragraph is checked "
+                    "against it as it reads now")
+
+
+def _now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S")
+
+
+class ReportSession:
+    def __init__(self, source: Any, *, language: str, project: str = "", include_bridges: bool = False, session_id: str = "",
+                 folder: Optional[Path] = None):
+        self.id = session_id or time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
+        self.folder = Path(folder) if folder else paths.sessions_dir() / self.id
+        self.source = source
+        self.language = language
+        self.evidence = Evidence(source, language)
+        self.report = Report(language=language, entity=str(getattr(source, "entity_name", "") or ""), project=project)
+        self.include_bridges = bool(include_bridges)
+        self.bridge_notes: List[Dict[str, str]] = []
+        self.trace: List[Dict[str, Any]] = []
+        self.conversation: List[Dict[str, Any]] = []
+        self.budget: Dict[str, Any] = {}
+        self.outcome: Dict[str, Any] = {}
+        self.runs: List[Dict[str, Any]] = []            # one line per agent run over this session (model, protocol, outcome)
+        self.exports: List[Dict[str, Any]] = []
+        self.instructions: str = ""                     # what the person asked for in words, shown to the agent as theirs
+        self.edit_scope: Optional[List[str]] = None     # the sections a partial rewrite may change (None: all)
+        self.read_only = False
+        self.state_version = 0
+        self.model = ""
+        self.template_path = ""
+        self.created = _now()
+        self.workbook_changed = ""                      # why the workbook is not the one the report was written from, when it is not
+        self._prepare_bridges()
+        self.report.sections = build_sections(source, include_bridges=self.include_bridges)
+
+    # -- starting and opening ---------------------------------------------------------------------------------------------------
+
+    @classmethod
+    def start(cls, workbook: str, *, entity: str = "", sheet: Optional[str] = None, financials_from: Optional[str] = None,
+              financials_sheet: Optional[str] = None, language: Optional[str] = None, project: str = "", include_bridges: bool = False,
+              mapping_overrides: Optional[Dict[str, str]] = None, layout_overrides: Optional[Dict[str, Dict[str, str]]] = None,
+              folder: Optional[Path] = None) -> "ReportSession":
+        from ..sources.session import SourceSession
+        source = SourceSession.load(str(workbook), entity=entity, sheet=sheet, financials_from=financials_from, financials_sheet=financials_sheet,
+                                    mapping_overrides=mapping_overrides, layout_overrides=layout_overrides)
+        session = cls(source, language=language or str(source.language or "Eng"), project=project, include_bridges=include_bridges, folder=folder)
+        session.log("session_started", workbook=os.path.basename(str(workbook)), entity=entity, language=session.language,
+                    accounts=len([k for k in source.contracts if not str(k).startswith("__")]), include_bridges=include_bridges)
+        return session
+
+    @classmethod
+    def open(cls, where: Any, *, read_only: bool = False) -> "ReportSession":
+        """A saved session, with the workbook read again. `where` is the session's folder, its session.json, or its id."""
+        from ..sources.session import SourceSession
+        path = Path(str(where))
+        if not path.exists():
+            path = paths.sessions_dir() / str(where)
+        if path.is_file():
+            path = path.parent
+        data = json.loads((path / "session.json").read_text(encoding="utf-8"))
+        load = dict(data.get("load") or {})
+        if not os.path.exists(str(load.get("workbook") or "")):
+            raise FileNotFoundError(f"the workbook this session was written from is not at {load.get('workbook')!r}: put it back, or start a new report")
+        source = SourceSession.load(load.pop("workbook"), **load)
+        options = data.get("options") or {}
+        session = cls(source, language=str(options.get("language") or source.language or "Eng"), project=str(options.get("project") or ""),
+                      include_bridges=bool(options.get("include_bridges")), session_id=str(data.get("id") or path.name), folder=path)
+        fresh = session.report.sections
+        session.report = Report.from_dict(data.get("report") or {})
+        for key, section in fresh.items():                                    # a section the workbook has now and the saved report had not
+            session.report.sections.setdefault(key, section)
+        session.evidence.restore(data.get("evidence"))
+        session.trace = list(data.get("trace") or [])
+        session.conversation = list(data.get("conversation") or [])
+        session.budget = dict(data.get("budget") or {})
+        session.outcome = dict(data.get("outcome") or {})
+        session.runs = list(data.get("runs") or [])
+        session.exports = list(data.get("exports") or [])
+        session.instructions = str(data.get("instructions") or "")
+        session.state_version = int(data.get("state_version") or 0)
+        session.model = str(data.get("model") or "")
+        session.template_path = str(data.get("template_path") or "")
+        session.created = str(data.get("created") or session.created)
+        session.read_only = bool(read_only)
+        was = str(data.get("workbook_sha256") or "")
+        now = str(getattr(source.binding, "workbook_sha256", "") or "")
+        session.workbook_changed = str(data.get("workbook_changed") or "")       # kept until the agent has been through the whole report again
+        if was and now and was != now:
+            session.workbook_changed = WORKBOOK_CHANGED
+        session.log("session_opened", read_only=read_only, workbook_changed=bool(session.workbook_changed))
+        return session
+
+    def _prepare_bridges(self) -> None:
+        """The QoE and NAV tables of the workbook, when the person asked for the pages: found by Python (formulas that tie to the Financials and a
+        CHECK row that reads 0), each with an evidence contract of its own. A book that has none simply has no such page."""
+        if not self.include_bridges:
+            return
+        source = self.source
+        try:
+            from ..ai import bridge_contract as BC
+            from ..workbook import bridges as B
+            located = B.locate(source.workbook_path, financials_sheet=str(getattr(source, "financials_sheet", "") or ""))
+            source.bridge_located, source.bridges, source.include_bridges = located, dict(located.bridges), True
+            binding = source.binding.to_dict() if hasattr(source.binding, "to_dict") else source.binding
+            for kind in ("QoE", "NAV"):
+                bridge = located.bridges.get(kind)
+                if bridge is None:
+                    if kind in (located.ambiguous or {}):
+                        self.bridge_notes.append({"kind": kind, "code": "BRIDGE_AMBIGUOUS", "severity": "review",
+                                                  "message": f"more than one tab reads as the {kind} table; no page was made for it, because choosing one would be a guess"})
+                    else:
+                        self.bridge_notes.append({"kind": kind, "code": "BRIDGE_NOT_FOUND", "severity": "info", "message": f"no {kind} table was found in the workbook"})
+                    continue
+                source.contracts[BC.ACCOUNT_OF[kind]] = BC.build_bridge_contract(bridge, kind, binding=binding)
+        except Exception as exc:                                             # noqa: BLE001 -- the pages are an addition: a book that cannot be searched has none, and says so
+            self.bridge_notes.append({"kind": "", "code": "BRIDGE_SEARCH_FAILED", "severity": "review",
+                                      "message": f"the workbook could not be searched for the QoE and NAV tables: {type(exc).__name__}: {str(exc)[:160]}"})
+
+    # -- what the registry and the loop call ---------------------------------------------------------------------------------------
+
+    def touch(self) -> None:
+        self.state_version += 1
+
+    def may_write(self, section_key: str) -> Optional[str]:
+        """Why this section may not be changed now, or None."""
+        if self.read_only:
+            return "this session is open for reading and export only"
+        if self.edit_scope is not None and section_key not in self.edit_scope:
+            return (f"this run is a partial rewrite of {', '.join(self.edit_scope)}: '{section_key}' is outside it and stays as it is "
+                    "(a summary may be changed when it is in the scope)")
+        return None
+
+    def record_tool(self, *, turn: int, tool: str, args: Dict[str, Any], result: Any) -> int:
+        number = len(self.trace) + 1
+        wire = result.wire()
+        text = json.dumps(wire, ensure_ascii=False, default=str)
+        self.trace.append({"n": number, "turn": turn, "tool": tool, "args": args, "ok": bool(result.ok), "code": result.code, "ms": result.ms, "chars": len(text)})
+        self.log("tool", n=number, turn=turn, tool=tool, args=args, ok=bool(result.ok), code=result.code, ms=result.ms,
+                 result=wire if len(text) <= MAX_LOGGED_RESULT else {"cut": f"{len(text)} characters", "head": text[:2000]})
+        return number
+
+    def log(self, event: str, **fields: Any) -> None:
+        try:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            with open(self.folder / "events.jsonl", "a", encoding="utf-8") as handle:
+                handle.write(json.dumps({"t": _now(), "event": event, **fields}, ensure_ascii=False, default=str) + "\n")
+        except Exception:                                                    # noqa: BLE001 -- a log that cannot be written never stops a report
+            pass
+
+    # -- cancel: a flag file, so that the page (another thread, another process) can ask ----------------------------------------------
+
+    def request_cancel(self) -> None:
+        self.folder.mkdir(parents=True, exist_ok=True)
+        (self.folder / "cancel").write_text(_now(), encoding="utf-8")
+
+    def cancel_requested(self) -> bool:
+        return (self.folder / "cancel").exists()
+
+    def clear_cancel(self) -> None:
+        try:
+            (self.folder / "cancel").unlink()
+        except FileNotFoundError:
+            pass
+
+    # -- reading the workbook again -----------------------------------------------------------------------------------------------
+
+    def follow_workbook(self) -> bool:
+        """Read the workbook again when the file is no longer the one this session read (compared by content, so a file that was only
+        touched is left alone). True when it was read again. A run and an export both begin here: a report is never checked against, or
+        written from, a reading of a file that is no longer there."""
+        why = self.source.stale_reason()
+        if not why:
+            return False
+        self.reload()
+        self.workbook_changed = WORKBOOK_CHANGED
+        self.log("workbook_changed", why=why)
+        return True
+
+    def reload(self, *, mapping_overrides: Optional[Dict[str, str]] = None, layout_overrides: Optional[Dict[str, Dict[str, str]]] = None) -> Dict[str, Any]:
+        """Read the workbook again (with a mapping {account definition: tab} or a layout the agent proposed, when given). Sections that exist
+        now and did not before are added; nothing written is dropped. What was cited before is refused or kept by its identity, ref by ref."""
+        source = self.source
+        params = dict(source.load_params)
+        if mapping_overrides is not None:
+            params["mapping_overrides"] = {**(params.get("mapping_overrides") or {}), **mapping_overrides}
+        if layout_overrides is not None:
+            params["layout_overrides"] = {**(params.get("layout_overrides") or {}), **layout_overrides}
+        before = set(source.contracts)
+        source.load_params = params
+        source.refresh()
+        self._prepare_bridges()
+        fresh = build_sections(source, include_bridges=self.include_bridges)
+        added = [k for k in fresh if k not in self.report.sections]
+        ordered = {}
+        for key, section in fresh.items():
+            ordered[key] = self.report.sections.get(key, section)
+        for key, section in self.report.sections.items():                    # a section whose account is gone keeps its text; the check says it no longer holds
+            ordered.setdefault(key, section)
+        self.report.sections = ordered
+        self.touch()
+        return {"accounts_added": sorted(set(source.contracts) - before), "accounts_gone": sorted(before - set(source.contracts)), "sections_added": added}
+
+    # -- saving -------------------------------------------------------------------------------------------------------------------
+
+    def to_dict(self) -> Dict[str, Any]:
+        source = self.source
+        return {
+            "version": SESSION_VERSION, "id": self.id, "created": self.created, "saved": _now(), "code": code_fingerprint(),
+            "load": dict(source.load_params), "workbook_sha256": str(getattr(source.binding, "workbook_sha256", "") or ""),
+            "source_version": str(source.source_version),
+            "options": {"language": self.language, "project": self.report.project, "include_bridges": self.include_bridges,
+                        "entity": str(getattr(source, "entity_name", "") or "")},
+            "model": self.model, "template_path": self.template_path, "instructions": self.instructions, "state_version": self.state_version,
+            "workbook_changed": self.workbook_changed,
+            "report": self.report.to_dict(), "evidence": self.evidence.to_dict(), "trace": self.trace, "conversation": self.conversation,
+            "budget": self.budget, "outcome": self.outcome, "runs": self.runs, "exports": self.exports,
+        }
+
+    def save(self) -> Path:
+        self.folder.mkdir(parents=True, exist_ok=True)
+        path = self.folder / "session.json"
+        temp = self.folder / "session.json.tmp"
+        temp.write_text(json.dumps(self.to_dict(), ensure_ascii=False, default=str, indent=1), encoding="utf-8")
+        os.replace(temp, path)
+        return path
+
+
+def list_sessions(limit: int = 30) -> List[Dict[str, Any]]:
+    """The saved sessions, newest first: id, when, workbook, entity, how the last run ended."""
+    out: List[Dict[str, Any]] = []
+    root = paths.sessions_dir()
+    if not root.exists():
+        return out
+    for folder in sorted((p for p in root.iterdir() if (p / "session.json").exists()), key=lambda p: p.stat().st_mtime, reverse=True)[:limit]:
+        try:
+            data = json.loads((folder / "session.json").read_text(encoding="utf-8"))
+        except Exception:                                                    # noqa: BLE001
+            continue
+        out.append({"id": data.get("id") or folder.name, "saved": data.get("saved"), "workbook": os.path.basename(str((data.get("load") or {}).get("workbook") or "")),
+                    "entity": (data.get("options") or {}).get("entity") or "", "language": (data.get("options") or {}).get("language"),
+                    "model": data.get("model") or "", "outcome": (data.get("outcome") or {}).get("status") or "", "folder": str(folder)})
+    return out

@@ -1,0 +1,380 @@
+"""D. The page a person uses and the deck it gives.
+
+The page is driven with Streamlit's own test harness (AppTest), through fdd_app.py as it ships: upload, entity and sheet, model, language,
+the NAV and QoE tick, Process Data, the steps of the review, a remark, a rewrite of one section, the deck. FDD_AGENTIC_SYNC=1 makes the run
+happen inside the click, so a test sees the page after it. The deck is opened with python-pptx and with the product's own inspector.
+
+What these cannot show: where real PowerPoint breaks the lines, and the company's own template. Both need the company's machine."""
+from __future__ import annotations
+
+import json
+import os
+import unittest
+from pathlib import Path
+
+from tests import analysts as A
+from tests.support import BLUE, ORANGE, RED, ROOT, OfflineCase, deck_tables, deck_text, run_colours
+
+from fdd_agentic import offline, product
+from fdd_agentic.runtime.budget import Budget
+from fdd_agentic.runtime.scripted import DemoAnalyst
+
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+class PageCase(OfflineCase):
+    def setUp(self) -> None:
+        super().setUp()
+        os.environ["FDD_AGENTIC_SYNC"] = "1"
+
+    def page(self):
+        from streamlit.testing.v1 import AppTest
+        at = AppTest.from_file(str(ROOT / "fdd_app.py"), default_timeout=300)
+        return self.draw(at)
+
+    def draw(self, at):
+        at.run()
+        self.assertFalse(at.exception, [str(e.value)[:600] for e in at.exception])
+        return at
+
+    def press(self, at, key: str):
+        at.button(key=key).click()
+        return self.draw(at)
+
+    @staticmethod
+    def said(at, kind: str) -> str:
+        """Everything the page says in one kind of box (error, warning, info, success), sidebar included."""
+        return " | ".join(str(e.value) for e in getattr(at, kind))
+
+    def written_report(self, **options):
+        """A report the demo analyst wrote, saved in this test's data folder (what the page lists under Saved reports)."""
+        session = self.session(**options)
+        self.assertEqual(self.run_agent(session, DemoAnalyst())["status"], "submitted")
+        return session
+
+    def open_saved(self, at, session):
+        at.selectbox(key="saved_pick").select(session.id)
+        return self.press(self.draw(at), "saved_open")
+
+
+class Page(PageCase):
+    def test_an_uploaded_databook_becomes_a_report_and_a_deck(self):
+        at = self.page()
+        self.assertIn("Please upload a databook file to begin", self.said(at, "warning"))
+        self.assertIn("Upload a databook, set entity name and sheet", self.said(at, "info"))
+        models = at.selectbox[0]
+        self.assertIn(product.OFFLINE_DEMO_LABEL, list(models.options))
+        self.assertEqual(models.value, product.OFFLINE_DEMO)                                   # no provider is configured here: a new report starts on the offline analyst
+        self.assertTrue(all("not configured" in label for label in models.options if label != product.OFFLINE_DEMO_LABEL))
+        if not hasattr(at, "file_uploader"):
+            self.skipTest("this Streamlit's test harness cannot upload a file")
+        data = Path(self.book("Harbour Ridge databook.xlsx")).read_bytes()
+        at.file_uploader(key="file_uploader").set_value(("Harbour Ridge databook.xlsx", data, XLSX))
+        self.draw(at)
+        self.assertIn("File loaded: Harbour Ridge databook.xlsx", self.said(at, "success"))
+        self.assertEqual(at.selectbox(key="sheet_select").value, "Financials")
+        self.assertEqual(at.text_input(key="entity_text_input").value, "Harbour Ridge Logistics")
+        self.assertEqual(next(r for r in at.radio if r.label == "🌐 Language").value, "Eng")
+        self.assertTrue(next(c for c in at.checkbox if c.label == "inc NAV&QoE").value)
+        self.assertIn("the offline scripted analyst: no model is called", self.said(at, "info"))
+        self.press(at, "process_data_main")
+        session = at.session_state["report"]
+        self.assertEqual(session.outcome["status"], "submitted")
+        self.assertTrue(all(s.dealt_with() for s in session.report.sections.values()))
+        self.assertTrue(any(s.kind == "bridge" for s in session.report.sections.values()))
+        deck = at.session_state["deck"]
+        self.assertEqual((deck["status"], deck.get("error")), ("review_required", None))
+        self.assertTrue(deck["name"].endswith("_REVIEW.pptx"), deck["name"])
+        self.assertEqual(deck["data"][:2], b"PK")
+        self.assertEqual(at.download_button(key="ws_bar_download").label if hasattr(at, "download_button") else "Download", "Download")
+        steps = next(r for r in at.radio if r.label == "Step")
+        self.assertEqual(list(steps.options), ["Financials", "Supporting", "Comments", "NAV & QoE", "Review"])
+        for step in ("1", "2", "3", "5", "6"):
+            next(r for r in at.radio if r.label == "Step").set_value(step)
+            self.draw(at)
+        self.assertTrue(len(at.dataframe) >= 1)                                                # the review lists what a person should read
+        self.assertIn("The agent's own note at hand-over", self.said(at, "info"))
+
+    def test_the_demo_databook_without_the_nav_and_qoe_pages(self):
+        at = self.page()
+        self.press(at, "use_demo")
+        next(c for c in at.checkbox if c.label == "inc NAV&QoE").uncheck()
+        self.draw(at)
+        self.press(at, "process_data_main")
+        session = at.session_state["report"]
+        self.assertEqual(session.outcome["status"], "submitted")
+        self.assertFalse(any(s.kind == "bridge" for s in session.report.sections.values()))
+        self.assertEqual(list(next(r for r in at.radio if r.label == "Step").options), ["Financials", "Supporting", "Comments", "Review"])
+        from pptx import Presentation
+        import io
+        self.assertEqual(len(Presentation(io.BytesIO(at.session_state["deck"]["data"])).slides), 2)
+
+    def test_a_saved_report_is_opened_and_exported_with_no_model(self):
+        session = self.written_report()
+        runs, trace = len(session.runs), len(session.trace)
+        at = self.open_saved(self.page(), session)
+        opened = at.session_state["report"]
+        self.assertEqual(opened.id, session.id)
+        deck = at.session_state["deck"] if "deck" in at.session_state else None                # an older harness' state has no .get
+        self.assertFalse((deck or {}).get("data"))
+        self.press(at, "make_deck")
+        deck = at.session_state["deck"]
+        self.assertEqual(deck["status"], "review_required")
+        self.assertEqual((len(opened.runs), len(opened.trace)), (runs, trace))                 # nothing was written and no model was asked
+        self.assertEqual(offline.attempts(), 0)
+
+    def test_a_remark_a_flag_and_a_rewrite_of_one_section(self):
+        session = self.written_report()
+        at = self.open_saved(self.page(), session)
+        opened = at.session_state["report"]
+        before = self.snapshot(opened)
+        next(r for r in at.radio if r.label == "Step").set_value("3")
+        self.draw(at)
+        next(r for r in at.radio if r.label == "Account").set_value("AR")
+        self.draw(at)
+        at.text_area(key="remark_AR").set_value("Management says the provision covers the two tenants in dispute.")
+        at.checkbox(key="flag_AR").check()
+        self.draw(at)
+        self.press(at, "rewrite_AR")
+        after = self.snapshot(opened)
+        self.assertEqual([r["text"] for r in opened.report.sections["AR"].remarks], ["Management says the provision covers the two tenants in dispute."])
+        self.assertTrue(opened.report.sections["AR"].remarks[0]["flag"])
+        last = opened.runs[-1]
+        self.assertEqual((len(opened.runs), last["status"]), (2, "submitted"))
+        written = {row["args"]["section"] for row in opened.trace[len(session.trace):] if row["tool"] in ("write_section", "edit_paragraph", "leave_section")}
+        self.assertEqual(written, {"AR", "summary:BS"})
+        untouched = [key for key in before if key not in ("AR", "summary:BS")]
+        self.assertEqual({key: before[key] for key in untouched}, {key: after[key] for key in untouched})
+        self.assertGreater(after["AR"]["paragraphs"][0][2], before["AR"]["paragraphs"][0][2])       # the paragraph's revision moved on
+        deck = at.session_state["deck"]
+        self.assertIn("PERSON_FLAG", [f["code"] for f in deck["delivery"]["findings"]])
+
+    def test_text_a_person_types_is_kept_and_marked_when_its_figure_is_not_in_the_evidence(self):
+        session = self.written_report()
+        at = self.open_saved(self.page(), session)
+        opened = at.session_state["report"]
+        next(r for r in at.radio if r.label == "Step").set_value("3")
+        self.draw(at)
+        next(r for r in at.radio if r.label == "Account").set_value("Cash")
+        self.draw(at)
+        at.text_area(key="remark_Cash").set_value("Cash included CNY2.00 million held in escrow for the retention.")
+        self.draw(at)
+        self.press(at, "typed_Cash")
+        typed = [p for p in opened.report.sections["Cash"].paragraphs if p.by == "person"]
+        self.assertEqual([p.rendered for p in typed], ["Cash included CNY2.00 million held in escrow for the retention."])
+        self.assertEqual([m["code"] for m in typed[0].marks if m["severity"] == "review"], ["UNTRACED_FIGURE"])
+        self.press(at, "make_deck")
+        deck = at.session_state["deck"]
+        path = self.tmp / "typed.pptx"
+        path.write_bytes(deck["data"])
+        self.assertEqual([c["rgb"] for c in run_colours(str(path)) if "escrow" in c["text"]], [ORANGE])
+
+    def test_a_run_that_stopped_is_said_so_and_goes_on_from_the_page(self):
+        session = self.session()
+        stopped = self.run_agent(session, DemoAnalyst(), budget=Budget(model_calls=6))
+        self.assertEqual(stopped["status"], "budget")
+        at = self.open_saved(self.page(), session)
+        self.assertIn("The agent did not hand the report over (budget", self.said(at, "warning"))
+        next(r for r in at.radio if r.label == "Step").set_value("6")
+        self.draw(at)
+        self.press(at, "continue_run")
+        opened = at.session_state["report"]
+        self.assertEqual(opened.outcome["status"], "submitted")
+        self.assertEqual([r["status"] for r in opened.runs], ["budget", "submitted"])
+        self.assertNotIn("did not hand the report over", self.said(at, "warning"))
+
+    def test_what_is_not_a_databook_is_refused_on_the_page(self):
+        at = self.page()
+        self.press(at, "process_data_main")
+        self.assertIn("Please upload a file first", self.said(at, "error"))
+        if not hasattr(at, "file_uploader"):
+            self.skipTest("this Streamlit's test harness cannot upload a file")
+        at.file_uploader(key="file_uploader").set_value(("notes.txt", b"not a workbook", "text/plain"))
+        self.draw(at)
+        self.assertIn("Please upload an Excel workbook", self.said(at, "error"))
+        at.file_uploader(key="file_uploader").set_value(("broken.xlsx", b"this is not a zip archive", XLSX))
+        self.draw(at)
+        self.assertIn("could not be read as a workbook", self.said(at, "error"))
+        self.press(at, "process_data_main")
+        self.assertNotIn("report", at.session_state)
+
+
+class Deck(OfflineCase):
+    """One report with a clean paragraph, a reading that is the agent's own, a figure only read, and a typed amount nothing holds."""
+
+    def report(self):
+        s = self.session()
+        self.assertEqual(self.run_agent(s, DemoAnalyst())["status"], "submitted")
+        cost = self.tool(s, "get_account_evidence", account="Cost")
+        now, then = A.line_at(cost, "Repairs and maintenance"), A.line_at(cost, "Repairs and maintenance", "2023-12-31")
+        jump = self.tool(s, "compute", kind="difference", refs=[now["ref"], then["ref"]], account="Cost")
+        budget = self.tool(s, "pin_evidence", sheet="Capex plan", cells="C5", ties_to=jump["ref"])
+        written = self.tool(s, "write_section", section="Cost", paragraphs=[
+            {"text": A.balance_sentence(cost)},
+            {"text": "Repairs and maintenance of {{%s}} against {{%s}} a year earlier suggest work that does not recur every year." % (now["ref"], then["ref"]),
+             "reason": {"status": "inference", "sources": [now["ref"], then["ref"]]}},
+            {"text": "A fire system upgrade of {{%s}} is in the capital budget." % budget["ref"]}])
+        self.assertTrue(written["ok"], written)
+        return s
+
+    def test_the_deck_is_the_template_with_native_tables_and_the_report_in_its_slots(self):
+        from pptx import Presentation
+        from pptx.util import Pt
+        s = self.report()
+        out = product.export_report(s, str(self.tmp / "deck.pptx"))
+        deck = Presentation(out["deck"])
+        self.assertEqual(len(deck.slides), 4)                                                  # balance sheet, income statement, QoE, NAV: no empty template page left
+        self.assertEqual(len(deck.slide_masters), 1)
+        template = Presentation(str(product_template(s)))
+        self.assertEqual([m.name for m in deck.slide_masters], [m.name for m in template.slide_masters])
+        self.assertEqual((deck.slide_width, deck.slide_height), (template.slide_width, template.slide_height))
+        tables = deck_tables(out["deck"])
+        self.assertEqual([len(t) for t in tables], [1, 1, 1, 1])                               # a native table on every page, none a picture
+        balance_sheet = tables[0][0]
+        self.assertEqual(balance_sheet[1], ["CNY'000", "2022-12-31", "2023-12-31", "2024-09-30"])
+        rows = {row[0]: row[1:] for row in balance_sheet}
+        self.assertEqual(rows["Cash at bank"], ["4,800", "5,750", "4,490"])
+        self.assertEqual(rows["Total assets"], ["176,595", "173,392", "171,708"])
+        self.assertEqual(rows["Total liabilities and owners' equity"], rows["Total assets"])
+        self.assertEqual(rows["Retained earnings"], ["(18,025)", "(17,548)", "(18,777)"])       # a negative in brackets, as the house writes it
+        for slide in deck.slides:
+            for shape in slide.shapes:
+                if getattr(shape, "has_table", False):
+                    self.assertLessEqual(shape.left + sum(c.width for c in shape.table.columns), deck.slide_width)
+        text = deck_text(out["deck"])
+        self.assertTrue(any(line.startswith("■ Cash at bank - The balance stood at CNY4.49 million as at 30 September 2024") for line in text[0]))
+        self.assertTrue(any(line.startswith("Source: Management information") for line in text[2]))
+        sizes = {run.font.size for slide in deck.slides for shape in slide.shapes if shape.name == "textMainBullets"
+                 for p in shape.text_frame.paragraphs for run in p.runs if run.text.strip()}
+        self.assertEqual(sizes, {Pt(9)})
+        names = {run.font.name for shape in deck.slides[0].shapes if shape.name == "textMainBullets" for p in shape.text_frame.paragraphs for run in p.runs}
+        self.assertEqual(names, {"Arial"})
+
+    def test_an_account_the_agent_wrote_is_printed_whatever_the_renderers_balance_test_says(self):
+        """Measured on a real databook: an admitted account whose contract held 29 non-zero component facts was left out of the deck, because the
+        frame's own flags (any_period_nonzero_by_description) held one description and it read False. The first product dropped such an account
+        after its commentary had been paid for. Here what is worth a paragraph is the agent's decision (leave_section is how it says no), so an
+        account that has a section is named to the agent and printed when written."""
+        from fdd_agentic.report.render import deck_names
+        s = self.session()
+        s.source.dfs["AP"].attrs["any_period_nonzero_by_description"] = {"a remark the reader took for the only line": False}
+        self.assertIn("AP", deck_names(s))                                                     # the agent is told the name the page prints
+        row = next(r for r in self.tool(s, "list_accounts")["accounts"] if r["account"] == "AP")
+        self.assertEqual((row["in_report"], row["deck_name"]), ("yes", "Accounts payable"))
+        self.assertEqual(self.run_agent(s, DemoAnalyst())["status"], "submitted")
+        self.assertEqual([p["code"] for r in self.results(s, "preview_report") for p in r["problems"] if p["code"] == "LAYOUT_TEXT_NOT_FOUND"], [])
+        out = product.export_report(s, str(self.tmp / "deck.pptx"))
+        self.assertTrue(any(line.startswith("■ Accounts payable - ") for line in deck_text(out["deck"])[0]))
+        self.assertIn("AP", out["layout"]["account_on_slide"])
+        left = self.session()                                                                  # and the agent's no is still a no
+        left.source.dfs["AP"].attrs["any_period_nonzero_by_description"] = {"a remark the reader took for the only line": False}
+        self.assertTrue(self.tool(left, "leave_section", section="AP", why="nil in every period")["ok"])
+        self.assertEqual(self.run_agent(left, DemoAnalyst())["status"], "submitted")
+        self.assertEqual(left.report.sections["AP"].paragraphs, [])                             # the stand-in writes what is not dealt with, and this is
+        again = product.export_report(left, str(self.tmp / "left.pptx"))
+        self.assertFalse(any("Accounts payable - " in line for page in deck_text(again["deck"]) for line in page))
+
+    def test_marks_are_coloured_in_the_deck_and_listed_in_the_delivery(self):
+        s = self.report()
+        typed = product.type_paragraph(s, "summary:IS", "Rental income is expected to reach CNY31.00 million next year.", by="reviewer")
+        self.assertEqual([m["code"] for m in typed["marks"] if m["severity"] == "review"], ["UNTRACED_FIGURE"])
+        out = product.export_report(s, str(self.tmp / "marks.pptx"))
+        coloured = [c for c in run_colours(out["deck"]) if c["rgb"] in (RED, ORANGE, BLUE)]
+        by_colour = {rgb: [c["text"] for c in coloured if c["rgb"] == rgb] for rgb in (RED, ORANGE, BLUE)}
+        self.assertEqual(by_colour[RED], [])
+        self.assertEqual(len(by_colour[BLUE]), 1)
+        self.assertTrue(by_colour[BLUE][0].startswith("Repairs and maintenance of CNY980k against CNY335k a year earlier suggest"))
+        self.assertTrue(any("A fire system upgrade of CNY645k is in the capital budget" in t for t in by_colour[ORANGE]))
+        self.assertTrue(any("Rental income is expected to reach CNY31.00 million next year" in t for t in by_colour[ORANGE]))   # in the summary band of the page
+        findings = {(f["code"], f["severity"], f.get("account")) for f in out["delivery"]["findings"]}
+        self.assertIn(("FIGURE_AS_READ", "review", "Cost"), findings)
+        self.assertIn(("REASON_INFERRED", "info", "Cost"), findings)
+        self.assertIn(("UNTRACED_FIGURE", "review", "summary:IS"), findings)
+        self.assertNotIn("MARK_NOT_SHOWN", {f["code"] for f in out["delivery"]["findings"]})
+        self.assertEqual(out["status"], "review_required")
+
+    def test_a_mark_a_person_accepted_is_no_longer_coloured_and_stays_on_record(self):
+        s = self.report()
+        cost = s.report.sections["Cost"]
+        read = next(p for p in cost.paragraphs if any(m["code"] == "FIGURE_AS_READ" for m in p.marks))
+        product.accept_mark(s, "Cost", read.id, "FIGURE_AS_READ", by="reviewer", note="agreed to the capital budget")
+        out = product.export_report(s, str(self.tmp / "accepted.pptx"))
+        self.assertFalse([c for c in run_colours(out["deck"]) if c["rgb"] == ORANGE and "fire system" in c["text"]])
+        accepted = [f for f in out["delivery"]["findings"] if f["code"] == "ACCEPTED_BY_PERSON"]
+        self.assertEqual(len(accepted), 1)
+        self.assertIn("agreed to the capital budget", accepted[0]["message"])
+        self.assertNotIn("FIGURE_AS_READ", [f["code"] for f in out["delivery"]["findings"] if f["severity"] == "review"])
+
+    def test_the_sidecars_say_what_the_deck_is_and_where_every_figure_is_from(self):
+        s = self.report()
+        out = product.export_report(s, str(self.tmp / "deck.pptx"))
+        delivery = json.loads(Path(out["deck"] + ".delivery.json").read_text(encoding="utf-8"))
+        self.assertEqual(delivery["status"], "review_required")
+        self.assertEqual(os.path.basename(delivery["deck"]), os.path.basename(out["deck"]))
+        self.assertTrue(delivery["code_revision"])
+        self.assertEqual(sorted(f["code"] for f in delivery["findings"]), sorted(f["code"] for f in out["delivery"]["findings"]))
+        lineage = json.loads(Path(out["lineage"]).read_text(encoding="utf-8"))
+        cost = lineage["sections"]["Cost"]["paragraphs"]
+        self.assertEqual([p["by"] for p in cost], ["agent", "agent", "agent"])
+        self.assertEqual(cost[1]["reason"]["status"], "inference")
+        pin = next(c for c in cost[2]["cites"] if c["kind"] == "pin")
+        self.assertEqual((pin["where"], pin["value"]), ("Capex plan!C5", 645000.0))
+        fact = next(c for c in cost[0]["cites"] if c["kind"] == "fact")
+        self.assertTrue(fact["where"].startswith("Cost, row "), fact)
+        printed = " ".join(line for slide in deck_text(out["deck"]) for line in slide)
+        for section in lineage["sections"].values():
+            for paragraph in section["paragraphs"]:
+                self.assertIn(paragraph["text"].rstrip(".")[:60], printed)                     # what the lineage explains is what the deck prints
+        from pptx import Presentation
+        comments = Presentation(out["deck"]).core_properties.comments
+        self.assertTrue(comments.startswith("REVIEW REQUIRED"), comments[:80])
+
+    def test_the_inspector_finds_the_report_inside_its_slots(self):
+        s = self.report()
+        out = product.export_report(s, str(self.tmp / "deck.pptx"))
+        layout = out["layout"]
+        self.assertEqual([p["code"] for p in layout["problems"] if p["code"].startswith("LAYOUT_")], [])
+        self.assertEqual((layout["slides"], len(layout["pages"])), (4, 4))
+        for page in layout["pages"]:
+            for slot in page["slots"]:
+                self.assertLessEqual(float(slot["lines_used"]), float(slot["lines_room"]), slot)
+        self.assertEqual(sorted(layout["account_on_slide"]), sorted(k for k, sec in s.report.sections.items() if sec.kind == "account" and sec.paragraphs))
+        self.assertIn("not real PowerPoint", layout["measured_with"])
+
+    def test_the_same_report_exported_twice_and_after_reopening_is_the_same_deck(self):
+        s = self.report()
+        first = product.export_report(s, str(self.tmp / "one.pptx"))
+        second = product.export_report(s, str(self.tmp / "two.pptx"))
+        again = product.open_report(s.folder, read_only=True)
+        third = product.export_report(again, str(self.tmp / "three.pptx"))
+        self.assertFalse(again.workbook_changed)
+        for other in (second, third):
+            self.assertEqual(deck_text(first["deck"]), deck_text(other["deck"]))
+            self.assertEqual(deck_tables(first["deck"]), deck_tables(other["deck"]))
+            self.assertEqual(run_colours(first["deck"]), run_colours(other["deck"]))
+            self.assertEqual([(f["code"], f["severity"], f["message"]) for f in first["delivery"]["findings"]],
+                             [(f["code"], f["severity"], f["message"]) for f in other["delivery"]["findings"]])
+            self.assertEqual(first["status"], other["status"])
+        lineages = [json.loads(Path(d["lineage"]).read_text(encoding="utf-8")) for d in (first, second, third)]
+        self.assertEqual(lineages[0], lineages[1])
+        self.assertEqual(lineages[0], lineages[2])
+
+    def test_a_report_in_chinese_prints_the_house_amounts_and_the_chinese_names(self):
+        s = self.session(language="Chn")
+        self.assertEqual(self.run_agent(s, DemoAnalyst())["status"], "submitted")
+        out = product.export_report(s, str(self.tmp / "zh.pptx"))
+        text = deck_text(out["deck"])
+        cash = next(line for line in text[0] if "449" in line and "万元" in line)
+        self.assertIn("2024年9月30日", cash)
+        self.assertRegex(cash, r"449\.0?万元")
+        self.assertEqual([p["code"] for p in out["layout"]["problems"] if p["code"].startswith("LAYOUT_")], [])
+        self.assertEqual(out["status"], "review_required")
+
+
+def product_template(session) -> str:
+    from fdd_agentic.report.render import resolve_template
+    return resolve_template(session)[0]
+
+
+if __name__ == "__main__":
+    unittest.main()

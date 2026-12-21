@@ -1,0 +1,605 @@
+# Account definitions: the canonical key of each account, its statement type and category, and the names it goes by in a workbook (aliases).
+# `patterns` are the project team's reference sentences for the account (house style); the agent reads its evidence, not these.
+# `phrasing` (2026-12-09) is the same kind of sentence in the report's own language where `patterns` has none, or says something else (a loss written as a
+# loss): the terms and the restraint to borrow, never a template to fill. `dd_lenses` are the angles a buyer takes on the account, offered to the writer to use
+# only where the evidence supports them. Neither is evidence, and nothing in them may be copied as a fact.
+Cash:
+  type: BS
+  category: Current assets
+  aliases: ["Cash", "Cash and Cash Equivalents", "Cash and cash equivalents", "貨幣資金", "货币资金", "Cash at bank", "Cash at bank and on hand"]
+  patterns:
+    Pattern 1 (ONLY where the remarks show the bank statements have NOT been obtained): |
+      the balance as at <DATE> represented <AMT> of cash at bank with no restricted use. We have not obtained the bank statements yet
+    Pattern 2 (仅当备注载明已取得并核对银行对账单时使用): |
+      截至<DATE>，存款<AMT>，均为银行存款。我方获取并核对了截至<DATE>的银行对账单，未发现显著差异；该等存款不存在使用受限情况
+    Pattern 3 (备注既未说明已核对、也未说明未取得时使用——两种说法都不要写): |
+      截至<DATE>，存款<AMT>，均为银行存款，不存在使用受限情况
+AR:
+  type: BS
+  category: Current assets
+  aliases: ["AR", "Accounts Receivables", "Accounts Receivable", "Accounts receivable", "Accounts receivables",
+            "Trade Receivables", "Trade receivables", "Trade Receivable", "Trade receivable",
+            "應收賬款", "应收账款", "应收账款净额", "应收账款(净额)"]
+  patterns:
+    Pattern 1: |
+      the balance as at <DATE> totalled <AMT>, mainly entailing the receivables of actual rental and property management income with issued fapiao from <ENTITY>, which were in line with the payment terms in the leasing agreements. The balance decreased dramatically due to the change of collection period. No bad debt had been incurred historically
+    Pattern 2: |
+      <DATE>末应收账款余额包括应收租户租金<AMT>、应收物管费<AMT>以及应收水电费<AMT>。管理层表示上述应收租服费的账龄一般都在半年之内，且目前不存在坏账风险
+Prepayments:
+  type: BS
+  category: Current assets
+  aliases: ["Prepayment", "Prepayments", "预付款项"]
+  patterns:
+    Pattern 1: |
+      the balance as at <DATE> mainly entailed: 1) <AMT> of upfront payments for utility expenses; and 2) <AMT> in upfront payments for the next 1 year insurance fees
+    Pattern 2: |
+      系预付的水电费共<AMT>
+OR:
+  type: BS
+  category: Current assets
+  aliases: ["OR", "Other Receivables", "Other receivables", "Other Receivable", "Other receivables", "其他应收款", "其他應收款"]
+  patterns:
+    Pattern 1: |
+      the balance as at <DATE> mainly entailed <AMT> of loans to the related party, <ENTITY>. Management said that the related-party loans were interest-free and would be settled prior to the proposed transaction
+    Pattern 2: |
+      系未来可退回的押金及保证金<AMT>
+Inventory:
+  type: BS
+  category: Current assets
+  aliases: ["Inventory", "Inventories", "存货", "库存", "存貨"]
+  patterns:
+    Pattern 1: N/A
+ 
+IP:
+  type: BS
+  category: Non-current assets
+  aliases: ["IP", "Investment Property", "Investment properties", "Investment property", "Investment Properties",
+    "投资性房地产", "投資性房地產", "投资物业"]
+  patterns:
+    Pattern 1: |
+      As regards the land use right, the land is located in <ENTITY> for industrial use, with land-use life of 50 years (until <DATE>). The investment properties were fully mortgaged for <ENTITY> bank loans. The original cost also comprised <AMT> of deed tax (<PCT> of the land premium). The land is depreciated using the straight-line method of 50-year useful life with no residual value. The original cost of the warehouses was <AMT>, depreciated using the straight-line method of 20-year useful life with a <PCT> residual rate
+    Pattern 2: |
+      截至<DATE>末，<ENTITY>账面价值为<AMT>，包括土地成本<AMT>、仓库建造成本和后期改造成本<AMT>。土地使用权相关成本的折旧年限为33年，无残值，仓库建造成本的折旧年限为20年、预计净残值率<PCT>。<ENTITY>已作为公司长期借款的抵押物
+  dd_lenses:
+    - "土地与仓库的账面价值构成及折旧、摊销年限"
+    - "在建转固与后期改造"
+    - "抵押及使用受限情况"
+IA:
+  type: BS
+  category: Non-current assets
+  aliases: ["IA", "Intangible Assets", "Intangible asset", "Intangible assets", "无形资产", "無形資產"]
+  patterns:
+    Pattern 1: N/A
+ 
+NCA:
+  type: BS
+  category: Non-current assets
+  aliases: ["NCA", "Non-current Assets", "Non-current asset", "Non-current assets", "Non Current Assets", "Non Current Asset",
+            "Fixed Assets", "Fixed Asset", "Fixed assets", "Fixed asset", "FA", "固定資產", "固定资产"]
+  patterns:
+    Pattern 1: |
+      the balance as at <DATE> mainly represented the net book values of electronic devices and office equipment, which amounted to <AMT> and <AMT> respectively. Electronic equipment and office equipment were both depreciated using the straight-line method over a 3-year useful life with a <PCT> residual value
+    Pattern 2: |
+      主要包括办公家具以及电子设备账面价值<AMT>。公司的固定资产折旧年限为3年，无净残值
+  dd_lenses:
+    - "资产类别（土地、房屋建筑物、设备）的账面净值与折旧、摊销年限"
+    - "在建转固与后期改造"
+    - "抵押及使用受限情况"
+NCL:
+  type: BS
+  category: Non-current liabilities
+  aliases: ["NCL", "Non-current Liabilities", "Non-current liability", "Non-current liabilities", "Non Current Liabilities",
+            "Non Current Liability"]
+  patterns:
+    Pattern 1: N/A
+
+Long-term loans:
+  type: BS
+  category: Non-current liabilities
+  aliases: ["Long-term loans", "Long-term loan", "Long term loans", "Long term loan",
+            "长期借款", "長期借款", "Bank loans", "Bank borrowings"]
+  patterns:
+    Pattern 1: |
+      the balance as at <DATE> represented the loan owed to <ENTITY> amounting to about <AMT> that would be due beyond 1 year. The weighted average interest rate during the Period was about <PCT>
+    Pattern 2: |
+      截至<DATE>末，<ENTITY>借款余额主要包括<AMT>长期借款。该笔借款授信额度合计<AMT>，已提款<AMT>，借款期为<DATE>至<DATE>。该笔借款的抵押物主要包括土地使用权
+  dd_lenses:
+    - "一年内到期借款的偿付资金安排"
+    - "抵押物、担保及利率基准（有说明时才写）"
+NCL due within one year:
+  type: BS
+  category: Current liabilities
+  aliases: ["NCL due within one year", "Non-current liabilities due within one year",
+            "Current portion of long-term debt", "Current portion of non-current liabilities",
+            "一年内到期的非流动负债", "一年內到期的非流動負債"]
+  patterns:
+    Pattern 1: |
+      the balance as at <DATE> represented onshore bank loans of <AMT> that would be due within 1 year
+    Pattern 2: |
+      截至<DATE>末，<ENTITY>借款共计<AMT>，借款期为<DATE>至<DATE>。借款利率为基准利率加固定基点。其中<AMT>于一年内到期（已重分类至一年内到期的非流动负债）。该笔借款的抵押物主要包括公司土地使用权及地上建筑物
+Other NCA:
+  type: BS
+  category: Non-current assets
+  aliases: ["Other NCA", "Other Non-current Assets", "Other Non-current asset", "Other Non-current assets", "Other Non Current Assets",
+            "Other Non Current Asset", "Other Fixed Assets", "Other Fixed Asset", "Other Fixed assets", "Other Fixed asset",
+            "Other non-current assets", "其他非流动资产", "其他非流動資產"]
+  patterns:
+    Pattern 1: |
+      the balance as at <DATE> represented the levelling impact of revenue recognition in the rent-free period of <AMT>; it will not be given any value in the NAV calculation
+    Pattern 2: |
+      系待抵扣增值税进项税额<AMT>
+  dd_lenses:
+    - "待抵扣进项税的回流节奏"
+    - "在交割净资产（NAV）估值中是否有实际变现价值"
+Long-term deferred expenses:
+  type: BS
+  category: Non-current assets
+  aliases: ["Long-term deferred expenses", "长期待摊费用", "長期待攤費用"]
+  patterns:
+    Pattern 1: |
+      主要包括仓库修缮支付的<AMT>费用和租赁佣金<AMT>组成。资本化的仓库修缮支出的摊销期为三年、租赁佣金的摊销期与租赁期一致
+  dd_lenses:
+    - "长期待摊费用及直线法应收在交割净资产（NAV）估值中是否有实际变现价值"
+Other CA:
+  type: BS
+  category: Current assets
+  aliases: ["Other CA", "Other Current Assets", "Other Current asset", "Other Current assets", "Other current Assets",
+            "Other Current Asset", "Other current assets", "Other current asset", "其他流动资产", "其他流動資產"]
+  patterns:
+    Pattern 1: |
+      the balance as at <DATE> mainly represented <AMT> in deductible input VAT, and the balance as at <DATE> mainly represented <AMT> in advance payment of CIT
+    Pattern 2: |
+      系直线法<ENTITY>管理费<AMT>
+AP:
+  type: BS
+  category: Current liabilities
+  aliases: ["AP", "Accounts Payables", "Accounts Payable", "Accounts payable", "Accounts payables",
+            "应付账款", "應付帳款"]
+  patterns:
+    Pattern 1: |
+      截至<DATE>，应付账款余额主要为应付工程尾款共计<AMT>，以及应付<ENTITY>费<AMT>
+  dd_lenses:
+    - "工程质保尾款、应付关联方款项是否构成交割时的债务类项目（debt-like items）"
+    - "账龄与逾期情况"
+Advances:
+  type: BS
+  category: Current liabilities
+  aliases: ["Advances", "Advances from Customers", "Advances from customers", "Advances from customer",
+            "Advances from Customer", "预收款项", "預收款項", "Advance payments received"]
+  patterns:
+    Pattern 1: |
+      there was no balance as at <DATE>. The balance as at the end of <DATE> and <DATE> represented prepaid rentals and property management income from tenants
+    Pattern 2: |
+      系预收<ENTITY>的租服费<AMT>
+Contract liabilities:
+  type: BS
+  category: Current liabilities
+  # Split out from "Advances" (commit pending) -- real batch data (Project
+  # Mint, multiple entities) showed workbooks with BOTH "合同负债" and
+  # "预收款项" as separate, independently-populated breakdown tabs, not just
+  # two names for the same account. Sharing one mapping_key meant whichever
+  # tab find_account_in_dfs picked first silently absorbed BOTH the
+  # Financials line and the schedule data, leaving the other tab invisible
+  # to reconciliation -- confirmed on 昆明经开 (Financials '合同负债'=0
+  # incorrectly matched against the '预收款项' tab's real 778,966 balance).
+  aliases: ["Contract liabilities", "Contract liability", "合同负债", "合同負債"]
+  patterns:
+Short-term loans:
+  type: BS
+  category: Current liabilities
+  # Repeatedly flagged as "Missing mapping" across Project Mint Portfolio II
+  # entities' Financials sheets (海南澄迈/太仓双凤/惠州平潭二期/无锡项目/北京牛栏山).
+  aliases: ["Short-term loans", "Short-term loan", "Short term loans", "Short term loan",
+            "短期借款", "Short-term borrowings", "Current bank loans"]
+  patterns:
+Employee benefits payable:
+  type: BS
+  category: Current liabilities
+  aliases: ["Employee benefits payable", "Employee benefit payable", "Accrued payroll", "Payroll payable",
+            "Accrued salaries", "Staff payable", "应付职工薪酬", "應付職工薪酬"]
+  patterns:
+    Pattern 1: |
+      Describe the employee-benefits payable balance as at {date}, including whether it mainly relates to unpaid wages, bonuses, social contributions, or other staff-related accruals only when supported by the schedule or remarks.
+ 
+Tax payable:
+  type: BS
+  category: Current liabilities
+  aliases: ["Taxes payable", "Tax Payable", "Tax payable", "Taxes Payable", "Taxes payables", "應交稅費", "应交税费"]
+  patterns:
+    Pattern 1: |
+      the balance decreased during the Period mainly due to the significant decrease in CIT payable (<AMT> at the end of <DATE>) and output VAT payable; the balance as at <DATE> represented <AMT> of SD payable
+    Pattern 2: |
+      主要系公司应付房产税<AMT>以及土地使用税<AMT>
+OP:
+  type: BS
+  category: Current liabilities
+  aliases: ["OP", "Other Payables", "Other payables", "Other Payable", "Other payables", "Other current liabilities", "其他应付款", "其他應付款"]
+  patterns:
+    Pattern 1: |
+      the balance as at <DATE> mainly entailed: <AMT> of borrowings from related parties (interest-free, to be settled prior to the proposed transaction); <AMT> of accrued expenses for consulting fees, accounting service fees, and property management fees; <AMT> of interest payables arising from bank loans
+    Pattern 2: |
+      截至<DATE>末，其他应付款余额主要包括应付关联方<ENTITY>的往来款<AMT>、租户押金<AMT>、银行借款利息<AMT>以及预提费用<AMT>
+  dd_lenses:
+    - "应付关联方往来款、押金、质保金是否构成交割时的债务类项目（debt-like items）"
+    - "借款利息与预提费用的构成"
+Capital:
+  type: BS
+  category: Equity
+  aliases: ["Capital", "Share Capital", "Share capital", "Shareholder's Equity", "Shareholders' Equity",
+            "Shareholders Equity", "Shareholder Equity", "股东权益", "實收資本", "实收资本", "Paid-in capital"]
+  patterns:
+    Pattern 1 (keep the verification sentence ONLY where the remarks say a report was checked; drop it otherwise): |
+      the registered capital was <AMT>. All registered capital had been paid up. The balance at the consolidated level as at <DATE> represented <AMT> paid-in capital. We checked the audit report and found no differences in respect of this amount
+    Pattern 2 (最后一句仅在备注载明已检查验资报告时保留；未载明则删去该句): |
+      <ENTITY>的注册资本为<AMT>美元（折合人民币<AMT>）。实收资本系由境外股东出资形成。我们检查了验资报告，未发现差异
+    Pattern 3 (备注载明「未经验资」时使用): |
+      截至<DATE>，注册资本为<AMT>，已全额实缴。该实收资本未经验资，我方查看了相关外汇FDI登记凭证，未发现异常
+Reserve:
+  type: BS
+  category: Equity
+  aliases: ["Reserve", "Reserves", "盈余公积", "盈餘公積", "Surplus reserve", "法定盈余公积", "法定盈餘公積"]
+  patterns:
+    Pattern 1: |
+      the accumulated reserve fund amounted to <AMT> as at <DATE>
+  phrasing:
+    Phrasing 1: |
+      截至<DATE>，盈余公积余额为<AMT>
+Capital reserve:
+  type: BS
+  category: Equity
+  aliases: ["Capital reserve", "Capital Reserves", "Capital Reserve", "资本公积", "資本公積"]
+  patterns:
+    Pattern 1: N/A
+ 
+R/E:
+  type: BS
+  category: Equity
+  aliases: ["Retained earnings", "Retained Earnings", "未分配利润", "留存收益"]
+  patterns:
+    Pattern 1: N/A
+ 
+  phrasing:
+    Phrasing 1 (累计亏损；亏损变大写扩大、变小写收窄，负数不写“减少”): |
+      截至<DATE>，未分配利润为累计亏损<AMT>，较上年末扩大<AMT>
+    Phrasing 2 (累计盈余): |
+      截至<DATE>，未分配利润为<AMT>，较上年末增加<AMT>
+  dd_lenses:
+    - "累计亏损的变动来源（当期净亏损、分红、调整）"
+OI:
+  type: IS
+  category: Revenue
+  aliases: ["OI", "Sales", "Sale", "Operating income", "Operating Income", "營業收入", "营业收入",
+            "Revenue", "Revenues", "Total revenue", "Total revenues"]
+  patterns:
+    Pattern 1: |
+      <ENTITY> mainly generated revenue from leasing income and property management service income with around a <PCT> ratio. Total revenue was about <AMT>, <AMT> and <AMT> in <DATE>, <DATE> and <DATE> respectively. Project was <PCT> leased to entities under <ENTITY> since <DATE>. The increase in revenue was mainly driven by the steady annual escalation in both leasing income and property management service income
+    Pattern 2: |
+      <ENTITY>主要从租金收入及物业管理费收入产生营业收入，比例约为<PCT>。营业收入分别为<AMT>、<AMT>、<AMT>，于<DATE>、<DATE>、<DATE>期间产生。主要租户为<ENTITY>，占比<PCT>。营业收入增长主要由新租户陆续入驻及单价稳步上升驱动
+  dd_lenses:
+    - "收入构成（租赁、物管、其他）各自的金额及变动（只写底稿有数的明细行）"
+    - "免租期按直线法确认收入的调整（调整说明有载明时）"
+    - "租户集中度及关联方租户（明细行列有租户时）"
+OC:
+  type: IS
+  category: Expenses
+  aliases: ["OC", "Operating costs", "Operating Costs", "Operating Cost",
+    "Operating cost", "COGS", "營業成本", "营业成本", "Costs", "Cost"]
+  patterns:
+    Pattern 1: |
+      mainly comprised depreciation and amortisation expenses of <AMT>, property management costs of <AMT>, maintenance fees of <AMT>, and other office expenses incurred for daily operation, which were accounted for on an accrual basis. <AMT>, <AMT>, and <AMT> of property management service costs were incurred in <DATE>, <DATE>, and <DATE> respectively
+    Pattern 2: |
+      主要包括房屋折旧费用、物业管理费、租赁佣金以及水电费成本等。其中折旧摊销分别为<AMT>、<AMT>、<AMT>，于<DATE>、<DATE>、<DATE>期间发生。物业管理费按租金收入和营运收益的固定比例收取
+  dd_lenses:
+    - "折旧摊销、物业管理费、租赁佣金各自占成本的比重及其变化"
+    - "毛利及毛利率的变动（原因只写底稿有说明的）"
+    - "关联方物业管理费、资产管理费的计费方式与金额"
+Tax and Surcharges:
+  type: IS
+  category: Expenses
+  aliases: ["Tax and Surcharges", "Tax and surcharges", "Taxes and Surcharges", "Taxes and surcharges",
+            "Tax and surcharge", "Taxes and surcharge", "营业税金及附加", "税金及附加", "稅金及附加"]
+  patterns:
+    Pattern 1: |
+      mainly comprised RET of <AMT>, LUT of <AMT>, and other tax and surcharges of <AMT> incurred during the Period for land and properties owned
+    Pattern 2: |
+      主要系房产税、土地使用税及印花税
+GA:
+  type: IS
+  category: Expenses
+  aliases: ["GA", "G&A expenses", "管理费用", "管理費用", "General and administrative expenses"]
+  patterns:
+    Pattern 1: |
+      mainly comprised consulting fees, office expenses incurred for daily operations, accounting for <PCT> and <PCT> of total G&A expenses in <DATE> respectively. Management stated that G&A expenses were all accounted for on accrual basis
+    Pattern 2: |
+      主要包括费用化的土地摊销及支付给第三方的咨询费和审计费
+Fin Exp:
+  type: IS
+  category: Expenses
+  aliases: ["Fin Exp", "Finance Expenses", "Finance expenses", "Financial Expenses", "Financial expenses",
+            "Financial Expense", "Financial expense", "财务费用", "財務費用"]
+  patterns:
+    Pattern 1: |
+      mainly represented <AMT>, <AMT> and <AMT> of interest expense incurred in <DATE>, <DATE> and <DATE> respectively, as well as interest income, bank charges, and net gain (or loss) on exchange differences. The weighted average interest rate during the Period was about <PCT>
+    Pattern 2: |
+      主要为银行借款产生的利息支出，<DATE>、<DATE>、<DATE>分别为<AMT>、<AMT>、<AMT>。尽调期间内随着借款本金的下降，每年的利息费用呈下降趋势
+  phrasing:
+    Phrasing 1 (先说明哪一项解释了变动): |
+      财务费用<AMT>，其中利息支出<AMT>、汇兑损益<AMT>；较上年增加／减少<AMT>，主要由于<变动最大的明细行>的变化
+  dd_lenses:
+    - "利息支出与汇兑损益各自对变动的贡献（先看变动最大的明细行）"
+    - "外币借款的汇率敞口"
+    - "利息资本化转为费用化的时点"
+Selling cost:
+  type: IS
+  category: Expenses
+  # 销售费用 stands twice on purpose: the Chinese name of an English alias is the nearest Chinese alias to it (pptx.payloads._find_chinese_display_name),
+  # and the reviewer's name for every one of these is 销售费用; 销售及分销费用 stays an alias for matching a tab of that name.
+  aliases: ["Selling cost", "Selling costs", "销售费用", "Selling expense", "Selling expenses", "Selling and distribution expenses",
+            "Selling & distribution expenses", "S&D expenses", "S&D expense", "销售费用",
+            "Distribution expenses", "销售及分销费用"]
+  patterns:
+    Pattern 1: |
+      represented leasing commission of <AMT>, <AMT> and <AMT> in <DATE>, <DATE> and <DATE> respectively
+    Pattern 2: |
+      系市场推广费及租赁佣金
+Other profit:
+  type: IS
+  category: Revenue
+  aliases: ["Other profit", "Other Profit", "其他利润", "其他利潤",
+            "Utility profit", "电费利润", "水费利润"]
+  patterns:
+    Pattern 1: |
+      Start with the other-profit trend across periods, then explain the latest balance as mainly comprising [utility profit / electricity profit / water profit / other supported items]. Mention only the material components and any significant movement supported by the data.
+
+Cr Loss:
+  type: IS
+  category: Expenses
+  aliases: ["Cr Loss", "Credit Losses", "Credit losses", "Credit loss", "Credit Loss", "信用损失",
+            "信用損失", "信用减值损失", "信用減值損失"]
+  patterns:
+    Pattern 1: |
+      尽调期内对应收<ENTITY>的往来款全额计提坏账准备
+Other Income:
+  type: IS
+  category: Revenue
+  aliases: ["Other Income", "Other income", "Other Income and Gains", "Other income and gains", "其他收益",
+            "其他收益"]
+  patterns:
+    Pattern 1: |
+      mainly represented subsidies historically received for Project amounting to <AMT> in <DATE>, which is being amortised over the respective period to align with the land amortisation period
+    Pattern 2: |
+      系收到的政府扶持发展资金每年摊销金额
+Non-operating Income:
+  type: IS
+  category: Revenue
+  aliases: ["Non-operating Income", "Non-operating income", "Non Operating Income", "Non Operating income",
+            "Non-operating income ", "营业外收入", "營業外收入"]
+  patterns:
+    Pattern 1: |
+      mainly represented tax returns during the Period
+    Pattern 2: |
+      主要系租户提前退租产生的违约金
+Non-operating Exp:
+  type: IS
+  category: Expenses
+  aliases: ["Non-operating Exp", "Non-operating Expenses", "Non-operating expenses", "Non Operating Expenses",
+            "Non Operating expenses", "营业外支出", "營業外支出"]
+  patterns:
+    Pattern 1: |
+      the amount in <DATE> mainly represented poverty relief donation
+    Pattern 2: |
+      主要系印花税滞纳金或资产报废产生的处置损失
+Income tax:
+  type: IS
+  category: Expenses
+  aliases: ["Income tax", "Income Tax", "Income Taxes", "Income taxes", "Income tax expense", "Income tax expenses",
+            "所得税费用", "所得稅費用"]
+  patterns:
+    Pattern 1: |
+      included the current income tax expenses and deferred income tax expenses stemming from the temporary differences between the financial books and tax books
+    Pattern 2: |
+      尽调期内所得税费用为当期所得税及因直线法调整产生的递延所得税费用
+Investment Income:
+  type: IS
+  category: Revenue
+  aliases: ["Investment Income", "Investment income", "Income from investments",
+            "投资收益", "投資收益"]
+  patterns:
+    Pattern 1: |
+      mainly represented returns on cash management/wealth management products held during the Period
+    Pattern 2: |
+      主要系持有的现金管理产品于报告期内确认的投资收益
+LT DTA:
+  type: IS
+  category: Others
+  aliases: ["LT DTA", "Long-term Deferred Tax Assets", "Long-term deferred tax assets", "Long-term Deferred Tax Asset",
+            "Long-term deferred tax asset", "DTA and DTL", "Deferred tax assets", "Deferred tax liabilities", "递延所得税资产", "遞延所得稅資產",
+            "递延所得税资产负债", "遞延所得稅資產負債", "递延所得税", "遞延所得稅"]
+  patterns:
+    Pattern 1: |
+      Start with the deferred-tax-asset trend across periods, then explain the latest balance as mainly arising from [tax losses / impairment provision / fair value / timing difference / other supported temporary difference] only when supported by the data or remarks.
+    Pattern 2: |
+      Describe deferred tax assets using only the details evidenced by the schedule or remarks, and mention offsetting deferred tax liabilities or utilization expectations only when clearly supported.
+
+Notes Receivable:
+  type: BS
+  category: Current assets
+  aliases: ["Notes Receivable", "Notes receivable", "Notes receivables", "Bills Receivable", "Bills receivable",
+            "应收票据", "應收票據"]
+  patterns:
+    Pattern 1: |
+      Start with the trend in notes receivable across periods, then explain the latest balance as mainly representing [bank acceptance bills / commercial acceptance bills / other supported bill type]. Mention counterparty concentration, maturity profile, or endorsement/discounting only when evidenced by the data or remarks.
+
+Notes Payable:
+  type: BS
+  category: Current liabilities
+  aliases: ["Notes Payable", "Notes payable", "Bills Payable", "Bills payable",
+            "应付票据", "應付票據"]
+  patterns:
+    Pattern 1: |
+      Start with the trend in notes payable across periods, then explain the latest balance as mainly representing [bank acceptance bills / commercial acceptance bills / other supported bill type]. Mention maturity timing or counterparty context only when supported by the data or remarks.
+
+ROU Assets:
+  type: BS
+  category: Non-current assets
+  aliases: ["ROU Assets", "Right-of-use Assets", "Right-of-use assets", "Right of use assets",
+            "Right-of-Use Assets", "使用权资产", "使用權資產"]
+  patterns:
+    Pattern 1: |
+      Start with the trend in right-of-use assets across periods, then explain the latest balance as mainly representing [leased premises / office space / equipment / other supported leased asset class]. Mention lease terms, depreciation, or additions only when supported by the data or remarks.
+
+Lease Liabilities:
+  type: BS
+  category: Non-current liabilities
+  aliases: ["Lease Liabilities", "Lease liabilities", "Lease Liability", "Lease liability",
+            "租赁负债", "租賃負債"]
+  patterns:
+    Pattern 1: |
+      Start with the trend in lease liabilities across periods, then explain the latest balance in the context of [lease obligations / payment schedule / current vs non-current split] only when supported by the data or remarks.
+
+Deferred Revenue:
+  type: BS
+  # Non-current, not current. The statement ORDER already placed this account
+  # after 长期应付款 -- exactly where a Chinese balance sheet puts non-current
+  # liabilities -- so the "Current liabilities" tag disagreed with the source's
+  # own sequencing, and the commentary reopened a 流动负债 heading that had
+  # already closed two accounts earlier ("流动负债 ... 非流动负债 ... 流动负债"
+  # on two slides of a real deck). The grant behind it amortises over the
+  # asset's life (50 years on this databook), which is the accounting answer
+  # as well as the layout one.
+  category: Non-current liabilities
+  aliases: ["Deferred Revenue", "Deferred revenue", "Deferred Income", "Deferred income",
+            "递延收益", "遞延收益"]
+  patterns:
+    Pattern 1: |
+      Start with the trend in deferred revenue across periods, then explain the latest balance as mainly representing [government grants / subsidies / deferred service income / other supported deferred item]. Mention amortization schedule or grant conditions only when evidenced by the data or remarks.
+
+Goodwill:
+  type: BS
+  category: Non-current assets
+  aliases: ["Goodwill", "商誉", "商譽"]
+  patterns:
+    Pattern 1: |
+      Start with the trend in goodwill across periods, then explain the latest balance in the context of [acquisition / business combination / subsidiary / other supported origin]. Mention impairment testing or write-down only when supported by the data or remarks.
+
+R&D Expenses:
+  type: IS
+  category: Expenses
+  aliases: ["R&D Expenses", "R&D expenses", "Research and Development", "Research and development expenses",
+            "R&D", "研发费用", "研發費用"]
+  patterns:
+    Pattern 1: |
+      Start with the R&D expense trend across periods, then explain the latest balance as mainly comprising [staff cost / material cost / testing cost / depreciation / other supported R&D expense line]. Mention capitalization rate or project context only when supported by the data or remarks.
+
+CIP:
+  type: BS
+  category: Non-current assets
+  aliases: ["CIP", "Construction in Progress", "Construction-in-progress", "在建工程"]
+  patterns:
+    Pattern 1: |
+      the balance as at <DATE> represented some dynamic compaction work. According to internal accounting policy, construction costs were accounted for based on the construction progress maintained in the system by the engineering department, and the finance department would accrue the construction costs accordingly
+    Pattern 2: |
+      there was no balance as at <DATE> as construction was completed in <DATE>. The balance as at <DATE> represented the construction cost of Phase I and Phase II of the project
+
+  phrasing:
+    Phrasing 1: |
+      截至<DATE>余额主要为<工程名称>的建造成本
+    Phrasing 2: |
+      截至<DATE>无余额，因<工程名称>已于<DATE>完工转入<科目>
+DTA:
+  type: BS
+  category: Non-current assets
+  aliases: ["DTA", "Deferred Tax Assets", "Deferred tax assets", "Deferred tax asset", "递延所得税资产", "遞延所得稅資產"]
+  patterns:
+    Pattern 1: |
+      the balance as at <DATE> mainly arose from the impact of revenue recognition in the rent-free period, un-utilised tax losses, and liabilities that were accrued but not paid
+    Pattern 2: |
+      the balance as at <DATE> mainly arose from the impact of revenue recognition in the rent-free period and accrued but not-paid liabilities
+
+  phrasing:
+    Phrasing 1 (项目只写底稿载明的): |
+      截至<DATE>余额主要来自<产生递延所得税资产的项目>
+    Phrasing 2 (项目只写底稿载明的): |
+      截至<DATE>余额主要来自<项目一>以及<项目二>
+DTL:
+  type: BS
+  category: Non-current liabilities
+  aliases: ["DTL", "Deferred Tax Liabilities", "Deferred tax liabilities", "Deferred tax liability", "递延所得税负债", "遞延所得稅負債"]
+  patterns:
+    Pattern 1: |
+      mainly generated from the impact of revenue recognition in the rent-free period
+    Pattern 2: |
+      系按直线法确认租金及物管费收入形成的递延所得税负债
+
+Deferred income:
+  type: BS
+  category: Non-current liabilities
+  aliases: ["Deferred income", "Deferred Income", "Government grants", "Government grant", "递延收益", "政府补贴"]
+  patterns:
+    Pattern 1: |
+      represented property-related government grants, which were initially recorded as long-term payables and then recognised in other income on a straight-line basis over the useful life period of the Targeted properties
+    Pattern 2: |
+      递延收益为<DATE>收到的政府扶持资金<AMT>，其在相关资产使用期限内（即50年）平均分摊
+
+Interest payable:
+  type: BS
+  category: Current liabilities
+  aliases: ["Interest payable", "Interest Payable", "Accrued interest", "应付利息", "應付利息"]
+  patterns:
+    Pattern 1: |
+      accrued and unpaid interest on bank loans amounting to <AMT>
+    Pattern 2: |
+      系银行借款尚未结清的利息费用<AMT>
+
+Long-term payables:
+  type: BS
+  category: Non-current liabilities
+  aliases: ["Long-term payables", "Long term payables", "Long-term payable", "长期应付款", "長期應付款"]
+  patterns:
+    Pattern 1: |
+      represented property-related government grants, which were initially recorded as long-term payables and then recognised in other income on a straight-line basis over the useful life period of the Targeted properties. Historically, the entity received government subsidies amounting to <AMT>
+    Pattern 2: |
+      系2013年收到的政府扶持资金<AMT>，其在相关资产使用期限内（即50年）平均分摊
+
+  phrasing:
+    Phrasing 1 (租户押金／保证金，仅当底稿载明): |
+      余额主要为收取的租户押金／保证金<AMT>；其中一年内到期的<AMT>已重分类至一年内到期的非流动负债
+  dd_lenses:
+    - "押金与保证金的退还时间及是否构成债务类项目"
+OCI:
+  type: BS
+  category: Equity
+  aliases: ["OCI", "Other Comprehensive Income", "Other comprehensive income", "其他综合收益", "其他綜合收益",
+            "Translation reserve", "Currency translation reserve", "Foreign currency translation reserve"]
+  patterns:
+    Pattern 1: |
+      the balance represented the translation differences arising from the translation of offshore USD financial statements to CNY
+
+  phrasing:
+    Phrasing 1: |
+      余额为境外<主体>的财务报表折算为人民币产生的外币报表折算差额
+Other CL:
+  type: BS
+  category: Current liabilities
+  aliases: ["Other CL", "Other current liabilities", "Other Current Liabilities",
+            "其他流动负债", "其他流動負債"]
+  patterns:
+    Pattern 1: |
+      mainly represented interest payable on bank borrowings accrued but not yet settled at the reporting date
+    Pattern 2: |
+      主要系已计提但尚未支付的银行借款应付利息
+Other NCL:
+  type: BS
+  category: Non-current liabilities
+  aliases: ["Other NCL", "Other non-current liabilities", "Other Non-current Liabilities",
+            "其他非流动负债", "其他非流動負債"]
+  patterns:
+    Pattern 1: |
+      represented tenant deposits amounting to <AMT>
+    Pattern 2: |
+      the balance of <AMT> represented lease deposit of the subsidiaries under the principal tenant
+  phrasing:
+    Phrasing 1: |
+      系租户押金<AMT>
+    Phrasing 2: |
+      截至<DATE>余额<AMT>系<主体>向租户收取的租赁押金（仅当底稿载明）

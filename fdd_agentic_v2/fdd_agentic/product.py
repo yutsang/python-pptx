@@ -1,0 +1,336 @@
+"""The product's own entry: what the command line and the page both call.
+
+    open_workbook    what a workbook offers before a report is started (entities, Financials sheets, language)
+    start_report     read the workbook into a new Report Session (no model)
+    run_report       the agent writes, or continues, or rewrites the sections a person names (the one place a model is called)
+    export_report    the deck of a session as it stands, with its delivery and lineage sidecars (no model)
+    add_remark, type_paragraph, accept_mark    what a person does to a report; no tool of the agent reaches these
+
+One model serves a whole run: the one the person chose. Where it cannot be reached the run stops and says so; nothing here falls back to
+another model, and the offline scripted analyst is used only when it is chosen by name."""
+from __future__ import annotations
+
+import os
+import shutil
+import time
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional
+
+from . import paths
+from .report.session import ReportSession, list_sessions
+from .report.state import ACCOUNT, BODY, SUMMARY, SUMMARY_KEYS, Paragraph
+from .runtime.budget import Budget
+
+OFFLINE_DEMO = "offline-demo"
+#: what a real model is sent unless config.yml's agent.model_settings says otherwise. The copied client's own defaults (temperature 0.7,
+#: 2,000 tokens of reply) were set for one paragraph per request; a turn of this agent may hold several tool calls with a section each, and
+#: a report's figures should not move with the dice. Neither value has been tried on a real gateway yet (docs/LIMITS.md).
+MODEL_SETTINGS = {"temperature": 0.1, "max_tokens": 8000}
+OFFLINE_DEMO_LABEL = "Offline demo analyst (no model, for testing)"
+
+
+class ProductError(Exception):
+    """Something the person can put right: a missing key, an unknown model, a file that is not there."""
+
+
+# -- configuration and models ---------------------------------------------------------------------------------------------------
+
+def load_config() -> Dict[str, Any]:
+    from .financial_common import load_yaml_file
+    path = paths.config_path()
+    if not path.exists():
+        return {}
+    try:
+        return load_yaml_file(str(path)) or {}
+    except Exception as exc:                                                 # noqa: BLE001
+        raise ProductError(f"config.yml could not be read ({type(exc).__name__}: {exc}): compare it with config.example.yml") from exc
+
+
+#: provider blocks of config.yml the page does not offer (it lists what the first product's page lists: workbench, dashscope, local)
+BY_NAME_ONLY = ("deepseek", "openai")
+
+
+def model_choices(config: Optional[Dict[str, Any]] = None, *, command_line: bool = False) -> List[Dict[str, Any]]:
+    """The models a person can pick: every chat model the config lists (ready or not, as the old page showed them) and the offline analyst.
+    `command_line` adds a filled-in deepseek or openai block, which the page does not list: a machine whose only key is one of those can
+    still run a report by naming it (`--model deepseek`). It is never the default and never chosen in another model's place."""
+    from .ai import is_provider_ready, list_model_choices
+    config = load_config() if config is None else config
+    choices = [dict(c) for c in list_model_choices(config)]
+    if command_line:
+        for provider in BY_NAME_ONLY:
+            if is_provider_ready(config, provider):
+                name = str((config.get(provider) or {}).get("chat_model") or "").strip()
+                choices.append({"key": f"{provider}::{name or 'default'}", "model_type": provider, "model_name": name or None,
+                                "label": f"{name or provider} ({provider}, by name from the command line)", "ready": True, "listed": False})
+    choices.append({"key": OFFLINE_DEMO, "model_type": OFFLINE_DEMO, "model_name": None, "label": OFFLINE_DEMO_LABEL, "ready": True, "listed": True})
+    return choices
+
+
+def default_model(config: Optional[Dict[str, Any]] = None) -> str:
+    """The model a new report starts on: the config's default when its provider is configured; otherwise the first configured one; the
+    offline analyst only when no provider is configured at all (a machine that has no key yet can still be tried end to end)."""
+    from .ai import default_model_choice_key
+    config = load_config() if config is None else config
+    choices = [c for c in model_choices(config) if c["key"] != OFFLINE_DEMO]
+    key = default_model_choice_key(config, choices) if choices else None
+    by_key = {c["key"]: c for c in choices}
+    if key and by_key.get(key, {}).get("ready"):
+        return key
+    ready = [c["key"] for c in choices if c.get("ready")]
+    return ready[0] if ready else OFFLINE_DEMO
+
+
+def make_provider(model: str, language: str = "Eng", config: Optional[Dict[str, Any]] = None) -> Any:
+    """The provider of one run. `model` is a key of model_choices ("dashscope::qwen-plus", "local::default", "offline-demo")."""
+    from .runtime.provider import Provider, ScriptedBackend, provider_for
+    key = str(model or "").strip()
+    if key == OFFLINE_DEMO:
+        from .runtime.scripted import DemoAnalyst
+        return Provider(ScriptedBackend(DemoAnalyst(), name="offline-demo-analyst"))
+    config = load_config() if config is None else config
+    by_key = {c["key"]: c for c in model_choices(config, command_line=True)}
+    choice = by_key.get(key)
+    if choice is None and "::" not in key:
+        choice = next((c for c in by_key.values() if c["model_type"] == key), None)        # a bare provider name: its first listed model
+    if choice is None:
+        raise ProductError(f"'{model}' is not a model of config.yml. Choices: {', '.join(by_key) or 'none'}")
+    if not choice.get("ready"):
+        raise ProductError(f"{choice['label']} is not configured: set its api_base and api_key in {paths.config_path()} (config.example.yml shows the keys). "
+                           "The run was not sent to another model.")
+    settings = {**MODEL_SETTINGS, **dict(((config.get("agent") or {}).get("model_settings") or {}))}
+    try:
+        return provider_for(config, choice["model_type"], choice.get("model_name"), language, settings=settings, config_path=str(paths.config_path()))
+    except ModuleNotFoundError as exc:                                        # the provider's SDK is not installed on this machine (ai/client.py says which)
+        raise ProductError(str(exc)) from exc
+
+
+# -- a workbook, before a report --------------------------------------------------------------------------------------------------
+
+def keep_upload(name: str, data: bytes) -> str:
+    """A workbook the page received, kept in the product's own uploads folder under a name that holds its content hash, so that a session
+    written from it can be opened again."""
+    import hashlib
+    digest = hashlib.sha256(data).hexdigest()[:12]
+    stem, suffix = os.path.splitext(os.path.basename(str(name)))
+    safe = "".join(ch if ch.isalnum() or ch in " ._-()" else "_" for ch in stem).strip() or "workbook"
+    path = paths.uploads_dir() / f"{safe}__{digest}{suffix or '.xlsx'}"
+    if not path.exists():
+        path.write_bytes(data)
+    return str(path)
+
+
+def open_workbook(workbook: str) -> Dict[str, Any]:
+    """Entities, Financials sheets and the detected language of a workbook: what the page offers before Process."""
+    from .workbook import build_workbook_preflight, detect_databook_language, extract_entity_names_from_preflight, get_financial_sheet_options
+    if not os.path.exists(str(workbook)):
+        raise ProductError(f"there is no workbook at {workbook}")
+    out: Dict[str, Any] = {"workbook": str(workbook), "entities": [], "financials_sheets": [], "language": "Eng"}
+    preflight: Dict[str, Any] = {}
+    try:
+        preflight = build_workbook_preflight(str(workbook))
+        out["entities"] = [str(x) for x in (extract_entity_names_from_preflight(preflight) or [])]
+    except Exception as exc:                                                 # noqa: BLE001 -- a workbook whose entities cannot be listed still takes a typed name
+        out["entities_error"] = f"{type(exc).__name__}: {exc}"
+    try:
+        out["financials_sheets"] = [str(x) for x in (get_financial_sheet_options(preflight) or [])]
+    except Exception as exc:                                                 # noqa: BLE001
+        out["financials_error"] = f"{type(exc).__name__}: {exc}"
+    try:
+        detected = str(detect_databook_language(str(workbook)) or "")
+        out["language"] = "Chn" if detected.strip() in ("Chi", "Chn", "chinese", "Chinese") else "Eng"
+    except Exception:                                                        # noqa: BLE001
+        pass
+    return out
+
+
+# -- a report -----------------------------------------------------------------------------------------------------------------
+
+def start_report(workbook: str, *, entity: str = "", sheet: Optional[str] = None, financials_from: Optional[str] = None, financials_sheet: Optional[str] = None,
+                 language: Optional[str] = None, project: str = "", include_bridges: bool = True, instructions: str = "",
+                 template: Optional[str] = None) -> ReportSession:
+    """Read the workbook into a new Report Session and save it. Calls no model."""
+    if not os.path.exists(str(workbook)):
+        raise ProductError(f"there is no workbook at {workbook}")
+    if template and not os.path.exists(str(template)):
+        raise ProductError(f"there is no template at {template}")
+    session = ReportSession.start(str(Path(workbook).resolve()), entity=entity, sheet=sheet, financials_from=financials_from, financials_sheet=financials_sheet,
+                                  language=language, project=project, include_bridges=include_bridges)
+    session.instructions = str(instructions or "").strip()
+    session.template_path = str(Path(template).resolve()) if template else ""
+    session.save()
+    return session
+
+
+def open_report(where: Any, *, read_only: bool = False) -> ReportSession:
+    try:
+        return ReportSession.open(where, read_only=read_only)
+    except FileNotFoundError as exc:
+        raise ProductError(str(exc)) from exc
+
+
+def scope_of(session: ReportSession, sections: List[str]) -> List[str]:
+    """The sections a partial rewrite may change: the ones the person named, and the summary band of each statement they belong to (a summary
+    that quotes a rewritten account has to be able to follow it)."""
+    from .tools.report import section_of
+    keys: List[str] = []
+    for name in sections:
+        section = section_of(session, name)
+        if section.key not in keys:
+            keys.append(section.key)
+    for key in list(keys):
+        section = session.report.sections[key]
+        band = SUMMARY_KEYS.get(section.statement)
+        if section.kind == ACCOUNT and band in session.report.sections and band not in keys:
+            keys.append(band)
+    return keys
+
+
+def run_report(session: ReportSession, *, model: Optional[str] = None, sections: Optional[List[str]] = None, instructions: Optional[str] = None,
+               budget: Optional[Budget] = None, on_event: Optional[Callable[[Dict[str, Any]], None]] = None, provider: Any = None) -> Dict[str, Any]:
+    """Let the agent write the report, go on with it, or rewrite `sections` (and their summary). Returns how the run ended. The session is
+    saved after every turn, so a stop of any kind leaves a report that can be opened, exported or continued."""
+    from .runtime.loop import run_agent
+    from .tools import build_registry
+    if session.read_only:
+        raise ProductError("this session is open for reading and export only")
+    config = load_config()
+    if instructions is not None:
+        session.instructions = str(instructions).strip()
+    session.edit_scope = scope_of(session, sections) if sections else None
+    if provider is None:
+        provider = make_provider(model or default_model(config), session.language, config)
+    budget = budget or Budget.from_config(config)
+    limit = int(((config.get("agent") or {}).get("context_tokens")) or 0) or None
+    session.follow_workbook()
+    try:
+        outcome = run_agent(session, provider, build_registry(), budget, on_event=on_event, **({"context_limit": limit} if limit else {}))
+        if outcome.get("status") == "submitted" and not sections:
+            session.workbook_changed = ""                    # the agent has been through the whole report on the workbook as it reads now
+    finally:
+        session.edit_scope = None
+        session.save()
+    return outcome
+
+
+def export_report(session: ReportSession, output: Optional[str] = None, *, template: Optional[str] = None) -> Dict[str, Any]:
+    """The deck of the session as it stands. Calls no model: it checks every paragraph against the workbook as it reads now, renders, measures
+    and writes the deck with its .delivery.json and .lineage.json."""
+    from .report import render
+    session.follow_workbook()
+    result = render.export(session, output, template_path=template)
+    session.save()
+    return result
+
+
+def cancel(session_or_folder: Any) -> None:
+    """Ask a running agent to stop after the tool call it is in. Works from another thread or process: it is a flag file in the session's folder."""
+    folder = Path(getattr(session_or_folder, "folder", session_or_folder))
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "cancel").write_text(time.strftime("%Y-%m-%dT%H:%M:%S"), encoding="utf-8")
+
+
+# -- what a person does to a report -------------------------------------------------------------------------------------------------
+
+def _section(session: ReportSession, name: str) -> Any:
+    from .tools.report import section_of
+    return section_of(session, name)
+
+
+def add_remark(session: ReportSession, section: str, text: str, *, flag: bool = False, by: str = "") -> Dict[str, Any]:
+    """A person's remark on a section. It is kept verbatim with the report, shown to the agent as the person's, and no tool can change it;
+    `flag` makes the delivery say that a person wants this section looked at."""
+    target = _section(session, section)
+    remark = {"text": str(text or "").strip(), "at": time.strftime("%Y-%m-%dT%H:%M:%S"), "by": by, "flag": bool(flag)}
+    if not remark["text"]:
+        raise ProductError("the remark is empty")
+    target.remarks.append(remark)
+    session.save()
+    return remark
+
+
+def clear_remarks(session: ReportSession, section: str) -> None:
+    _section(session, section).remarks.clear()
+    session.save()
+
+
+def type_paragraph(session: ReportSession, section: str, text: str, *, by: str = "") -> Dict[str, Any]:
+    """The person writes the section themselves: their text replaces the section's body and is kept as typed. Python still reads its figures
+    against the section's evidence and marks the ones nothing there holds."""
+    from .report import checks as K
+    target = _section(session, section)
+    text = str(text or "").strip()
+    if not text:
+        raise ProductError("the text is empty")
+    kept = [p for p in target.paragraphs if p.role != BODY]
+    paragraph = Paragraph(id=session.report.next_id(target), text=text, rendered=text, role=BODY, by="person", revision=target.revision + 1)
+    paragraph.marks = K.check_person_text(session, target, text)
+    target.paragraphs = [paragraph] + kept
+    target.skipped = ""
+    session.report.touch(target)
+    session.touch()
+    session.log("typed_by_person", section=target.key, by=by, characters=len(text))
+    session.save()
+    return {"section": target.key, "paragraph": paragraph.id, "marks": [m for m in paragraph.marks if m["severity"] != "info"]}
+
+
+def accept_mark(session: ReportSession, section: str, paragraph: str, code: str, *, by: str = "", note: str = "") -> Dict[str, Any]:
+    """A person read a sentence marked for review and accepts it as it stands. The acceptance holds for that paragraph's text as it prints now:
+    a paragraph written again has to be read again. A blocked paragraph cannot be accepted."""
+    target = _section(session, section)
+    para = next((p for p in target.paragraphs if p.id == str(paragraph)), None)
+    if para is None:
+        raise ProductError(f"{target.key} has no paragraph {paragraph}")
+    mark = next((m for m in para.marks if m.get("code") == code), None)
+    if mark is None:
+        raise ProductError(f"{target.key} {paragraph} carries no mark {code}")
+    if mark.get("severity") != "review":
+        raise ProductError(f"{code} is {mark.get('severity')}: only a mark for review can be accepted (a blocked paragraph has to be written again)")
+    entry = {"paragraph": para.id, "code": code, "text": para.rendered, "by": by, "note": str(note or "").strip(), "at": time.strftime("%Y-%m-%dT%H:%M:%S")}
+    target.accepted = [a for a in target.accepted if not (a.get("paragraph") == para.id and a.get("code") == code)] + [entry]
+    session.log("mark_accepted", section=target.key, paragraph=para.id, code=code, by=by)
+    session.save()
+    return entry
+
+
+# -- reading a session back ---------------------------------------------------------------------------------------------------------
+
+def trajectory(session: ReportSession, limit: int = 0) -> List[str]:
+    """The run as one line per tool call: turn, tool, the argument that names what it was about, and how it ended."""
+    lines: List[str] = []
+    for row in session.trace[-limit:] if limit else session.trace:
+        args = row.get("args") or {}
+        about = args.get("section") or args.get("account") or args.get("sheet") or args.get("query") or args.get("kind") or args.get("name") or ""
+        extra = ""
+        if row["tool"] == "pin_evidence":
+            extra = f" {args.get('cells') or ''}"
+        elif row["tool"] == "read_cells":
+            extra = f" {args.get('cells') or ('row ' + str(args.get('row')))}"
+        elif row["tool"] == "compute":
+            extra = f" {', '.join(str(r) for r in (args.get('refs') or [])[:4])}"
+        lines.append(f"#{row['n']:<3} turn {row['turn']:<3} {row['tool']:<22} {str(about)[:28]:<28}{extra[:26]:<26} {'ok' if row['ok'] else 'refused: ' + str(row.get('code'))}")
+    return lines
+
+
+def summary(session: ReportSession) -> Dict[str, Any]:
+    """What a person wants to know about a session at a glance."""
+    from .report import checks as K
+    check = K.check_report(session)
+    last = session.runs[-1] if session.runs else {}
+    return {"id": session.id, "folder": str(session.folder), "workbook": os.path.basename(str(session.source.workbook_path)),
+            "entity": str(getattr(session.source, "entity_name", "") or ""), "language": session.language, "model": session.model,
+            "outcome": dict(session.outcome), "protocol": last.get("protocol"), "turns": last.get("turns"), "tool_calls": len(session.trace),
+            "budget": dict(session.budget), "report_check": check["status"], "counts": check["counts"], "sections": check["sections"],
+            "exports": [e.get("deck") for e in session.exports]}
+
+
+def remove_session(session_id: str) -> None:
+    """Delete a saved session's folder (the report, its conversation and its trace). The workbook and the exported decks are not touched."""
+    folder = paths.sessions_dir() / str(session_id)
+    if folder.is_dir() and (folder / "session.json").exists():
+        shutil.rmtree(folder)
+
+
+__all__ = ["OFFLINE_DEMO", "ProductError", "accept_mark", "add_remark", "cancel", "clear_remarks", "default_model", "export_report", "keep_upload",
+           "list_sessions", "load_config", "make_provider", "model_choices", "open_report", "open_workbook", "remove_session", "run_report", "scope_of",
+           "start_report", "summary", "trajectory", "type_paragraph"]

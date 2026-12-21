@@ -1,0 +1,239 @@
+"""Tools that write the report.
+
+A section is written as paragraphs whose figures are handles ({{F3}}, {{AR:F3|period}}, {{C1|up}}): Python prints them, checks the
+paragraph, and answers with the text the deck will carry and whatever it marked. A paragraph that cannot be held to the evidence is not
+written, and the answer says why, so the next call can put it right. A section can be edited one paragraph at a time, and left without
+commentary with a reason. Nothing here touches what a person wrote about a section."""
+from __future__ import annotations
+
+from typing import Any, Dict, List, Optional
+
+from ..errors import ToolError
+from ..report import checks as K
+from ..report.state import ACCOUNT, BAND, BODY, BRIDGE, ITEM, SUMMARY, SUMMARY_KEYS, Paragraph, Section
+from ..runtime.registry import READ, WRITE, Tool, obj
+
+PARAGRAPH = {
+    "type": "object", "additionalProperties": False, "required": ["text"],
+    "properties": {
+        "text": {"type": "string", "description": "the paragraph, with a handle wherever a figure or a figure's period is printed"},
+        "reason": {"type": "object", "additionalProperties": False, "description": "only when the paragraph says WHY something is so",
+                   "properties": {"status": {"type": "string", "enum": ["databook", "inference"],
+                                             "description": "databook: the databook's own words say so (cite them in sources). inference: your reading of the figures"},
+                                  "sources": {"type": "array", "items": {"type": "string"}, "description": "refs behind the reason: notes (N#), pinned text (X#), figures for an inference"}}},
+        "role": {"type": "string", "enum": ["body", "band", "item"], "description": "bridge pages only: band (beside the table), item (why one item is there), body"},
+        "item": {"type": "string", "description": "bridge pages, role item: the item's name as the page lists it"},
+    },
+}
+
+
+def section_of(session: Any, name: str) -> Section:
+    """The section a tool call names: an account, 'summary:BS' / 'summary:IS', or a bridge page (QoE, NAV)."""
+    text = str(name or "").strip()
+    sections = session.report.sections
+    if text in sections:
+        return sections[text]
+    low = text.casefold().replace(" ", "")
+    for statement, key in SUMMARY_KEYS.items():
+        if low in (key.casefold(), f"summary{statement.casefold()}", f"{statement.casefold()}summary", f"summary:{statement.casefold()}"):
+            if key in sections:
+                return sections[key]
+    try:
+        key = session.evidence.account_key(text)
+    except ToolError:
+        key = None
+    if key and key in sections:
+        return sections[key]
+    raise ToolError("UNKNOWN_SECTION", f"the report has no section '{name}'" + (f" ('{key}' was read from the workbook and is not in the report)" if key else ""),
+                    {"sections": list(sections)})
+
+
+def _page_items(session: Any, section: Section) -> List[str]:
+    from ..pptx.bridge_slides import item_schedule
+    bridge = (getattr(session.source, "bridges", None) or {}).get(section.statement)
+    if bridge is None:
+        return []
+    return [str(r.get("lead") or "") for r in item_schedule(bridge, "chinese" if session.evidence.chinese else "english") if r.get("type") in ("item", "child")]
+
+
+def _show(paragraph: Paragraph) -> Dict[str, Any]:
+    out: Dict[str, Any] = {"id": paragraph.id, "prints": paragraph.rendered}
+    if paragraph.role != BODY:
+        out["role"] = paragraph.role
+    if paragraph.item:
+        out["item"] = paragraph.item
+    if paragraph.by != "agent":
+        out["typed_by"] = paragraph.by
+    if paragraph.marks:
+        out["marks"] = [f"[{m['severity']}] {m['code']}: {m['message']}" for m in paragraph.marks]
+    return out
+
+
+def _check_all(session: Any, section: Section, items: List[Dict[str, Any]]) -> List[Any]:
+    names = _page_items(session, section) if section.kind == BRIDGE else []
+    results = []
+    for raw in items:
+        role = str(raw.get("role") or BODY)
+        if section.kind != BRIDGE and role != BODY:
+            checked = K.Checked()
+            checked.refuse("BAD_ROLE", "role band and role item are for the QoE and NAV pages; an account or a summary has body paragraphs only")
+        elif role == ITEM and str(raw.get("item") or "") not in names:
+            checked = K.Checked()
+            checked.refuse("UNKNOWN_ITEM", f"the page lists no item '{raw.get('item')}'; its items are: {'; '.join(names) or 'none'}")
+        else:
+            checked = K.check_paragraph(session, section, str(raw.get("text") or ""), reason=raw.get("reason"), role=role)
+        results.append((raw, role, checked))
+    return results
+
+
+def write_section(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
+    section = section_of(session, args["section"])
+    refused = session.may_write(section.key)
+    if refused:
+        raise ToolError("OUT_OF_SCOPE", refused)
+    items = list(args.get("paragraphs") or [])
+    if not items and args.get("table") is None and args.get("open_items") is None:
+        raise ToolError("BAD_ARGS", "give paragraphs to write, a table choice, or open_items")
+    results = _check_all(session, section, items)
+    if any(not c.ok for _r, _role, c in results):
+        outcome = []
+        for i, (_raw, _role, checked) in enumerate(results, start=1):
+            outcome.append({"paragraph": i, "ok": True, "would_print": checked.rendered} if checked.ok
+                           else {"paragraph": i, "ok": False, "refused": [f"{r['code']}: {r['message']}" for r in checked.refusals]})
+        raise ToolError("NOT_WRITTEN", "nothing was written: at least one paragraph cannot be held to the evidence. Put the refused paragraph(s) right and send the "
+                                       "section again", {"paragraphs": outcome})
+    report = session.report
+    table_note = ""
+    if items:
+        append = str(args.get("mode") or "replace") == "append"
+        kept = list(section.paragraphs) if append else [p for p in section.paragraphs if p.by == "person"]
+        fresh: List[Paragraph] = []
+        section.paragraphs = list(kept)
+        for raw, role, checked in results:
+            paragraph = Paragraph(id=report.next_id(section), text=str(raw.get("text") or "").strip(), rendered=checked.rendered, role=role,
+                                  item=str(raw.get("item") or "") if role == ITEM else "", reason=dict(raw.get("reason") or {}), cites=checked.cites,
+                                  marks=checked.marks, revision=section.revision + 1)
+            section.paragraphs.append(paragraph)
+            fresh.append(paragraph)
+        if not append:
+            section.paragraphs = fresh + kept
+        section.skipped = ""
+    if args.get("table") is not None:
+        if section.kind != ACCOUNT:
+            raise ToolError("BAD_ARGS", "a table choice is for an account section")
+        section.table = str(args["table"])
+        from ..report.render import deck_names
+        if not (deck_names(session).get(section.key) or {}).get("table_rows"):
+            table_note = "this account has no breakdown table the renderer can draw, so the choice changes nothing on the page"
+    if args.get("open_items") is not None:
+        section.open_items = [str(x).strip()[:400] for x in args["open_items"] if str(x).strip()]
+    report.touch(section)
+    out: Dict[str, Any] = {"section": section.key, "paragraphs": [_show(p) for p in section.paragraphs],
+                           "characters": sum(len(p.rendered) for p in section.paragraphs)}
+    if section.kind == ACCOUNT:
+        out["table"] = section.table
+        if table_note:
+            out["table_note"] = table_note
+    if section.open_items:
+        out["open_items"] = section.open_items
+    return out
+
+
+def edit_paragraph(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
+    section = section_of(session, args["section"])
+    refused = session.may_write(section.key)
+    if refused:
+        raise ToolError("OUT_OF_SCOPE", refused)
+    paragraph = next((p for p in section.paragraphs if p.id == str(args["paragraph"])), None)
+    if paragraph is None:
+        raise ToolError("UNKNOWN_PARAGRAPH", f"{section.key} has no paragraph {args['paragraph']}", {"paragraphs": [p.id for p in section.paragraphs]})
+    if paragraph.by == "person":
+        raise ToolError("TYPED_BY_PERSON", f"{section.key} {paragraph.id} was typed by a person and stays as typed")
+    if args.get("delete"):
+        section.paragraphs = [p for p in section.paragraphs if p.id != paragraph.id]
+        session.report.touch(section)
+        return {"section": section.key, "deleted": paragraph.id, "paragraphs": [_show(p) for p in section.paragraphs]}
+    if not str(args.get("text") or "").strip():
+        raise ToolError("BAD_ARGS", "give the paragraph's new text, or delete: true")
+    reason = args.get("reason") if args.get("reason") is not None else paragraph.reason
+    checked = K.check_paragraph(session, section, str(args["text"]), reason=reason, role=paragraph.role)
+    if not checked.ok:
+        raise ToolError("NOT_WRITTEN", "the paragraph was left as it was: the new text cannot be held to the evidence",
+                        {"refused": [f"{r['code']}: {r['message']}" for r in checked.refusals]})
+    paragraph.text, paragraph.rendered, paragraph.reason = str(args["text"]).strip(), checked.rendered, dict(reason or {})
+    paragraph.cites, paragraph.marks, paragraph.revision = checked.cites, checked.marks, paragraph.revision + 1
+    session.report.touch(section)
+    return {"section": section.key, "paragraph": _show(paragraph)}
+
+
+def leave_section(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
+    section = section_of(session, args["section"])
+    refused = session.may_write(section.key)
+    if refused:
+        raise ToolError("OUT_OF_SCOPE", refused)
+    if any(p.by == "person" for p in section.paragraphs):
+        raise ToolError("TYPED_BY_PERSON", f"{section.key} holds a paragraph a person typed: it is not left out by the agent")
+    section.paragraphs = []
+    section.skipped = str(args["why"]).strip()[:400]
+    session.report.touch(section)
+    return {"section": section.key, "left_without_commentary": section.skipped,
+            "note": "the statement's table on the page still shows its balance; the delivery lists it as left by the agent, with this reason"}
+
+
+def read_report(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
+    report = session.report
+    if args.get("section"):
+        section = section_of(session, args["section"])
+        out: Dict[str, Any] = {"section": section.key, "kind": section.kind, "statement": section.statement,
+                               "paragraphs": [dict(_show(p), written_as=p.text, **({"reason": p.reason} if p.reason else {})) for p in section.paragraphs]}
+        if section.kind == ACCOUNT:
+            out["table"] = section.table
+        if section.skipped:
+            out["left_without_commentary"] = section.skipped
+        if section.open_items:
+            out["open_items"] = section.open_items
+        if section.remarks:
+            out["person_remarks"] = [r.get("text") for r in section.remarks]
+        return out
+    rows = []
+    for key, section in report.sections.items():
+        row: Dict[str, Any] = {"section": key, "kind": section.kind, "statement": section.statement,
+                               "state": "written" if section.paragraphs else ("left: " + section.skipped) if section.skipped else "not written"}
+        if section.paragraphs:
+            row["characters"] = sum(len(p.rendered) for p in section.paragraphs)
+            marks = sum(len([m for m in p.marks if m["severity"] != "info"]) for p in section.paragraphs)
+            if marks:
+                row["marks_for_review"] = marks
+        if section.open_items:
+            row["open_items"] = len(section.open_items)
+        if section.remarks:
+            row["person_remarks"] = [r.get("text") for r in section.remarks]
+        rows.append(row)
+    out = {"language": report.language, "sections": rows}
+    if session.edit_scope is not None:
+        out["this_run_may_change"] = list(session.edit_scope)
+    if report.layout and report.layout.get("revision") == report.revision:
+        out["layout"] = "previewed at this revision: " + (f"{len(report.layout.get('problems') or [])} problem(s)" if report.layout.get("problems") else "no problem measured")
+    return out
+
+
+TOOLS: List[Tool] = [
+    Tool("read_report", "The report as it stands: every section and its state, or one section in full (what each paragraph prints, how it was written, its marks, "
+                        "the person's remarks, open items).", obj({"section": {"type": "string", "description": "one section: an account, summary:BS, summary:IS, QoE or NAV"}}),
+         read_report, READ),
+    Tool("write_section", "Write a section (it replaces what the agent wrote there before; mode append adds). Figures are handles: {{F3}} the amount, {{F3|period}} its period, "
+                          "{{AR:F3}} another account's, {{C1|up}} / {{C1|down}} a movement whose direction you state, {{C1|pct,up}} its percentage, {{C2}} a share. Python "
+                          "prints them, checks every paragraph and answers with the printed text and its marks; if any paragraph is refused nothing is written and "
+                          "the answer says why. A paragraph that gives a cause carries `reason`. `table`: show or hide the account's breakdown table (list_accounts says which accounts have one). "
+                          "`open_items`: what the databook leaves unanswered, for the person who reviews.",
+         obj({"section": {"type": "string", "description": "an account, summary:BS, summary:IS, QoE or NAV"},
+              "paragraphs": {"type": "array", "items": PARAGRAPH, "maxItems": 30},
+              "mode": {"type": "string", "enum": ["replace", "append"]}, "table": {"type": "string", "enum": ["auto", "show", "hide"]},
+              "open_items": {"type": "array", "items": {"type": "string"}, "maxItems": 12}}, ["section"]), write_section, WRITE),
+    Tool("edit_paragraph", "Change or delete one paragraph of a section, leaving the others as they are.",
+         obj({"section": {"type": "string"}, "paragraph": {"type": "string", "description": "the paragraph's id (p1, p2 ...)"}, "text": {"type": "string"},
+              "reason": PARAGRAPH["properties"]["reason"], "delete": {"type": "boolean"}}, ["section", "paragraph"]), edit_paragraph, WRITE),
+    Tool("leave_section", "Decide that a section gets no commentary, with the reason (for instance a balance too small to matter). The decision is recorded and shown "
+                          "to the reviewer; the statement's table still shows the account.",
+         obj({"section": {"type": "string"}, "why": {"type": "string"}}, ["section", "why"]), leave_section, WRITE),
+]

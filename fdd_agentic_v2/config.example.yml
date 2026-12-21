@@ -1,0 +1,95 @@
+# FDD Agent 2.0: copy this file to config.yml (same folder) and fill in one provider.
+#
+# config.yml is private and per machine: it holds the gateway's address and key, it is never committed and never packaged.
+# `python fdd_agent.py check` reads it and says which models are ready, with no model call.
+# With no config.yml at all the product still runs on the offline scripted analyst, which calls no model and writes a plain report
+# that says so. That is for trying the product, not for a report.
+
+# The model a new report starts on: one provider below, and one id of its available_models.
+# One model writes a whole report. A provider that is not configured is never replaced by another one.
+default:
+  ai_provider: "dashscope"
+  model: ""                 # an id from that provider's available_models; empty = the provider's chat_model
+
+# --- providers (the three the page lists) ------------------------------------------------------------------------------------------
+
+# An OpenAI-compatible gateway with bearer auth.
+dashscope:
+  api_key: ""
+  api_base: ""              # e.g. https://<host>/<path>/v1
+  chat_model: ""            # the id used when default.model is empty
+  header_names: {}
+  auth: "bearer"
+  charge_code: ""
+  kIdentity_Id: ""          # sent in the request body under this name when the gateway asks for an identifier; empty sends nothing
+  region_override: ""
+  # tool_calls: auto        # auto (default) | native | json. auto asks for native tool calling and, if the gateway refuses the `tools`
+  #                         # parameter on the report's first request, goes on with the JSON action protocol and records that it did.
+  #                         # Either way the same loop, registry, permissions and session run the report.
+  # echo_reasoning: false   # true: a thinking model's reasoning_content is sent back with its assistant turns, for a gateway that needs it
+  available_models: []
+    # - id: "<model id as the gateway names it>"
+    #   kind: chat          # chat models are offered; embedding / rerank entries are ignored
+    #   label: "<name shown on the page>"
+    #   listed: true        # false keeps it off the page; the command line can still name it
+
+# An Azure-OpenAI-compatible enterprise gateway. api_key is also sent as the gateway's subscription header.
+workbench:
+  listed: false
+  api_key: ""
+  api_base: ""
+  api_version: ""
+  chat_model: ""
+  header_names: {}
+  charge_code: ""
+  region_override: ""
+  reasoning_effort: ""               # high | medium | low | "" to send none
+  supports_temperature: false
+  supports_sampling_params: false
+  use_max_completion_tokens: true
+  min_max_tokens: 3000
+  available_models: []
+
+# A model served on this machine or network (any OpenAI-compatible server).
+local:
+  listed: true
+  api_base: ""              # e.g. http://localhost:8000/v1
+  api_key: "not-needed"
+  chat_model: ""            # the id the server serves
+
+# --- the agent -----------------------------------------------------------------------------------------------------------------------
+
+agent:
+  # What one report may spend. A guard against a run that does not end, and the room you give the agent; not a plan of the work.
+  # When it runs out the run stops, the report is saved as it stands and the delivery says the run did not finish (RUN_INCOMPLETE).
+  budget:
+    model_calls: 200
+    tokens: 4000000         # prompt + completion over the whole report. Every call sends the conversation again, so tokens grow faster than calls.
+    minutes: 60
+  # How much of the conversation the model is sent (estimated tokens). Past it, the oldest tool results leave the model's view
+  # (it can ask again) and Python adds the session's state. Set it under the model's context window, with room for its reply.
+  context_tokens: 60000
+  # What the model is sent with each request. Leave a key out to keep its default.
+  model_settings:
+    temperature: 0.1
+    max_tokens: 8000        # the room of one reply. A reply cut at this limit is reported to the model, which then puts less in one reply.
+    # allow_thinking:       # true / false for a gateway with a thinking switch; unset sends nothing
+    # reasoning_effort:     # for a model that takes one
+    # tool_protocol: auto   # auto | native | json, for every provider (a provider block's tool_calls says it per provider)
+    # retries: 2            # of a request that failed on a timeout, a rate limit or a 5xx
+
+# --- reading the workbook and drawing the deck ---------------------------------------------------------------------------------------
+
+processing:
+  read_cell_styles: true    # Excel indent and bold of each tab, used to tell a breakdown line from a line of its own; false skips the read
+  debug_mode: false
+  # Keep each answer of the model by its exact request and reuse it when the identical request comes round again. Off by default.
+  # FDD_RESPONSE_CACHE=1 in the environment turns it on for one run, =0 off.
+  response_cache:
+    enabled: false
+    max_age_days: 30
+
+# The renderer's own settings all have defaults that match the company template; a key is only needed to change one.
+# pptx:
+#   max_commentary_slides_per_statement: 4
+#   financial_table_header_blue: true

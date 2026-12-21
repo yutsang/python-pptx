@@ -1,0 +1,547 @@
+{
+ "base": "94c7f03",
+ "copied": {
+  "fdd_agentic/ai/bridge_contract.py": {
+   "blob": "70bdb0cc0b37c0f13b27b0c64b8ec5c94f88331c",
+   "copied_sha256": "d6d242ee16686d928f9019a4e1fb23e5be28ba891c86f77f1a8b15bd097f52ca",
+   "from": "fdd_utils/ai/bridge_contract.py",
+   "sha256": "68ef336734e831a481b000d8f4ad9262d6affa1b6df8e02a858c8568855cf149",
+   "state": "changed here",
+   "why": "imports ai/figures.py, the part of the first product's ai/claims.py this product kept"
+  },
+  "fdd_agentic/ai/client.py": {
+   "blob": "a31a44d81bff0a7c6e43addfe447046252f286c0",
+   "copied_sha256": "38d7f7c636d93cea30016dd9e0d77c329ef1a7f8fa6b5683bcb27692cb809187",
+   "from": "fdd_utils/ai/client.py",
+   "sha256": "a14e746329b3c5cd9ffc046ecda33fc5a1d77c3d53e46e9dc64e923938730def",
+   "state": "changed here",
+   "why": "a second door, chat(messages, tools): the provider-specific part of _request moved into _send so both doors share it; _send is the one place the SDK is called and reports each attempt to offline.py, which refuses it when the run is offline; the reply's finish_reason and reasoning_content are returned so the loop can tell a cut reply and echo a provider's reasoning (dev/patch_client.py); the provider's SDK (openai, httpx) is imported when a client is built, not when the module is: a machine without it still starts, runs the offline model and is told what to install when a real model is asked for"
+  },
+  "fdd_agentic/ai/config.py": {
+   "blob": "5472f76a464673d10992ddd2935c89581055a3a2",
+   "copied_sha256": "673f103fdb7e573be7e36bdcd8e44fb5ea4ca1e328542c8f102f98967d610ee1",
+   "from": "fdd_utils/ai/config.py",
+   "sha256": "07baf4cfe365f56c2d051a512620207c2c2953e3c0679d3ea48e00e4af6c6c59",
+   "state": "changed here",
+   "why": "a local provider block with no model name is listed as 'Local model' (the first product printed the name of one specific model)"
+  },
+  "fdd_agentic/ai/evidence_contract.py": {
+   "blob": "723bbc362efd324edfb0f643baf8795d5e1d834e",
+   "copied_sha256": "0e3a673b077436f2145dc5dfa17062515c9cf2aa867b587c1c56f8380148eef5",
+   "from": "fdd_utils/ai/evidence_contract.py",
+   "sha256": "0e3a673b077436f2145dc5dfa17062515c9cf2aa867b587c1c56f8380148eef5",
+   "state": "as copied"
+  },
+  "fdd_agentic/ai/facts.py": {
+   "blob": "fe897d2e5c02c4e3123fe030725918ce0d861b27",
+   "copied_sha256": "591eb608d202e6590de17e1adab4847e99ec3d753854a772ae961c83e47401c4",
+   "from": "fdd_utils/ai/facts.py",
+   "sha256": "591eb608d202e6590de17e1adab4847e99ec3d753854a772ae961c83e47401c4",
+   "state": "as copied"
+  },
+  "fdd_agentic/ai/response_cache.py": {
+   "blob": "c1ae50a08edc72a799ecf73bf85950374c828874",
+   "copied_sha256": "31392a6885120b45b7c38c141e96db736c2519e40e5434cfbc7b9b6898e94464",
+   "from": "fdd_utils/ai/response_cache.py",
+   "sha256": "31392a6885120b45b7c38c141e96db736c2519e40e5434cfbc7b9b6898e94464",
+   "state": "as copied"
+  },
+  "fdd_agentic/ai/validator.py": {
+   "blob": "2fb9e869f0348cc497161e320a10405a189ffc88",
+   "copied_sha256": "2cc9dff99b08680c4b46195d3a28682967752613180766912570e357e09ca9d4",
+   "from": "fdd_utils/ai/validator.py",
+   "sha256": "2cc9dff99b08680c4b46195d3a28682967752613180766912570e357e09ca9d4",
+   "state": "as copied"
+  },
+  "fdd_agentic/console_guard.py": {
+   "blob": "3137d2ab9126d48afe8b1e7015280202ae7d843b",
+   "copied_sha256": "ee9e5e9e2b8418e04a03c2ab725db6a39dc469190f2c95399e43950388e763ee",
+   "from": "fdd_utils/console_guard.py",
+   "sha256": "ee9e5e9e2b8418e04a03c2ab725db6a39dc469190f2c95399e43950388e763ee",
+   "state": "as copied"
+  },
+  "fdd_agentic/delivery.py": {
+   "blob": "7d2041d9a5e9956c11c0350b2e677b8b12982030",
+   "copied_sha256": "5e4619cc5898935d66a39c5266249cbbd234d235ff7ce3bfc8be596b7e13b5db",
+   "from": "fdd_utils/delivery.py",
+   "sha256": "42d18e06006504615c234983fdcc3e39b811fbb45cbd9c00ef5428dda4d694e2",
+   "state": "changed here",
+   "why": "the code is identified by the package's own fingerprint (version.py): this product is delivered as a folder with no git in it"
+  },
+  "fdd_agentic/financial_common.py": {
+   "blob": "bcb6dad0101d53b058142b2dd2ffb8c0bd55e4c6",
+   "copied_sha256": "84fd6d89513488744a42366df64ae6decbc4dc6da2d1ba9ae686ac4b7ce40dd3",
+   "from": "fdd_utils/financial_common.py",
+   "sha256": "75f21876c685a46fdf8e4a963f6dadc3794b77070cbe580d4fea80b7e8bc2e61",
+   "state": "changed here",
+   "why": "package_file_path routes config.yml, template.pptx, logs and output to this product's own locations (paths.py); a machine with no config.yml yet reads an empty config instead of failing, so the offline model and the demo run before any key exists"
+  },
+  "fdd_agentic/financial_display_format.py": {
+   "blob": "f5c3be17b67618df03f582aa1943ff520fcbdcbc",
+   "copied_sha256": "4c1139840f4a6dd3d6f4d79fe21aa2634c30e47c0cd35e752d9583bfefd0232a",
+   "from": "fdd_utils/financial_display_format.py",
+   "sha256": "89d4ed66f71c832d47033b4e75d6022aa44997d346bf088dadf8099d745fa201",
+   "state": "changed here",
+   "why": "an example quoted in a comment uses a placeholder; no code changed"
+  },
+  "fdd_agentic/font_metrics/arial_eng.json": {
+   "blob": "0519c3ab2ff3fa5e0826397a1673aaeea32f750c",
+   "copied_sha256": "5d01e17cea5f7b8f716c63fa8b6e1b14465df75d90c1553b7dc31a01ce7e4b78",
+   "from": "fdd_utils/font_metrics/arial_eng.json",
+   "sha256": "5d01e17cea5f7b8f716c63fa8b6e1b14465df75d90c1553b7dc31a01ce7e4b78",
+   "state": "as copied"
+  },
+  "fdd_agentic/font_metrics/msyh_chi.json": {
+   "blob": "c9b416760e043bea9a087da907d2bc071b3ffdb0",
+   "copied_sha256": "bfd12473200b162cc5c1c424385bb3e37c7a467a256034fe8a6478aacb51a7f2",
+   "from": "fdd_utils/font_metrics/msyh_chi.json",
+   "sha256": "bfd12473200b162cc5c1c424385bb3e37c7a467a256034fe8a6478aacb51a7f2",
+   "state": "as copied"
+  },
+  "fdd_agentic/inspect_pptx.py": {
+   "blob": "544e07d43189d47e29423752e32989f04d3ca34e",
+   "copied_sha256": "aca21b00fdefde6f5697dc12c470f71a29432f4329054468f489bce81fd42b26",
+   "from": "inspect_pptx.py",
+   "sha256": "aca21b00fdefde6f5697dc12c470f71a29432f4329054468f489bce81fd42b26",
+   "state": "as copied"
+  },
+  "fdd_agentic/keyword_registry.py": {
+   "blob": "1ee83df24e91b5860f71b3a1e0174bb204d02036",
+   "copied_sha256": "6d2f95bd7120fdcf3208c9749136259a888cfdebe1b43c0626ee0d1bf73695ff",
+   "from": "fdd_utils/keyword_registry.py",
+   "sha256": "6d2f95bd7120fdcf3208c9749136259a888cfdebe1b43c0626ee0d1bf73695ff",
+   "state": "as copied"
+  },
+  "fdd_agentic/mappings.yml": {
+   "blob": "bee62c9763fa7348838bfa5b93ae3c7e0dcefc53",
+   "copied_sha256": "fde28f980532695ec4696731b9129968d66e9bc287a2a34864f70a9e6d612106",
+   "from": "fdd_utils/mappings.yml",
+   "sha256": "fde28f980532695ec4696731b9129968d66e9bc287a2a34864f70a9e6d612106",
+   "state": "as copied"
+  },
+  "fdd_agentic/pptx/__init__.py": {
+   "blob": "0251317f943fd8d7e2d844d71f55714c0857df16",
+   "copied_sha256": "35cfc62625f0c1f4224826314959fab144964b0ae2a49eea74698e7ea04ad45f",
+   "from": "fdd_utils/pptx/__init__.py",
+   "sha256": "35cfc62625f0c1f4224826314959fab144964b0ae2a49eea74698e7ea04ad45f",
+   "state": "as copied"
+  },
+  "fdd_agentic/pptx/bridge_slides.py": {
+   "blob": "c19085afff7e19fa561cc84eabafbc90a23269ff",
+   "copied_sha256": "276488a16d2af54fc2a3b4ef24d3a6d0faf33c29cf101d859a6d074a268b31a3",
+   "from": "fdd_utils/pptx/bridge_slides.py",
+   "sha256": "02fa03ea2c1aa165697c279232d76d46b6ced7008b4e88088b85bd5d79a7b727",
+   "state": "changed here",
+   "why": "imports ai/figures.py; the NAV page's opening paragraph and the split between the band and the box are the writer's when it wrote them (own_opening, bands), Python's wording stays the default for a page nobody wrote; an example label quoted in a comment uses a placeholder"
+  },
+  "fdd_agentic/pptx/exporters.py": {
+   "blob": "15fa2e5b8773f84c4d2d7aff459acfb02e8ef264",
+   "copied_sha256": "bf7fe471f5ae4244a343f703845c5efe798afc1585f8d2a3faa490e120d023c6",
+   "from": "fdd_utils/pptx/exporters.py",
+   "sha256": "625d2eb26fdf9a1fcf1a078c2a9ca548100dc4da50e13fb9f10315c47b80842b",
+   "state": "changed here",
+   "why": "a statement with no paragraph written gives up its spare template pages, so the trial deck of a half-written report is not padded with empty pages"
+  },
+  "fdd_agentic/pptx/gen_measurement.py": {
+   "blob": "65aae06ae461e38f5f5a9f95a828d03d07bd8d2e",
+   "copied_sha256": "796f776ed73071820b799c1dea94592b056ac71f4f0e660af48a42521c1655b2",
+   "from": "fdd_utils/pptx/gen_measurement.py",
+   "sha256": "796f776ed73071820b799c1dea94592b056ac71f4f0e660af48a42521c1655b2",
+   "state": "as copied"
+  },
+  "fdd_agentic/pptx/gen_packing.py": {
+   "blob": "2e7affa8bc239b0c6e6c3ebf1a5844287a75e5bd",
+   "copied_sha256": "9d88dd2ca18ec9155c3986d5e33b2599fc371ce841a0360e39473ee51f959e74",
+   "from": "fdd_utils/pptx/gen_packing.py",
+   "sha256": "d2144d93164e43e13bf109b459cd4d4e09b6909272772ac9057c8a3bcfa4cf65",
+   "state": "changed here",
+   "why": "the packing report is written to data/logs, not to whichever folder the product was started from"
+  },
+  "fdd_agentic/pptx/gen_splitting.py": {
+   "blob": "4cc5a25af0017489c15e0a6ec3b432aa9711c5ed",
+   "copied_sha256": "800a4227e2ec3a9f92cfd3e920d6f04ffed51d9b95ecec51ddb2a7a222278a10",
+   "from": "fdd_utils/pptx/gen_splitting.py",
+   "sha256": "800a4227e2ec3a9f92cfd3e920d6f04ffed51d9b95ecec51ddb2a7a222278a10",
+   "state": "as copied"
+  },
+  "fdd_agentic/pptx/gen_summary.py": {
+   "blob": "6fbc96b8ee7d1f391d1ca1da5900226f7ea4b6fd",
+   "copied_sha256": "cdda0aaaa3bb1c8fcaea3051d4bc27518e768df4d54675ddf33c177262761c36",
+   "from": "fdd_utils/pptx/gen_summary.py",
+   "sha256": "cdda0aaaa3bb1c8fcaea3051d4bc27518e768df4d54675ddf33c177262761c36",
+   "state": "as copied"
+  },
+  "fdd_agentic/pptx/gen_tables.py": {
+   "blob": "e128ac6320f0bf66cdb935d2999a66599b8166ed",
+   "copied_sha256": "b306713907e0981a5116d205d6a41f6c9683893cbc2f35a90a747f6e884662a9",
+   "from": "fdd_utils/pptx/gen_tables.py",
+   "sha256": "b306713907e0981a5116d205d6a41f6c9683893cbc2f35a90a747f6e884662a9",
+   "state": "as copied"
+  },
+  "fdd_agentic/pptx/generation.py": {
+   "blob": "0e8a84d2d43f44dd13c154fc8a9499390385b58c",
+   "copied_sha256": "31c386947854d1ce2fb328360bd289f1d2654dfb3461db0a1050b3150929e0e3",
+   "from": "fdd_utils/pptx/generation.py",
+   "sha256": "31c386947854d1ce2fb328360bd289f1d2654dfb3461db0a1050b3150929e0e3",
+   "state": "as copied"
+  },
+  "fdd_agentic/pptx/helpers.py": {
+   "blob": "e4a83e080cf3c9a52886337ad172232bb0e7e4fe",
+   "copied_sha256": "b5efe8053c3d425cb9fa69ad24a299db50c4f1eda40fb00682a7b64cdfc7afbd",
+   "from": "fdd_utils/pptx/helpers.py",
+   "sha256": "f13232e0de4d3183b5491443e88f5dba791c5928b7efbd13bfd0e9cfc645f9d2",
+   "state": "changed here",
+   "why": "a marked clause is still found when the renderer dropped the sentence-ending mark at the end of the commentary (the mark's colour was lost on such a sentence)"
+  },
+  "fdd_agentic/pptx/lineage.py": {
+   "blob": "4366485dfe9f22a57868618ae9784138ac96b5ff",
+   "copied_sha256": "178ffacebc603aef9ea6d58ee9db9bb4a5dad79095efa43a7695ba12bbac6c4c",
+   "from": "fdd_utils/pptx/lineage.py",
+   "sha256": "178ffacebc603aef9ea6d58ee9db9bb4a5dad79095efa43a7695ba12bbac6c4c",
+   "state": "as copied"
+  },
+  "fdd_agentic/pptx/localize.py": {
+   "blob": "6e6df7af67f5e89c6f3313a6b78505d642072781",
+   "copied_sha256": "9b6a4ce8815abd343d8f6891de641900add3cf4ddcdf48c5a2fbb1832a7d6155",
+   "from": "fdd_utils/pptx/localize.py",
+   "sha256": "9b6a4ce8815abd343d8f6891de641900add3cf4ddcdf48c5a2fbb1832a7d6155",
+   "state": "as copied"
+  },
+  "fdd_agentic/pptx/payloads.py": {
+   "blob": "db9853c68369871d0846feb077695f55e5203db7",
+   "copied_sha256": "23192123bbde2b6bcc7373323ffa7b497d485d19cb12982b26b5d192e60c7c3f",
+   "from": "fdd_utils/pptx/payloads.py",
+   "sha256": "b53542690b96ee3716a7685b63b15f5d63d22589bfb7352c814c18cd83331bcd",
+   "state": "changed here",
+   "why": "the six rewrites that repaired figures and phrases a model had typed are not applied: every figure here is printed by Python from the evidence and the paragraph was checked as printed, so a rewrite after the check would put unchecked text on the slide; keep_without_balance: an account the agent wrote is not left out for failing _has_significant_balance (on a real databook that test read False for an account with 29 non-zero component facts); the default keeps the first product's behaviour; an example code quoted in a comment keeps its shape with placeholder letters"
+  },
+  "fdd_agentic/pptx/text.py": {
+   "blob": "a7d0d44ca65f6f064d891bf1cd06ead0505e476e",
+   "copied_sha256": "49d35ecbae00e993154d68f5670b0ca0832a72092b21c3328d6315aa88da5e8d",
+   "from": "fdd_utils/pptx/text.py",
+   "sha256": "49d35ecbae00e993154d68f5670b0ca0832a72092b21c3328d6315aa88da5e8d",
+   "state": "as copied"
+  },
+  "fdd_agentic/report_lengths.yml": {
+   "blob": "3dd01d33beb5b586d245415f6284534ade76ad8b",
+   "copied_sha256": "892b54127e07d4f668cfbb831bebf759d4fc257f304735d327ad86f5227a07ed",
+   "from": "fdd_utils/report_lengths.yml",
+   "sha256": "892b54127e07d4f668cfbb831bebf759d4fc257f304735d327ad86f5227a07ed",
+   "state": "as copied"
+  },
+  "fdd_agentic/run_identity.py": {
+   "blob": "1946a03a193854e79466a45b91b5c6c0e8e402fe",
+   "copied_sha256": "f39b6018f37ee477a8d158c968c567ce2168655f6584a03b94f691826ee4af29",
+   "from": "fdd_utils/run_identity.py",
+   "sha256": "bf3b3a7a2146d2e67a73e9500a43026f863b9601beecf3a5350dfc9747b8f2fc",
+   "state": "changed here",
+   "why": "config, template and log locations come from paths.py; code_revision is the package's fingerprint (version.py) and git is not asked: from a folder inside another repository git answers with that repository's commit"
+  },
+  "fdd_agentic/sources/explore.py": {
+   "blob": "36b7048c65af202973ed091e15d77f2387267ad9",
+   "copied_sha256": "2a821e7cc70da68f2ccb32f1d1843920e50744881971b97331c540025a4d4c32",
+   "from": "fdd_utils/agent/explore.py",
+   "sha256": "a7f188bd22f890ce57edda5d57086247041a21d331d33fc3bafa77a70e2e027d",
+   "state": "changed here",
+   "why": "a tool's refusal is errors.ToolError; a text cell is shown to 240 characters (60 cut a remark mid-sentence); a numeric cell is shown as a number whatever its digits"
+  },
+  "fdd_agentic/sources/investigate.py": {
+   "blob": "5395b4e0c53c7532ce1ac8032712533e208e8d75",
+   "copied_sha256": "f7ac51b82c68d254bc6296052bc455374fbcb1c06906078e3469178f7901119d",
+   "from": "fdd_utils/agent/investigate.py",
+   "sha256": "a64b5b84515671effa1f49e55ec06e7223c958a30e421316e57854dcb5609855",
+   "state": "changed here",
+   "why": "imports ai/figures.py and errors.py; the ranking by an account's own sheets is always on (it sat behind agent.harness)"
+  },
+  "fdd_agentic/sources/layout.py": {
+   "blob": "d6c3da9c51ad14b6227986097d8a5d3d9292f354",
+   "copied_sha256": "5304d9a04a1576cb7bb8ec3b9356fc2b49c36244cdb13c80e56ec8fbe2f7686c",
+   "from": "fdd_utils/agent/layout.py",
+   "sha256": "5304d9a04a1576cb7bb8ec3b9356fc2b49c36244cdb13c80e56ec8fbe2f7686c",
+   "state": "as copied"
+  },
+  "fdd_agentic/sources/session.py": {
+   "blob": "deb7103fb3bb282c31302042ed597192dd2ac0f3",
+   "copied_sha256": "29694b764268e9636ab3f95de16fcea08b53aaded6d3c3127779c2d0485d97b5",
+   "from": "fdd_utils/agent/session.py",
+   "sha256": "26788ed9bd9c6eaacb481428a84d6c2fc861735a212865ffa3ad3f973ad1ca68",
+   "state": "changed here",
+   "why": "cut down to the reading of one workbook: the candidate paragraphs of the claim verifier, the base run, the overview's bookkeeping and add_related_evidence (a fixed list of account pairs) were left with the first product"
+  },
+  "fdd_agentic/sources/state.py": {
+   "blob": "c9e41b388928df75381cde08f986be0af9183934",
+   "copied_sha256": "90dc4f7cbf797fa904cb315eb37bdf05383ba230f21b23779cc435d533b55ee3",
+   "from": "fdd_utils/agent/state.py",
+   "sha256": "b8c227b02be54da58f8b6b24bd5c00fe345437c48df9ebf43bed3503ebcc31f2",
+   "state": "changed here",
+   "why": "imports sources/survey.py, the part of the first product's agent/graph.py this product kept"
+  },
+  "fdd_agentic/sources/tab_context.py": {
+   "blob": "75926d8a43c2982ea5e509cd1c102850b566bd8c",
+   "copied_sha256": "4b087fa05496fe525cf825b8513dc18422b9a07bc604e8a0c09fce43cd9528a9",
+   "from": "fdd_utils/agent/tab_context.py",
+   "sha256": "4b087fa05496fe525cf825b8513dc18422b9a07bc604e8a0c09fce43cd9528a9",
+   "state": "as copied"
+  },
+  "fdd_agentic/text_metrics.py": {
+   "blob": "69558acee714288667570168d8180ebd985f8dc9",
+   "copied_sha256": "d064f6c35ab95c83cdf70adf7e38bdaff538eb98d1337aad20ccaa29a6c1ce60",
+   "from": "fdd_utils/text_metrics.py",
+   "sha256": "c47f2c44b518d106f875eb687662a5010773cc725f42302648dde5178784d8d8",
+   "state": "changed here",
+   "why": "the template's location comes from paths.py"
+  },
+  "fdd_agentic/ui/views.py": {
+   "blob": "708f5870431bd12bdcdf7ede9221a8dd845c4c09",
+   "copied_sha256": "34ba070ccd213c27c60032740b297cdc71ed48edf5e23140b241eaf4ca9f22d0",
+   "from": "fdd_utils/ui/views.py",
+   "sha256": "34ba070ccd213c27c60032740b297cdc71ed48edf5e23140b241eaf4ca9f22d0",
+   "state": "as copied"
+  },
+  "fdd_agentic/usage_ledger.py": {
+   "blob": "b931c9a44ff7f5ab405fc554a4b88ddcf48cacfa",
+   "copied_sha256": "3e602b007a2e0bcb7510c340dfb2f6e19fec55da3dfc0f6078926ecd16bd7792",
+   "from": "fdd_utils/usage_ledger.py",
+   "sha256": "f6588c0455f69b09663356f3bff6f851f4c8bf068c52b1b21bf0ebff609d30b8",
+   "state": "changed here",
+   "why": "the ledger's paths are worked out when used, so the data folder can be moved by an environment variable after import"
+  },
+  "fdd_agentic/workbook/__init__.py": {
+   "blob": "4a535ce420ccd2974887143c7a8736332216264d",
+   "copied_sha256": "5963271a3bb7259365b1678c69102e49175d9313c800447a6038b5346f41b196",
+   "from": "fdd_utils/workbook/__init__.py",
+   "sha256": "5963271a3bb7259365b1678c69102e49175d9313c800447a6038b5346f41b196",
+   "state": "as copied"
+  },
+  "fdd_agentic/workbook/analysis.py": {
+   "blob": "cbd82ed47e5af01b9223138c7e1bb768b760b59f",
+   "copied_sha256": "3bdea9e88314c151cc86dac61c4abfae954858f9377daa60a784e0f893b2ed29",
+   "from": "fdd_utils/workbook/analysis.py",
+   "sha256": "3bdea9e88314c151cc86dac61c4abfae954858f9377daa60a784e0f893b2ed29",
+   "state": "as copied"
+  },
+  "fdd_agentic/workbook/authority.py": {
+   "blob": "8c9b7a962e6b479a3c6f1b8229db0d2832090b33",
+   "copied_sha256": "9219273ec71e4eea0cba97544abc406b394bd5e1f21175842d1d904b2a961412",
+   "from": "fdd_utils/workbook/authority.py",
+   "sha256": "9219273ec71e4eea0cba97544abc406b394bd5e1f21175842d1d904b2a961412",
+   "state": "as copied"
+  },
+  "fdd_agentic/workbook/bridges.py": {
+   "blob": "e0fa52424f26efdf5cc7d06576cc01a87945ed14",
+   "copied_sha256": "188b822d5da16542b1de749f907c25dcaf7450c65d84b60651deffc2c2bc4fb7",
+   "from": "fdd_utils/workbook/bridges.py",
+   "sha256": "48ae08faaaa45f66a1f54f1eaf6a0e821593bd9fc18f180853e7f82cb691e88a",
+   "state": "changed here",
+   "why": "a header cell Excel holds as a date is read as the label it is (the page drew the date row twice and headed the column with a timestamp)"
+  },
+  "fdd_agentic/workbook/databook.py": {
+   "blob": "52e65ab336626afeb677d565b682827d1921966e",
+   "copied_sha256": "af863756ed2692cff3cf6a2958501d27e92a0dd3b4ad51e714bd3af5f21b3da4",
+   "from": "fdd_utils/workbook/databook.py",
+   "sha256": "af863756ed2692cff3cf6a2958501d27e92a0dd3b4ad51e714bd3af5f21b3da4",
+   "state": "as copied"
+  },
+  "fdd_agentic/workbook/digest.py": {
+   "blob": "3de7e00ff49763ea2ea7fbad22125a5c7a2593e8",
+   "copied_sha256": "c2af722b1e599803b47238b6bd61c97ce5041379a5e4662e75901d278e06c61e",
+   "from": "fdd_utils/workbook/digest.py",
+   "sha256": "c2af722b1e599803b47238b6bd61c97ce5041379a5e4662e75901d278e06c61e",
+   "state": "as copied"
+  },
+  "fdd_agentic/workbook/entity.py": {
+   "blob": "fb0cfabfa34365540dc7b7e7d3004b3b20aaec81",
+   "copied_sha256": "e9bb5da0eb5a5ab67882bf993a95774b98b4f3f1a05bea1a3b754b84b11b8329",
+   "from": "fdd_utils/workbook/entity.py",
+   "sha256": "e9bb5da0eb5a5ab67882bf993a95774b98b4f3f1a05bea1a3b754b84b11b8329",
+   "state": "as copied"
+  },
+  "fdd_agentic/workbook/flow.py": {
+   "blob": "d5c2fb0166771249f6ed7027b7228efe1065f70c",
+   "copied_sha256": "09b13e42ab0048e68a802caf8191780132d1991301d884edab7e6e5ebd092c24",
+   "from": "fdd_utils/workbook/flow.py",
+   "sha256": "09b13e42ab0048e68a802caf8191780132d1991301d884edab7e6e5ebd092c24",
+   "state": "as copied"
+  },
+  "fdd_agentic/workbook/image_support.py": {
+   "blob": "16b7c6a8bfba658af4d9e31834cd0a4226266f2a",
+   "copied_sha256": "a622d4e3ea13ccf01fcfdef47731aae8253a906109f728f3e92d5ecb2ba8a538",
+   "from": "fdd_utils/workbook/image_support.py",
+   "sha256": "a622d4e3ea13ccf01fcfdef47731aae8253a906109f728f3e92d5ecb2ba8a538",
+   "state": "as copied"
+  },
+  "fdd_agentic/workbook/inspector.py": {
+   "blob": "db798fb843dbabe93b821c2f1b541bdbc95501dd",
+   "copied_sha256": "eef1a1f86d8abc8bd38b35a315a13b07acfa9b67b8969f97c083aee9fa7b195d",
+   "from": "fdd_utils/workbook/inspector.py",
+   "sha256": "851c2d96272b8d710f82ff7ae6b4be3c744c4ed367b4d4b290f696187a653a31",
+   "state": "changed here",
+   "why": "the caches of a workbook's frames and profile are keyed by the file's modification time and size as well as its path: a databook saved again at the same path was read as a mix of the old and the new"
+  },
+  "fdd_agentic/workbook/mapping.py": {
+   "blob": "23123a17af07df261cd0313b8ec7ec4628eb6055",
+   "copied_sha256": "88404b67ad9701dd25c1c46cac3a330471122abc3940bb9062cbfa1d8964f841",
+   "from": "fdd_utils/workbook/mapping.py",
+   "sha256": "88404b67ad9701dd25c1c46cac3a330471122abc3940bb9062cbfa1d8964f841",
+   "state": "as copied"
+  },
+  "fdd_agentic/workbook/preflight.py": {
+   "blob": "42063dbb28611a015f7fcde6b7ca446bc8fd7259",
+   "copied_sha256": "31333c0a70e3f5d14b3ce91629e571e097b2f5322d6ddb8034a2b4c0172153a1",
+   "from": "fdd_utils/workbook/preflight.py",
+   "sha256": "31333c0a70e3f5d14b3ce91629e571e097b2f5322d6ddb8034a2b4c0172153a1",
+   "state": "as copied"
+  },
+  "fdd_agentic/workbook/reconcile.py": {
+   "blob": "464be1287885525e5977c925644485f94acfb13a",
+   "copied_sha256": "6eede7bb54cd24001ad9463837d9fdd49aeafcbdf515a6e980f840d6c81731c7",
+   "from": "fdd_utils/workbook/reconcile.py",
+   "sha256": "7a99eb9e85838c6279faef2542d39f4dbaad16c638a60bc36c3f949749592d96",
+   "state": "changed here",
+   "why": "the default mappings file is the package's own, not a path relative to the launch folder"
+  },
+  "fdd_agentic/workbook/remarks.py": {
+   "blob": "4baa765c29a7fc8396dea5ca7f4626cc1afe6c98",
+   "copied_sha256": "d1dbe1862def863661317b469323d0c889401a82e9fa1eeb199c3930dca0119f",
+   "from": "fdd_utils/workbook/remarks.py",
+   "sha256": "d1dbe1862def863661317b469323d0c889401a82e9fa1eeb199c3930dca0119f",
+   "state": "as copied"
+  },
+  "fdd_agentic/workbook/resolver.py": {
+   "blob": "5fb14f214229410e63375942617f3943735d27c9",
+   "copied_sha256": "29e1c418e35798690dd3f436447e3c2167c7c32a643f6897d139e7638ecdf55e",
+   "from": "fdd_utils/workbook/resolver.py",
+   "sha256": "29e1c418e35798690dd3f436447e3c2167c7c32a643f6897d139e7638ecdf55e",
+   "state": "as copied"
+  },
+  "fdd_agentic/workbook/schedules.py": {
+   "blob": "0ad39ce0d1dffc70709134c37f8e0a04d4fabec3",
+   "copied_sha256": "c983408f2a67e05ae3f8507e1a2925d6bf74dc0e18c21aa53ee0b0e79201818c",
+   "from": "fdd_utils/workbook/schedules.py",
+   "sha256": "031a85501c7864dbf7d5db992f46a36c266b0cc9c77a120df349d72f25b8a6d4",
+   "state": "changed here",
+   "why": "the style and indent indexes use the same file-keyed cache as inspector.py"
+  },
+  "fdd_agentic/workbook/selection.py": {
+   "blob": "9bcb598891613243a2bd6e0404f036e28e835205",
+   "copied_sha256": "cef061bf76d0d2d430f086d4d0c487d1331dcd5a4b7ea4c07a800424379c613a",
+   "from": "fdd_utils/workbook/selection.py",
+   "sha256": "cef061bf76d0d2d430f086d4d0c487d1331dcd5a4b7ea4c07a800424379c613a",
+   "state": "as copied"
+  },
+  "fdd_agentic/workbook/statements.py": {
+   "blob": "c10d85f609042bd68762439c6c245137be507582",
+   "copied_sha256": "02365dc0f9bd111eadc9fc8eaadccc4b671af0ee8ed517daba2ae9f451ef54b3",
+   "from": "fdd_utils/workbook/statements.py",
+   "sha256": "02365dc0f9bd111eadc9fc8eaadccc4b671af0ee8ed517daba2ae9f451ef54b3",
+   "state": "as copied"
+  },
+  "fdd_agentic/workbook/supporting.py": {
+   "blob": "41427b343cd3b4b5579fe48da9ce2d938918fd9d",
+   "copied_sha256": "ae240697fbfbbe923cb64a23cc3e803153944a04d777db7c5b1784a7e28d0a0b",
+   "from": "fdd_utils/workbook/supporting.py",
+   "sha256": "ae240697fbfbbe923cb64a23cc3e803153944a04d777db7c5b1784a7e28d0a0b",
+   "state": "as copied"
+  },
+  "fdd_agentic/workbook/text_export.py": {
+   "blob": "2004c0c492c541918c914b1f2368ef4399dc5870",
+   "copied_sha256": "5f905d0deafbfcf1566c48f64f6475bfbf932a74a0f939e127ccc49d6167cbaf",
+   "from": "fdd_utils/workbook/text_export.py",
+   "sha256": "5f905d0deafbfcf1566c48f64f6475bfbf932a74a0f939e127ccc49d6167cbaf",
+   "state": "as copied"
+  },
+  "fdd_agentic/workbook/visibility.py": {
+   "blob": "a4440f5df44212e16c1942def5d751f65f30f1b3",
+   "copied_sha256": "ccb21a6f980d0970942f19bc10e45d82959283f45b15956789f5ca26a635d7b7",
+   "from": "fdd_utils/workbook/visibility.py",
+   "sha256": "ccb21a6f980d0970942f19bc10e45d82959283f45b15956789f5ca26a635d7b7",
+   "state": "as copied"
+  }
+ },
+ "counts": {
+  "as_copied": 40,
+  "changed_here": 22,
+  "copied": 62,
+  "derived": 2,
+  "dropped": 5,
+  "written_here": 41
+ },
+ "derived": {
+  "fdd_agentic/ai/figures.py": {
+   "from": "fdd_utils/ai/claims.py",
+   "how": "dev/treeshake.py kept the derived figures (movement, share, sum, difference, annualised flow, ratio) and how a period, an amount and a percentage are read from prose; the part that guessed which figure, period, subject and cause a free sentence meant was left behind, because a sentence here names its figures by handle",
+   "sha256": "213c77f220f5a098403000d9b767d6df9f391eccc86e76c3a2b487e292a197fa"
+  },
+  "fdd_agentic/sources/survey.py": {
+   "from": "fdd_utils/agent/graph.py",
+   "how": "the inventory of the Financials' lines and their support was kept; Python's own search for every line with no tab, and the second model that supervised it, were left behind",
+   "sha256": "77ff2efb158ed0dc7f3dd223570662e1735dffe194620728e3873269aadeac42"
+  }
+ },
+ "dropped": {
+  "dev/v1_make_demo_databook.py": {
+   "from": "make_demo_databook.py",
+   "why": "read once as a reference; demo/databook.py was written here"
+  },
+  "fdd_agentic/ui/bottom.py": {
+   "from": "fdd_utils/ui/bottom.py",
+   "why": "the page's lower half is ui/page.py, written for the report session"
+  },
+  "fdd_agentic/ui/processed.py": {
+   "from": "fdd_utils/ui/processed.py",
+   "why": "its tables are drawn by ui/page.py from ui/views.py"
+  },
+  "fdd_agentic/ui/sidebar.py": {
+   "from": "fdd_utils/ui/sidebar.py",
+   "why": "the controls are ui/page.py's, over product.py"
+  },
+  "fdd_agentic/ui/state.py": {
+   "from": "fdd_utils/ui/state.py",
+   "why": "what the page remembers is the saved report session"
+  }
+ },
+ "what": "Where every file of the package fdd_agentic came from. 'copied' files were taken from the first product (fdd_utils) at the base commit with the package renamed; 'derived' files were cut out of a first-product file; 'written_here' is this product's own code. sha256 is of the file with LF line endings. Nothing at runtime reads the first product.",
+ "written_here": [
+  "fdd_agentic/__init__.py",
+  "fdd_agentic/ai/__init__.py",
+  "fdd_agentic/cli.py",
+  "fdd_agentic/demo/__init__.py",
+  "fdd_agentic/demo/databook.py",
+  "fdd_agentic/errors.py",
+  "fdd_agentic/offline.py",
+  "fdd_agentic/paths.py",
+  "fdd_agentic/playbooks/account_commentary.md",
+  "fdd_agentic/playbooks/bridge_pages.md",
+  "fdd_agentic/playbooks/executive_summary.md",
+  "fdd_agentic/playbooks/house_style.md",
+  "fdd_agentic/playbooks/layout.md",
+  "fdd_agentic/playbooks/research.md",
+  "fdd_agentic/pptx/demo_template.py",
+  "fdd_agentic/product.py",
+  "fdd_agentic/report/__init__.py",
+  "fdd_agentic/report/checks.py",
+  "fdd_agentic/report/evidence.py",
+  "fdd_agentic/report/handles.py",
+  "fdd_agentic/report/render.py",
+  "fdd_agentic/report/session.py",
+  "fdd_agentic/report/state.py",
+  "fdd_agentic/review.py",
+  "fdd_agentic/runtime/__init__.py",
+  "fdd_agentic/runtime/brief.py",
+  "fdd_agentic/runtime/budget.py",
+  "fdd_agentic/runtime/context.py",
+  "fdd_agentic/runtime/loop.py",
+  "fdd_agentic/runtime/provider.py",
+  "fdd_agentic/runtime/registry.py",
+  "fdd_agentic/runtime/scripted.py",
+  "fdd_agentic/sources/__init__.py",
+  "fdd_agentic/tools/__init__.py",
+  "fdd_agentic/tools/finish.py",
+  "fdd_agentic/tools/report.py",
+  "fdd_agentic/tools/workbook.py",
+  "fdd_agentic/ui/__init__.py",
+  "fdd_agentic/ui/page.py",
+  "fdd_agentic/ui/runner.py",
+  "fdd_agentic/version.py"
+ ]
+}

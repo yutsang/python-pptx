@@ -1,0 +1,285 @@
+"""The runtime in small: how a reply is read, how a call is checked, what the model is shown of a long session, what a figure prints as,
+and what stops a provider from being reached offline. Each of these is one part; the behaviour tests run them together."""
+from __future__ import annotations
+
+import contextlib
+import io
+import os
+import unittest
+
+from tests.support import OfflineCase, call, say
+
+from fdd_agentic import offline, product
+from fdd_agentic.report import handles as H
+from fdd_agentic.runtime import context as C
+from fdd_agentic.runtime.budget import Budget
+from fdd_agentic.runtime.provider import parse_json_reply
+from fdd_agentic.runtime.registry import obj, validate
+from fdd_agentic.runtime.scripted import DemoAnalyst
+from fdd_agentic.tools import build_registry
+
+
+class ReadingAReply(unittest.TestCase):
+    def test_a_json_action_object_is_found_inside_what_a_model_wraps_it_in(self):
+        text = 'Sure:\n```json\n{"say": "a {brace} in text", "calls": [{"tool": "read_cells", "args": {"sheet": "AR", "cells": "A1:B2"}}]}\n```\nthanks'
+        self.assertEqual(parse_json_reply(text), ("a {brace} in text", [{"tool": "read_cells", "args": {"sheet": "AR", "cells": "A1:B2"}}], ""))
+        self.assertEqual(parse_json_reply('{"say": "nothing to call"}'), ("nothing to call", [], ""))
+
+    def test_what_is_not_an_action_object_is_said_to_be_unreadable(self):
+        for text in ("I will now read the report.", "[1, 2]", '{"say": "cut", "calls": [{"tool": "write_section", "args": {"section": "Cash"'):
+            _say, calls, error = parse_json_reply(text)
+            self.assertEqual(calls, [])
+            self.assertIn("no JSON object", error)
+        self.assertEqual(parse_json_reply('{"say": "x", "calls": "read_report"}')[2], "`calls` is not a list")
+        _say, calls, error = parse_json_reply('{"say": "x", "calls": [{"tool": "read_cells", "args": "A1"}]}')
+        self.assertEqual((error, calls[0]["tool"], calls[0]["raw"]), ("", "read_cells", "A1"))
+        self.assertIn("not JSON", calls[0]["error"])
+
+
+class CheckingACall(unittest.TestCase):
+    schema = obj({"sheet": {"type": "string"}, "row": {"type": "integer"}, "total": {"type": "boolean"}, "refs": {"type": "array", "items": {"type": "string"}},
+                  "kind": {"type": "string", "enum": ["sum", "share"]}}, ["sheet"])
+
+    def test_a_value_of_the_wrong_json_type_is_read_as_what_was_meant(self):
+        self.assertEqual(validate(self.schema, {"sheet": "AR", "row": "7", "total": "true", "refs": "F1"}),
+                         ({"sheet": "AR", "row": 7, "total": True, "refs": ["F1"]}, ""))
+        self.assertEqual(validate(self.schema, {"sheet": "AR", "row": 7.0})[0]["row"], 7)
+
+    def test_what_cannot_be_read_is_refused_with_what_the_tool_takes(self):
+        self.assertEqual(validate(self.schema, {"row": 3})[1], "missing argument(s): sheet")
+        self.assertEqual(validate(self.schema, {"sheet": "AR", "colour": "red"})[1], "unknown argument(s) colour; this takes: sheet, row, total, refs, kind")
+        self.assertEqual(validate(self.schema, {"sheet": "AR", "row": "seven"})[1], "row must be a whole number")
+        self.assertEqual(validate(self.schema, {"sheet": "AR", "row": 7.5})[1], "row must be a whole number")
+        self.assertEqual(validate(self.schema, {"sheet": "AR", "kind": "mean"})[1], "kind must be one of sum, share")
+
+    def test_every_tool_has_a_description_and_a_closed_schema(self):
+        registry = build_registry()
+        self.assertEqual(len(registry.names()), 17)
+        for schema in registry.schemas(None):
+            function = schema["function"]
+            self.assertGreater(len(function["description"]), 40, function["name"])
+            self.assertEqual(function["parameters"]["type"], "object", function["name"])
+            self.assertIs(function["parameters"].get("additionalProperties"), False, function["name"])
+
+
+class WhatAFigurePrints(unittest.TestCase):
+    def test_house_amounts_in_english_and_chinese(self):
+        table = [(1_520_000_000, "CNY1.52 billion", "15.20亿元"), (157_000_000, "CNY157.0 million", "1.57亿元"), (26_240_000, "CNY26.24 million", "2,624.0万元"),
+                 (4_490_000, "CNY4.49 million", "449.0万元"), (999_500, "CNY1.00 million", "100.0万元"), (598_000, "CNY598k", "59.8万元"), (950, "CNY950", "950元")]
+        for yuan, english, chinese in table:
+            self.assertEqual((H.english_amount(yuan), H.chinese_amount(yuan)), (english, chinese), yuan)
+        self.assertEqual((H.money(-1_260_000, False), H.money(-1_260_000, True)), ("negative CNY1.26 million", "负126.0万元"))
+        self.assertEqual(H.money(-1_260_000, False, signed=False), "CNY1.26 million")
+
+    def test_a_period_is_worded_by_what_the_figure_is(self):
+        self.assertEqual(H.period_label("2024-09-30", flow=False, chinese=False), "30 September 2024")
+        self.assertEqual(H.period_label("2024-09-30", flow=True, chinese=False, months=9), "the 9 months ended 30 September 2024")
+        self.assertEqual(H.period_label("2023-12-31", flow=True, chinese=False, months=12), "FY2023")
+        self.assertEqual(H.period_label("2024-09-30", flow=True, chinese=True, months=9), "2024年1-9月")
+        self.assertEqual(H.period_label("2023-12-31", flow=True, chinese=True, months=12), "2023年度")
+
+    def test_a_handle_is_a_ref_with_forms_and_anything_else_is_named(self):
+        found = H.parse("A {{F3}}, {{ AR:F11 | abs }}, {{D2|up,pct}}, {{D2|up|pct}}, {{bad ref}} and {{F3|loud}}.")
+        self.assertEqual([(h.account, h.ref, h.forms) for h in found[:4]], [("", "F3", []), ("AR", "F11", ["abs"]), ("", "D2", ["up", "pct"]), ("", "D2", ["up", "pct"])])
+        self.assertIn("is not a ref", found[4].problem)
+        self.assertIn("unknown form 'loud'", found[5].problem)
+
+    def test_a_movement_prints_its_own_direction_and_refuses_the_other(self):
+        rise = {"cite": "Cash:D1", "kind": "movement", "dkind": "movement", "value": 90_000.0, "pct": 0.0267, "measure": "money", "formula": "3,460 - 3,370", "raw": "{{D1}}"}
+        self.assertEqual(H.render_one(rise, [], False), "an increase of CNY90k")
+        self.assertEqual(H.render_one(rise, ["up"], False), "CNY90k")
+        self.assertEqual(H.render_one(rise, ["pct"], True), "增长2.7%")
+        with self.assertRaises(H.RenderError) as refused:
+            H.render_one(rise, ["down"], False)
+        self.assertEqual(refused.exception.code, "WRONG_DIRECTION")
+        with self.assertRaises(H.RenderError) as refused:
+            H.render_one({**rise, "pct": 14.2}, ["pct"], False)
+        self.assertEqual(refused.exception.code, "NO_PERCENT")                 # over 1,000% on a small base says nothing: the two amounts do
+
+
+class WhatTheReportMaySpend(unittest.TestCase):
+    def test_a_budget_stops_on_calls_tokens_or_time_and_warns_once(self):
+        budget = Budget(model_calls=10, tokens=1000, minutes=60)
+        self.assertEqual(budget.exhausted(), "")
+        for _ in range(8):
+            budget.spend({"prompt_tokens": 10, "completion_tokens": 5})
+        self.assertIn("about 2 model calls", budget.nearly_out())
+        self.assertEqual(budget.nearly_out(), "")                              # said once
+        budget.spend({"prompt_tokens": 900, "completion_tokens": 0})
+        self.assertIn("1,000 tokens are used", budget.exhausted())
+        self.assertEqual({k: budget.to_dict()[k] for k in ("calls", "prompt_tokens", "completion_tokens", "max_calls")},
+                         {"calls": 9, "prompt_tokens": 980, "completion_tokens": 40, "max_calls": 10})
+        self.assertIn("10 model calls are used", Budget(model_calls=10, spent={"calls": 10}).exhausted())
+        self.assertIn("minutes are used", Budget(minutes=1, spent={"seconds": 61}).exhausted())
+
+    def test_the_defaults_are_room_for_a_whole_report_and_config_sets_its_own(self):
+        self.assertEqual((Budget().max_calls, Budget().max_tokens, Budget().max_seconds), (200, 4_000_000, 3600.0))
+        own = Budget.from_config({"agent": {"budget": {"model_calls": 40, "minutes": 15}}})
+        self.assertEqual((own.max_calls, own.max_tokens, own.max_seconds), (40, 4_000_000, 900.0))
+
+
+class ALongSession(OfflineCase):
+    def test_old_results_leave_the_models_view_and_what_they_showed_stays_citable(self):
+        s = self.session()
+        self.assertEqual(self.run_agent(s, DemoAnalyst())["status"], "submitted")
+        whole = C.size(s.conversation)
+        results = [e for e in s.conversation if e.get("role") == "tool"]
+        self.assertGreater(len(results), 20)
+        dropped = C.compact(s.conversation, s, limit=int(whole * 0.5))
+        self.assertGreater(dropped, 0)
+        self.assertLess(C.size(s.conversation), whole)
+        kept = [e for e in s.conversation if e.get("role") == "tool" and not e.get("compacted")]
+        self.assertGreaterEqual(len(kept), C.KEEP_RECENT)
+        gone = next(e for e in s.conversation if e.get("compacted"))
+        self.assertIn("Call it again if you need what it said", gone["result"]["dropped_from_view"])
+        digest = s.conversation[-1]
+        self.assertTrue(digest.get("digest"))
+        self.assertIn("SESSION STATE", digest["text"])
+        self.assertIn("Accounts whose evidence you have read", digest["text"])
+        self.assertEqual(s.conversation[0]["role"], "system")                  # the brief and the task are never dropped
+        self.assertTrue(s.conversation[1]["text"].startswith("REPORT TASK"))
+        # a ref shown before the compaction is still a ref the report may cite: the ledger remembers, not the conversation
+        cash = self.tool(s, "write_section", section="Cash", paragraphs=[{"text": "The balance stood at {{F11}}."}])
+        self.assertTrue(cash["ok"], cash)
+        # and every result is still on disk in full
+        self.assertEqual(len(self.events(s, "tool")), len(s.trace))
+
+    def test_a_run_that_outgrows_its_room_goes_on_and_ends_the_same(self):
+        small = self.session()
+        config = self.tmp / "config.yml"
+        config.write_text("agent:\n  context_tokens: 6000\n", encoding="utf-8")
+        os.environ["FDD_AGENTIC_CONFIG"] = str(config)
+        self.assertEqual(self.run_agent(small, DemoAnalyst())["status"], "submitted")
+        self.assertTrue(self.events(small, "context_compacted"))
+        self.assertTrue(all(sec.dealt_with() for sec in small.report.sections.values()))
+        self.assertEqual(product.export_report(small, str(self.tmp / "small.pptx"))["status"], "review_required")
+
+
+class ACutReply(OfflineCase):
+    def test_the_model_is_told_when_its_reply_stopped_at_the_output_limit(self):
+        state = {"turn": 0}
+
+        def policy(view, tools):
+            state["turn"] += 1
+            if state["turn"] == 1:
+                return {"say": "Writing three sections at once.", "cut": True,
+                        "calls": [{"tool": "write_section", "raw": '{"section": "Cash", "paragraphs": [{"text": "The balance sto'}]}
+            state["told"] = [e["text"] for e in view if e["role"] == "user"][-1]
+            return say("Handing over.", call("submit_report", leave_open=True, note="stopped by the test"))
+
+        s = self.session()
+        self.assertEqual(self.run_agent(s, policy)["status"], "submitted")
+        self.assertIn("cut off at the output limit", state["told"])
+        self.assertEqual(self.calls(s)[0]["code"], "BAD_CALL")
+        self.assertEqual(s.runs[-1]["cut_replies"], 1)
+
+
+class NoProviderOffline(OfflineCase):
+    def test_a_real_model_is_counted_and_refused_before_anything_is_sent(self):
+        config = self.tmp / "config.yml"
+        config.write_text('default:\n  ai_provider: "local"\nlocal:\n  api_base: "http://127.0.0.1:9/v1"\n  api_key: "not-needed"\n  chat_model: "test-model"\n',
+                          encoding="utf-8")
+        os.environ["FDD_AGENTIC_CONFIG"] = str(config)
+        self.assertEqual(product.default_model(), "local::default")
+        s = self.session()
+        try:
+            outcome = product.run_report(s, model="local::default")
+        except product.ProductError as exc:                                  # the provider's SDK is only needed for a real model
+            if "is not installed" not in str(exc):
+                raise
+            self.skipTest(str(exc)[:120])
+        self.assertEqual(outcome["status"], "offline")
+        self.assertIn("nothing was sent", outcome["why"])
+        self.assertEqual(offline.attempts(), 1)                               # the attempt is counted at the one place a provider is called
+        self.assertEqual(s.trace, [])
+        delivery = product.export_report(s, str(self.tmp / "offline.pptx"))
+        self.assertEqual(delivery["status"], "blocked")                       # nothing was written, and the delivery says the run did not finish
+        self.assertIn("RUN_INCOMPLETE", self.codes(delivery["delivery"]["findings"]))
+        offline.reset()                                                       # this test's own attempt, made on purpose
+
+    def test_the_first_trial_is_the_demo_command_with_a_model_and_offline_it_sends_nothing(self):
+        """`demo --model KEY` is the paid trial on the synthetic databook (docs/ACCEPTANCE.md, E). With the offline switch on the same command
+        gets as far as the one place a provider is called, is refused there, and says what to read the run with."""
+        from fdd_agentic import cli
+        config = self.tmp / "config.yml"
+        config.write_text('default:\n  ai_provider: "local"\nlocal:\n  api_base: "http://127.0.0.1:9/v1"\n  api_key: "not-needed"\n  chat_model: "test-model"\n',
+                          encoding="utf-8")
+        os.environ["FDD_AGENTIC_CONFIG"] = str(config)
+        out, before = io.StringIO(), offline.totals()                         # the totals are the process's, whatever ran before this test
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = cli.main(["demo", "--model", "local::default", "--max-calls", "5", "--variant", "1", "--out", str(self.tmp / "out"), "--quiet"])
+        printed = out.getvalue()
+        if "is not installed" in printed:                                     # the provider's SDK is only needed for a real model
+            self.skipTest(printed.strip()[:120])
+        self.assertEqual(code, 2, printed)
+        for expected in ("model: local::default  (a paid run on a real model)", "run ended      offline", "delivery       blocked",
+                         f"provider requests this process: {before['attempted'] + 1} attempted, {before['sent']} sent", "python fdd_agent.py review "):
+            self.assertIn(expected, printed)
+        self.assertEqual((offline.attempts(), offline.totals()["sent"]), (1, before["sent"]))
+        self.assertTrue((self.tmp / "out" / "demo-databook-v1.xlsx").exists())                  # the other synthetic databook, as asked
+        self.assertEqual([p.name.split("_", 1)[1] for p in (self.tmp / "out").glob("trial-*.pptx")], ["DRAFT-BLOCKED.pptx"])
+        offline.reset()                                                       # this test's own attempt, made on purpose
+
+    def test_a_machine_without_the_providers_sdk_still_works_offline_and_says_what_to_install(self):
+        """The first product could not start on a machine that lacked httpx. Here only a run on a real model needs the SDK."""
+        import importlib.abc
+        import sys
+
+        class Absent(importlib.abc.MetaPathFinder):
+            def find_spec(self, fullname, path=None, target=None):
+                if fullname.split(".")[0] in ("openai", "httpx"):
+                    raise ModuleNotFoundError(f"No module named {fullname.split('.')[0]!r}", name=fullname.split(".")[0])
+                return None
+
+        held = {name: sys.modules.pop(name) for name in list(sys.modules) if name.split(".")[0] in ("openai", "httpx")}
+        finder = Absent()
+        sys.meta_path.insert(0, finder)
+        self.addCleanup(lambda: (sys.meta_path.remove(finder), sys.modules.update(held)))
+        config = self.tmp / "config.yml"
+        config.write_text('default:\n  ai_provider: "local"\nlocal:\n  api_base: "http://127.0.0.1:9/v1"\n  api_key: "not-needed"\n  chat_model: "test-model"\n',
+                          encoding="utf-8")
+        os.environ["FDD_AGENTIC_CONFIG"] = str(config)
+        s = self.session()
+        with self.assertRaises(product.ProductError) as refused:
+            product.run_report(s, model="local::default")
+        self.assertIn("is not installed", str(refused.exception))
+        self.assertIn("pip install -r requirements.txt", str(refused.exception))
+        self.assertEqual((offline.attempts(), s.runs), (0, []))               # nothing was attempted and nothing was written
+        self.assertEqual(self.run_agent(s, DemoAnalyst())["status"], "submitted")              # the same session, written offline
+
+    def test_a_provider_the_page_does_not_list_is_reached_by_name_from_the_command_line(self):
+        """The page offers what the first product's page offers: workbench, dashscope and local. A machine whose only key is a deepseek (or
+        openai) block can still run a report from the command line, by naming it; the page's list is unchanged and nothing is chosen for it."""
+        config = self.tmp / "config.yml"
+        config.write_text('default:\n  ai_provider: "deepseek"\ndeepseek:\n  api_base: "http://127.0.0.1:9/v1"\n  api_key: "placeholder"\n  chat_model: "some-chat-model"\n',
+                          encoding="utf-8")
+        os.environ["FDD_AGENTIC_CONFIG"] = str(config)
+        self.assertNotIn("deepseek", [c["model_type"] for c in product.model_choices()])       # the page's list
+        by_name = {c["key"]: c for c in product.model_choices(command_line=True)}
+        self.assertEqual((by_name["deepseek::some-chat-model"]["ready"], by_name["deepseek::some-chat-model"]["listed"]), (True, False))
+        self.assertNotIn("openai", [c["model_type"] for c in by_name.values()])                # a block that is not filled in is not offered
+        self.assertEqual(product.default_model(), product.OFFLINE_DEMO)                        # and is never picked without being named
+        s = self.session()
+        try:
+            outcome = product.run_report(s, model="deepseek")                 # a bare provider name: its chat_model
+        except product.ProductError as exc:
+            if "is not installed" not in str(exc):
+                raise
+            self.skipTest(str(exc)[:120])
+        self.assertEqual((outcome["status"], offline.attempts()), ("offline", 1))
+        self.assertEqual(s.runs[-1]["model"], "deepseek:some-chat-model")
+        offline.reset()                                                       # this test's own attempt, made on purpose
+
+    def test_a_model_that_is_not_configured_is_refused_and_never_replaced_by_another(self):
+        s = self.session()
+        with self.assertRaises(product.ProductError) as refused:
+            product.run_report(s, model="local::default")                     # no config.yml here: the block has no api_base
+        self.assertIn("not configured", str(refused.exception))
+        self.assertIn("not sent to another model", str(refused.exception))
+        with self.assertRaises(product.ProductError):
+            product.run_report(s, model="some-other-provider::x")
+        self.assertEqual(s.runs, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

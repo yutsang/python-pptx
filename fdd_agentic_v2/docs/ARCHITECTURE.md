@@ -1,0 +1,188 @@
+# Architecture
+
+FDD Agent 2.0 is one agent loop over local tools. One model, chosen by the person, writes a whole report in one conversation. Python holds
+the workbook's figures, the evidence behind every sentence, the template and the delivery decision. The design follows the Hermes Agent
+pattern (a single loop, a tool registry, a persistent session, context management) with tools written for a databook and a deck. No agent
+framework, second model or outside service is used.
+
+## The shape
+
+```
+ page (ui/page.py)        command line (cli.py)
+          \                  /
+           product.py                    start_report, run_report, export_report, open_report, cancel, add_remark ...
+               |
+   runtime/loop.py  run_agent            the only place a model's decision becomes an action
+      |                    |
+ runtime/provider.py   runtime/registry.py
+ one model, native     checks a call, runs the tool, records it
+ calls or JSON             |
+      |                 tools/           17 tools: workbook, evidence, report, template, hand-over
+ ai/client.py              |
+ the one SDK call      report/session.py ReportSession: source, evidence ledger, report, conversation, trace
+ (counted, and             |
+ refused offline)      report/render.py  trial deck, measurement, marks, delivery decision, export
+                           |
+                       pptx/  workbook/  sources/  ai/      the copied deterministic layers
+```
+
+The page and the command line call the same functions of `product.py`. There is one runner. A native tool call and a JSON action object are
+read into the same `Turn` and go through the same registry, permissions, session and loop.
+
+## Who decides what
+
+| The agent decides | Python holds |
+|---|---|
+| what to read, in what order, how far to look | reading the workbook: visible sheets only, the entity's own figures |
+| how an unfamiliar tab or header is to be read (`propose_mapping`, `pin_evidence`) | whether that reading ties to the Financials; a reading that does not tie is not kept |
+| what is material, what gets a line and what gets none (`leave_section`) | the Financials as the authority for an account's total |
+| which figures a sentence uses, and the words around them | printing every figure from its evidence, with its unit, scale and period |
+| the cause it gives, and whether that is the databook's or its own reading | that a cause names a source or is printed as an inference |
+| going back to a section it wrote when something later changes it | which refs are still valid after the workbook was read again |
+| the summary, the QoE and NAV bands and item reasons | the bridge tables and their tie to the statements |
+| what to shorten, which table to show, when the pages work | measuring the trial deck; drawing on the template; the delivery status |
+| when to hand over, and what it leaves open | the budget, the stop button, the session on disk |
+
+Python does not choose the next tool, force a lookup, require a sentence about a given line, or rewrite a paragraph.
+
+## The loop
+
+`run_agent` starts a conversation with a short brief (`runtime/brief.py`) and the task (workbook, entity, language, the sections, the
+person's instructions and remarks, the budget). The brief names no account, no threshold and no order of work. Guidance of that kind is in
+`playbooks/`, which the agent reads when it wants to (`read_playbook`).
+
+Each turn: the model's reply is read, its tool calls are run by the registry in order, each result goes back into the conversation, and the
+session is saved. The run ends with one of these statuses.
+
+| Status | Meaning |
+|---|---|
+| `submitted` | the agent handed the report over (`submit_report` accepted) |
+| `budget` | model calls, tokens or minutes ran out; the report is saved as it stands |
+| `cancelled` | a person pressed Stop; the call in flight finishes, later calls of the turn are answered `NOT_RUN` |
+| `provider_error` | the provider failed after its retries |
+| `offline` | a provider was attempted while the offline switch was on; nothing was sent |
+| `format` | more than three replies in a row could not be read |
+| `idle` | the model stopped calling tools without handing over |
+| `no_progress` | six turns in a row brought nothing new |
+
+Every status leaves a session that can be opened, exported or continued. A run that did not end `submitted` gives a deck marked
+`RUN_INCOMPLETE`.
+
+**Protocol.** `auto` asks for native tool calling. If the gateway refuses the `tools` parameter on the report's first request, the provider
+goes on with the JSON action protocol (`{"say": ..., "calls": [{"tool": ..., "args": {...}}]}`) and records that it did. A reply that
+cannot be read is answered with what was wrong. A reply cut at the output limit (`finish_reason: length`) is told so.
+
+**Context.** The whole conversation is on disk. What the model is sent is bounded (`agent.context_tokens`, 60,000 by default): past it the
+oldest tool results are replaced by a line saying what they were, and Python adds a digest of the session's state. Refs the model was shown
+stay citable, because that is recorded in the ledger and not in the conversation.
+
+**Budget.** `agent.budget`: 200 model calls, 4,000,000 tokens, 60 minutes. A guard against a run that does not end. It is not a plan of the
+work, and nothing is rationed per account.
+
+## Evidence, and how a sentence is held to it
+
+Every figure and note has a ref, per account: `F#` a fact of the evidence contract, `D#` a figure Python derived, `N#` a note or remark,
+`C#` something `compute` worked out, `X#` cells the agent pinned. QoE and NAV are accounts of their own (`__QoE__`, `__NAV__`).
+
+A paragraph does not contain amounts. It contains handles, and Python prints them:
+
+```
+The balance stood at {{F3}} as at {{F3|period}}, {{C1|down}} from {{F1}}.
+```
+
+`write_section` prints the handles, checks every paragraph and answers with the printed text and its marks. If one paragraph is refused,
+nothing is written and the answer says why, paragraph by paragraph.
+
+| Refused | Why |
+|---|---|
+| `BAD_HANDLE`, `BAD_REF`, `NO_SUCH_REF`, `UNKNOWN_ACCOUNT` | the handle cannot be read, or names nothing |
+| `NOT_READ` | the ref was never shown to the model in this session |
+| `STALE_REF`, `SOURCE_CHANGED` | the workbook was read again and the ref is not what it was |
+| `NOT_THE_FINANCIALS_FIGURE` | an account's total is stated from a figure that is not the Financials' |
+| `WRONG_DIRECTION` | "up" on a movement that went down |
+| `PERIOD_MISMATCH` | the period typed beside a figure is not the figure's |
+| `UNTRACED_FIGURE` | an amount typed by hand that no cited evidence holds |
+| `TEXT_NOT_A_FIGURE`, `NOT_COMPUTABLE` | a note cited as an amount; arithmetic the inputs do not allow |
+| `REASON_STATUS_REQUIRED`, `REASON_WITHOUT_SOURCE`, `NOT_A_REASON_SOURCE`, `BAD_REASON` | a cause with no status, no source, or a figure offered as its proof |
+
+A paragraph that is written can still carry a mark for a person, coloured in the deck.
+
+| Mark | Colour | Meaning |
+|---|---|---|
+| `ACCOUNT_NOT_TIED`, `DETAIL_NOT_TIED`, `PIN_DOES_NOT_TIE` | orange | the figure is real, and it does not tie to what it should |
+| `FIGURE_AS_READ`, `PIN_UNIT_NOTE` | orange | pinned cells whose unit or period nothing confirmed |
+| `UNTRACED_DATE`, `UNTRACED_NUMBER`, `TYPED_SIGN` | orange | a date, a count or a sign typed by hand |
+| `TYPED_BY_PERSON`, with `UNTRACED_FIGURE` | orange on the figure | a person typed the paragraph: it is kept as typed, and an amount in it that no evidence holds is marked |
+| `REASON_INFERRED` | blue | the cause is the agent's reading of the figures |
+| a paragraph that no longer holds after the workbook changed | red | blocks delivery |
+
+Pinning has its own refusals: `UNIT_UNKNOWN`, `PERIOD_CONFLICT`, `OTHER_ENTITY`, `FINANCIALS_SHEET`, `HIDDEN_SHEET`, `NOT_A_FIGURE`,
+`EMPTY_RANGE`. A pin that ties to a ref is confirmed by that tie. One that ties to nothing can be cited and is printed with `FIGURE_AS_READ`.
+
+What Python cannot check is stated in `LIMITS.md`: that a cited remark really says what the sentence claims, and that the words around a
+handle describe the figure's own line.
+
+## The delivery decision
+
+`report/render.py decide()` reads the report and gives `ready`, `review_required` or `blocked`. The agent's `submit_report` does not set the
+status. The findings come from the selection and the Financials tie-out, the report check (a section not dealt with, an open item, a
+person's flag, stale evidence, marks nobody accepted), the layout (`LAYOUT_OVERFLOW`, `LAYOUT_OVERLAP`, `LAYOUT_NOT_PREVIEWED`,
+`MARK_NOT_SHOWN`, `BRIDGE_ITEM_WITHOUT_REASON`, `BRIDGE_COMMENTARY_TRIMMED`) and the run itself (`RUN_INCOMPLETE`, `WORKBOOK_CHANGED`,
+`OFFLINE_DEMO_MODEL`, `STAND_IN_TEMPLATE`, `WRITTEN_BY_HAND`, `NO_COMMENTARY`).
+
+A deck that is not `ready` is named `_REVIEW` or `_DRAFT-BLOCKED`. Beside every deck: `.delivery.json` (the status and every finding) and
+`.lineage.json` (each paragraph with the refs it cites and where each ref sits in the workbook). A mark a person accepted on the page stays
+in the lineage and is no longer coloured.
+
+## Template and layout
+
+`read_template` gives the pages of the template, the commentary slots of each with the lines and characters they hold in the report's
+language, and how accounts flow through them. `preview_report` renders a trial deck with the same renderer the export uses and measures it
+with the product's inspector: how full each slot is, which accounts start or continue in it, which breakdown tables were drawn, and every
+overflow with the accounts in that slot and what each holds there. The agent then shortens, hides a table, or leaves less in the statement,
+and previews again.
+
+The renderer is the first product's, copied: the company template and its masters, native editable tables, the packing of accounts into
+slots and continuation pages, the summary band, the QoE and NAV pages. Six rewrites that used to repair a model's typed figures after the
+fact are not applied here, because a paragraph is checked as printed and nothing may change it afterwards.
+
+The measurement uses the renderer's own font metrics. Only real PowerPoint knows where the lines break.
+
+## The session on disk
+
+`data/sessions/<id>/session.json` holds the source's identity and version, the report (sections, paragraphs, marks, remarks, open items),
+the evidence ledger's state (which refs were shown, computed and pinned), the conversation, the trace, the runs and the budget spent.
+`events.jsonl` beside it has every turn and every tool result in full. A session is saved after every turn.
+
+When the workbook on disk has changed, the next run or export reads it again, every ref is re-resolved, a paragraph whose figures moved is
+marked, and the delivery carries `WORKBOOK_CHANGED` until a whole-report run hands over again.
+
+Opening a session for reading and export calls no model. A partial rewrite (`continue --sections ...`, or the page's rewrite) lets the
+agent change only the sections named and their summary.
+
+## What was left with the first product
+
+The first product's `agent/` package had 38 modules. Six came here, the ones that read a workbook: `session`, `layout`, `tab_context`,
+`explore`, `state`, `investigate`, now under `sources/`. The inventory part of `graph.py` became `sources/survey.py`, and the arithmetic
+and number-reading part of `ai/claims.py` became `ai/figures.py`.
+
+Not brought along, because what they decided is now the agent's to decide through tools:
+
+- `book.py`, `workspace.py`: the order of the report, a fresh memory per account, the stages of a run.
+- `controller.py`: the prepared write, the must-address list, required refs, the repair rounds and the refusal of an account.
+- `knowledge.py`, `playbooks.py`, `editorial.py`, `lengths.py`: what must be said about which account, and how long.
+- `graph.py` (the search), `harness.py`, `inquiry.py`, `findings.py`, `dispatch.py`: Python's own search for every unexplained line and the second
+  model that supervised it.
+- `routing.py`: several models with roles. One model writes a report here.
+- `ai/claims.py` (the verifier of free sentences): the code that guessed which figure, period, subject and cause a sentence meant. A
+  sentence here names its figures.
+- `flag.py` and about forty `agent.*` keys. This product has three settings under `agent`: `budget`, `context_tokens`, `model_settings`.
+
+`docs/PROVENANCE.json` lists every file: 62 copied (40 untouched, 22 changed, each with its reason), 2 derived, 41 written here.
+
+## When a databook defeats the agent
+
+Look at what the run did first (`python fdd_agent.py review SESSION`, then `trace SESSION --full`). Then, in this order: a tool that reads better or answers more
+clearly; a clearer brief or playbook, for every databook; a hard check, only when a wrong figure could reach a reader. A rule for one
+databook, one account or one model's habit does not belong in this code, and a single run of one model is not a reason to move a decision
+back into Python.

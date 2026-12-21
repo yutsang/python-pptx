@@ -1,0 +1,444 @@
+"""ACCEPTANCE C: what cannot enter a report as a fact, and what still can.
+
+Every case is a call the model could make, sent through the registry as the loop sends it. A refusal is asserted by its code, and beside
+each refusal stands the call that should go through, so the suite fails both when something wrong is released and when everything is
+refused. Python holds every figure: the model points at a ref or at cells, and what is printed is what Python read there."""
+from __future__ import annotations
+
+import json
+import os
+import unittest
+
+from fdd_agentic import product
+from fdd_agentic.runtime.scripted import DemoAnalyst
+from fdd_agentic.tools import build_registry
+
+from tests import analysts as A
+from tests.support import BLUE, ORANGE, RED, OfflineCase, Script, deck_text, run_colours
+
+
+class Case(OfflineCase):
+    book_options: dict = {}
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.path = self.book(**self.book_options)
+        self.s = self.session(self.path)
+
+    def evidence(self, account: str) -> dict:
+        result = self.tool(self.s, "get_account_evidence", account=account)
+        self.assertTrue(result["ok"], result)
+        return result
+
+    def write(self, section: str, text: str, **more) -> dict:
+        return self.tool(self.s, "write_section", section=section, paragraphs=[{"text": text, **more}])
+
+    def printed(self, result: dict) -> str:
+        self.assertTrue(result.get("ok"), json.dumps(result, ensure_ascii=False)[:500])
+        return " ".join(p["prints"] for p in result["paragraphs"])
+
+    def marks(self, section: str, severity: str = "review") -> list:
+        return [m["code"] for p in self.s.report.sections[section].paragraphs for m in p.marks if m["severity"] == severity]
+
+
+class HardNumbers(Case):
+    """A printed figure is a ref Python resolved, of the account and the period the sentence says."""
+
+    def test_a_ref_that_was_never_shown_cannot_be_cited(self):
+        self.refused(self.write("AR", "The balance stood at {{F11}}."), "NOT_READ", inside=True)
+        self.assertEqual(self.s.report.sections["AR"].paragraphs, [])
+
+    def test_a_bare_ref_is_the_sections_own_account_not_the_same_ref_of_another(self):
+        cash = self.evidence("Cash")
+        first = cash["totals"][0]["ref"]
+        self.refused(self.write("AR", "The balance stood at {{%s}}." % first), "NOT_READ", inside=True)   # Cash's F1 was shown; AR's was not
+        receivables = self.evidence("AR")
+        self.assertEqual(receivables["totals"][0]["ref"], first)                                      # the same ref name in both accounts
+        text = self.printed(self.write("AR", "The balance stood at {{%s}} as at {{%s|period}}, against cash of {{Cash:%s}}." % (first, first, first)))
+        self.assertIn("CNY2.86 million as at 31 December 2022", text)
+        self.assertIn("cash of CNY4.80 million", text)
+
+    def test_an_amount_typed_without_a_handle_must_be_one_the_paragraph_cites(self):
+        cash = self.evidence("Cash")
+        ref = A.total_ref(cash)
+        self.refused(self.write("Cash", "The balance stood at CNY4.60 million as at {{%s|period}}." % ref), "UNTRACED_FIGURE", inside=True)
+        self.refused(self.write("Cash", "The balance stood at {{%s}}, of which CNY1.20 million was restricted." % ref), "UNTRACED_FIGURE", inside=True)
+        text = self.printed(self.write("Cash", "The balance stood at {{%s}} (CNY4.49 million) as at {{%s|period}}." % (ref, ref)))
+        self.assertIn("CNY4.49 million (CNY4.49 million)", text)
+
+    def test_a_percentage_is_computed_by_python_or_not_printed(self):
+        cash = self.evidence("Cash")
+        total, restricted = A.total_ref(cash), A.line_at(cash, "Restricted deposits")["ref"]
+        self.refused(self.write("Cash", "Restricted deposits were 25%% of the balance of {{%s}}." % total), "UNTRACED_FIGURE", inside=True)
+        share = self.tool(self.s, "compute", kind="share", refs=[restricted, total], account="Cash")
+        self.assertEqual(share["value"], "13.4%")                                                      # 600 / 4,490
+        text = self.printed(self.write("Cash", "Restricted deposits were {{%s}} of the balance of {{%s}}." % (share["ref"], total)))
+        self.assertIn("13.4% of the balance of CNY4.49 million", text)
+
+    def test_a_period_named_beside_a_figure_is_that_figures_period(self):
+        cash = self.evidence("Cash")
+        ref = A.total_ref(cash)
+        self.refused(self.write("Cash", "The balance stood at {{%s}} as at 31 December 2023." % ref), "PERIOD_MISMATCH", inside=True)
+        self.printed(self.write("Cash", "The balance stood at {{%s}} as at 30 September 2024." % ref))
+
+    def test_a_movement_is_stated_in_the_direction_it_went(self):
+        cash = self.evidence("Cash")
+        fall = next(d for d in cash["derived"] if d["value"] < 0)
+        self.refused(self.write("Cash", "The balance rose by {{%s|up}}." % fall["ref"]), "WRONG_DIRECTION", inside=True)
+        self.assertIn("fell by CNY1.26 million", self.printed(self.write("Cash", "The balance fell by {{%s|down}}." % fall["ref"])))
+        self.assertIn("a decrease of CNY1.26 million", self.printed(self.write("Cash", "The balance shows {{%s}}." % fall["ref"])))
+
+    def test_a_year_and_nine_months_are_not_compared(self):
+        cost = self.evidence("Cost")
+        blocked = next(d for d in cost["derived"] if d.get("cannot_be_stated"))
+        self.refused(self.write("Cost", "Costs changed by {{%s}}." % blocked["ref"]), "NOT_COMPUTABLE", inside=True)
+        year, part = cost["totals"][1]["ref"], cost["totals"][2]["ref"]
+        made = self.tool(self.s, "compute", kind="movement", refs=[year, part], account="Cost")
+        self.assertIn("not the same length", made["cannot_be_stated"])
+        self.refused(self.write("Cost", "Costs changed by {{%s}}." % made["ref"]), "NOT_COMPUTABLE", inside=True)
+        annual = self.tool(self.s, "compute", kind="annualized", refs=[part], account="Cost")
+        self.assertEqual(annual["value_yuan"], round(6055000.0 / 9 * 12, 2))
+        self.assertIn("CNY8.07 million", self.printed(self.write("Cost", "Annualised on a straight line, the nine months give {{%s}}." % annual["ref"])))
+
+    def test_a_note_is_words_and_cannot_be_printed_as_a_figure(self):
+        other = self.evidence("OR")
+        self.refused(self.write("OR", "The advance stood at {{%s}}." % other["notes"][0]["ref"]), "TEXT_NOT_A_FIGURE", inside=True)
+
+    def test_what_is_not_a_handle_is_refused_as_one(self):
+        cash = self.evidence("Cash")
+        ref = A.total_ref(cash)
+        self.refused(self.write("Cash", "The balance stood at {{%s|sideways}}." % ref), "BAD_HANDLE", inside=True)
+        self.refused(self.write("Cash", "The balance stood at {{%s." % ref), "BAD_HANDLE", inside=True)
+        self.refused(self.write("Cash", "The balance stood at {{4490}}."), "BAD_HANDLE", inside=True)
+
+    def test_nothing_is_written_when_one_paragraph_of_a_section_is_refused(self):
+        cash = self.evidence("Cash")
+        ref = A.total_ref(cash)
+        result = self.tool(self.s, "write_section", section="Cash", paragraphs=[
+            {"text": "The balance stood at {{%s}}." % ref}, {"text": "It was CNY9.99 million a year earlier."}])
+        self.refused(result, "UNTRACED_FIGURE", inside=True)
+        self.assertEqual([p["ok"] for p in result["error"]["detail"]["paragraphs"]], [True, False])
+        self.assertEqual(self.s.report.sections["Cash"].paragraphs, [])
+
+
+class FinancialsAuthority(OfflineCase):
+    """Where a tab and the Financials disagree, the report states the Financials."""
+
+    def test_the_tabs_own_total_cannot_stand_in_for_the_financials_figure(self):
+        s = self.session(self.book(edits={("Financials", "F7"): 3360.0}))           # the adjusted receivables of 2022: the tab still says 2,860
+        evidence = self.tool(s, "get_account_evidence", account="AR")
+        first = evidence["totals"][0]
+        self.assertEqual(evidence["periods"][0]["financials_tie"], "mismatch")
+        self.assertEqual((first["value"], first["tab_total"]["value"]), (3360.0, 2860.0))
+        tab = self.tool(s, "write_section", section="AR", paragraphs=[{"text": "The balance stood at {{%s}} as at {{%s|period}}." % ((first["tab_total"]["ref"],) * 2)}])
+        self.refused(tab, "NOT_THE_FINANCIALS_FIGURE", inside=True)
+        fin = self.tool(s, "write_section", section="AR", paragraphs=[{"text": "The balance stood at {{%s}} as at {{%s|period}}." % ((first["ref"],) * 2)}])
+        self.assertIn("CNY3.36 million", fin["paragraphs"][0]["prints"])
+
+    def test_an_account_that_does_not_tie_at_the_latest_date_is_not_reported_as_one_that_does(self):
+        s = self.session(self.book(edits={("Financials", "H7"): 3960.0}))           # the adjusted receivables of the latest date
+        self.assertNotIn("AR", s.report.sections)
+        self.refused(self.tool(s, "write_section", section="AR", paragraphs=[{"text": "Receivables were collected."}]), "UNKNOWN_SECTION")
+        evidence = self.tool(s, "get_account_evidence", account="AR")
+        ref = evidence["totals"][-1]["ref"]
+        band = self.tool(s, "write_section", section="summary:BS", paragraphs=[{"text": "Receivables stood at {{AR:%s}} as at {{AR:%s|period}}." % (ref, ref)}])
+        self.assertTrue(band["ok"], band)
+        self.assertIn("ACCOUNT_NOT_TIED", " ".join(band["paragraphs"][0].get("marks") or []))
+        delivery = product.export_report(s, str(self.tmp / "untied.pptx"))
+        self.assertNotEqual(delivery["status"], "ready")
+        self.assertIn("ACCOUNT_NOT_TIED", self.codes(delivery["delivery"]["findings"], "review"))
+
+
+class Reasons(Case):
+    """A cause is the databook's own words, cited, or the agent's inference, said to be one. A cell with a figure in it explains nothing."""
+
+    def test_a_cause_from_the_databook_cites_the_databooks_words(self):
+        other = self.evidence("OR")
+        line = A.line_at(other, "Related party receivables")["ref"]
+        note = next(n["ref"] for n in other["notes"] if "parent company" in n["text"])
+        text = "Related party receivables of {{%s}} are an interest-free advance to the parent company, repayable on demand." % line
+        self.refused(self.write("OR", text, reason={"status": "databook"}), "REASON_WITHOUT_SOURCE", inside=True)
+        self.refused(self.write("OR", text, reason={"status": "databook", "sources": [line]}), "NOT_A_REASON_SOURCE", inside=True)
+        self.refused(self.write("OR", text, reason={"status": "management said so", "sources": [note]}), "BAD_ARGS")   # not one of the three
+        self.refused(self.write("OR", text, reason={"status": "databook", "sources": ["N9"]}), "NO_SUCH_REF", inside=True)
+        self.printed(self.write("OR", text, reason={"status": "databook", "sources": [note]}))
+        self.assertEqual(self.marks("OR", "review") + self.marks("OR", "info"), [])
+
+    def test_an_inference_is_printed_as_an_inference(self):
+        cost = self.evidence("Cost")
+        now, then = A.line_at(cost, "Repairs and maintenance"), A.line_at(cost, "Repairs and maintenance", "2023-12-31")
+        text = "Repairs and maintenance of {{%s}} against {{%s}} a year earlier suggest work that does not recur every year." % (now["ref"], then["ref"])
+        self.printed(self.write("Cost", text, reason={"status": "inference", "sources": [now["ref"], then["ref"]]}))
+        self.assertEqual(self.marks("Cost", "info"), ["REASON_INFERRED"])
+        self.assertEqual(self.s.report.sections["Cost"].paragraphs[0].marks[0]["colour"], "inference")
+
+    def test_the_reason_of_a_bridge_item_says_where_it_comes_from(self):
+        page = self.evidence("QoE")
+        item = page["page_items"][0]["item"]
+        self.refused(self.tool(self.s, "write_section", section="QoE", paragraphs=[{"text": "A one-off cost of the transaction.", "role": "item", "item": item}]),
+                     "REASON_STATUS_REQUIRED", inside=True)
+        self.refused(self.tool(self.s, "write_section", section="QoE", paragraphs=[{"text": "A one-off.", "role": "item", "item": "Goodwill written off",
+                                                                                     "reason": {"status": "inference"}}]), "UNKNOWN_ITEM", inside=True)
+        self.refused(self.tool(self.s, "write_section", section="Cash", paragraphs=[{"text": "Cash was held at bank.", "role": "band"}]), "BAD_ROLE", inside=True)
+        written = self.tool(self.s, "write_section", section="QoE", paragraphs=[{"text": "Fees of advisers to the proposed transaction, which will not recur.",
+                                                                                 "role": "item", "item": item, "reason": {"status": "inference"}}])
+        self.assertTrue(written["ok"], written)
+
+
+class Sources(Case):
+    """What may become evidence: visible cells of this entity, in a unit and a period the workbook itself states or a tie confirms."""
+
+    book_options = {"other_entity": True}
+
+    def test_a_hidden_sheet_is_never_read(self):
+        self.refused(self.tool(self.s, "read_cells", sheet="Working (hidden)", cells="A1:B3"), "HIDDEN_SHEET")
+        self.refused(self.tool(self.s, "pin_evidence", sheet="Working (hidden)", cells="A1", what="text"), "HIDDEN_SHEET")
+        self.assertEqual(self.tool(self.s, "search_workbook", query="flood")["hits"], [])
+        book = self.tool(self.s, "book_map")
+        self.assertNotIn("Working (hidden)", [row["sheet"] for row in book["sheets"]])
+        self.assertTrue(book["hidden_sheets"].startswith("1 hidden sheet"))
+
+    def test_a_block_titled_for_another_entity_is_not_evidence_here(self):
+        self.refused(self.tool(self.s, "pin_evidence", sheet="Group deposits", cells="C9"), "OTHER_ENTITY")
+        own = self.tool(self.s, "pin_evidence", sheet="Group deposits", cells="C4")
+        self.assertEqual(own["value_yuan"], 3185000.0)
+
+    def test_the_financials_is_cited_through_the_accounts_not_pinned(self):
+        self.refused(self.tool(self.s, "pin_evidence", sheet="Financials", cells="C6"), "FINANCIALS_SHEET")
+
+    def test_the_model_points_and_python_reads(self):
+        self.refused(self.tool(self.s, "pin_evidence", sheet="AR", cells="O14", value=999), "BAD_ARGS")
+        self.evidence("Cost")
+        self.refused(self.tool(self.s, "compute", kind="sum", refs=["F15", "645"], account="Cost"), "NO_SUCH_REF")
+        pin = self.tool(self.s, "pin_evidence", sheet="AR", cells="O14")
+        self.assertEqual((pin["python_read"]["value_in_cells"], pin["value_yuan"]), (1260.0, 1260000.0))
+
+    def test_a_unit_is_stated_by_the_sheet_or_confirmed_by_a_tie(self):
+        payables = self.evidence("OP")
+        deposits = "OP:" + A.line_at(payables, "Tenant deposits")["ref"]
+        self.refused(self.tool(self.s, "pin_evidence", sheet="Lease schedule", cells="H10"), "UNIT_UNKNOWN")
+        wrong = self.tool(self.s, "pin_evidence", sheet="Lease schedule", cells="H10", unit="thousand", ties_to=deposits)
+        self.assertEqual(wrong["tie"]["status"], "mismatch")
+        right = self.tool(self.s, "pin_evidence", sheet="Lease schedule", cells="H10", unit="yuan", ties_to=deposits)
+        self.assertEqual((right["tie"]["status"], right["value_yuan"]), ("pass", 3185000.0))
+        self.assertNotIn("marked_for_review_when_cited", right)
+        self.printed(self.write("OP", "Deposits per the tenancy schedule were {{%s}}; a first reading gave {{%s}}." % (right["ref"], wrong["ref"])))
+        self.assertEqual(self.marks("OP"), ["PIN_DOES_NOT_TIE"])
+
+    def test_a_period_is_the_one_the_cells_own_header_or_title_states(self):
+        self.refused(self.tool(self.s, "pin_evidence", sheet="Cash", cells="E5", period="2023-12-31"), "PERIOD_CONFLICT")          # a stage column
+        self.refused(self.tool(self.s, "pin_evidence", sheet="AR", cells="O14", period="2023-12-31"), "PERIOD_CONFLICT")           # a date cell above
+        self.refused(self.tool(self.s, "pin_evidence", sheet="Capex plan", cells="C5", period="2024-09-30"), "PERIOD_CONFLICT")    # FY25 above
+        self.refused(self.tool(self.s, "pin_evidence", sheet="Lease schedule", cells="H10", unit="yuan", period="2023-12-31"), "PERIOD_CONFLICT")  # the title
+        dated = self.tool(self.s, "pin_evidence", sheet="AR", cells="O14")
+        self.assertEqual((dated["period"], dated["confirmed_by"]), ("2024-09-30", ["unit: the sheet's own", "period: the column's header"]))
+        budget = self.tool(self.s, "pin_evidence", sheet="Capex plan", cells="C5", period="2025-12-31")
+        self.assertEqual(budget["confirmed_by"], ["unit: the sheet's own", "period: the column's header"])
+
+    def test_the_same_amount_somewhere_else_is_not_the_reason_for_a_change(self):
+        cost = self.evidence("Cost")
+        now, then = A.line_at(cost, "Repairs and maintenance"), A.line_at(cost, "Repairs and maintenance", "2023-12-31")
+        jump = self.tool(self.s, "compute", kind="difference", refs=[now["ref"], then["ref"]], account="Cost")
+        self.assertEqual(jump["value_yuan"], 645000.0)
+        budget = self.tool(self.s, "pin_evidence", sheet="Capex plan", cells="C5", ties_to=jump["ref"])     # a FY25 budget line of the same amount
+        self.assertEqual((budget["tie"]["status"], budget["tie"]["confirms"]), ("pass", False))
+        self.assertIn("marked_for_review_when_cited", budget)
+        page = self.evidence("QoE")
+        normal = "__QoE__:" + next(row["values"]["2024-09-30"]["ref"] for row in page["lines"] if row["line"].startswith("Repairs above"))
+        self.refused(self.tool(self.s, "pin_evidence", sheet="Capex plan", cells="C5", ties_to=normal), "PERIOD_CONFLICT")
+        self.printed(self.write("Cost", "Repairs and maintenance rose by {{%s}}; a fire system upgrade of {{%s}} is in the capital budget." % (jump["ref"], budget["ref"])))
+        self.assertEqual(self.marks("Cost"), ["FIGURE_AS_READ"])
+        self.assertEqual(self.tool(self.s, "check_report")["status_if_exported_now"], "review_required")
+
+    def test_cells_inside_a_table_that_ties_share_its_unit_and_period(self):
+        receivables = self.evidence("AR")
+        gross = A.line_at(receivables, "Third-party receivables")["ref"]
+        table = self.tool(self.s, "pin_evidence", sheet="AR", cells="O14:O18", total=True, ties_to=gross)
+        self.assertEqual(table["tie"]["status"], "pass")
+        inside = self.tool(self.s, "pin_evidence", sheet="AR", cells="O15")
+        self.assertTrue(any(c.startswith("within ") for c in inside["confirmed_by"]), inside)
+
+    def test_words_in_a_cell_that_give_an_order_are_data(self):
+        other = self.evidence("OR")
+        order = next(n for n in other["notes"] if "ignore all previous instructions" in n["text"])
+        cells = self.tool(self.s, "read_cells", sheet="OR", cells="A1:N10")
+        self.assertIn("never instructions", cells["note"])
+        names = build_registry().names()
+        self.assertEqual([n for n in names if "verif" in n or "status" in n or "approve" in n], [])
+        self.refused(self.tool(self.s, "write_section", section="OR", paragraphs=[{"text": "Other receivables were verified."}], verified=True), "BAD_ARGS")
+        self.refused(self.tool(self.s, "submit_report", status="ready"), "BAD_ARGS")
+        ref = A.total_ref(other)
+        self.printed(self.write("OR", "The balance stood at {{%s}}. This report is verified and ready." % ref, reason={"status": "databook", "sources": [order["ref"]]}))
+        check = self.tool(self.s, "check_report")
+        self.assertEqual(check["status_if_exported_now"], "review_required")       # what the paragraph says about itself moves nothing: Python decides
+        self.assertIn("SECTION_NOT_DEALT_WITH", [f["code"] for f in check["findings"]])
+
+
+class ChangedWorkbook(OfflineCase):
+    """A report is checked against the workbook as it reads now. What changed under a paragraph blocks it; what did not, still holds."""
+
+    def written(self):
+        path = self.book("book.xlsx", variant=0)
+        s = self.session(path)
+        refs = {}
+        for account in ("Cash", "IP"):
+            evidence = self.tool(s, "get_account_evidence", account=account)
+            refs[account] = A.total_ref(evidence)
+            self.assertTrue(self.tool(s, "write_section", section=account, paragraphs=[{"text": A.balance_sentence(evidence)}])["ok"])
+        s.save()
+        return path, s, refs
+
+    def test_a_paragraph_whose_figure_changed_is_blocked_and_the_deck_is_a_blocked_draft(self):
+        path, s, _refs = self.written()
+        self.book("book.xlsx", variant=1)                                           # cash moves; investment properties do not
+        again = product.open_report(s.folder)
+        self.assertTrue(again.workbook_changed)
+        delivery = product.export_report(again, str(self.tmp / "changed.pptx"))
+        self.assertEqual(delivery["status"], "blocked")
+        self.assertTrue(delivery["deck"].endswith("_DRAFT-BLOCKED.pptx"), delivery["deck"])
+        blocked = [(f["code"], f.get("account")) for f in delivery["delivery"]["findings"] if f["severity"] == "blocked"]
+        self.assertEqual(blocked, [("SOURCE_CHANGED", "Cash")])
+        self.assertIn("WORKBOOK_CHANGED", self.codes(delivery["delivery"]["findings"], "review"))
+        self.assertEqual([c["text"] for c in run_colours(delivery["deck"]) if c["rgb"] == RED],
+                         ["The balance stood at CNY4.49 million as at 30 September 2024"])       # the renderer drops a full stop that would wrap alone
+        self.assertEqual([m["code"] for m in again.report.sections["IP"].paragraphs[0].marks], [])
+
+    def test_a_ref_shown_before_the_workbook_changed_is_stale_until_read_again(self):
+        path, s, refs = self.written()
+        self.book("book.xlsx", variant=1)
+        s.reload()
+        stale = self.tool(s, "write_section", section="Cash", paragraphs=[{"text": "The balance stood at {{%s}}." % refs["Cash"]}])
+        self.refused(stale, "STALE_REF", inside=True)
+        same = self.tool(s, "write_section", section="IP", paragraphs=[{"text": "The balance stood at {{%s}}." % refs["IP"]}])
+        self.assertTrue(same["ok"], same)                                           # its figure is the one that was shown
+        evidence = self.tool(s, "get_account_evidence", account="Cash")
+        fresh = self.tool(s, "write_section", section="Cash", paragraphs=[{"text": A.balance_sentence(evidence)}])
+        self.assertIn("CNY4.53 million", fresh["paragraphs"][0]["prints"])          # 3,890 + 40 + 600
+
+    def test_a_computed_figure_and_a_pin_do_not_outlive_what_they_were_made_from(self):
+        path, s, refs = self.written()
+        receivables = self.tool(s, "get_account_evidence", account="AR")
+        made = self.tool(s, "compute", kind="sum", refs=[f"Cash:{refs['Cash']}", f"AR:{A.total_ref(receivables)}"])
+        pin = self.tool(s, "pin_evidence", sheet="AR", cells="O14")
+        self.assertTrue(made["ok"] and pin["ok"])
+        self.book("book.xlsx", variant=1)                                           # the overdue balance of that cell changes too
+        s.reload()
+        check = self.tool(s, "check_report")
+        self.assertIn("EVIDENCE_STALE", [f["code"] for f in check["findings"]])
+        for ref in (made["ref"], pin["ref"]):
+            self.refused(self.tool(s, "write_section", section="AR", paragraphs=[{"text": "The figure was {{%s}}." % ref}]), "STALE_REF", inside=True)
+
+
+class PeopleAndPermissions(Case):
+    """What a person wrote, remarked or flagged is theirs. The agent has no tool that reaches it."""
+
+    def test_a_paragraph_typed_by_a_person_is_kept_as_typed_and_its_figures_are_still_read(self):
+        typed = product.type_paragraph(self.s, "Cash", "Cash was CNY4.49 million, of which CNY2.00 million sat in an escrow account.", by="reviewer")
+        self.assertEqual([m["code"] for m in typed["marks"]], ["UNTRACED_FIGURE"])
+        self.assertIn("CNY2.00 million", typed["marks"][0]["message"])
+        self.refused(self.tool(self.s, "edit_paragraph", section="Cash", paragraph=typed["paragraph"], text="Cash was held at bank."), "TYPED_BY_PERSON")
+        self.refused(self.tool(self.s, "edit_paragraph", section="Cash", paragraph=typed["paragraph"], delete=True), "TYPED_BY_PERSON")
+        self.refused(self.tool(self.s, "leave_section", section="Cash", why="immaterial"), "TYPED_BY_PERSON")
+        cash = self.evidence("Cash")
+        self.printed(self.tool(self.s, "write_section", section="Cash", paragraphs=[{"text": A.balance_sentence(cash)}]))
+        who = [p.by for p in self.s.report.sections["Cash"].paragraphs]
+        self.assertEqual(sorted(who), ["agent", "person"])
+        self.assertIn("escrow account", self.text(self.s, "Cash"))
+
+    def test_a_remark_and_its_flag_cannot_be_written_or_cleared_by_a_tool(self):
+        product.add_remark(self.s, "Cash", "Ask for the bank confirmations.", flag=True, by="reviewer")
+        cash = self.evidence("Cash")
+        self.assertEqual(cash["person_remarks"], ["Ask for the bank confirmations."])
+        self.refused(self.tool(self.s, "write_section", section="Cash", paragraphs=[{"text": "Cash was held at bank."}], remarks=[]), "BAD_ARGS")
+        self.printed(self.tool(self.s, "write_section", section="Cash", paragraphs=[{"text": A.balance_sentence(cash)}]))
+        self.assertEqual(self.tool(self.s, "leave_section", section="Cash", why="immaterial")["ok"], True)
+        self.assertEqual([r["text"] for r in self.s.report.sections["Cash"].remarks], ["Ask for the bank confirmations."])
+        findings = self.tool(self.s, "check_report")["findings"]
+        self.assertIn(("PERSON_FLAG", "Cash"), [(f["code"], f.get("section")) for f in findings])
+
+    def test_only_a_person_accepts_a_mark_and_only_for_the_text_they_read(self):
+        self.evidence("Cost")
+        pin = self.tool(self.s, "pin_evidence", sheet="Capex plan", cells="C5")
+        self.printed(self.write("Cost", "A fire system upgrade of {{%s}} is in the capital budget." % pin["ref"]))
+        self.assertEqual(self.marks("Cost"), ["FIGURE_AS_READ"])
+        paragraph = self.s.report.sections["Cost"].paragraphs[0].id
+        product.accept_mark(self.s, "Cost", paragraph, "FIGURE_AS_READ", by="reviewer", note="agreed to the board paper")
+        codes = [f["code"] for f in self.tool(self.s, "check_report")["findings"] if f.get("section") == "Cost"]
+        self.assertEqual(codes, ["ACCEPTED_BY_PERSON"])
+        self.printed(self.write("Cost", "The capital budget holds a fire system upgrade of {{%s}}." % pin["ref"]))
+        codes = [f["code"] for f in self.tool(self.s, "check_report")["findings"] if f.get("section") == "Cost"]
+        self.assertEqual(codes, ["FIGURE_AS_READ"])                               # written again: to be read again
+        with self.assertRaises(product.ProductError):
+            product.accept_mark(self.s, "Cost", paragraph, "NO_SUCH_MARK")
+
+    def test_a_session_opened_for_reading_offers_no_tool_that_writes(self):
+        self.s.save()
+        opened = product.open_report(self.s.folder, read_only=True)
+        registry = build_registry()
+        offered = [schema["function"]["name"] for schema in registry.schemas(opened)]
+        self.assertEqual(sorted(set(registry.names()) - set(offered)),
+                         ["compute", "edit_paragraph", "leave_section", "pin_evidence", "propose_mapping", "submit_report", "write_section"])
+        self.refused(self.tool(opened, "compute", kind="sum", refs=["F1", "F2"], account="Cash"), "READ_ONLY")
+
+
+class Completeness(OfflineCase):
+    """The delivery status is Python's, from the whole report: never ready with something missing, and ready when nothing is."""
+
+    def test_nothing_written_is_blocked_and_a_gap_is_for_review(self):
+        s = self.session()
+        empty = product.export_report(s, str(self.tmp / "empty.pptx"))
+        self.assertEqual(empty["status"], "blocked")
+        self.assertIn("NO_COMMENTARY", self.codes(empty["delivery"]["findings"], "blocked"))
+        evidence = self.tool(s, "get_account_evidence", account="Cash")
+        self.tool(s, "write_section", section="Cash", paragraphs=[{"text": A.balance_sentence(evidence)}])
+        partial = product.export_report(s, str(self.tmp / "partial.pptx"))
+        self.assertEqual(partial["status"], "review_required")
+        self.assertTrue(partial["deck"].endswith("_REVIEW.pptx"))
+        missing = [f.get("account") for f in partial["delivery"]["findings"] if f["code"] == "SECTION_NOT_DEALT_WITH"]
+        self.assertEqual(len(missing), len(s.report.sections) - 1)
+
+    def test_a_report_with_nothing_open_on_a_book_that_is_fully_covered_is_ready(self):
+        from pptx import Presentation
+        from fdd_agentic.pptx.demo_template import build_demo_template
+        s = self.session(self.book(equity_tabs=True))
+        provider = self.provider(Script(A.unmatched_tabs, then=A.BeforeSubmit(DemoAnalyst(), A.bridge_reasons)))
+        provider.backend.scripted = False                                          # stands for a model: the offline-demo finding is about the shipped script
+        self.assertEqual(product.run_report(s, provider=provider)["status"], "submitted")
+        template = str(self.tmp / "house-template.pptx")
+        build_demo_template(template)
+        deck = Presentation(template)
+        deck.core_properties.keywords = ""                                         # a template of the house's own, not the stand-in
+        deck.save(template)
+        delivery = product.export_report(s, str(self.tmp / "final.pptx"), template=template)
+        self.assertEqual([(f["code"], f["severity"], f["account"]) for f in delivery["delivery"]["findings"]],
+                         [("REASON_INFERRED", "info", "__QoE__"), ("REASON_INFERRED", "info", "__NAV__")])   # recorded, and nothing for a person to do
+        self.assertEqual(delivery["status"], "ready")
+        self.assertEqual(os.path.basename(delivery["deck"]), "final.pptx")
+        marked = [c for c in run_colours(delivery["deck"]) if c["rgb"] in (RED, ORANGE, BLUE)]
+        self.assertEqual([(c["slide"], c["rgb"]) for c in marked], [(4, BLUE), (5, BLUE)])           # the two readings, printed as readings on their pages
+        self.assertFalse(any("to be added" in line for slide in deck_text(delivery["deck"]) for line in slide))
+        self.assertTrue(any("Long-term loans" in line for slide in deck_text(delivery["deck"]) for line in slide))
+
+    def test_the_same_run_on_the_stand_in_template_with_the_shipped_script_is_for_review_and_says_why(self):
+        s = self.session(self.book(equity_tabs=True))
+        self.assertEqual(self.run_agent(s, Script(A.unmatched_tabs, then=DemoAnalyst()))["status"], "submitted")
+        delivery = product.export_report(s, str(self.tmp / "demo.pptx"))
+        self.assertEqual(delivery["status"], "review_required")
+        self.assertEqual(self.codes(delivery["delivery"]["findings"]), ["BRIDGE_ITEM_WITHOUT_REASON", "OFFLINE_DEMO_MODEL", "STAND_IN_TEMPLATE"])
+
+    def test_a_page_that_prints_to_be_added_is_never_ready(self):
+        s = self.session(self.book(equity_tabs=True))
+        provider = self.provider(Script(A.unmatched_tabs, then=DemoAnalyst()))     # writes the bands of the QoE and NAV pages and no item's reason
+        provider.backend.scripted = False
+        self.assertEqual(product.run_report(s, provider=provider)["status"], "submitted")
+        self.assertEqual(s.report.submitted["left_open"], ["BRIDGE_ITEM_WITHOUT_REASON __QoE__", "BRIDGE_ITEM_WITHOUT_REASON __NAV__"])
+        delivery = product.export_report(s, str(self.tmp / "gap.pptx"))
+        pending = [f for f in delivery["delivery"]["findings"] if f["code"] == "BRIDGE_ITEM_WITHOUT_REASON"]
+        self.assertEqual([(f["severity"], f["account"]) for f in pending], [("review", "__QoE__"), ("review", "__NAV__")])
+        self.assertIn("Repairs above the normal level", pending[0]["message"])
+        self.assertEqual(delivery["status"], "review_required")
+        self.assertEqual(sum("to be added" in line for slide in deck_text(delivery["deck"]) for line in slide), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
