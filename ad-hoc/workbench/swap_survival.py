@@ -34,9 +34,14 @@ SUITES = ("test_claims", "test_agent_research", "test_adaptive_research", "test_
 #: rates to 16.6% and 41.2% with nothing in the verifier changed (2026-12-20: eleven new pairs, all from this class, and none of the review's 186 gone).
 EXCLUDED = ("test_claims.StructuralRulesNoticeWhatTheVerdictPasses",)
 #: the review's measurement on 7490578, in a clean clone (no template: the tests that export a deck skip, as in CI). A checkout with the template has a few
-#: more sentences (186 of 1,176 and 84 of 213 on the code of 2026-12-20). test_swap_survival holds the counts, not only the rates: a clean clone is exactly
-#: at the baseline, and one sentence fewer in a corpus (another pandas, a skipped test) would move a rate past it with nothing in the verifier changed.
+#: more sentences (186 of 1,176 and 84 of 213 on the code of 2026-12-20). test_swap_survival held the counts as well as the rates until 2026-12-21: a clean clone was
+#: exactly at the baseline, and one sentence fewer in a corpus (another pandas, a skipped test) would move a rate past it with nothing in the verifier changed. It now
+#: holds the rates only (regressions): the corpus is the unit tests' own sentences, so a test that is added for a fix adds sentences, and exchanges that survive with
+#: them, while the rate falls; held to 186 the ceiling failed the third feedback's own N3 fix (188 of 1,188, 15.8%), and it would have failed any change that makes
+#: the verifier read more amounts. The counts are printed (report).
 BASELINE = {"tried": 1173, "survived": 186, "with_pair": 210, "sentences_survived": 84, "by_exchange": 186 / 1173, "by_sentence": 84 / 210}
+#: how far above the review's rates a measurement may be (half a point: a corpus that shrank by a sentence or two moves a rate that far with nothing changed)
+RATE_SLACK = 0.005
 RULES = ("R_PERIOD", "R_LINE")
 
 
@@ -136,6 +141,16 @@ def measure(cases, verbose: bool = False) -> dict:
     n["unnoticed_by_exchange"] = (n["survived"] - n["noticed"]) / max(n["tried"], 1)
     n["unnoticed_by_sentence"] = n["unnoticed_sentences"] / max(n["with_pair"], 1)
     return n
+
+
+def regressions(n: dict, baseline: dict = BASELINE, slack: float = RATE_SLACK) -> list:
+    """What a measurement says is worse than the review's: a rate more than `slack` above the baseline's, one line each; [] when neither is. The counts are not compared
+    (the note at BASELINE): more sentences in the corpus and more exchanges that survive are no regression while the rates do not rise."""
+    out = []
+    for key, what in (("by_exchange", "exchanges"), ("by_sentence", "sentences with two different amounts")):
+        if n[key] > baseline[key] + slack:
+            out.append(f"{100 * n[key]:.1f}% of the {what} still pass, more than {100 * slack:.1f} points above the review's {100 * baseline[key]:.1f}%")
+    return out
 
 
 def report(n: dict) -> str:

@@ -1,7 +1,7 @@
 """The exchange measurement of swap_survival.py as a gate suite (the third review of 2026-12-20, 7.2): how often a sentence the unit tests see verified
-still passes with two of its amounts exchanged. The gate prints the rates (GATE_NOTES). The suite fails when more exchanges or more sentences survive than
-on 7490578 (186 and 84), or when a rate is more than half a point above the review's (15.9% and 40.0%: a corpus that shrank). Free, no model; it runs the
-five suites of the corpus again (about 40 s).
+still passes with two of its amounts exchanged. The gate prints the rates (GATE_NOTES). The suite fails when a rate is more than half a point above the review's (15.9% and
+40.0%). It held the counts of 7490578 as well (186 exchanges, 84 sentences) until 2026-12-21: a test added for a fix adds sentences to the corpus, and exchanges that survive
+with them, while the rate falls, so the counts are printed now. Free, no model; it runs the five suites of the corpus again (about 40 s).
 """
 from __future__ import annotations
 
@@ -21,15 +21,26 @@ GATE_NOTES: list = []
 
 class SwapSurvival(unittest.TestCase):
 
-    def test_the_exchanges_that_still_pass_are_no_more_than_the_review_measured(self):
+    def test_the_rates_of_exchanges_that_still_pass_are_no_higher_than_the_review_measured(self):
         n = SS.measure(SS.collect())
         GATE_NOTES.append(SS.report(n))
         print(SS.report(n))
         self.assertGreater(n["with_pair"], 150, "the corpus is the unit tests' own sentences: a few hundred with two different amounts")
-        self.assertLessEqual(n["survived"], SS.BASELINE["survived"], SS.report(n))
-        self.assertLessEqual(n["sentences_survived"], SS.BASELINE["sentences_survived"], SS.report(n))
-        self.assertLessEqual(n["by_exchange"], SS.BASELINE["by_exchange"] + 0.005, SS.report(n))
-        self.assertLessEqual(n["by_sentence"], SS.BASELINE["by_sentence"] + 0.005, SS.report(n))
+        self.assertEqual(SS.regressions(n), [], SS.report(n))
+
+    def test_the_ratchet_holds_the_rates_and_not_the_counts(self):
+        """The third feedback on 126e613 (2026-12-21, T8): the suite held the counts of 7490578 (186 exchanges, 84 sentences), and a fix that came with its own tests, whose
+        sentences join the corpus, failed it with the rates falling (188 of 1,188 exchanges, 15.8% against 15.9%). More exchanges that survive among more sentences tried are no
+        regression; a rate more than half a point above the review's is."""
+        base = SS.BASELINE
+        more = {"tried": 1188, "survived": 188, "with_pair": 211, "sentences_survived": 85, "by_exchange": 188 / 1188, "by_sentence": 85 / 211}
+        self.assertGreater(more["survived"], base["survived"])
+        self.assertGreater(more["sentences_survived"], base["sentences_survived"])
+        self.assertLess(more["by_exchange"], base["by_exchange"])
+        self.assertEqual(SS.regressions(more), [], "more of them survive, a smaller share of the whole")
+        worse = dict(more, by_exchange=base["by_exchange"] + 0.006, by_sentence=base["by_sentence"] + 0.006)
+        self.assertEqual(len(SS.regressions(worse)), 2, "a rate above the review's by more than half a point is a regression, each rate on its own line")
+        self.assertEqual(SS.regressions(dict(more, by_sentence=base["by_sentence"] + 0.004)), [], "within the half point that a corpus a sentence or two shorter moves it")
 
     def test_the_measurement_counts_what_a_verifier_lets_through(self):
         """A verifier that passes everything survives every exchange; the real one refuses the list put out of order."""

@@ -85,7 +85,7 @@ fe67fcb350da49cb  ad-hoc/workbench/review_inputs.py
 4f5515290586a941  ad-hoc/workbench/score_review.py
 f94af30a9d2a1b79  ad-hoc/workbench/slim_compare.py
 5a74f0fb3c097238  ad-hoc/workbench/stale_files.py
-9ea4702c5c5f600d  ad-hoc/workbench/swap_survival.py
+a47e9e360072425b  ad-hoc/workbench/swap_survival.py
 78b404b14d8cecae  ad-hoc/workbench/test_acceptance_findings.py
 54af4a5f6958e129  ad-hoc/workbench/test_adaptive_research.py
 1a12c84a48ff3cfa  ad-hoc/workbench/test_agent_controller.py
@@ -154,7 +154,7 @@ e1fa4cc697aa3460  ad-hoc/workbench/test_state.py
 a185a105d420b1a7  ad-hoc/workbench/test_static_names.py
 528901b2d094da1f  ad-hoc/workbench/test_subtable_selection.py
 b4297be5d783cf36  ad-hoc/workbench/test_summary_budget.py
-9ea3b7f69e6c9bcc  ad-hoc/workbench/test_swap_survival.py
+4458bfb0b6d7a067  ad-hoc/workbench/test_swap_survival.py
 af9a68824ad21a54  ad-hoc/workbench/test_tab_context.py
 e019b0fefebc400e  ad-hoc/workbench/test_text_transfer.py
 c939dbf98189b6b3  ad-hoc/workbench/test_ui_bottom.py
