@@ -1598,6 +1598,31 @@ class ReadingsHeldToWhatTheRulesAdmit(unittest.TestCase):
         self.assertTrue(cl.check_reading(same, [self.read("130.0万元", t2, "2025年末")], self.books)[0], "the same period written twice is one period")
 
 
+class FiscalYearsBesideChineseCharacters(unittest.TestCase):
+    """The third feedback on 126e613 (2026-12-21, T7, reproduced before the change): FY2024 was a period only with a non-word character on both sides, and in Python's re a Chinese
+    character is a word character. So FY2024营业收入 and 营业收入FY2025为 named no period, the sentence was held for a person (PERIOD_UNBOUND) whichever year it said, and 营业收入FY2025为100.0万元
+    over the 2024 figure was not caught. The two boundaries are an ASCII letter or digit before FY (AFY2024 is no fiscal year) and a digit after the year (FY20245 is no year); no
+    other form of a fiscal year is read (FY24, 财年 and 2025财年 are not)."""
+
+    def test_a_fiscal_year_is_a_period_beside_chinese_characters_and_not_beside_letters_or_digits(self):
+        year = lambda text: [m["year"] for m in cl.period_mentions(text)]                                                              # noqa: E731
+        self.assertEqual(year("FY2024营业收入为100.0万元"), [2024])
+        self.assertEqual(year("营业收入FY2025为130.0万元"), [2025])
+        self.assertEqual(year("FY2024营业收入为100.0万元，FY2025为130.0万元"), [2024, 2025])
+        self.assertEqual(year("In FY2025, revenue was CNY1.3 million."), [2025])
+        for text in ("AFY2024营业收入", "FY20245营业收入", "FY24营业收入", "2025财年营业收入", "FYI2024营业收入"):
+            self.assertEqual(year(text), [], text)
+        self.assertEqual(year("FY2025年度营业收入"), [2025], "a year written with 年度 is read once")
+
+    def test_a_figure_under_a_fiscal_year_beside_chinese_characters_is_held_to_it(self):
+        c = build([("主营业务收入", "detail", {P1: 1_000_000, P2: 1_300_000}), ("Total", "total", {P1: 1_000_000, P2: 1_300_000})],
+                  notes=[], account="营业收入", statement="IS", sheet="Rev")
+        t1, t2 = ref(c, P1), ref(c, P2)
+        self.assertIn("WRONG_PERIOD", codes(verdict("FY2024营业收入为130.0万元", c, [t2], [P1, P2])))
+        self.assertIn("WRONG_PERIOD", codes(verdict("营业收入FY2025为100.0万元", c, [t1, t2], [P1, P2])))
+        self.assertEqual(verdict("FY2024营业收入为100.0万元，FY2025为130.0万元", c, [t1, t2], [P1, P2])["verdict"], "verified")
+
+
 class StructuralRulesNoticeWhatTheVerdictPasses(unittest.TestCase):
     """The third review of 7490578 (2026-12-20, §3.4; stage 0 A.4 and A.5): fourteen wrong sentences the verifier passes. A period the sentence names that no
     fact or figure it cites is of (R_PERIOD); a cited line's figure written under another line's name, the nearest one before it or the one at its place in a

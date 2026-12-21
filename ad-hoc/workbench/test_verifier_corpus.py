@@ -497,6 +497,14 @@ CASES = [
     case("the_same_balance_date_written_twice_before_the_amount", R3F, "ar_plain", "2025年12月31日（2025年末）应收账款余额为130.0万元", (P2,), [P1, P2], verified()),
     case("a_date_explained_in_a_bracket", R3F, "ar_plain", "2025年末（即2025年12月31日）应收账款余额为130.0万元", (P2,), [P1, P2], verified()),
     case("last_year_end_in_a_bracket_after_a_change_from_last_year", R3F, "ar_plain", "2025年末应收账款余额为130.0万元，较上年末（2024年末）增加30.0万元", (P2, P1), [P1, P2], verified()),
+    # T7, a fiscal year beside Chinese characters is a period (the boundaries of FY2024 were those of a word, and a Chinese character is one): until now these sentences named no
+    # period, were held for a person whichever year they said, and the wrong one below was not refused
+    case("a_fiscal_year_before_chinese_words_over_the_other_years_figure", R3F, "rev_two_years", "FY2024营业收入为130.0万元", (P2,), [P1, P2], refused("WRONG_PERIOD")),
+    case("a_fiscal_year_after_a_chinese_character_over_the_other_years_figure", R3F, "rev_two_years", "营业收入FY2025为100.0万元", (P1, P2), [P1, P2], refused("WRONG_PERIOD")),
+    case("two_fiscal_years_beside_chinese_words_in_their_order", R3F, "rev_two_years", "FY2024营业收入为100.0万元，FY2025为130.0万元", (P1, P2), [P1, P2], verified()),
+    case("a_fiscal_year_after_a_chinese_character", R3F, "rev_two_years", "营业收入FY2025为130.0万元", (P2,), [P1, P2], verified()),
+    case("a_fiscal_year_and_the_one_before_it_in_a_change", R3F, "rev_two_years", "FY2025营业收入为130.0万元，较FY2024增加30.0万元", (P2, P1), [P1, P2], verified(), "movement"),
+    case("two_fiscal_years_of_a_series", R3F, "rev_two_years", "FY2025及FY2024营业收入分别为130.0万元及100.0万元", (P2, P1), [P1, P2], verified()),
     case("a_reading_of_a_change_from_the_period_it_starts_in", R3F, "ar_moves", "2025年末应收账款余额130.0万元，较2024年末增加30.0万元", TWO_TOTALS, [P1, P2],
          verified(), "movement", reading=(("130.0万元", P2, "2025年末", ""), ("30.0万元", "moves_total", "2025年末", ""))),
 ]
@@ -578,6 +586,11 @@ class ThirdFeedbackRows(unittest.TestCase):
                   "a_change_after_the_balance_of_its_start", "a_change_between_two_periods_written_as_a_range", "a_change_written_under_the_period_it_ends_in",
                   "a_change_from_last_year_names_no_period", "a_reading_of_a_change_from_the_period_it_starts_in", "a_change_since_a_period_written_with_yilai",
                   "a_change_since_a_period_written_with_qi", "a_change_written_as_compared_with_a_period", "an_english_change_from_the_period_it_starts_in")
+
+    def test_a_fiscal_year_beside_chinese_characters_is_a_period(self):
+        self.rows("a_fiscal_year_before_chinese_words_over_the_other_years_figure", "a_fiscal_year_after_a_chinese_character_over_the_other_years_figure",
+                  "two_fiscal_years_beside_chinese_words_in_their_order", "a_fiscal_year_after_a_chinese_character", "a_fiscal_year_and_the_one_before_it_in_a_change",
+                  "two_fiscal_years_of_a_series")
 
     def test_the_amount_after_zhi_or_da_is_the_later_period_only_after_another_amount(self):
         self.rows("a_later_balance_written_after_da_under_the_earlier_period", "a_later_balance_written_after_zengzhi_under_the_earlier_period",

@@ -242,7 +242,10 @@ _PERIOD_PATTERNS: List[Tuple[str, "re.Pattern[str]"]] = [
     # a digit straight after the year is no month unless 月 follows it: "2024年312.2万元" names 2024 (the bracket "（2024年312.2万元、2025年330.7万元、
     # 2026年1-6月115.4万元）" had no period for its first two amounts, and the unlabelled bracket after it was read under the last, 2026-11-17)
     ("year", re.compile(r"(\d{4})\s*年(?!\s*月|\d{1,2}\s*[月日号])")),
-    ("year_en", re.compile(r"(?:\bFY\s?|\b(?:in|during|for|year|since|end of|ended)\s+)(20\d{2})\b", re.I)),
+    # FY2024营业收入 and 营业收入FY2025为: a Chinese character is a word character to re, so \b before FY and after the year named no period when a Chinese character stood there, and
+    # the sentence was held for a person (PERIOD_UNBOUND) whichever year it said (the third feedback on 126e613, 2026-12-21, T7). The boundaries are now an ASCII letter or digit
+    # before FY (AFY2024 is none) and a digit after the year (FY20245 is none). No other form of a fiscal year is read here (FY24, 2025财年: not asked for, and not added).
+    ("year_en", re.compile(r"(?:(?<![A-Za-z0-9])FY\s?|\b(?:in|during|for|year|since|end of|ended)\s+)(20\d{2})(?!\d)", re.I)),
 ]
 
 
