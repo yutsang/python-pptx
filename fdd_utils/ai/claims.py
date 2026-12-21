@@ -523,10 +523,12 @@ def text_amounts(text: str) -> List[Dict[str, Any]]:
     # "差异为73元", "20元、1,783元和161元": an amount under 1万元 is written in 元 (the writer is told to write it so, and the refusal of a
     # missing required figure said "in 元 when it is under 1万元"), and the extractor reads only grouped figures (1,783元) as money: a figure
     # written 73元 was no amount, so the required figure was never stated and a series of small amounts was one amount short of its
-    # periods. A price per area or per month (元/平方米) is no amount; a zero is read in a 分别 series only.
+    # periods. A price per area or per month (元/平方米) is no amount. A zero was read in a 分别 series only, to count it (_series_period), until the third feedback on
+    # 126e613 (2026-12-21, T3): a sentence that says a balance is 0元 states a figure, and 2025年末丙公司余额为0元 over a line that holds 30万 passed, as did 0元 for a
+    # whole account's balance. It must now be a figure some cited fact holds (a fact of nil), like any other.
     taken = [(sp["start"], sp["end"]) for sp in spans]
     for m in re.finditer(r"(?<![\d.,])(\d{1,9}(?:\.\d+)?)\s*元(?![/／每])", work):
-        if float(m.group(1)) != 0 and not any(a < m.end() and m.start() < b for a, b in taken):
+        if not any(a < m.end() and m.start() < b for a, b in taken):
             spans.append({"value": float(m.group(1)), "written": m.group(0), "start": m.start(), "end": m.end()})
     spans.sort(key=lambda s: s["start"])
     plain = str(text or "").replace("，", ",")

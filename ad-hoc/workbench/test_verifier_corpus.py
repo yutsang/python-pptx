@@ -259,6 +259,7 @@ R_RATIO = "review of 42dae4e (neon, 2026-12-14): the QoE page's EBITDA% rows"
 M23, M24, M25 = ("ratio", QP23, MARGIN), ("ratio", QP24, MARGIN), ("ratio", QP25, MARGIN)
 R_BAND_RATIO = "company-machine run of the QoE page, 2026-12-16: the band's margin sentence, periods listed first and the figures after 分别, was refused WRONG_PERIOD"
 R3 = "third review of 7490578, 2026-12-20 (P0-1, P0-2, the structural rules of stage 0)"
+R3F = "third feedback on 126e613, 2026-12-21"
 CASES = [
     # a ratio the table states (agent.nav_qoe): its figure is the cell's, bound by its period; a wrong figure, a wrong period, a wrong direction and a ratio that is not its own inputs are refused
     case("ratio_stated_flat", R_RATIO, "qoe_ratios", "In FY2024 the normalised EBITDA margin was 12.9%.", (M24,), [QP24], verified()),
@@ -421,6 +422,17 @@ CASES = [
          ((P2, "其他应付款-押金"), (P2, "其他应付款-保证金")), [P1, P2], noticed("R_LINE")),
     case("a_figure_under_its_own_short_name_past_another", R3, "op_named_after_account", "2025年末，除押金外，保证金余额为30万元",
          ((P2, "其他应付款-押金"), (P2, "其他应付款-保证金")), [P1, P2], clear_of("R_LINE")),
+    # -- the third feedback on 126e613 (2026-12-21). T3: a nil is a figure like any other; until now "0元" was read only to count a 分别 series, so a sentence that says
+    #    a balance is 0元 over a balance that is 30万 passed
+    case("a_nil_balance_stated_for_a_line_that_holds_30", R3F, "ar_plain", "2025年末丙公司余额为0元", ((P2, "丙公司"),), [P2], refused("AMOUNT_ELSEWHERE")),
+    case("a_nil_total_stated_for_a_balance_that_holds_130", R3F, "ar_plain", "2025年末应收账款余额为0元", (P2,), [P2], refused("AMOUNT_ELSEWHERE")),
+    case("two_nils_for_a_line_that_was_nil_once", R3F, "ar_plain", "2024年末及2025年末丙公司余额分别为0元及0元", ((P1, "丙公司"), (P2, "丙公司")), [P1, P2],
+         refused("WRONG_PERIOD")),
+    case("a_nil_balance_the_line_holds", R3F, "ar_plain", "2024年末丙公司余额为0元", ((P1, "丙公司"),), [P1], verified()),
+    case("a_nil_then_30_in_a_series_in_its_order", R3F, "ar_plain", "2024年末及2025年末丙公司余额分别为0元及30万元", ((P1, "丙公司"), (P2, "丙公司")), [P1, P2], verified()),
+    case("30_then_a_nil_in_a_series_out_of_its_order", R3F, "ar_plain", "2024年末及2025年末丙公司余额分别为30万元及0元", ((P1, "丙公司"), (P2, "丙公司")), [P1, P2],
+         refused("WRONG_PERIOD")),
+    case("a_price_per_area_of_nil_is_no_amount", R3F, "ar_plain", "2025年末丙公司余额为30万元，免租面积的单价为0元/平方米", ((P2, "丙公司"),), [P2], verified()),
 ]
 
 
@@ -477,6 +489,21 @@ for _row in CASES:
 
 LET_EVERYTHING_THROUGH = lambda claim, contracts, **kw: {"verdict": "verified", "findings": []}                                                        # noqa: E731
 REFUSE_EVERYTHING = lambda claim, contracts, **kw: {"verdict": "failed", "findings": [{"severity": "failed", "code": "STUB", "dimension": "stub"}]}   # noqa: E731
+
+
+class ThirdFeedbackRows(unittest.TestCase):
+    """The rows the third feedback on 126e613 (2026-12-21) added, one method for each fix, so that a fix can be shown red on the code before it (prove_red.py runs the
+    test methods a commit touches, and a row added to CASES touches none). The whole table runs them again in Corpus."""
+
+    def rows(self, *ids):
+        found = [row for row in CASES if row.id in ids]
+        self.assertEqual(sorted(r.id for r in found), sorted(ids), "a row that is not in the table")
+        wrong = [m for m in (check(row) for row in found) if m]
+        self.assertEqual(wrong, [], "\n" + "\n".join(wrong))
+
+    def test_a_nil_is_a_figure_like_any_other(self):
+        self.rows("a_nil_balance_stated_for_a_line_that_holds_30", "a_nil_total_stated_for_a_balance_that_holds_130", "two_nils_for_a_line_that_was_nil_once",
+                  "a_nil_balance_the_line_holds", "a_nil_then_30_in_a_series_in_its_order", "30_then_a_nil_in_a_series_out_of_its_order", "a_price_per_area_of_nil_is_no_amount")
 
 
 class TwoSided(unittest.TestCase):
