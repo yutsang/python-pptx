@@ -133,7 +133,7 @@ af78c5a2d4947a16  ad-hoc/workbench/test_label_normalization.py
 95ae11f5df47ba68  ad-hoc/workbench/test_layout.py
 cbaed6c1cb113aed  ad-hoc/workbench/test_nav_qoe_auto.py
 326dd952135946b9  ad-hoc/workbench/test_nav_qoe_pages.py
-13108a8899ea4d30  ad-hoc/workbench/test_nav_qoe_research.py
+a3ad30e9b357194d  ad-hoc/workbench/test_nav_qoe_research.py
 962c8c072e45dccc  ad-hoc/workbench/test_nav_qoe_step.py
 34cbe9fbda9319da  ad-hoc/workbench/test_nav_qoe_toggle.py
 59612d13f5b934e6  ad-hoc/workbench/test_nav_qoe_write.py

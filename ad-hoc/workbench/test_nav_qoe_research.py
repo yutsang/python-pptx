@@ -1043,8 +1043,10 @@ class ASourceIsProvedCellByCell(unittest.TestCase):
         out = self.propose(s, "Ledger!D6")
         self.assertFalse(out["ok"])
         self.assertIn("one amount", out["why"])
-        # the proposal is kept since the third review of 7490578 (2026-12-20, P0-6), filed or not: see test_a_word_in_common_with_the_item_files_nothing
+        # the proposal is kept since the third review of 7490578 (2026-12-20, P0-6), filed or not: see test_a_word_in_common_with_the_item_files_nothing. Stage 0 dropped the
+        # assertion that it is kept (it had been `bridge_proposed == {}`), and none took its place; the third feedback of 2026-12-21 asked for it back
         self.assertEqual((self.filed(s), self.line(s)), ({}, ""))
+        self.assertEqual([p["where"] for p in s.bridge_proposed["__QoE__"]], ["Ledger!D6"], "the cell the writer named is kept with the reading of the workbook, filed or not")
 
     def test_amounts_turned_over_in_two_periods_are_a_source_and_the_line_says_the_item_is_their_negative(self):
         s = self.session(("Ledger", "Office electricity", [40, -10, 3]))
