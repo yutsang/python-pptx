@@ -1865,6 +1865,20 @@ def _registered(label: Any) -> set:
     return {_squash(n).lower() for n in _line_names(bare) | set(_in_chinese(bare)) if _squash(n)}
 
 
+def _name_inside(words_key: str, line: Any, contract: EvidenceContract) -> Optional[str]:
+    """The registered name of `line` (_registered) that the squashed `words_key` holds, the longest, when it holds the name of no other line of the account: '物管成本' holds
+    '物管'. None when it holds none of this line's names, or holds another line's as well ('物管及保安成本' holds two lines: it does not say which). A name of one character is
+    no name to find inside words (the third review of 2026-12-20, P0-2: '甲' was found in 甲方)."""
+    own = [n for n in _registered(line) if len(n) >= 2 and n in words_key]
+    if not own:
+        return None
+    for f in contract.facts:
+        if f.get("role") == ROLE_COMPONENT and _bare(f.get("line")) and not _nested(f.get("line"), line) \
+                and any(len(n) >= 2 and n in words_key for n in _registered(f.get("line"))):
+            return None
+    return max(own, key=len)
+
+
 def _nested(a: Any, b: Any) -> bool:
     """One line is the other, or holds it, or is held by it ('物管' / '物管-物业费')."""
     x, y = _squash(a), _squash(b)
@@ -2077,6 +2091,10 @@ def reading_proofs(claim: Dict[str, Any], reading: List[Dict[str, Any]],
                 # (P0-2) one character in common was enough, and '甲' copied from 经甲方确认 cleared WRONG_LINE for 甲公司's 70万元 written after 乙公司
                 words = str(r.get("under_line") or "")
                 said_key = _squash(words).lower()
+                # the words the sentence writes it under are copied (controller.py and inquiry.py ask for them so), and a sentence writes a line's name with the word that goes with
+                # it (物管成本, 甲公司余额): words that hold this line's registered name and no other line's stand for it (the third feedback of 2026-12-21, N3: until then the
+                # whole words had to equal the name, and the right reading of 2025年度物管成本为70万元 was refused). The place and the nearest line named are held below.
+                said_key = _name_inside(said_key, item["line"], contract) or said_key
                 if not said_key or said_key not in _registered(item["line"]):
                     return False, (f"{sp['written']} is {ref} ({item['line']}); the sentence writes it under '{words}', which is not that line's name: line "
                                    f"words are the line's name ({' / '.join(sorted(_registered(item['line'])))}) as the sentence writes it"), none

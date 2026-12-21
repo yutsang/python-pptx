@@ -1030,14 +1030,15 @@ class ReadingChecks(unittest.TestCase):
         self.cites = [ref(self.c, q, x) for x in ("物管", "物管-物业费") for q in Q]
         self.claim = {"account": "营业成本", "text": self.text, "periods": list(Q), "cites": self.cites}
 
-    def reading(self, swap_last=False):
+    def reading(self, swap_last=False, line_words="物管"):
         Q, c = self.Q, self.c
         labels = ["2024年度", "2025年度", "2026年1-6月"]
         out = []
         for i, (written, q) in enumerate(zip(("179.2万元", "155.3万元", "73.9万元"), Q)):
             # the line's name as the sentence writes it inside 物管成本 (until the third review of 2026-12-20 the reading's words were 物管成本: line words
-            # are now the line's name or a short name the rules know, whole, ReadingsHeldToWhatTheRulesAdmit)
-            out.append({"written": written, "ref": ref(c, q, "物管"), "under_period": labels[i], "under_line": "物管", "role": "balance", "of": ""})
+            # are now the line's name or a short name the rules know, ReadingsHeldToWhatTheRulesAdmit). The words the sentence writes it under, 物管成本, hold the
+            # name again since the third feedback of 2026-12-21 (N3): test_a_reading_that_copies_the_words_the_sentence_writes_a_line_under_holds
+            out.append({"written": written, "ref": ref(c, q, "物管"), "under_period": labels[i], "under_line": line_words, "role": "balance", "of": ""})
         for i, (written, q) in enumerate(zip(("108.1万元", "107.4万元", "47.6万元"), Q)):
             out.append({"written": written, "ref": ref(c, q, "物管-物业费"), "under_period": labels[i], "under_line": "物业费", "role": "subpart",
                         "of": ("179.2万元", "155.3万元", "73.9万元")[i]})
@@ -1047,6 +1048,11 @@ class ReadingChecks(unittest.TestCase):
 
     def test_a_reading_that_holds_clears_and_the_claim_then_verifies_with_the_refusal_kept_as_information(self):
         ok, why = cl.check_reading(self.claim, self.reading(), {"营业成本": self.c})
+        self.assertTrue(ok, why)
+
+    def test_a_reading_that_copies_the_words_the_sentence_writes_a_line_under_holds(self):
+        """物管成本 is what the sentence writes 物管's figures under (the third review's fixture before it was changed to 物管 to pass, 2026-12-20); a reading that copies it holds."""
+        ok, why = cl.check_reading(self.claim, self.reading(line_words="物管成本"), {"营业成本": self.c})
         self.assertTrue(ok, why)
 
     def test_a_reading_that_puts_a_figure_on_another_fact_or_period_does_not_hold(self):
@@ -1502,6 +1508,35 @@ class ReadingsHeldToWhatTheRulesAdmit(unittest.TestCase):
         with mock.patch.object(cl, "attached_label", return_value="甲公司"):
             self.assertIn("WRONG_LINE", codes(cl.verify_claim(own, self.books)))
             self.assertEqual(self.judged(own, [self.read("30万元", b2, "2025年末", "乙公司")])["verdict"], "verified")
+
+    def test_line_words_copied_from_the_sentence_may_hold_the_lines_name_and_no_other_lines(self):
+        """The third feedback on 126e613 (2026-12-21, N3, a regression of the third review's P0-2): the reading is asked for the words the sentence writes a figure under,
+        'copied' (controller.py, inquiry.py), and 物管成本 is what 2025年度物管成本为70万元 writes it under; the line's registered name is 物管, and the whole words had to equal
+        it, so the right reading was refused. The words may now hold the line's own name when they hold no other line's. Test_claims' ReadingChecks went from 物管成本 to 物管 to
+        pass, which hid it. Each refused reading below stays refused: the figure's place in the sentence and the line named nearest before it are still held to the rules."""
+        cost = build([("物管", "detail", {P1: 600_000, P2: 700_000}), ("保安", "detail", {P1: 400_000, P2: 300_000}),
+                      ("Total", "total", {P1: 1_000_000, P2: 1_000_000})], notes=[], account="营业成本", sheet="COGS")
+        books = {cost.account: cost}
+        g2, s2 = ref(cost, P2, "物管"), ref(cost, P2, "保安")
+        right = {"account": cost.account, "kind": "amount", "text": "2025年度物管成本为70万元", "periods": [P2], "cites": [g2]}
+        self.assertEqual(cl.verify_claim(right, books)["verdict"], "verified")
+        for words in ("物管成本", "物管"):
+            ok, why = cl.check_reading(right, [self.read("70万元", g2, "2025年度", words)], books)
+            self.assertTrue(ok, f"{words}: {why}")
+        # the figure is 物管's, the sentence writes it under 保安成本: no words clear that, whatever they hold of 物管 (the rules themselves pass this sentence, which is the
+        # third feedback's T2 and not this test's: what it holds is that a reading does not prove it)
+        wrong = {"account": cost.account, "kind": "amount", "text": "经物管方确认，2025年度保安成本为70万元", "periods": [P2], "cites": [g2, s2]}
+        for words in ("物管", "物管方", "物管成本", "保安成本", "物管及保安成本", "保安"):
+            self.assertFalse(cl.check_reading(wrong, [self.read("70万元", g2, "2025年度", words)], books)[0], words)
+        # words that hold two lines' names do not say which line it is
+        both = {"account": cost.account, "kind": "amount", "text": "2025年度物管及保安成本为70万元", "periods": [P2], "cites": [g2, s2]}
+        self.assertFalse(cl.check_reading(both, [self.read("70万元", g2, "2025年度", "物管及保安成本")], books)[0])
+        # a sentence that writes the figure after another line's name, with the words a piece of the right line's name or the names of both
+        a2, b2 = ref(self.c, P2, "甲公司"), ref(self.c, P2, "乙公司")
+        text = "经甲方确认，甲公司及乙公司均已回函，2025年末乙公司余额70万元"
+        piece = self.claim(text, [a2, b2], (P2,))
+        for words in ("甲公司", "甲", "公司", "甲方", "合计", "", " 甲公司 ", "甲 公 司", "甲公司及乙公司", "乙公司", "甲-公司", "甲公司余额"):
+            self.assertFalse(cl.check_reading(piece, [self.read("70万元", a2, "2025年末", words)], self.books)[0], repr(words))
 
     def test_a_sentence_a_second_model_cleared_is_marked_for_a_person_and_still_accepted(self):
         from fdd_utils.agent.export import review_findings

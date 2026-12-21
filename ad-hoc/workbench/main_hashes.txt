@@ -104,7 +104,7 @@ cda039ee17153432  ad-hoc/workbench/test_baseline_snapshot.py
 e6ba811824ddd54b  ad-hoc/workbench/test_bridges.py
 f89836f3fc62c9d1  ad-hoc/workbench/test_buyside.py
 4fb3c7a8f756b2d8  ad-hoc/workbench/test_chat_lookup.py
-59879db127a39464  ad-hoc/workbench/test_claims.py
+ca10b65ebc992845  ad-hoc/workbench/test_claims.py
 0bfbfa4df5ae0634  ad-hoc/workbench/test_codebase_index.py
 abf0a649725fb5b9  ad-hoc/workbench/test_codemap.py
 8c2f9b6495ef20f8  ad-hoc/workbench/test_config_report.py
@@ -217,7 +217,7 @@ b18d9e9dae448643  fdd_utils/agent/summary.py
 3b91c1622fdc2c82  fdd_utils/agent/workspace.py
 08382465795c3f7e  fdd_utils/ai/__init__.py
 d6d242ee16686d92  fdd_utils/ai/bridge_contract.py
-a061d03d2dfd2fb5  fdd_utils/ai/claims.py
+21f7878001bbf2b1  fdd_utils/ai/claims.py
 38d7f7c636d93cea  fdd_utils/ai/client.py
 4a3d10c245f82315  fdd_utils/ai/config.py
 0e3a673b077436f2  fdd_utils/ai/evidence_contract.py
