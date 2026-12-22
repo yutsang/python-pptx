@@ -106,6 +106,9 @@ from (`tests.test_financial_safety.NamedByTheDatabook`). It never reads the word
 - **A page can stay a few lines over.** The packer folds a nearly empty last slot back into the one before it, which can leave a slot at
   about 110% instead of opening a continuation page. The trial deck reports it as `LAYOUT_OVERFLOW` with the accounts in the slot and
   what each holds, and the agent shortens. The packing rules are the first product's and were left alone.
+- **An account that runs over two slots is cut where the slot ends**, which can be inside a sentence ("...The balance stood at" on one
+  page, "CNY38.02 million..." under the account's name and `(cont'd)` on the next). Nothing is dropped and nothing is added: a test reads
+  the pieces back in order and compares them with the paragraph. Where the cut falls is the first product's packing, left alone.
 - **Names of lines stay in the databook's language.** A Chinese report of an English-labelled databook prints the account headings and
   the statement in Chinese (from `mappings.yml`), and the lines of a schedule as the schedule writes them.
 - **A bridge column headed by a date** prints the date as `2024-09-30` on the QoE and NAV pages.

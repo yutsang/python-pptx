@@ -1661,6 +1661,23 @@ class _PackingMixin:
                 break
 
 
+    @staticmethod
+    def _cut_between(account: Dict[str, Any], head: str, tail: str) -> str:
+        """The white space a split took from between `head` and `tail`, as the account's whole commentary has it; '' when there was none or
+        the place is not found."""
+        whole = str(account.get("original_commentary") or "")
+        head, tail = head.rstrip(), tail.lstrip()
+        if not whole or not head or not tail or head[-1:].isspace() or tail[:1].isspace():
+            return ""
+        start = whole.find(head)
+        while start >= 0:
+            rest = whole[start + len(head):]
+            after = rest.lstrip()
+            if after.startswith(tail) or tail.startswith(after[:len(tail)]) and after:
+                return rest[:len(rest) - len(after)]
+            start = whole.find(head, start + 1)
+        return ""
+
     def _extend_continuation_in_place(
         self,
         cur_accts: List[Dict[str, Any]],
@@ -1691,7 +1708,11 @@ class _PackingMixin:
         tail_commentary = str(tail_acct.get("commentary", "") or "")
         if not tail_commentary.strip():
             return False
-        combined = (head_commentary + tail_commentary).strip()
+        # FDD Agent 2.0 (acceptance D, 2026-12-22): the two were cut apart by a split that trims both sides, and were joined bare here, so an
+        # English paragraph pulled back across the cut printed "...31 December 2023.The balance stood...": text on the slide that is not the
+        # paragraph Python checked. The white space the cut took is read back from the text both came from; where that place cannot be found
+        # they are joined as before.
+        combined = (head_commentary + self._cut_between(head_acct, head_commentary, tail_commentary) + tail_commentary).strip()
 
         other_used = self._compute_slot_used_lines(
             cur_accts[:-1], cur_name, slot_shape=cur_shape, statement_type=statement_type,
@@ -1765,6 +1786,10 @@ class _PackingMixin:
         new_head = combined[:best_len].strip()
         new_tail = combined[best_len:].strip()
         if not new_head or not new_tail:
+            return False
+        if len(new_head) <= len(head_commentary.strip()):
+            # Only the white space between the two was taken (the offsets above count it): nothing was pulled forward. Saying True here
+            # would have the caller ask again for ever.
             return False
 
         candidate = dict(head_acct)

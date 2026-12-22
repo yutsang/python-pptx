@@ -402,6 +402,27 @@ class Deck(OfflineCase):
         self.assertEqual((told["Cash"]["heading"], told["Cash"]["group"]), ("Cash at bank", "Current assets"))
         self.assertEqual([p["code"] for p in out["layout"]["problems"] if p["code"].startswith("LAYOUT_")], [])
 
+    def test_a_paragraph_that_runs_over_slots_is_on_the_slides_as_it_was_checked(self):
+        """A long account is cut between two slots, and part of what was cut off may be pulled back to fill the first. Until acceptance D that
+        join dropped the space between two sentences ("...31 December 2023.The balance stood..."): text on a slide that was not the
+        paragraph Python checked. Every account's pieces, read from the deck in order, are its paragraph."""
+        s = self.session(entity="Harbour Ridge Logistics")
+        analyst = A.Verbose()
+        analyst.times = 8
+        self.assertEqual(self.run_agent(s, analyst)["status"], "submitted")
+        out = product.export_report(s, str(self.tmp / "long.pptx"))
+        lines = [" ".join(line.split()) for page in deck_text(out["deck"]) for line in page]
+        told = deck_names(s)
+        cut = 0
+        for key in ("Cash", "AR", "OR", "IP", "AP", "OP"):
+            heading = told[key]["heading"]
+            pieces = [line.split(" - ", 1)[1] for line in lines if line.startswith(f"■ {heading} - ") or line.startswith(f"■ {heading} (cont'd) - ")]
+            cut += len(pieces) > 1
+            self.assertEqual(" ".join(" ".join(pieces).split()), " ".join(s.report.sections[key].text().split()), key)
+        self.assertGreater(cut, 0)                                             # the case is in this deck: an account does run over two slots
+        self.assertNotRegex("\n".join(lines), r"[a-z0-9]\.[A-Z]")
+        self.assertEqual([p["code"] for p in out["layout"]["problems"] if p["code"].startswith("LAYOUT_")], [])
+
 
 def product_template(session) -> str:
     from fdd_agentic.report.render import resolve_template

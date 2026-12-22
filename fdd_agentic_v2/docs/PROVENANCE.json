@@ -153,9 +153,9 @@
    "blob": "2e7affa8bc239b0c6e6c3ebf1a5844287a75e5bd",
    "copied_sha256": "9d88dd2ca18ec9155c3986d5e33b2599fc371ce841a0360e39473ee51f959e74",
    "from": "fdd_utils/pptx/gen_packing.py",
-   "sha256": "d2144d93164e43e13bf109b459cd4d4e09b6909272772ac9057c8a3bcfa4cf65",
+   "sha256": "3c9e0a4459c5e5558deb07144b6e3d0399c80664ce8683825985d91a2020a29e",
    "state": "changed here",
-   "why": "the packing report is written to data/logs, not to whichever folder the product was started from"
+   "why": "the packing report is written to data/logs, not to whichever folder the product was started from; a paragraph pulled back across a cut between two slots gets back the white space the cut took (_cut_between: the bare join printed '...2023.The balance...' in English decks, text that was not the paragraph Python checked), and that pass says nothing moved when only that space was taken"
   },
   "fdd_agentic/pptx/gen_splitting.py": {
    "blob": "4cc5a25af0017489c15e0a6ec3b432aa9711c5ed",
