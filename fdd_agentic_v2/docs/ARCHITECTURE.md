@@ -134,7 +134,8 @@ handle describe the figure's own line.
 
 `report/render.py decide()` reads the report and gives `ready`, `review_required` or `blocked`. The agent's `submit_report` does not set the
 status. The findings come from the selection and the Financials tie-out, the report check (a section not dealt with, an open item, a
-person's flag, stale evidence, marks nobody accepted), the layout (`LAYOUT_OVERFLOW`, `LAYOUT_OVERLAP`, `LAYOUT_NOT_PREVIEWED`,
+person's flag, stale evidence, marks nobody accepted), the layout (`LAYOUT_OVERFLOW`, `LAYOUT_OVERLAP`, `LAYOUT_TEXT_NOT_FOUND`,
+`LAYOUT_TEXT_NOT_AS_CHECKED`, `LAYOUT_TABLE_NOT_DRAWN`, `LAYOUT_NOT_PREVIEWED`,
 `MARK_NOT_SHOWN`, `BRIDGE_ITEM_WITHOUT_REASON`, `BRIDGE_COMMENTARY_TRIMMED`) and the run itself (`RUN_INCOMPLETE`, `WORKBOOK_CHANGED`,
 `OFFLINE_DEMO_MODEL`, `STAND_IN_TEMPLATE`, `WRITTEN_BY_HAND`, `NO_COMMENTARY`).
 
@@ -149,6 +150,13 @@ language, and how accounts flow through them. `preview_report` renders a trial d
 with the product's inspector: how full each slot is, which accounts start or continue in it, which breakdown tables were drawn, and every
 overflow with the accounts in that slot and what each holds there. The agent then shortens, hides a table, or leaves less in the statement,
 and previews again.
+
+The trial deck is also read back. Each account's commentary is taken from the commentary boxes of the slides, in reading order, and set
+against the text Python checked: letters and digits of the checked text that are on no slide are `LAYOUT_TEXT_NOT_AS_CHECKED`, with how
+many and where they start. The renderer keeps a capped commentary beside a breakdown table it draws, and takes a "set out below" out of
+an account whose table it does not draw; neither was said before the acceptance of 2026-12-22. A breakdown table is reported `drawn`
+only when the deck-wide choice kept it and the packer could place it: a table that fits no slot with the commentary its account has is
+`not drawn`, with the reason, and is `LAYOUT_TABLE_NOT_DRAWN` when the agent had asked for it (`table: show`).
 
 The renderer is the first product's, copied: the company template and its masters, native editable tables, the packing of accounts into
 slots and continuation pages, the summary band, the QoE and NAV pages. Six rewrites that used to repair a model's typed figures after the

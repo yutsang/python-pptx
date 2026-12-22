@@ -112,6 +112,12 @@ the marks, the two sidecars, two exports that are the same deck, a report in Chi
 databook detected as Chinese (titles, headings, group lines and the continuation mark are the report's), and a long report whose
 accounts run over slots (every account's pieces, read from the deck in order, are its paragraph as it was checked).
 
+`BreakdownTables` gives two tabs of the synthetic databook a second table (as built it has none, so no deck of the gate had drawn one)
+and opens the deck: the table is the account's whatever the capitals of its total row; it is drawn by the renderer's ranking, hidden
+by the agent and drawn when asked for, as native cells equal to the sheet; what the renderer leaves out of a commentary beside a table
+is a layout finding in the agent's hands, and hiding the table clears it; a table that fits no slot is said not drawn, and is a
+finding when it was asked for; and in a Chinese report the text that runs on under the account's name alone is read as the account's.
+
 A deck can be inspected on its own, free:
 
 ```
@@ -122,7 +128,8 @@ That is the first product's inspector. It checks the model of the page against i
 break is known only to real PowerPoint.
 
 Not shown by the gate: the page beside the first product's at the same window size (the harness reads the page's elements, it draws
-nothing); the company's template on the company's machine; real PowerPoint. These are in `docs/LIMITS.md`.
+nothing); the company's template on the company's machine; real PowerPoint, and in it a page with a breakdown table first. These are
+in `docs/LIMITS.md`.
 
 ## When A to D are closed
 
@@ -136,7 +143,8 @@ for a commit when all of these hold on it. Each is a command, not a reading of t
 3. Nothing of the first product differs from the base revision but `ad-hoc/workbench/main_hashes.txt`, and
    `ad-hoc/workbench/test_stale_files.py` passes.
 4. The wrong sentences, the wrong sources and the wrong pages found so far are fixed tests (`tests.test_financial_safety`:
-   `BesideItsFigure`, `NamedByTheDatabook`, `Sources`, `HardNumbers`, `Reasons`, `Completeness`; `tests.test_ui_and_deck`: `Deck`), and
+   `BesideItsFigure`, `NamedByTheDatabook`, `Sources`, `HardNumbers`, `Reasons`, `Completeness`; `tests.test_ui_and_deck`: `Deck`,
+   `BreakdownTables`), and
    what they do not hold is a sentence of `docs/LIMITS.md`, not an open question.
 
 After that, a check is added or changed only for a failure seen in a report: the sentence or the page that was wrong, a fixed test of
