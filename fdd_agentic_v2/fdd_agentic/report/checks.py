@@ -7,17 +7,21 @@ A paragraph is checked when it is written and again whenever the report is check
     again; a figure that could not be computed; a direction the figure does not have; a tab's total stated where the Financials says
     otherwise; a typed amount or percentage that no figure of its own sentence holds; a date (typed, or printed by a handle) that is not
     the date of a figure of its sentence; in a sentence that prints figures of more than one date, a date that does not stand next to its
-    own figure, or a figure left without one; a change set beside a figure of the same line at a date it does not run between; a cause
-    said to be the databook's with no text of the databook behind it
+    own figure, or a figure left without one; a change set beside a figure of the same line at a date it does not run between, or printed
+    with nothing that shows the date it is measured from; a line of a schedule, or another account, printed without the name the databook
+    gives it next to it ({{F5|name}}), or a name next to a figure of another line; a cause said to be the databook's with no text of the
+    databook behind it
 
   marked for a person (it enters the report, the deck colours it, the delivery says so)
-    a figure read from the grid whose unit or period only the agent read; a breakdown that does not add up to its total; an account the
-    Financials does not tie; a typed number nothing cited holds; a cause that is the agent's own inference (shown as one)
+    a figure read from the grid whose unit or period only the agent read; a figure pinned from a sheet Python mapped to no account (what
+    it is, is the agent's reading); a breakdown that does not add up to its total; an account the Financials does not tie; a typed number
+    nothing cited holds; a cause that is the agent's own inference (shown as one)
 
 What a paragraph should say, which figures matter and how far to look are not here: they are the agent's. There is no word list and no rule
 about how a sentence is phrased: the checks read the cites, the forms, the digits and where each of them stands in its sentence. The words
 between two figures are never read, which is why a sentence with figures of two dates must put each date next to its own figure: Python can
-place a date, it cannot tell "X as at D, against Y" from the same sentence with X and Y exchanged."""
+place a date, it cannot tell "X as at D, against Y" from the same sentence with X and Y exchanged. A name is held the same way: Python
+prints it from the databook and checks that it stands next to a figure of its own line."""
 from __future__ import annotations
 
 import re
@@ -195,6 +199,110 @@ def _series_of_change(evidence: Any, record: Dict[str, Any]) -> Optional[Tuple[A
     return ends[0] if len(ends) == 2 and ends[0] is not None and ends[0] == ends[1] else None
 
 
+def _words(record: Dict[str, Any]) -> bool:
+    """Whether a handle printed words about a figure (its date, its name, the date a change is measured from) and not the figure."""
+    return any(form in H.WORDS for form in record.get("forms", []))
+
+
+def _line_of(evidence: Any, record: Dict[str, Any]) -> Optional[Tuple[Any, ...]]:
+    """The line a figure belongs to: a fact's own, or the one a change runs along. None for a share, a sum, a pinned cell."""
+    return _series(record) or _series_of_change(evidence, record)
+
+
+def _name_of_line(session: Any, line: Optional[Tuple[Any, ...]]) -> str:
+    """The name the databook gives a line: its label as the schedule writes it, and for an account's total the heading the deck prints."""
+    if line is None or len(line) != 3:
+        return ""
+    account, role, label = line
+    if role == "total":
+        from .render import deck_names
+        return str((deck_names(getattr(session, "session", session)).get(str(account)) or {}).get("heading") or "").strip()
+    return str(label or "").strip()
+
+
+def _about(evidence: Any, record: Dict[str, Any]) -> List[Tuple[Any, ...]]:
+    """The lines a figure may stand next to the name of: its own; for a share or a ratio the line that is measured, for an annualised figure
+    the line it restates, for a sum or a difference the lines that go into it. A pinned cell stands next to no line's name."""
+    own = _line_of(evidence, record)
+    if own is not None:
+        return [own]
+    if record.get("kind") != "computed":
+        return []
+    cites = list(record.get("inputs") or [])
+    if record.get("dkind") in ("share", "ratio"):
+        cites = cites[:1]
+    out: List[Tuple[Any, ...]] = []
+    for cite in cites:
+        account, ref = H.split_token(str(cite))
+        try:
+            line = _line_of(evidence, evidence.resolve("", account, ref, need_seen=False))
+        except ToolError:
+            line = None
+        if line is not None:
+            out.append(line)
+    return out
+
+
+def _names_beside_figures(session: Any, evidence: Any, home: str, tokens: List[Dict[str, Any]]) -> Tuple[str, str]:
+    """One sentence's names and figures, in the order they stand. ("", "") when every name stands next to a figure of its own line and every
+    figure that has to be named is; otherwise the refusal's code and what to say.
+
+    A name printed by a handle waits for the next figure, which has to be of that line (several names in a row are taken in order, so "A and
+    B were x and y respectively" reads). A figure with no name in front of it continues the line just named, or is named by the name that
+    follows it. What has to be named: a line of a schedule, and the total of any account other than the section's own (the page's heading
+    names that one). Python reads none of the words in between."""
+    def needs(line: Optional[Tuple[Any, ...]]) -> bool:
+        if line is None or not _name_of_line(session, line):
+            return False
+        return not (line[1] == "total" and line[0] == home)
+
+    def called(line: Tuple[Any, ...]) -> str:
+        return f"'{_name_of_line(session, line)}'" + (f" of {line[0]}" if line[0] != home else "")
+
+    pending: List[Tuple[Tuple[Any, ...], Dict[str, Any]]] = []      # names printed, waiting for their figure
+    waiting: List[Tuple[Tuple[Any, ...], Dict[str, Any]]] = []      # figures printed, waiting for their name
+    current: Optional[Tuple[Any, ...]] = None
+    for record in tokens:
+        own = _line_of(evidence, record)
+        if "name" in record.get("forms", []):
+            if waiting:
+                line, figure = waiting[0]
+                if line != own:
+                    return "NAME_NOT_BESIDE_ITS_FIGURE", (f"{figure['cite']} is {called(line)}, and the name printed after it is {called(own)} ({record['cite']}): "
+                                                          f"a name stands next to a figure of its own line ({{{{{figure['cite']}|name}}}})")
+                waiting.pop(0)
+                current = own
+            elif own is not None:
+                pending.append((own, record))
+            continue
+        about = _about(evidence, record)
+        if pending:
+            taken = 0
+            while pending and pending[0][0] in about:
+                pending.pop(0)
+                taken += 1
+            if not taken:
+                line, name = pending[0]
+                what = f"{called(own)}" if own is not None and _name_of_line(session, own) else "not a figure of that line"
+                return "NAME_NOT_BESIDE_ITS_FIGURE", (f"the sentence prints the name {called(line)} ({name['cite']}) and the next figure is {record['cite']}, which is {what}: "
+                                                      "a name stands next to a figure of its own line. Give each figure its own name next to it")
+            current = own if own is not None else (about[0] if len(about) == 1 else None)
+        elif own is not None and own == current:
+            continue
+        elif own is None:
+            current = about[0] if len(about) == 1 else None
+        else:
+            current = own
+            if needs(own):
+                waiting.append((own, record))
+    if waiting:
+        line, figure = waiting[0]
+        return "NAME_NOT_PRINTED", (f"{figure['cite']} is {called(line)}: print that name next to it with its handle ({{{{{figure['cite']}|name}}}} before or after "
+                                    f"the figure, as in \"{{{{{figure['cite']}|name}}}} of {{{{{figure['cite']}}}}}\"). Python does not read a name you type, so the name "
+                                    "on the page has to be the databook's; a sentence that goes on about the same line names it again")
+    return "", ""
+
+
 def check_paragraph(session: Any, section: Section, text: str, *, reason: Optional[Dict[str, Any]] = None, role: str = BODY) -> Checked:
     """A paragraph as the agent wrote it, held to the evidence. `Checked.ok` False means it may not enter the report as it stands."""
     from ..ai import figures
@@ -219,13 +327,18 @@ def check_paragraph(session: Any, section: Section, text: str, *, reason: Option
         except ToolError as exc:
             out.refuse(exc.code, exc.message)
             continue
-        if record["kind"] == "fact" and "period" not in handle.forms:
+        if record["kind"] == "fact" and "period" not in handle.forms and "name" not in handle.forms:
             contract = (source.contracts or {}).get(record["account"])
             status = _contract_checks(contract, record.get("period"))
             if record.get("role") == "total" and status.get("total_vs_financials") == "mismatch" and record.get("basis") != "financials":
                 out.refuse("NOT_THE_FINANCIALS_FIGURE", f"{record['cite']} is the tab's total for {record.get('period')}, and the Financials says otherwise: state the "
                                                         "Financials figure of that period (the evidence lists it); the difference can be described with a computed figure")
                 continue
+        if "name" in handle.forms:
+            record = dict(record, name=_name_of_line(session, _line_of(evidence, record)), raw=handle.raw)
+        if "base" in handle.forms and record.get("dkind") == "movement" and len(record.get("periods") or []) == 2:
+            contract = (source.contracts or {}).get(record.get("account") or record.get("home") or home)
+            record = dict(record, base_label=evidence.label(contract, record["periods"][0]), raw=handle.raw)
         try:
             printed = H.render_one(record, handle.forms, chinese)
         except H.RenderError as exc:
@@ -292,6 +405,8 @@ def check_paragraph(session: Any, section: Section, text: str, *, reason: Option
         return out.rendered[a:b].strip()
 
     for a, _b, record in placed:
+        if _words(record):
+            continue                                                         # a name or a date is not a figure: its figure, next to it, carries the marks
         if record["kind"] == "fact":
             contract = (source.contracts or {}).get(record["account"])
             perm = ((getattr(contract, "permissions", None) or {}).get(record.get("period")) or {})
@@ -338,8 +453,8 @@ def check_paragraph(session: Any, section: Section, text: str, *, reason: Option
     taken: List[Tuple[int, int]] = [(x["start"], x["end"]) for x in amounts + percents]
 
     def figures_in(a: int, b: int) -> List[Tuple[int, Dict[str, Any]]]:
-        """The figures a sentence prints, with where each stands (a handle that prints a date is not one)."""
-        return [(x, r) for x, _y, r in placed if a <= x < b and "period" not in r.get("forms", [])]
+        """The figures a sentence prints, with where each stands (a handle that prints a date or a name is not one)."""
+        return [(x, r) for x, _y, r in placed if a <= x < b and not _words(r)]
 
     # Every date of the paragraph, however it got there: typed in a form Python reads (the report's own forms, and the short forms of a
     # databook's headers: FY23, 9M24), a year written bare, or printed by a {{REF|period}} handle. A date is a claim about the figures of its
@@ -358,9 +473,10 @@ def check_paragraph(session: Any, section: Section, text: str, *, reason: Option
     taken += [(d["start"], d["end"]) for d in dates]
     dates = [d for d in dates if d["key"] not in pool_periods]              # a date quoted from the text the paragraph cites is that text's
     for x, y, r in placed:
-        if "period" in r.get("forms", []) and r.get("period"):
+        stated = r.get("period") if "period" in r.get("forms", []) else (r.get("periods") or [None])[0] if "base" in r.get("forms", []) else None
+        if stated:
             try:
-                key = tuple(int(v) for v in str(r["period"])[:10].split("-"))
+                key = tuple(int(v) for v in str(stated)[:10].split("-"))
             except ValueError:
                 continue
             dates.append({"start": x, "end": y, "key": key, "text": r["printed"], "typed": False})
@@ -396,9 +512,19 @@ def check_paragraph(session: Any, section: Section, text: str, *, reason: Option
                                                          "of the sentence, or leave the dates out, or give each date its own sentence")
     # A change is stated between the figures it runs between. "{{F11}} ..., {{D1}} from {{F6}}" set the change of the year before (D1) between
     # the two latest balances: each handle printed a true figure and the sentence was arithmetic that does not hold.
+    # ... and with what it is a change from. "{{F11}} as at {{F11|period}}, {{D2|up}} higher than at 30 September 2024" named the balance's own
+    # date as the starting point: the date is one of the change's two, so nothing was amiss to Python, and the words said the opposite of the
+    # figures. A sentence that prints a change now shows its starting point: the date ({{D2|base}}) or the figure of that date.
     for a, b in spans:
         here_records = [r for _x, r in figures_in(a, b)]
+        here_dates = [d for d in dates if a <= d["start"] < b]
         for change in here_records:
+            if change.get("dkind") == "movement" and len(change.get("periods") or []) == 2:
+                start = change["periods"][0]
+                if not any(_period_matches(d["key"], [start]) for d in here_dates) and not any(r.get("periods") == [start] for r in here_records):
+                    out.refuse("CHANGE_WITHOUT_ITS_BASE", f"{change['cite']} is the change from {start} to {change['periods'][1]}, and the sentence \"{out.rendered[a:b].strip()[:120]}\" "
+                                                          f"shows neither that starting date nor a figure of it: say what it is a change from, with "
+                                                          f"{{{{{change['cite']}|base}}}} (it prints the date) or with the figure of that date")
             series = _series_of_change(evidence, change)
             if series is None:
                 continue
@@ -407,6 +533,14 @@ def check_paragraph(session: Any, section: Section, text: str, *, reason: Option
                     out.refuse("NOT_ITS_ENDS", f"{change['cite']} is the change from {' to '.join(change.get('periods') or [])}, and the sentence sets it beside "
                                                f"{r['cite']} ({r.get('period')}), a figure of the same line at another date: state the change between the "
                                                "figures the sentence compares (compute, kind movement, gives it a ref), or give that figure its own sentence")
+    # A figure is called by the name the databook gives it, printed by Python next to it. 2026-12-22: "Provision for bad and doubtful debts of
+    # {{F15}}" printed the gross receivables under the provision's name, and "甲 70 万、乙 30 万" swapped passed every round of review, because
+    # the name was words and Python does not read words. A name is now a handle ({{F15|name}}); what is checked is where it stands.
+    for a, b in spans:
+        tokens = [r for x, _y, r in sorted(placed, key=lambda item: item[0]) if a <= x < b and not ({"period", "base"} & set(r.get("forms", [])))]
+        code, problem = _names_beside_figures(session, evidence, home, tokens)
+        if code:
+            out.refuse(code, f"in \"{out.rendered[a:b].strip()[:120]}\": {problem}")
     # A typed amount or percentage restates a figure its own sentence prints, or quotes the text the paragraph cites. One the paragraph cites
     # somewhere else is not enough: "{{F11}} as at {{F11|period}}. It was CNY3.46 million as at 31 December 2022." typed the latest balance
     # under the date of another.
@@ -524,6 +658,7 @@ class _Unseen:
     """The session with an evidence ledger that does not ask whether a ref was shown: a recheck compares identities itself."""
 
     def __init__(self, session: Any):
+        self.session = session                                               # the names the deck prints are worked out once, on the session itself
         self.source = session.source
         self.evidence = _UnseenEvidence(session.evidence)
 
@@ -538,6 +673,9 @@ class _UnseenEvidence:
 
     def row_reads(self, record: Dict[str, Any]) -> str:
         return self._e.row_reads(record)
+
+    def label(self, contract: Any, period: Optional[str]) -> str:
+        return self._e.label(contract, period)
 
 
 # -- the report as a whole ---------------------------------------------------------------------------------------------------

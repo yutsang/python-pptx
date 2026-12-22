@@ -87,8 +87,11 @@ Every figure and note has a ref, per account: `F#` a fact of the evidence contra
 A paragraph does not contain amounts. It contains handles, and Python prints them:
 
 ```
-The balance stood at {{F3}} as at {{F3|period}}, {{C1|down}} from {{F1}}.
+The balance stood at {{F3}} as at {{F3|period}}, {{C1|down}} from {{F1}}. It comprised {{F5|name}} of {{F5}} and {{F4|name}} of {{F4}}.
 ```
+
+A date, a line's name and the date a change is measured from are handles too (`|period`, `|name`, `|base`): Python prints them from the
+evidence and checks where they stand, next to a figure they belong to. It reads none of the words in between.
 
 `write_section` prints the handles, checks every paragraph and answers with the printed text and its marks. If one paragraph is refused,
 nothing is written and the answer says why, paragraph by paragraph.
@@ -100,7 +103,10 @@ nothing is written and the answer says why, paragraph by paragraph.
 | `STALE_REF`, `SOURCE_CHANGED` | the workbook was read again and the ref is not what it was |
 | `NOT_THE_FINANCIALS_FIGURE` | an account's total is stated from a figure that is not the Financials' |
 | `WRONG_DIRECTION` | "up" on a movement that went down |
-| `PERIOD_MISMATCH` | the period typed beside a figure is not the figure's |
+| `PERIOD_MISMATCH` | a date in the sentence, typed or printed by a handle, is not the date of a figure of that sentence |
+| `DATE_NOT_BESIDE_ITS_FIGURE` | figures of more than one date in a sentence, and a date that does not stand next to its own figure |
+| `NOT_ITS_ENDS`, `CHANGE_WITHOUT_ITS_BASE` | a change set beside a figure it does not run between, or printed with nothing that shows what it is a change from |
+| `NAME_NOT_PRINTED`, `NAME_NOT_BESIDE_ITS_FIGURE` | a line, or another account, printed without the databook's name next to it; a name next to a figure of another line |
 | `UNTRACED_FIGURE` | an amount typed by hand that no cited evidence holds |
 | `TEXT_NOT_A_FIGURE`, `NOT_COMPUTABLE` | a note cited as an amount; arithmetic the inputs do not allow |
 | `REASON_STATUS_REQUIRED`, `REASON_WITHOUT_SOURCE`, `NOT_A_REASON_SOURCE`, `BAD_REASON` | a cause with no status, no source, or a figure offered as its proof |
@@ -111,13 +117,15 @@ A paragraph that is written can still carry a mark for a person, coloured in the
 |---|---|---|
 | `ACCOUNT_NOT_TIED`, `DETAIL_NOT_TIED`, `PIN_DOES_NOT_TIE` | orange | the figure is real, and it does not tie to what it should |
 | `FIGURE_AS_READ`, `PIN_UNIT_NOTE` | orange | pinned cells whose unit or period nothing confirmed |
+| `FROM_ANOTHER_SHEET` | orange | a figure pinned from a sheet Python mapped to no account: what it is, is the agent's reading, tie or no tie |
 | `UNTRACED_DATE`, `UNTRACED_NUMBER`, `TYPED_SIGN` | orange | a date, a count or a sign typed by hand |
 | `TYPED_BY_PERSON`, with `UNTRACED_FIGURE` | orange on the figure | a person typed the paragraph: it is kept as typed, and an amount in it that no evidence holds is marked |
 | `REASON_INFERRED` | blue | the cause is the agent's reading of the figures |
 | a paragraph that no longer holds after the workbook changed | red | blocks delivery |
 
 Pinning has its own refusals: `UNIT_UNKNOWN`, `PERIOD_CONFLICT`, `OTHER_ENTITY`, `FINANCIALS_SHEET`, `HIDDEN_SHEET`, `NOT_A_FIGURE`,
-`EMPTY_RANGE`. A pin that ties to a ref is confirmed by that tie. One that ties to nothing can be cited and is printed with `FIGURE_AS_READ`.
+`EMPTY_RANGE`. A pin that ties to a ref has its unit and its period confirmed by that tie: an equal amount of the same period, which is not
+proof that it is the same item. One that ties to nothing can be cited and is printed with `FIGURE_AS_READ`.
 
 What Python cannot check is stated in `LIMITS.md`: that a cited remark really says what the sentence claims, and that the words around a
 handle describe the figure's own line.

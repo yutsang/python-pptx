@@ -25,6 +25,35 @@ python dev/port_from_v1.py --check
 python fdd_agent.py demo
 ```
 
+## Acceptance A to D, 2026-12-22
+
+The owner's acceptance plan was run against commit `874462c` by a reviewer who did not write the code, offline, with no request to a
+provider. A (a clean folder outside the repository, a fresh environment, the package, the gate) passed as built. C did not: the
+sentences of the three review rounds were written through `write_section`, and every printed piece of a sentence could be true while
+the sentence was false. Of 49 sentences, 18 that were wrong were written with no mark, and a ledger row of the same amount was written
+as the source of a provision. What was changed, each with fixed tests and each in a commit of its own so that it can be dropped:
+
+| Change | What was written with no mark before | Tests |
+|---|---|---|
+| a date, a typed amount and a change belong to the figures they stand beside | the latest balance under the date another handle prints; a bare year or `FY23` beside a figure of another year; two balances under each other's dates; an amount typed in a sentence that prints no figure of it; last year's change between this year's balances | `BesideItsFigure` |
+| a figure pinned from a sheet Python mapped to no account is marked for a person, tie or no tie | "Office electricity", equal to the provision in every period, written as the impairment charge recorded in the ledger | `Sources` |
+| a line and another account are named by a handle (`{{F5|name}}`), and a change is printed with the date it is measured from (`{{D2|base}}`) | the gross receivables under the provision's name; two lines exchanged; an amount written before the wrong name; another account's total under this account's name; a rise "since" the balance's own date | `NamedByTheDatabook` |
+
+None of them reads words. Each holds where a printed piece stands, and each refusal says how to write the sentence. What they cost:
+
+- **Right sentences that are now refused**, with the way to write them: one date for two figures of different dates; a sentence that
+  goes on about a line without naming it again; a change with no starting date ("rose by 1.8% in FY23").
+- **A report that cites a figure from an unmapped sheet is for review** until a person accepts the sentence. It could be ready before.
+- **Names print as the databook writes them**, in its language and capitals.
+- **A session written before the third change** has its paragraphs about lines blocked when it is checked again (`NAME_NOT_PRINTED`):
+  they are written again. Nothing had been delivered from this product, so no stored report was converted.
+- The brief is three sentences longer, and the scripted run of `docs/TRACE.md` went from about 622,000 to about 647,000 tokens.
+
+What is still not held, and is said in `docs/LIMITS.md`: the name typed beside the section's own total, or beside a figure Python has
+no name for; which of a change's two dates the words call the start; a statement with no figure in it; what a cell pinned on the
+account's own tab is. Whether a real model writes within these rules at a reasonable number of refusals is not known: acceptance E
+should count the refusals by code (`review` prints them).
+
 ## Decisions
 
 **One loop, one model, seventeen tools.** `runtime/loop.py` is the only place the model is asked, and `ai/client.py::_send` the only
@@ -108,7 +137,7 @@ Found in code that was copied. The first product was not touched.
 | Run | Turns | Tool calls | Tokens (estimate) |
 |---|---|---|---|
 | synthetic databook, plain | 31 | 31 | about 200,000 |
-| synthetic databook, scripted analysts (`docs/TRACE.md`) | 54 | 58 | about 622,000 |
+| synthetic databook, scripted analysts (`docs/TRACE.md`) | 54 | 58 | about 647,000 |
 | four real databooks, plain | 24 to 54 | 24 to 54 | about 163,000 to 1,022,000 |
 
 Tool schemas (about 3,500 tokens per request) are not in these estimates.

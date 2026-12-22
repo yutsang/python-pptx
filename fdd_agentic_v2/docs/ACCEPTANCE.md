@@ -95,6 +95,7 @@ A whole run, turn by turn, is `docs/TRACE.md` (`python -m tests.show_trace`).
 |---|---|
 | every hard figure is a fact or a recomputed figure: wrong amount, period, sign, line, percentage and arithmetic are refused | `HardNumbers` |
 | what stands beside a figure is that figure's: a date (typed, written the short way, or printed by another figure's handle), a typed amount, a change; two figures of two dates each carry their own date, and a list of dates is read in the order of the figures | `BesideItsFigure` |
+| what a figure is called is the databook's: a line of a schedule and another account are named by a handle next to their figure, a name next to a figure of another line is refused (two lines exchanged, a list in the wrong order, an amount written before its name), and a change is printed with the date it is measured from | `NamedByTheDatabook` |
 | the Financials is the authority; an account that does not tie is not reported as one that does | `FinancialsAuthority` |
 | a cause says where it comes from; an inference prints as an inference | `Reasons` |
 | hidden sheets, another entity's block, the Financials itself, units, periods, a same-amount line, an equal amount on a sheet Python mapped to no account (marked for a person whether or not it ties), words in a cell that give an order | `Sources` |
@@ -145,7 +146,7 @@ python fdd_agent.py review SESSION --price IN OUT
 `KEY` is a key that `models` lists as ready. `demo --model` prints the session id and the `review` line to run. `IN` and `OUT` are what
 a million prompt tokens and a million completion tokens cost on that model; without `--price` the review prints tokens only.
 
-Cost: one run, one model. Not measured on a real model. The scripted run over the same workbook made 54 requests and about 0.62 million
+Cost: one run, one model. Not measured on a real model. The scripted run over the same workbook made 54 requests and about 0.65 million
 prompt tokens by estimate, tool schemas not counted; the schemas add about 3,500 tokens to every request. Expect 0.5 to 1.5 million
 prompt tokens and a few minutes. The run cannot go past the budget in `config.yml` (`agent.budget`: 200 model calls, 4,000,000 tokens,
 60 minutes by default); `--max-calls N` lowers the first. A run that stops on its budget keeps what is written and

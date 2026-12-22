@@ -54,9 +54,10 @@ class HardNumbers(Case):
         self.refused(self.write("AR", "The balance stood at {{%s}}." % first), "NOT_READ", inside=True)   # Cash's F1 was shown; AR's was not
         receivables = self.evidence("AR")
         self.assertEqual(receivables["totals"][0]["ref"], first)                                      # the same ref name in both accounts
-        text = self.printed(self.write("AR", "The balance stood at {{%s}} as at {{%s|period}}, against cash of {{Cash:%s}}." % (first, first, first)))
+        # the other account's figure is called by the name its handle prints ("against cash of {{Cash:F1}}", typed, until 2026-12-22: tests NamedByTheDatabook)
+        text = self.printed(self.write("AR", "The balance stood at {{%s}} as at {{%s|period}}, against {{Cash:%s|name}} of {{Cash:%s}}." % ((first,) * 4)))
         self.assertIn("CNY2.86 million as at 31 December 2022", text)
-        self.assertIn("cash of CNY4.80 million", text)
+        self.assertIn("against Cash at bank of CNY4.80 million", text)
 
     def test_an_amount_typed_without_a_handle_must_be_one_the_paragraph_cites(self):
         cash = self.evidence("Cash")
@@ -85,8 +86,10 @@ class HardNumbers(Case):
         cash = self.evidence("Cash")
         fall = next(d for d in cash["derived"] if d["value"] < 0)
         self.refused(self.write("Cash", "The balance rose by {{%s|up}}." % fall["ref"]), "WRONG_DIRECTION", inside=True)
-        self.assertIn("fell by CNY1.26 million", self.printed(self.write("Cash", "The balance fell by {{%s|down}}." % fall["ref"])))
-        self.assertIn("a decrease of CNY1.26 million", self.printed(self.write("Cash", "The balance shows {{%s}}." % fall["ref"])))
+        # a change is printed with what it is a change from ("The balance fell by {{D2|down}}." alone until 2026-12-22: tests NamedByTheDatabook)
+        self.refused(self.write("Cash", "The balance fell by {{%s|down}}." % fall["ref"]), "CHANGE_WITHOUT_ITS_BASE", inside=True)
+        self.assertIn("fell by CNY1.26 million from 31 December 2023", self.printed(self.write("Cash", "The balance fell by {{%s|down}} from {{%s|base}}." % ((fall["ref"],) * 2))))
+        self.assertIn("a decrease of CNY1.26 million", self.printed(self.write("Cash", "Since {{%s|base}} the balance shows {{%s}}." % ((fall["ref"],) * 2))))
 
     def test_a_year_and_nine_months_are_not_compared(self):
         cost = self.evidence("Cost")
@@ -193,6 +196,98 @@ class BesideItsFigure(Case):
         self.assertIn("an increase of CNY90k from CNY3.37 million", self.printed(self.write("AR", compared % (self.now, self.now, self.rise, self.then, self.then))))
 
 
+class NamedByTheDatabook(Case):
+    """What a figure is called is printed by Python too. The third review's case: tenant A 70 and tenant B 30, and a sentence that said B 70 was
+    verified, because a name was words and no rule reads words well enough. Here a name is a handle ({{F5|name}} prints the line's label as the
+    databook writes it), and what Python checks is where it stands: next to a figure of its own line. A change is held the same way to the date
+    it is measured from."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        receivables = self.evidence("AR")
+        latest = receivables["periods"][-1]["period"]
+        self.total = next(row["ref"] for row in receivables["totals"] if row["period"] == latest)
+        self.gross = A.line_at(receivables, "Third-party receivables")["ref"]
+        self.gross_before = A.line_at(receivables, "Third-party receivables", "2023-12-31")["ref"]
+        self.provision = A.line_at(receivables, "Provision for bad and doubtful debts")["ref"]
+        self.rise_before, self.rise = (row["ref"] for row in receivables["derived"])                 # 2022 to 2023, 2023 to Sep 2024
+
+    def test_a_line_is_called_by_the_name_its_handle_prints(self):
+        typed = self.write("AR", "The provision for bad and doubtful debts was {{%s}} as at {{%s|period}}." % (self.gross, self.gross))   # the gross receivables
+        self.refused(typed, "NAME_NOT_PRINTED", inside=True)
+        self.assertIn("'Third-party receivables'", json.dumps(typed))                                 # the refusal says what the figure is
+        other = self.write("AR", "{{%s|name}} was {{%s}} as at {{%s|period}}." % (self.provision, self.gross, self.gross))
+        self.refused(other, "NAME_NOT_BESIDE_ITS_FIGURE", inside=True)
+        self.assertIn("Third-party receivables was CNY4.72 million as at 30 September 2024",
+                      self.printed(self.write("AR", "{{%s|name}} was {{%s}} as at {{%s|period}}." % ((self.gross,) * 3))))
+        # the sentence after it goes on about the same line: Python cannot know that, so the line is named again
+        self.refused(self.write("AR", "{{%s|name}} was {{%s}}. It was {{%s}} a year earlier." % (self.gross, self.gross, self.gross_before)), "NAME_NOT_PRINTED", inside=True)
+        self.printed(self.write("AR", "{{%s|name}} rose to {{%s}} from {{%s}}." % (self.gross, self.gross, self.gross_before)))   # one name, one line, two dates
+
+    def test_two_lines_each_stand_next_to_their_own_name(self):
+        pair = "It comprised {{%s|name}} of {{%s}} and {{%s|name}} of {{%s}}."
+        self.refused(self.write("AR", pair % (self.gross, self.provision, self.provision, self.gross)), "NAME_NOT_BESIDE_ITS_FIGURE", inside=True)   # the two amounts exchanged
+        self.assertIn("Third-party receivables of CNY4.72 million and Provision for bad and doubtful debts of negative CNY1.26 million",
+                      self.printed(self.write("AR", pair % (self.gross, self.gross, self.provision, self.provision))))
+        listed = "{{%s|name}} and {{%s|name}} were {{%s}} and {{%s}} respectively."
+        self.printed(self.write("AR", listed % (self.gross, self.provision, self.gross, self.provision)))
+        self.refused(self.write("AR", listed % (self.gross, self.provision, self.provision, self.gross)), "NAME_NOT_BESIDE_ITS_FIGURE", inside=True)
+
+    def test_an_amount_written_before_its_name_is_held_the_same_way(self):
+        chinese = self.session(self.path, language="Chi")
+        self.assertTrue(self.tool(chinese, "get_account_evidence", account="AR")["ok"])
+        after = "其中{{%s}}为{{%s|name}}，{{%s}}为{{%s|name}}。"
+        right = self.tool(chinese, "write_section", section="AR", paragraphs=[{"text": after % (self.gross, self.gross, self.provision, self.provision)}])
+        self.assertTrue(right["ok"], right)
+        self.assertIn("其中472.0万元为Third-party receivables", right["paragraphs"][0]["prints"])
+        wrong = self.tool(chinese, "write_section", section="AR", paragraphs=[{"text": after % (self.provision, self.gross, self.gross, self.provision)}])
+        self.refused(wrong, "NAME_NOT_BESIDE_ITS_FIGURE", inside=True)
+        typed = self.tool(chinese, "write_section", section="AR", paragraphs=[{"text": "其中{{%s}}为坏账准备，{{%s}}为第三方应收款。" % (self.gross, self.provision)}])
+        self.refused(typed, "NAME_NOT_PRINTED", inside=True)
+
+    def test_the_account_itself_is_named_by_its_page_and_another_account_by_its_handle(self):
+        self.printed(self.write("AR", "The balance stood at {{%s}} as at {{%s|period}}." % (self.total, self.total)))     # the page's heading names it
+        self.refused(self.write("AR", "{{%s|name}} were {{%s}} as at {{%s|period}}." % (self.gross, self.total, self.total)), "NAME_NOT_BESIDE_ITS_FIGURE", inside=True)
+        cash = self.evidence("Cash")
+        theirs = "Cash:" + cash["totals"][-1]["ref"]
+        self.refused(self.write("AR", "Receivables stood at {{%s}}." % theirs), "NAME_NOT_PRINTED", inside=True)          # another account's total under this one's name
+        self.assertIn("Cash at bank of CNY", self.printed(self.write("AR", "The balance compares with {{%s|name}} of {{%s}}." % (theirs, theirs))))
+        mine = "AR:" + self.total
+        band = "As at {{%s|period}}, {{%s|name}} stood at {{%s}} and {{%s|name}} at {{%s}}."
+        self.assertIn("Accounts receivable stood at CNY3.46 million and Cash at bank at CNY",
+                      self.printed(self.write("summary:BS", band % (mine, mine, mine, theirs, theirs))))                 # a summary has no account of its own
+        self.refused(self.write("summary:BS", band % (mine, mine, theirs, theirs, mine)), "NAME_NOT_BESIDE_ITS_FIGURE", inside=True)
+
+    def test_a_share_stands_next_to_the_name_of_what_it_measures(self):
+        cover = self.tool(self.s, "compute", kind="share", refs=[self.provision, self.gross], account="AR")
+        self.assertTrue(cover["ok"], cover)
+        said = "{{%s|name}} covered {{%s}} of {{%s|name}} of {{%s}}."
+        self.printed(self.write("AR", said % (self.provision, cover["ref"], self.gross, self.gross)))
+        self.refused(self.write("AR", "{{%s|name}} covered {{%s}} of the balance." % (self.gross, cover["ref"])), "NAME_NOT_BESIDE_ITS_FIGURE", inside=True)
+        self.refused(self.write("AR", "The balance was {{%s|name,abs}}." % self.gross), "BAD_FORM", inside=True)
+        self.refused(self.write("AR", "{{%s|name}} was the cover." % cover["ref"]), "NO_NAME", inside=True)               # a computed figure has no name of its own
+
+    def test_a_change_is_printed_with_what_it_is_a_change_from(self):
+        said = "The balance stood at {{%s}} as at {{%s|period}}, {{%s|up}} higher than at %s."
+        own_end = self.write("AR", said % (self.total, self.total, self.rise, "30 September 2024"))                      # the balance's own date given as the starting point
+        self.refused(own_end, "CHANGE_WITHOUT_ITS_BASE", inside=True)
+        self.assertIn("CNY90k higher than at 31 December 2023", self.printed(self.write("AR", said % (self.total, self.total, self.rise, "{{%s|base}}" % self.rise))))
+        self.refused(self.write("AR", said % (self.total, self.total, self.rise, "{{%s|base}}" % self.rise_before)), "PERIOD_MISMATCH", inside=True)   # another change's start
+        self.refused(self.write("AR", "The balance rose by {{%s|up}}." % self.rise), "CHANGE_WITHOUT_ITS_BASE", inside=True)
+        self.refused(self.write("AR", "The balance stood at {{%s}} ({{%s|base}})." % (self.total, self.total)), "NO_PERIOD", inside=True)          # a balance has no starting date
+        line = self.tool(self.s, "compute", kind="movement", refs=[self.gross_before, self.gross], account="AR")
+        self.assertIn("Third-party receivables rose by CNY1.24 million from CNY3.48 million",
+                      self.printed(self.write("AR", "{{%s|name}} rose by {{%s|up}} from {{%s}}." % (line["ref"], line["ref"], self.gross_before))))   # the figure of that date shows it too
+
+    def test_a_paragraph_written_before_names_were_handles_is_blocked_when_it_is_read_again(self):
+        from fdd_agentic.report import checks
+        from fdd_agentic.report.state import Paragraph
+        section = self.s.report.sections["AR"]
+        old = Paragraph(id="p1", text="Third-party receivables were {{%s}}." % self.gross, rendered="Third-party receivables were CNY4.72 million.")
+        marks = checks.recheck_paragraph(self.s, section, old)
+        self.assertEqual([(m["code"], m["severity"]) for m in marks], [("NAME_NOT_PRINTED", "blocked")])
+
+
 class FinancialsAuthority(OfflineCase):
     """Where a tab and the Financials disagree, the report states the Financials."""
 
@@ -228,7 +323,7 @@ class Reasons(Case):
         other = self.evidence("OR")
         line = A.line_at(other, "Related party receivables")["ref"]
         note = next(n["ref"] for n in other["notes"] if "parent company" in n["text"])
-        text = "Related party receivables of {{%s}} are an interest-free advance to the parent company, repayable on demand." % line
+        text = "{{%s|name}} of {{%s}} are an interest-free advance to the parent company, repayable on demand." % (line, line)
         self.refused(self.write("OR", text, reason={"status": "databook"}), "REASON_WITHOUT_SOURCE", inside=True)
         self.refused(self.write("OR", text, reason={"status": "databook", "sources": [line]}), "NOT_A_REASON_SOURCE", inside=True)
         self.refused(self.write("OR", text, reason={"status": "management said so", "sources": [note]}), "BAD_ARGS")   # not one of the three
@@ -239,8 +334,8 @@ class Reasons(Case):
     def test_an_inference_is_printed_as_an_inference(self):
         cost = self.evidence("Cost")
         now, then = A.line_at(cost, "Repairs and maintenance"), A.line_at(cost, "Repairs and maintenance", "2023-12-31")
-        text = "Repairs and maintenance of {{%s}} against {{%s}} a year earlier suggest work that does not recur every year." % (now["ref"], then["ref"])
-        self.printed(self.write("Cost", text, reason={"status": "inference", "sources": [now["ref"], then["ref"]]}))
+        text = "{{%s|name}} of {{%s}} against {{%s}} a year earlier suggest work that does not recur every year." % (now["ref"], now["ref"], then["ref"])
+        self.assertIn("Repairs and maintenance of CNY980k against", self.printed(self.write("Cost", text, reason={"status": "inference", "sources": [now["ref"], then["ref"]]})))
         self.assertEqual(self.marks("Cost", "info"), ["REASON_INFERRED"])
         self.assertEqual(self.s.report.sections["Cost"].paragraphs[0].marks[0]["colour"], "inference")
 
@@ -346,7 +441,7 @@ class Sources(Case):
         pin = self.tool(s, "pin_evidence", sheet="Ledger", cells="D5", period=latest, ties_to=ref, account="AR", label="impairment charge")
         self.assertEqual((pin["tie"]["status"], pin["period"]), ("pass", latest))
         self.assertIn("'Office electricity'", pin["on_another_sheet"])             # the agent is told what the row is labelled before it writes
-        text = "The provision of {{%s}} is the impairment charge recorded in the general ledger ({{%s}})." % (provision["values"][latest]["ref"], pin["ref"])
+        text = "{{%s|name}} of {{%s}} is the impairment charge recorded in the general ledger ({{%s}})." % ((provision["values"][latest]["ref"],) * 2 + (pin["ref"],))
         self.refused(self.tool(s, "write_section", section="AR", paragraphs=[{"text": text, "reason": {"status": "databook", "sources": [pin["ref"]]}}]),
                      "NOT_A_REASON_SOURCE", inside=True)                           # a figure is never the databook's reason
         self.printed(self.tool(s, "write_section", section="AR", paragraphs=[{"text": text}]))
@@ -358,7 +453,7 @@ class Sources(Case):
         # the same account's own tab, and a figure already sent to a person, are not marked a second time
         gross = A.line_at(receivables, "Third-party receivables")["ref"]
         table = self.tool(s, "pin_evidence", sheet="AR", cells="O14:O18", total=True, ties_to=gross)
-        self.printed(self.tool(s, "write_section", section="AR", paragraphs=[{"text": "Third-party receivables of {{%s}} are listed by tenant ({{%s}})." % (gross, table["ref"])}]))
+        self.printed(self.tool(s, "write_section", section="AR", paragraphs=[{"text": "{{%s|name}} of {{%s}} are listed by tenant ({{%s}})." % (gross, gross, table["ref"])}]))
         self.assertEqual(s.report.sections["AR"].paragraphs[0].marks, [])
         self.assertNotIn("on_another_sheet", table)
 

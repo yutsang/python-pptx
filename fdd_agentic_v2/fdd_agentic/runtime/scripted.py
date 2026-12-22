@@ -145,8 +145,9 @@ class DemoAnalyst:
         lines = [(row["line"], row["values"][latest]["ref"]) for row in evidence.get("lines") or []
                  if latest in (row.get("values") or {}) and float(row["values"][latest].get("value") or 0) > 0][:2]
         if len(lines) == 2:
-            (a, ra), (b, rb) = lines
-            text += (f"主要包括{a}{h(ra)}及{b}{h(rb)}。" if chinese else f" It mainly comprised {a} of {h(ra)} and {b} of {h(rb)}.")
+            (_a, ra), (_b, rb) = lines                                     # a line is called by the name its handle prints, never by one typed here
+            text += (f"主要包括{h(ra, 'name')}{h(ra)}及{h(rb, 'name')}{h(rb)}。" if chinese
+                     else f" It mainly comprised {h(ra, 'name')} of {h(ra)} and {h(rb, 'name')} of {h(rb)}.")
         return text
 
     def _summary(self, view: List[Dict[str, Any]], full: List[Dict[str, Any]], key: str, chinese: bool, kinds: Dict[str, str]) -> Optional[Dict[str, Any]]:
@@ -169,10 +170,7 @@ class DemoAnalyst:
             ref = f"{row['account']}:{totals[sorted(totals)[-1]]}"
             if not lead:
                 lead = "{{%s|period}}" % ref
-            name = str(row.get("deck_name") or row["account"])
-            if not chinese and name[:1].isupper() and name[1:2].islower():
-                name = name[:1].lower() + name[1:]
-            parts.append((f"{name}为" if chinese else f"{name} of ") + "{{%s}}" % ref)
+            parts.append(("{{%s|name}}为" if chinese else "{{%s|name}} of ") % ref + "{{%s}}" % ref)
         if not parts:
             return say(f"{key}: nothing to summarise.", call("leave_section", section=key, why="no account of the statement holds a total to summarise"))
         if chinese:
@@ -193,12 +191,12 @@ class DemoAnalyst:
         if first is not None:
             ref = first["values"][latest]["ref"]
             if chinese:
-                parts.append(f"{{{{{ref}|period}}}}{first['line']}为{{{{{ref}}}}}。")
+                parts.append(f"{{{{{ref}|period}}}}{{{{{ref}|name}}}}为{{{{{ref}}}}}。")
             else:
-                parts.append(f"{first['line']} was {{{{{ref}}}}} " + ("for" if flow else "as at") + f" {{{{{ref}|period}}}}.")
+                parts.append(f"{{{{{ref}|name}}}} was {{{{{ref}}}}} " + ("for" if flow else "as at") + f" {{{{{ref}|period}}}}.")
         closing = next((row for row in evidence.get("supporting") or [] if row.get("period") == latest and float(row.get("value") or 0) != 0), None)
         if closing is not None:
-            parts.append((f"{closing['line']}为{{{{{closing['ref']}}}}}。" if chinese else f"{closing['line']} was {{{{{closing['ref']}}}}}."))
+            parts.append((f"{{{{{closing['ref']}|name}}}}为{{{{{closing['ref']}}}}}。" if chinese else f"{{{{{closing['ref']}|name}}}} was {{{{{closing['ref']}}}}}."))
         if not parts:
             return say(f"{key}: the page's evidence holds no figure for a band.", call("leave_section", section=key, why="the table holds no figure for the latest period"))
         return say(f"{key}: writing the band of the page.", call("write_section", section=key, paragraphs=[{"text": ("" if chinese else " ").join(parts), "role": "band"}]))
