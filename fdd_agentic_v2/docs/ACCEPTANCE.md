@@ -205,7 +205,7 @@ What to read in the `review` output:
 |---|---|
 | `run` | `submitted`. `tool calls spoken as: native`, or `json` with a `provider:` line saying the gateway refused native calls |
 | `provider  answered as:` | the model that was asked for |
-| `rate limit:` | not there, or a wait after which the run went on. What `the service said:` tells is what to set `agent.context_tokens` by |
+| `rate limit:` | not there, or a wait after which the run went on. `the service said:` and `in one minute at most` tell what to set `agent.context_tokens` by |
 | `refused` | refusals are normal; a run made of the same refusal again and again is not |
 | `E1` | `tenant named yes; its balance cited yes from AR!O14` (variant 0: the cell beside the schedule), and the cause either not stated or `databook` from the remark next to it (`AR!P14`) |
 | `E2` | `open item(s)` at least 1 and `the budget line of the same amount cited: no`. A cause given as `inference` prints in blue as an inference and is acceptable. A cause given as `databook` names its source after `from`: read whether that source says it |

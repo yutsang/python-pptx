@@ -389,6 +389,14 @@ try, Stop ends it at once, and Continue goes on from there. Against the same gat
 over; when the service says how long, it waits that long. Which limit that gateway has, of requests or of tokens in a minute, is not known.
 `review` prints the size of the refused requests and what the answer's headers say.
 
+2026-12-23: the run's log was read on that machine. It had made 70 tool calls, every one answered, before the refusal, and had written nothing. So
+the service did answer at first, and the limit was met on the way. A request carries the whole conversation, up to `agent.context_tokens`
+(60,000), where the first product sent about 5,000 at a time: what a run asks for in a minute is few requests and many tokens. The provider
+publishes 15,000 requests and 1,200,000 tokens a minute for that model, for an account as a whole, and a gateway in front of it can set less. On
+2026-12-17 the provider's own limit had come through this gateway as a 500 with its code inside; this one was a 429 with nothing in it.
+`review` prints the most requests and tokens in a minute and the size of the last requests, also for a run made before this, so the next word on
+which limit it is comes from that log.
+
 `check` on that machine had one problem to report: three files that an earlier version had and this one has not. The new copy was laid over the
 old one. Nothing imported them, and they changed the code's fingerprint, so the run could not be told from one on changed code. `check` holds
 the folder against `docs/PROVENANCE.json` now, names such files, and says what the fingerprint is without them. The fingerprint of that
@@ -416,7 +424,7 @@ Two remarks on the tests that hold the one door were left as they are: `WhoOpens
 words, small figures and text that only a formula has. The reviewer called neither a fault, and the code is meant to be held by the frame it is
 handed, with the tests behind it.
 
-The gate: 244 tests, 233 before. On `37e0e75` the new ones fail.
+The gate: 245 tests, 233 before. On `37e0e75` the new ones fail.
 
 ## Decisions
 

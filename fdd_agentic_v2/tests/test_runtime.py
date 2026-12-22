@@ -383,6 +383,20 @@ class ARateLimit(OfflineCase):
         self.assertIn("rate limit: refused 3 time(s), at most 3 in a row", said)
         self.assertIn("the service said: retry-after=0.2, x-ratelimit-remaining-tokens=0", said)
 
+    def test_the_review_says_how_much_was_asked_of_the_service_in_a_minute(self):
+        """2026-12-23: the owner asked why the gateway refuses at all. A limit counts requests or tokens in a minute, and nothing printed either; the log of a
+        run already made has both, also of one made before this."""
+        from fdd_agentic import review
+        s = self.session()
+        self.assertNotIn("in one minute", "\n".join(review.lines(review.facts(s))))                      # nothing asked yet
+        for at, prompt, seconds in (("10:00:05", 20_000, 5), ("10:00:20", 30_000, 5), ("10:00:59", 41_000, 9), ("10:01:10", 43_000, 5), ("10:03:00", 1_000, 1)):
+            with open(s.folder / "events.jsonl", "a", encoding="utf-8") as log:
+                log.write(json.dumps({"t": f"2026-12-22T{at}", "event": "model", "turn": 1, "calls": [], "usage": {"prompt_tokens": prompt, "completion_tokens": 100, "duration": seconds}}) + "\n")
+        pace = review.facts(s)["provider"]["pace"]
+        self.assertEqual(pace, {"most_requests_in_a_minute": 3, "most_tokens_in_a_minute": 114_300, "last_minute": {"requests": 1, "tokens": 1_100},
+                                "last_requests": [20_000, 30_000, 41_000, 43_000, 1_000]})
+        self.assertIn("in one minute at most 3 requests, and at most 114,300 tokens; in the last minute 1 requests, 1,100 tokens", "\n".join(review.lines(review.facts(s))))
+
     def test_how_long_is_the_providers_to_say_and_grows_when_it_does_not(self):
         self.assertEqual(self.waits(Refused(429, retry_after="17"))[0], [("limited", 17.0)])
         self.assertEqual(self.waits(*[Refused(429)] * 7)[0], [("limited", s) for s in (5, 10, 20, 40, 60, 60, 60)])
