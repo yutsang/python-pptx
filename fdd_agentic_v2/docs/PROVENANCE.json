@@ -418,9 +418,9 @@
    "blob": "0ad39ce0d1dffc70709134c37f8e0a04d4fabec3",
    "copied_sha256": "c983408f2a67e05ae3f8507e1a2925d6bf74dc0e18c21aa53ee0b0e79201818c",
    "from": "fdd_utils/workbook/schedules.py",
-   "sha256": "031a85501c7864dbf7d5db992f46a36c266b0cc9c77a120df349d72f25b8a6d4",
+   "sha256": "ec9e7a6f5dd927cc73f2daf65d96c31ee2a789f68518816f74d1a1d23bb4866e",
    "state": "changed here",
-   "why": "the style and indent indexes use the same file-keyed cache as inspector.py"
+   "why": "the style and indent indexes use the same file-keyed cache as inspector.py; the total row of an account's second table is known by its label lowered, as the main schedule's rows are (matched as written, a row 'Total' was counted as a component, the block tied to no period, and an English-labelled tab had no breakdown table)"
   },
   "fdd_agentic/workbook/selection.py": {
    "blob": "9bcb598891613243a2bd6e0404f036e28e835205",

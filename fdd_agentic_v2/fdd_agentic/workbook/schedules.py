@@ -1394,7 +1394,10 @@ def extract_presentation_detail_table(
             if not values:
                 continue
             entry = {"label": label, "values": values}
-            if any(k in label for k in _TOTAL_KEYWORDS):
+            # FDD Agent 2.0, acceptance D (2026-12-22): the label is lowered, as the main schedule's own rows are (_row_type). Matched as written,
+            # a last row "Total" was a component: the block summed to twice the account, tied to no period and was turned away, so an
+            # English-labelled tab never had a breakdown table.
+            if any(k in label.lower() for k in _TOTAL_KEYWORDS):
                 total_row = entry
             elif label:
                 rows.append(entry)
