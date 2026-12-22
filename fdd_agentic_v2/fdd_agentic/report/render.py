@@ -224,7 +224,9 @@ def _render(session: Any, output_path: str, template: str, decision: DeliveryDec
         except Exception as exc:                                             # noqa: BLE001 -- the pages are an addition: their failure is a finding, not a failed export
             decision.add("BRIDGE_PAGES_FAILED", "review", f"the NAV and QoE pages could not be added to the deck: {type(exc).__name__}: {str(exc)[:200]}")
     lost = _show_marks(output_path, session)
-    return {"payloads": payloads, "bridge_pages": pages, "marks_not_shown": lost}
+    # the tables the packer refused for want of room: {account: why}. Taken out of the decision: they are the layout's, said by _measure
+    refused = dict(decision.extras.pop("tables_refused", None) or {})
+    return {"payloads": payloads, "bridge_pages": pages, "marks_not_shown": lost, "tables_refused": refused}
 
 
 _END_MARKS = "。．.；;，, \n"
@@ -330,10 +332,16 @@ def _measure(session: Any, deck_path: str, drawn: Dict[str, Any]) -> Dict[str, A
         config = {}
     result = inspect_pptx(deck_path, config, quiet=True)
     tables = {}
+    refused = {}                                                             # {account: why the packer could not place a table the deck-wide decision kept}
     for items in (drawn.get("payloads") or {}).values():
         for item in items:
             if "_subtable_ok" in item:
-                tables[item.get("account_name")] = "drawn" if item["_subtable_ok"] else "not drawn"
+                # 2026-12-22 (acceptance D): the deck-wide decision is not the last word. The packer refuses a table whose account, with the
+                # commentary it has, fits no slot (it then prints the commentary whole and no table), and this said "drawn" all the same.
+                why = str((drawn.get("tables_refused") or {}).get(str(item.get("account_name") or "")) or "") if item["_subtable_ok"] else ""
+                tables[item.get("account_name")] = "drawn" if item["_subtable_ok"] and not why else "not drawn"
+                if why:
+                    refused[item.get("account_name")] = why
     firsts = {key: (section.paragraphs[0].rendered[:28] if section.paragraphs else "") for key, section in session.report.sections.items() if section.kind == ACCOUNT}
     headings = {names["heading"]: key for key, names in deck_names(session).items() if names.get("heading") and key in firsts}
     groups = {str(names.get("group") or "").strip() for names in deck_names(session).values()} - {""}       # the category lines the deck prints between accounts
@@ -390,6 +398,13 @@ def _measure(session: Any, deck_path: str, drawn: Dict[str, Any]) -> Dict[str, A
     # the renderer keeps a capped text above and below a breakdown table it draws (an English commentary of 1,565 characters came out as 945,
     # the rest on no slide and in no finding), and takes a "set out below" out of an account whose table it does not draw. The renderer is left
     # as it is; what it left out is said, to the agent in the preview and to the person in the delivery.
+    for key, why in refused.items():
+        asked = getattr(session.report.sections.get(key), "table", "") == "show"
+        tables[key] = "not drawn: with the commentary it has, the account and its table fit no slot. Shorten the commentary to have the table"
+        if asked:
+            problems.append({"code": "LAYOUT_TABLE_NOT_DRAWN", "severity": "review", "section": key,
+                             "message": f"the breakdown table of {key} was asked for (table: show) and is on no slide: {why.split(' -- ')[0]}. Its commentary is "
+                                        "printed whole and the table is left out. Shorten the commentary and preview again, or stop asking for the table"})
     held = _held_on_slides(result, headings, groups)
     for key, section in session.report.sections.items():
         if section.kind != ACCOUNT or key in missing or key not in held:

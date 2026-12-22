@@ -63,11 +63,14 @@ CHANGED = {
         "placeholder",
     "fdd_agentic/pptx/exporters.py":
         "a statement with no paragraph written gives up its spare template pages, so the trial deck of a half-written report is not padded "
-        "with empty pages",
+        "with empty pages; the breakdown tables the packer refused for want of room are handed to the caller in the delivery's extras "
+        "(tables_refused), where they were in the log only",
     "fdd_agentic/pptx/gen_packing.py":
         "the packing report is written to data/logs, not to whichever folder the product was started from; a paragraph pulled back across a "
         "cut between two slots gets back the white space the cut took (_cut_between: the bare join printed '...2023.The balance...' in English "
-        "decks, text that was not the paragraph Python checked), and that pass says nothing moved when only that space was taken",
+        "decks, text that was not the paragraph Python checked), and that pass says nothing moved when only that space was taken; the verdict "
+        "of the check that an account and its breakdown table fit no slot is kept on the generator (_tables_refused), because it went to the log "
+        "only and the preview told the agent the table was drawn",
     "fdd_agentic/pptx/helpers.py":
         "a marked clause is still found when the renderer dropped the sentence-ending mark at the end of the commentary (the mark's colour was "
         "lost on such a sentence)",

@@ -114,7 +114,11 @@ def list_accounts(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
             if names.get(key, {}).get("heading"):
                 row["deck_name"] = names[key]["heading"]
             if names.get(key, {}).get("table_rows"):
-                row["breakdown_table"] = f"{names[key]['table_rows']} rows (drawn under its commentary unless you hide it; it takes lines from the slot)"
+                # 2026-12-22: "drawn under its commentary unless you hide it" was said of every one, and the renderer's own ranking leaves some
+                # out (the other payables of the acceptance's workbook): the agent that wanted the table was told it had it.
+                row["breakdown_table"] = (f"{names[key]['table_rows']} rows. Left alone, the renderer decides whether to draw it under the commentary (its own "
+                                          "ranking and cap); write_section table: show asks for it, hide leaves it out. A drawn table takes lines from the "
+                                          "slot and the text beside it is capped; preview_report says which were drawn and what was left out")
         rows.append(row)
     out: Dict[str, Any] = {"accounts": rows, "amounts_in": "the databook's own unit (each account's evidence names it)"}
     unmatched = list(getattr(selection, "unmatched_financials", None) or [])

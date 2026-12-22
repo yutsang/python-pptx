@@ -231,6 +231,10 @@ def export_pptx_from_structured_data_combined(
         # a sidecar -- never a change to a slide.
         from ..delivery import apply_to_presentation, unassessed_decision, write_sidecar
         decision = delivery if delivery is not None else unassessed_decision()
+        # FDD Agent 2.0, acceptance D (2026-12-22): the breakdown tables the packer refused for want of room (_plan_slot_distribution), for
+        # the caller. Each was in the log only, and the caller went on believing the deck-wide decision that had kept the table.
+        if getattr(generator, "_tables_refused", None):
+            decision.extras["tables_refused"] = dict(generator._tables_refused)
         apply_to_presentation(generator.presentation, decision)
         stage_started_at = time.perf_counter()
         generator.save(output_path)
