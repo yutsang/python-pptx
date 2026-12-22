@@ -68,12 +68,14 @@ class ReportSession:
               mapping_overrides: Optional[Dict[str, str]] = None, layout_overrides: Optional[Dict[str, Dict[str, str]]] = None,
               folder: Optional[Path] = None) -> "ReportSession":
         from ..sources.session import SourceSession
+        from .render import of_the_reading
         began = time.time()
         source = SourceSession.load(str(workbook), entity=entity, sheet=sheet, financials_from=financials_from, financials_sheet=financials_sheet,
                                     mapping_overrides=mapping_overrides, layout_overrides=layout_overrides)
         session = cls(source, language=language or str(source.language or "Eng"), project=project, include_bridges=include_bridges, folder=folder)
         session.log("session_started", workbook=os.path.basename(str(workbook)), entity=entity, language=session.language,
-                    accounts=len([k for k in source.contracts if not str(k).startswith("__")]), include_bridges=include_bridges, seconds=round(time.time() - began, 1))
+                    accounts=len([k for k in source.contracts if not str(k).startswith("__")]), include_bridges=include_bridges, seconds=round(time.time() - began, 1),
+                    look_at=[message for _code, severity, message, _account in of_the_reading(session) if severity == "review"])
         return session
 
     @classmethod
@@ -98,6 +100,7 @@ class ReportSession:
         for key, section in fresh.items():                                    # a section the workbook has now and the saved report had not
             session.report.sections.setdefault(key, section)
         session.evidence.restore(data.get("evidence"))
+        session.evidence.recheck()                                           # the workbook has just been read again
         session.trace = list(data.get("trace") or [])
         session.conversation = list(data.get("conversation") or [])
         session.budget = dict(data.get("budget") or {})
@@ -121,13 +124,16 @@ class ReportSession:
     def _prepare_bridges(self) -> None:
         """The QoE and NAV tables of the workbook, when the person asked for the pages: found by Python (formulas that tie to the Financials and a
         CHECK row that reads 0), each with an evidence contract of its own. A book that has none simply has no such page."""
+        self.bridge_notes = []
         if not self.include_bridges:
             return
         source = self.source
         try:
             from ..ai import bridge_contract as BC
+            from ..pptx.bridge_slides import hidden_rows_the_totals_add
+            from ..sources.explore import frames
             from ..workbook import bridges as B
-            located = B.locate(source.workbook_path, financials_sheet=str(getattr(source, "financials_sheet", "") or ""))
+            located = B.locate(source.workbook_path, frames(source), financials_sheet=str(getattr(source, "financials_sheet", "") or ""))
             source.bridge_located, source.bridges, source.include_bridges = located, dict(located.bridges), True
             binding = source.binding.to_dict() if hasattr(source.binding, "to_dict") else source.binding
             for kind in ("QoE", "NAV"):
@@ -140,6 +146,11 @@ class ReportSession:
                         self.bridge_notes.append({"kind": kind, "code": "BRIDGE_NOT_FOUND", "severity": "info", "message": f"no {kind} table was found in the workbook"})
                     continue
                 source.contracts[BC.ACCOUNT_OF[kind]] = BC.build_bridge_contract(bridge, kind, binding=binding)
+                drawn = sorted(hidden_rows_the_totals_add(bridge))
+                if drawn:
+                    self.bridge_notes.append({"kind": kind, "code": "BRIDGE_HIDDEN_ROWS", "severity": "info",
+                                              "message": f"the {kind} table shows row {', '.join(map(str, drawn))} of '{bridge.sheet}', which the sheet hides: a total adds it up, and "
+                                                         "the table would not foot without it. The text of the page does not speak of it"})
         except Exception as exc:                                             # noqa: BLE001 -- the pages are an addition: a book that cannot be searched has none, and says so
             self.bridge_notes.append({"kind": "", "code": "BRIDGE_SEARCH_FAILED", "severity": "review",
                                       "message": f"the workbook could not be searched for the QoE and NAV tables: {type(exc).__name__}: {str(exc)[:160]}"})
@@ -225,6 +236,7 @@ class ReportSession:
         for key, section in self.report.sections.items():                    # a section whose account is gone keeps its text; the check says it no longer holds
             ordered.setdefault(key, section)
         self.report.sections = ordered
+        self.evidence.recheck()                                              # now, and not at the next check: what is gone cannot be cited in between
         self.touch()
         return {"accounts_added": sorted(set(source.contracts) - before), "accounts_gone": sorted(before - set(source.contracts)), "sections_added": added}
 

@@ -267,7 +267,6 @@ fdd_agentic_v2/fdd_agentic/runtime/scripted.py
 fdd_agentic_v2/fdd_agentic/sources/__init__.py
 fdd_agentic_v2/fdd_agentic/sources/entities.py
 fdd_agentic_v2/fdd_agentic/sources/explore.py
-fdd_agentic_v2/fdd_agentic/sources/investigate.py
 fdd_agentic_v2/fdd_agentic/sources/layout.py
 fdd_agentic_v2/fdd_agentic/sources/session.py
 fdd_agentic_v2/fdd_agentic/sources/state.py
@@ -302,10 +301,10 @@ fdd_agentic_v2/fdd_agentic/workbook/reconcile.py
 fdd_agentic_v2/fdd_agentic/workbook/remarks.py
 fdd_agentic_v2/fdd_agentic/workbook/resolver.py
 fdd_agentic_v2/fdd_agentic/workbook/schedules.py
+fdd_agentic_v2/fdd_agentic/workbook/scope.py
 fdd_agentic_v2/fdd_agentic/workbook/selection.py
 fdd_agentic_v2/fdd_agentic/workbook/statements.py
 fdd_agentic_v2/fdd_agentic/workbook/supporting.py
-fdd_agentic_v2/fdd_agentic/workbook/text_export.py
 fdd_agentic_v2/fdd_agentic/workbook/titles.py
 fdd_agentic_v2/fdd_agentic/workbook/visibility.py
 fdd_agentic_v2/fdd_app.py
@@ -323,6 +322,7 @@ fdd_agentic_v2/tests/test_agent_behaviour.py
 fdd_agentic_v2/tests/test_financial_safety.py
 fdd_agentic_v2/tests/test_independent.py
 fdd_agentic_v2/tests/test_runtime.py
+fdd_agentic_v2/tests/test_scope.py
 fdd_agentic_v2/tests/test_ui_and_deck.py
 fdd_app.py
 fdd_utils/__init__.py

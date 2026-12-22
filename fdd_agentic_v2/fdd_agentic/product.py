@@ -15,8 +15,9 @@ import re
 import secrets
 import shutil
 import time
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, Iterator, List, Optional
 
 from . import paths
 from .report.session import ReportSession, list_sessions
@@ -33,6 +34,18 @@ OFFLINE_DEMO_LABEL = "Offline analyst (no model)"
 
 class ProductError(Exception):
     """Something the person can put right: a missing key, an unknown model, a file that is not there."""
+
+
+@contextmanager
+def _said_plainly() -> Iterator[None]:
+    """What stops the reading of a workbook and is for the person to settle (which of its companies the report is on, a file whose hidden rows cannot
+    be read) reaches them as that sentence, with no exception's name in front of it."""
+    from .workbook.scope import EntityError
+    from .workbook.visibility import HiddenMarksError, HiddenSheetError
+    try:
+        yield
+    except (EntityError, HiddenMarksError, HiddenSheetError, FileNotFoundError) as exc:
+        raise ProductError(str(exc)) from exc
 
 
 # -- configuration and models ---------------------------------------------------------------------------------------------------
@@ -136,7 +149,7 @@ def keep_upload(name: str, data: bytes) -> str:
 def open_workbook(workbook: str) -> Dict[str, Any]:
     """Entities, Financials sheets and the detected language of a workbook: what the page offers before Process."""
     from .workbook import build_workbook_preflight, detect_databook_language, extract_entity_names_from_preflight, get_financial_sheet_options
-    from .workbook.titles import is_a_time
+    from .workbook.titles import is_a_company
     if not os.path.exists(str(workbook)):
         raise ProductError(f"there is no workbook at {workbook}")
     out: Dict[str, Any] = {"workbook": str(workbook), "entities": [], "financials_sheets": [], "language": "Eng"}
@@ -144,7 +157,7 @@ def open_workbook(workbook: str) -> Dict[str, Any]:
     try:
         preflight = build_workbook_preflight(str(workbook))
         # a remark written "cut-off - 30 September" names no company; three of five real databooks have one, and the page filled the date in
-        out["entities"] = [str(x) for x in (extract_entity_names_from_preflight(preflight) or []) if not is_a_time(str(x))]
+        out["entities"] = [str(x) for x in (extract_entity_names_from_preflight(preflight) or []) if is_a_company(str(x))]
     except Exception as exc:                                                 # noqa: BLE001 -- a workbook whose entities cannot be listed still takes a typed name
         out["entities_error"] = f"{type(exc).__name__}: {exc}"
     try:
@@ -169,8 +182,9 @@ def start_report(workbook: str, *, entity: str = "", sheet: Optional[str] = None
         raise ProductError(f"there is no workbook at {workbook}")
     if template and not os.path.exists(str(template)):
         raise ProductError(f"there is no template at {template}")
-    session = ReportSession.start(str(Path(workbook).resolve()), entity=entity, sheet=sheet, financials_from=financials_from, financials_sheet=financials_sheet,
-                                  language=language, project=project, include_bridges=include_bridges)
+    with _said_plainly():
+        session = ReportSession.start(str(Path(workbook).resolve()), entity=entity, sheet=sheet, financials_from=financials_from, financials_sheet=financials_sheet,
+                                      language=language, project=project, include_bridges=include_bridges)
     session.instructions = str(instructions or "").strip()
     session.template_path = str(Path(template).resolve()) if template else ""
     session.save()
@@ -178,10 +192,8 @@ def start_report(workbook: str, *, entity: str = "", sheet: Optional[str] = None
 
 
 def open_report(where: Any, *, read_only: bool = False) -> ReportSession:
-    try:
+    with _said_plainly():
         return ReportSession.open(where, read_only=read_only)
-    except FileNotFoundError as exc:
-        raise ProductError(str(exc)) from exc
 
 
 def scope_of(session: ReportSession, sections: List[str]) -> List[str]:
@@ -217,7 +229,8 @@ def run_report(session: ReportSession, *, model: Optional[str] = None, sections:
         provider = make_provider(model or default_model(config), session.language, config)
     budget = budget or Budget.from_config(config)
     limit = int(((config.get("agent") or {}).get("context_tokens")) or 0) or None
-    session.follow_workbook()
+    with _said_plainly():
+        session.follow_workbook()
     try:
         outcome = run_agent(session, provider, build_registry(), budget, on_event=on_event, **({"context_limit": limit} if limit else {}))
         if outcome.get("status") == "submitted" and not sections:
@@ -232,7 +245,8 @@ def export_report(session: ReportSession, output: Optional[str] = None, *, templ
     """The deck of the session as it stands. Calls no model: it checks every paragraph against the workbook as it reads now, renders, measures
     and writes the deck with its .delivery.json and .lineage.json."""
     from .report import render
-    session.follow_workbook()
+    with _said_plainly():
+        session.follow_workbook()
     result = render.export(session, output, template_path=template)
     session.save()
     return result

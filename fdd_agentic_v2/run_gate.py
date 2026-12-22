@@ -39,6 +39,7 @@ MODULES = {
     "tests.test_ui_and_deck": "D  the page through Streamlit's harness; the deck, its marks and its sidecars",
     "tests.test_agent_behaviour": "B  the agent decides from tool results (B1-B8), one runner under both protocols",
     "tests.test_financial_safety": "C  nothing unsupported ships as fact; a changed workbook; people and permissions",
+    "tests.test_scope": "C  what of a workbook is the report's: hidden cells, other companies' tables",
     "tests.test_runtime": "the parts: reply reader, call checks, context, budget, handles, the offline switch",
 }
 

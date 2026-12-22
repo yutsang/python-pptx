@@ -51,6 +51,8 @@ def _sweep(number: int, book: str, label: str, chosen: Any) -> Dict[str, Any]:
         return {**out, "note": "no Financials sheet, skipped"}
     try:
         session = product.start_report(book, entity=(info["entities"] or [""])[0] if chosen is None else chosen, sheet=info["financials_sheets"][0], include_bridges=True)
+    except product.ProductError as exc:                    # said to the person in plain words: which company, which sheet
+        return {**out, "note": f"the person is asked ({type(exc.__cause__ or exc).__name__})"}
     except RuntimeError as exc:
         return {**out, "note": f"not read as a databook ({type(exc).__name__})"}
     registry, calls = build_registry(), 0

@@ -4,13 +4,6 @@ from pathlib import Path
 
 V2 = Path(__file__).resolve().parents[1]
 PATCHES = [
-    ("fdd_agentic/sources/investigate.py", "from ..ai import claims as cl\nfrom . import harness as H\n", "from ..ai import figures as cl\n"),
-    ("fdd_agentic/sources/investigate.py", "    from .tools import ToolError\n    return ToolError(code, message, data)\n",
-     "    from ..errors import ToolError\n    return ToolError(code, message, data)\n"),
-    ("fdd_agentic/sources/investigate.py", "    from .tools import _account as resolve\n    return resolve(session, name)\n",
-     "    from ..errors import resolve_account as resolve\n    return resolve(session, name)\n"),
-    ("fdd_agentic/sources/investigate.py", '    own = own_sheets(contract) if (contract is not None and H.on(session, "focus")) else None\n',
-     "    own = own_sheets(contract) if contract is not None else None       # always, here: in the first product this ranking sat behind agent.harness\n"),
     ("fdd_agentic/sources/explore.py", "    from .tools import ToolError\n    return ToolError(code, message, data)\n",
      "    from ..errors import ToolError\n    return ToolError(code, message, data)\n"),
     ("fdd_agentic/sources/state.py", "    from . import graph as G\n", "    from . import survey as G\n"),

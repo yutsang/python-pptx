@@ -199,6 +199,8 @@ class Record:
         kind = e.get("event")
         if kind == "session_started":
             self._add(CODE, "Read the workbook", e, result=_count(int(e.get("accounts") or 0), "account") + " read", seconds=e.get("seconds"))
+            for doubt in e.get("look_at") or []:                             # said before the LLM has done anything: a run on the wrong tables is worth stopping
+                self._add(CODE, "Something for you to look at", e, state="note", why=str(doubt))
         elif kind == "run_started":
             scope = [self._name(k) for k in e.get("edit_scope") or []]
             what = "Rewrite " + ", ".join(scope) if scope else "Go on with the report" if self.replies else "Write the report"

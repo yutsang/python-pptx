@@ -19,7 +19,7 @@ its output has to say. A to D are free and are done. E and F call a real model a
 python run_gate.py
 ```
 
-Free. About half a minute on the development Mac, with a progress bar. The tests of five modules are handed out one at a time to several
+Free. About half a minute on the development Mac, with a progress bar. The tests of six modules are handed out one at a time to several
 processes, each with the offline switch on and away from this machine's `config.yml` and template. It passes when it ends with:
 
 ```
@@ -90,7 +90,8 @@ A whole run, turn by turn, is `docs/TRACE.md` (`python -m tests.show_trace`).
 
 ## C. Financial safety
 
-`tests.test_financial_safety`. Each class holds the counterexample and the case that must still pass.
+`tests.test_financial_safety`, and `tests.test_scope` for what of a workbook is read. Each class holds the counterexample and the case that
+must still pass.
 
 | The sheet asks | Class |
 |---|---|
@@ -102,6 +103,9 @@ A whole run, turn by turn, is `docs/TRACE.md` (`python -m tests.show_trace`).
 | hidden sheets, another entity's block, the Financials itself, units, periods, a same-amount line, an equal amount on a sheet Python mapped to no account (marked for a person whether or not it ties), words in a cell that give an order | `Sources` |
 | a workbook that changed: stale refs, a figure that moved, computed figures and pins that no longer hold | `ChangedWorkbook` |
 | what a person typed, remarked or accepted; a read-only session offers no tool that writes | `PeopleAndPermissions` |
+| nothing a sheet hides reaches the agent, whichever tool is asked, and what it shows beside it does; the total and both checks still count a hidden row; a hidden total or period has the Financials' figure | `test_scope.Hidden`, `test_scope.Marks` |
+| one company's report holds one company's tables: which company that is, when the person is asked, how a title, a column or a header row says whose a table is | `test_scope.WhichCompany`, `test_scope.SeveralCompanies`, `test_scope.Layouts` |
+| a pin whose cells become another company's, or are hidden, ends; formulas are read where they stand | `test_scope.PinsHeld`, `test_scope.Formulas` |
 | nothing written is blocked, a gap is for review, a page that prints "to be added" is never ready | `Completeness` |
 
 ## D. The page and the deck
@@ -151,7 +155,7 @@ for a commit when all of these hold on it. Each is a command, not a reading of t
    `ad-hoc/workbench/test_stale_files.py` passes.
 4. The wrong sentences, the wrong sources and the wrong pages found so far are fixed tests (`tests.test_financial_safety`:
    `BesideItsFigure`, `NamedByTheDatabook`, `Sources`, `HardNumbers`, `Reasons`, `Completeness`; `tests.test_ui_and_deck`: `Deck`,
-   `BreakdownTables`), and
+   `BreakdownTables`; `tests.test_scope`), and
    what they do not hold is a sentence of `docs/LIMITS.md`, not an open question.
 
 After that, a check is added or changed only for a failure seen in a report: the sentence or the page that was wrong, a fixed test of

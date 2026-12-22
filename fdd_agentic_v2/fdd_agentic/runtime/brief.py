@@ -32,11 +32,13 @@ WORKING
 - Finish with submit_report. Python then decides the delivery status from the report itself."""
 
 
-def _titled(source: Any) -> str:
-    """What the workbook's tables of this entity are titled with, when that is not what the person wrote: a project's name, half of a name."""
-    from ..sources.entities import own_entities
-    names = sorted(own_entities(source) - {str(source.entity_name)})
-    return f"; the workbook titles its tables {', '.join(names)}" if names else ""
+def _entity(source: Any) -> str:
+    """The company the report is on, and the workbook's own name for it when the person wrote another: a project's name, half of a name, or none."""
+    from ..sources.entities import own_name
+    named, read_as = str(getattr(source, "entity_name", "") or "").strip(), own_name(source)
+    if not (named or read_as):
+        return ""
+    return f"Entity: {named or read_as} (only this entity's figures are evidence" + (f"; its tables are titled for {read_as}" if named and read_as and named != read_as else "") + ")"
 
 
 def task_text(session: Any, budget: Any = None, *, resumed: str = "") -> str:
@@ -46,8 +48,8 @@ def task_text(session: Any, budget: Any = None, *, resumed: str = "") -> str:
     bridges = [k for k, s in report.sections.items() if s.kind == "bridge"]
     lines: List[str] = ["REPORT TASK" if not resumed else "REPORT TASK (resumed)"]
     lines.append(f"Workbook: {os.path.basename(str(source.workbook_path))}")
-    if getattr(source, "entity_name", ""):
-        lines.append(f"Entity: {source.entity_name} (only this entity's figures are evidence{_titled(source)})")
+    if _entity(source):
+        lines.append(_entity(source))
     lines.append(f"Report language: {'Chinese (Simplified, as the databook writes it)' if session.evidence.chinese else 'English'}")
     lines.append(f"Account sections ({len(accounts)}): {', '.join(accounts) or 'none'}")
     if summaries:

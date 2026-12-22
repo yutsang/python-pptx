@@ -108,11 +108,14 @@ def process_workbook_data(
     bs_is_results = None
     if _financials_sheet_name:
         bs_started = time.perf_counter()
+        # FDD Agent 2.0 (2026-12-22): from the frames of this report's own company, as its accounts are. A sheet of another file is that file's.
+        from .scope import own_frames
         with debug_ctx:
             bs_is_results = extract_balance_sheet_and_income_statement(
                 workbook_path=_financials_workbook_path,
                 sheet_name=_financials_sheet_name,
                 debug=debug,
+                frame=None if financials_from else own_frames(temp_path, entity_name)[0].get(_financials_sheet_name),
             )
         logger.debug(
             "Extracted financial summary sheet %s (from %s) in %.2fs",

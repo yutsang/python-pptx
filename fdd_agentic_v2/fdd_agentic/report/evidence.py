@@ -248,8 +248,15 @@ class Evidence:
         page = names[offset:offset + lines]
         line_rows = [{"line": n, "values": {p: {"ref": put(self._fact(c, f)), "value": amount(f["value"])} for p, f in sorted(by_line[n].items())}} for n in page]
         other = [f for f in c.facts if f.get("role") not in ("total", "component")]
-        support_rows = [{"ref": put(self._fact(c, f)), "line": str(f.get("line") or "")[:80], "period": f.get("period"), "value": amount(f["value"]),
-                         "from": f"{f.get('sheet') or ''} ({f.get('basis')})"} for f in other[:40]]
+        # each says which table it stands in, and that table's title once: the title says what the figure is of, and at times whose (2026-12-22)
+        support_rows, tables = [], {}
+        for f in other[:40]:
+            at = str(f.get("where") or "")
+            at = at if not at or "!" in at else f"{f.get('sheet') or ''}!{at}"
+            if at and f.get("table_title"):
+                tables[at] = str(f["table_title"])[:120]
+            support_rows.append({"ref": put(self._fact(c, f)), "line": str(f.get("line") or "")[:80], "period": f.get("period"), "value": amount(f["value"]),
+                                 "from": at or f"{f.get('sheet') or ''} ({f.get('basis')})"})
         derived_rows = []
         for d in c.derived:
             record = self._derived(c, d)
@@ -272,6 +279,8 @@ class Evidence:
             out["more_lines"] = f"{len(names) - offset - lines} more line(s): call again with offset={offset + lines}" + (", or with find" if not find else "")
         if support_rows:
             out["supporting"] = support_rows
+            if tables:
+                out["supporting_tables"] = tables
             if len(other) > 40:
                 out["more_supporting"] = f"{len(other) - 40} more supporting figure(s) not listed: read the sheet they sit on"
         if derived_rows:
@@ -473,8 +482,6 @@ class Evidence:
         from ..financial_common import cell_text, coerce_numeric
         from ..sources import explore
         frame = explore._sheet_or_fail(self.source, sheet)
-        if sheet in explore.financial_sheets(self.source):
-            raise ToolError("FINANCIALS_SHEET", f"'{sheet}' is the Financials: its lines are already facts of each account (get_account_evidence), not something to pin")
         region = explore.parse_a1(cells)
         if region is None:
             raise ToolError("BAD_ARGS", f"'{cells}' is not an A1 cell or range")
@@ -484,14 +491,11 @@ class Evidence:
             raise ToolError("EMPTY_RANGE", f"{cells} is outside the sheet")
         # 2026-12-22, the review of 054aca1: only the first row of a range was asked, so "Group deposits!B4:D9", which begins in this entity's
         # block and ends in the sister company's, was pinned and its text written as a cause. Every cell of the range is asked now.
-        other = explore.other_entity(self.source, sheet, r0, r1, c0, c1)[0]
-        if other:
-            raise ToolError("OTHER_ENTITY", f"{sheet}!{cells} " + ("sits under" if (r0, c0) == (r1, c1) else "runs into") + f" a block titled for '{other}', not for the "
-                                            "entity of this report: it is not evidence here" + ("" if (r0, c0) == (r1, c1) else ". Pin the cells of this entity's own block"))
-        left_out = explore.hidden_in(self.source, sheet, (r0, r1, c0, c1))
-        if left_out:
-            raise ToolError("HIDDEN_CELLS", f"{sheet}!{cells} takes in {left_out}, hidden on the sheet: what a reader of the workbook is not shown is not evidence. "
-                                            "Pin the cells the sheet shows")
+        barred = explore.out_of_scope(self.source, sheet, (r0, r1, c0, c1))
+        if barred:
+            raise ToolError(barred[0], f"{sheet}!{cells} is not evidence here: {barred[1]}. Pin cells of this company's own that the sheet shows")
+        if sheet in explore.financial_sheets(self.source):
+            raise ToolError("FINANCIALS_SHEET", f"'{sheet}' is the Financials: its lines are already facts of each account (get_account_evidence), not something to pin")
         where = f"{sheet}!{explore.a1(r0, c0) if (r0, c0) == (r1, c1) else explore.range_text((r0, r1, c0, c1))}"       # one cell reads C5, not C5:C5
         row_label = str(((explore.visible(self.source).get(sheet) or {}).get("row_labels") or {}).get(str(r0)) or "")
         out: Dict[str, Any] = {"kind": "pin", "account": "", "sheet": sheet, "cells": explore.range_text((r0, r1, c0, c1)), "where": where,
@@ -641,7 +645,8 @@ class Evidence:
         return record
 
     def recheck_pins(self) -> List[str]:
-        """Every pinned range read again from the workbook as it is now; the pins that no longer read the same."""
+        """Every pinned range read again from the workbook as it is now; the pins that no longer read the same, or that could not be made today: the
+        table retitled for another company, the row hidden. Such a pin stayed good until 2026-12-22, its cells being what they were."""
         from ..financial_common import cell_text, coerce_numeric
         from ..sources import explore
         gone: List[str] = []
@@ -651,6 +656,11 @@ class Evidence:
                 frame = explore._sheet_or_fail(self.source, p["sheet"])
                 r0, r1, c0, c1 = explore.parse_a1(p["cells"])
                 r1, c1 = min(r1, frame.shape[0] - 1), min(c1, frame.shape[1] - 1)
+                barred = explore.out_of_scope(self.source, p["sheet"], (r0, r1, c0, c1))
+                if barred:
+                    p["stale"] = f"{p['where']} is no evidence any more: {barred[1]}"
+                    gone.append(ref)
+                    continue
                 if p.get("measure") == "text":
                     now = dict(p, text=" | ".join(t for t in (cell_text(frame.iat[r, c]) for r in range(r0, r1 + 1) for c in range(c0, c1 + 1)) if t)[:900])
                 else:
@@ -671,6 +681,14 @@ class Evidence:
             if p.get("stale"):
                 gone.append(ref)
         return gone
+
+    def recheck(self) -> List[str]:
+        """Everything the agent made citable, held against the workbook as it reads now; the refs that no longer hold. A computed figure can rest on a
+        pin, and a pin on the figure it tied to, so both are gone through until neither finds another."""
+        gone: Optional[List[str]] = None
+        while (now := self.recheck_computed() + self.recheck_pins()) != gone:
+            gone = now
+        return now
 
     # -- kept with the session ---------------------------------------------------------------------------------------------------
 

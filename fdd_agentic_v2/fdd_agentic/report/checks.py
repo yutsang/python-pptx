@@ -695,7 +695,7 @@ def check_report(session: Any) -> Dict[str, Any]:
     """Everything a person should know before the deck goes out, and what the agent could still do about it. Changes nothing but the marks
     of the paragraphs (each is rechecked)."""
     evidence, report = session.evidence, session.report
-    stale = evidence.recheck_computed() + evidence.recheck_pins()
+    stale = evidence.recheck()
     findings: List[Dict[str, Any]] = []
 
     def add(code: str, severity: str, message: str, section: str = "", fixable: bool = False, sections: Optional[List[str]] = None) -> None:

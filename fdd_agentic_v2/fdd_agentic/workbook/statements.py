@@ -1038,7 +1038,8 @@ def extract_balance_sheet_and_income_statement(
     workbook_path: str,
     sheet_name: str,
     debug: bool = False,
-    multiply_values: bool = True
+    multiply_values: bool = True,
+    frame: Optional[pd.DataFrame] = None,
 ) -> Dict[str, Any]:
     """
     Extract Balance Sheet and Income Statement from a SINGLE Excel worksheet.
@@ -1049,6 +1050,8 @@ def extract_balance_sheet_and_income_statement(
         sheet_name: Worksheet name containing both BS and IS
         debug: If True, print debugging information
         multiply_values: If True, multiply by 1000 if CNY'000 detected
+        frame: the sheet as the report's own frames hold it (V2, 2026-12-22, workbook/scope.py). A sheet with the statements of two
+            companies was read from the first of them. Read from the file when not given.
         
     Returns:
         Dictionary with keys:
@@ -1086,7 +1089,7 @@ def extract_balance_sheet_and_income_statement(
     
     try:
         # Load Excel file
-        df = pd.read_excel(workbook_path, sheet_name=sheet_name, header=None, engine='openpyxl')
+        df = pd.read_excel(workbook_path, sheet_name=sheet_name, header=None, engine='openpyxl') if frame is None else frame.copy()
         
         if debug:
             print(f"\n[DEBUG] ✅ Sheet loaded: {df.shape}")

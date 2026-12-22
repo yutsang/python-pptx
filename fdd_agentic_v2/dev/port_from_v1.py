@@ -50,6 +50,10 @@ CHANGED = {
         "model and is told what to install when a real model is asked for",
     "fdd_agentic/ai/config.py":
         "a local provider block with no model name is listed as 'Local model' (the first product printed the name of one specific model)",
+    "fdd_agentic/ai/evidence_contract.py":
+        "what a schedule hides leaves the contract once its checks are made (workbook/schedules.py says which rows and periods): no fact of a "
+        "hidden row or column, a total hidden with its row or its column is the Financials' figure, in the sign the tab writes the account "
+        "with, and an issue says what is hidden",
     "fdd_agentic/delivery.py":
         "the code is identified by the package's own fingerprint (version.py): this product is delivered as a folder with no git in it",
     "fdd_agentic/financial_display_format.py":
@@ -60,7 +64,8 @@ CHANGED = {
     "fdd_agentic/pptx/bridge_slides.py":
         "imports ai/figures.py; the NAV page's opening paragraph and the split between the band and the box are the writer's when it wrote them "
         "(own_opening, bands), Python's wording stays the default for a page nobody wrote; an example label quoted in a comment uses a "
-        "placeholder",
+        "placeholder; a row the sheet hides is drawn where a total adds it and is no item, no line of the opening or the band, and the fixed "
+        "sentence on a tax exposure names no tax when one of the lines it is made of is hidden",
     "fdd_agentic/pptx/exporters.py":
         "a statement with no paragraph written gives up its spare template pages, so the trial deck of a half-written report is not padded "
         "with empty pages; the breakdown tables the packer refused for want of room are handed to the caller in the delivery's extras "
@@ -85,41 +90,61 @@ CHANGED = {
         "from a folder inside another repository git answers with that repository's commit",
     "fdd_agentic/sources/explore.py":
         "a tool's refusal is errors.ToolError; a text cell is shown to 240 characters (60 cut a remark mid-sentence); a numeric cell is shown "
-        "as a number whatever its digits; a row or a column the sheet hides is not read, found or bound by the agent (the cells are emptied "
-        "where the agent reads, the addresses kept), a read and a search hit say which cells sit under a block titled for another entity "
-        "(the rule is sources/entities.py's, asked with the columns as well as the rows), and a read can give the cells' formulas beside the "
-        "values the workbook stored",
-    "fdd_agentic/sources/investigate.py":
-        "imports ai/figures.py and errors.py; the ranking by an account's own sheets is always on (it sat behind agent.harness)",
+        "as a number whatever its digits; every read is of the report's own frames as the sheet shows them (workbook/scope.py, "
+        "visibility.shown) and says what was left out of it; the stage and the period of a column are read from the header rows whole; a read "
+        "can give the cells' formulas beside the values the workbook stored, at the sheet's own addresses",
+    "fdd_agentic/sources/layout.py":
+        "a tab is read from the report's own frames (sources/explore.py::frames), not from the workbook's",
     "fdd_agentic/sources/session.py":
         "cut down to the reading of one workbook: the candidate paragraphs of the claim verifier, the base run, the overview's bookkeeping and "
-        "add_related_evidence (a fixed list of account pairs) were left with the first product; the workbook is read under its own name for the "
-        "entity a person typed (workbook_name, read_as), asked once and not tab by tab; a table beside an account's own that is titled for "
-        "another company is not filed as its support, and that table's text is not among the account's notes (leave_out_theirs)",
+        "add_related_evidence (a fixed list of account pairs) were left with the first product; the company the report is on is settled before "
+        "anything is read (workbook/scope.py::report_entity, kept as read_as), and the Financials sheet that names it is the one taken; the "
+        "tables beside an account's own are read from the report's own frames as the sheet shows them",
     "fdd_agentic/sources/state.py":
         "imports sources/survey.py, the part of the first product's agent/graph.py this product kept",
+    "fdd_agentic/sources/tab_context.py":
+        "a candidate table is no longer asked whether it is another company's: the frame it is read from holds none",
     "fdd_agentic/text_metrics.py":
         "the template's location comes from paths.py",
     "fdd_agentic/usage_ledger.py":
         "the ledger's paths are worked out when used, so the data folder can be moved by an environment variable after import",
+    "fdd_agentic/workbook/__init__.py":
+        "does not export what is gone: text_export.py, and the match of a block's title with the company in schedules.py",
     "fdd_agentic/workbook/bridges.py":
-        "a header cell Excel holds as a date is read as the label it is (the page drew the date row twice and headed the column with a timestamp)",
+        "a header cell Excel holds as a date is read as the label it is (the page drew the date row twice and headed the column with a timestamp); "
+        "what the tab hides and what is another company's come with its frame (visibility.LeftOut), where this module read the hidden rows from "
+        "the XML by itself and knew of no hidden column; a hidden row gives no label, header, unit or remark",
     "fdd_agentic/workbook/databook.py":
-        "a tab that holds no table titled for the chosen entity is left out, with the reason, before the variants, the reconciliation and the "
-        "selection are made: its account was read from the first table on it, a sister company's (the import of DIGEST_KEY moved up for it)",
+        "the accounts are read from the report's own frames (workbook/scope.py), the cells of other companies emptied: a tab was read from the "
+        "first table on it, a sister company's; a tab that holds nothing of the report's company is listed with that reason",
+    "fdd_agentic/workbook/digest.py":
+        "a sheet is indexed as the report is shown it (_shown_sheet): the titles, labels and units every reader takes from here were read from "
+        "the whole frame, hidden rows and other companies' tables with it",
+    "fdd_agentic/workbook/flow.py":
+        "the statements are read from the report's own frame of the Financials sheet",
     "fdd_agentic/workbook/inspector.py":
         "the caches of a workbook's frames and profile are keyed by the file's modification time and size as well as its path: a databook saved "
         "again at the same path was read as a mix of the old and the new; each frame carries the rows and columns its sheet hides "
-        "(workbook/visibility.py::mark_hidden)",
+        "(workbook/visibility.py::mark_hidden); a frame whose first rows were emptied is profiled from its first filled one (profile_own_rows)",
     "fdd_agentic/workbook/reconcile.py":
         "the default mappings file is the package's own, not a path relative to the launch folder",
+    "fdd_agentic/workbook/resolver.py":
+        "the statements the mapping is made against are read from the frames it is given, not from the file again",
     "fdd_agentic/workbook/schedules.py":
         "the style and indent indexes use the same file-keyed cache as inspector.py; the total row of an account's second table is known by its "
         "label lowered, as the main schedule's rows are (matched as written, a row 'Total' was counted as a component, the block tied to no "
-        "period, and an English-labelled tab had no breakdown table); a remark on a hidden row or in a hidden column is not a note of the "
-        "account (the figures of the rows are read as before)",
+        "period, and an English-labelled tab had no breakdown table); titles, notes, remarks and the second table are read from the tab as the "
+        "sheet shows it, a hidden column gives no figure, a hidden row's figure counts in the checks only (unseen_rows, unseen_periods), and "
+        "the stage and date of a column are read from the header rows whole; a tab's own first block is read, where the one whose title names "
+        "the company was preferred",
+    "fdd_agentic/workbook/statements.py":
+        "takes the Financials sheet as a frame when the caller has it: a sheet with the statements of two companies was read from the first",
+    "fdd_agentic/workbook/supporting.py":
+        "does not ask by itself whose a table is (_names_another_entity went by a word shared with the company's name): the frame it is given "
+        "holds the report's own; a stage is not carried over a hidden column of the header",
     "fdd_agentic/workbook/visibility.py":
-        "besides the hidden sheets it already listed, it reads which rows and columns each sheet hides (hidden_cells, mark_hidden, hidden_of)",
+        "besides the hidden sheets it already listed, it reads which rows and columns each sheet hides (hidden_cells, with an XML parser), marks "
+        "each frame with what it leaves out (LeftOut) and gives a frame as the sheet shows it (shown)",
 }
 
 #: cut out of a first-product file rather than copied whole: which file, and what was left behind
@@ -142,6 +167,13 @@ DROPPED = {
     "fdd_agentic/ui/sidebar.py": {"from": "fdd_utils/ui/sidebar.py", "why": "the controls are ui/page.py's, over product.py"},
     "fdd_agentic/ui/state.py": {"from": "fdd_utils/ui/state.py", "why": "what the page remembers is the saved report session"},
     "dev/v1_make_demo_databook.py": {"from": "make_demo_databook.py", "why": "read once as a reference; demo/databook.py was written here"},
+    "fdd_agentic/sources/investigate.py": {
+        "from": "fdd_utils/agent/investigate.py",
+        "why": "nothing here used it, and it opened the workbook by itself: a reader that asks nobody which cells are the report's is a way round "
+               "workbook/scope.py. The agent reads and searches through sources/explore.py"},
+    "fdd_agentic/workbook/text_export.py": {
+        "from": "fdd_utils/workbook/text_export.py",
+        "why": "nothing here used it, and it wrote whole tabs out as text, the hidden rows and other companies' tables with them"},
 }
 
 
@@ -150,6 +182,7 @@ def git(*args: str) -> bytes:
 
 
 def manifest() -> list:
+    """(file of the first product, file here) of everything taken from it and still here: what was DROPPED since is not in it."""
     out = []
     for package in WHOLE_PACKAGES:
         for path in git("ls-tree", "-r", "--name-only", BASE, f"fdd_utils/{package}").decode().split():
@@ -159,7 +192,7 @@ def manifest() -> list:
     out += [(f"fdd_utils/agent/{name}", f"fdd_agentic/sources/{name}") for name in SOURCE_MODULES]
     out += [(f"fdd_utils/ui/{name}", f"fdd_agentic/ui/{name}") for name in UI_MODULES]
     out.append(("inspect_pptx.py", "fdd_agentic/inspect_pptx.py"))
-    return out
+    return [(source, target) for source, target in out if target not in DROPPED]
 
 
 def rewrite(text: str, target: str) -> str:
@@ -195,7 +228,7 @@ def record() -> int:
     for source, target in manifest():
         path = V2 / target
         if not path.exists():
-            problems.append(f"{target}: in the manifest and not here (add it to DROPPED, with the reason, and take it out of the manifest)")
+            problems.append(f"{target}: in the manifest and not here (add it to DROPPED, with the reason)")
             continue
         before, now = digest(as_copied(source, target)), digest(path.read_bytes())
         entry = {"from": source, "blob": git("rev-parse", f"{BASE}:{source}").decode().strip(), "copied_sha256": before, "sha256": now,

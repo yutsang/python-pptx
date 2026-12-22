@@ -39,8 +39,8 @@ def column_checks(contract, block):
 
 def promotable_columns(contract, candidate):
     """New (formerly unfiled) numeric blocks: explicit adjusted stage, unit,
-    period, grand total, flat detail that ties, no template or known other entity."""
-    if candidate.get('other_entity') or candidate.get('template'):
+    period, grand total, flat detail that ties, no template."""
+    if candidate.get('template'):
         return []
     b = candidate.get('table') or {}
     if not b.get('unit_marked'):
@@ -66,7 +66,7 @@ _NOTE_WORDS = re.compile(r"账龄|未收回|无法收回|坏账|减值|抵押|�
 
 
 def candidate_ok(b):
-    if b.get('other_entity') or b.get('template'):
+    if b.get('template'):
         return False
     cells = b.get('cells') or []
     if sum(bool(_PLACEHOLDER.fullmatch(str(c.get('text') or '').strip())) for c in cells) >= 2:
@@ -85,7 +85,7 @@ BELOW_ROWS = 15                  # how far under the last row of the table a not
 
 
 def below_notes(inputs):
-    """The cells of notes written just under the account's main table: in a block that does not belong to another entity or a template, starting
+    """The cells of notes written just under the account's main table: in a block that is not a template, starting
     within BELOW_ROWS rows under the table's last row and not to the right of its last column, either under a Notes heading or marked as a note.
     A figure is never taken from here, only text. Measured on four real books (96 accounts) the rule found one note that the word list had missed,
     which is why it is a narrow rule and not 'every text under the table'."""
@@ -95,7 +95,7 @@ def below_notes(inputs):
     last_row, last_col = region[1], region[3]
     found = []
     for b in inputs.get('supporting_candidates') or []:
-        if b.get('other_entity') or b.get('template'):
+        if b.get('template'):
             continue
         where = (b.get('provenance') or {}).get('region') or []
         if len(where) < 4 or not (last_row < where[0] <= last_row + BELOW_ROWS) or where[2] > last_col:

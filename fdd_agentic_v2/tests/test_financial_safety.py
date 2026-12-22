@@ -745,13 +745,20 @@ class Scope(OfflineCase):
         self.refused(self.tool(s, "pin_evidence", sheet="Group deposits", cells="C4:C9", total=True), "OTHER_ENTITY")
         self.assertTrue(self.tool(s, "pin_evidence", sheet="Group deposits", cells="B4:C4", what="text")["ok"])           # a range inside its own block
 
-    def test_reading_and_searching_say_which_cells_are_another_entitys(self):
+    def test_another_entitys_cells_are_not_read_or_found_and_reading_says_where_they_are(self):
+        """They were read and found with a word beside them saying whose they are, until 2026-12-22. A sentence can carry such a figure without a
+        ref (a name, a reason in words), so what is no evidence is not handed over; that something is there is said."""
         s = self.session(self.hidden_book(), include_bridges=False)
         read = self.tool(s, "read_cells", sheet="Group deposits", cells="B2:D9")
         self.assertIn("rows 7-9", read["other_entity"])
-        self.assertIn("not evidence", read["other_entity"])
-        hit = self.tool(s, "search_workbook", query="SISTERREMARK")["hits"][0]
-        self.assertIn("not evidence", hit["other_entity"])
+        self.assertIn("no evidence for this report", read["other_entity"])
+        self.assertEqual([row["row"] for row in read["rows"]], [2, 3, 4])
+        self.assertNotIn("SISTERREMARK", json.dumps(read))
+        found = self.tool(s, "search_workbook", query="SISTERREMARK")
+        self.assertEqual(found["hits"], [])
+        self.assertIn("book_map", found["note"])                                 # where the agent sees what is left out, and why
+        row = next(x for x in self.tool(s, "book_map")["sheets"] if x["sheet"] == "Group deposits")
+        self.assertEqual(row["left_out"], f"rows 7-9 of {OTHER_ENTITY}")
         self.assertNotIn("other_entity", self.tool(s, "read_cells", sheet="Group deposits", cells="B2:D4"))
         self.assertNotIn("other_entity", self.tool(s, "read_cells", sheet="AR", cells="B5:L5"))
 
@@ -788,7 +795,8 @@ class Scope(OfflineCase):
         self.assertTrue(self.tool(s, "pin_evidence", sheet="Group deposits", cells="C4")["ok"])
         self.refused(self.tool(s, "pin_evidence", sheet="Group deposits", cells="H4", period="2024-09-30"), "OTHER_ENTITY")
         self.refused(self.tool(s, "pin_evidence", sheet="Group deposits", cells="B4:H4", what="text"), "OTHER_ENTITY")
-        self.assertIn("not evidence", self.tool(s, "search_workbook", number=777, unit="thousand", sheet="Group deposits")["hits"][0]["other_entity"])
+        self.assertEqual(self.tool(s, "search_workbook", number=777, unit="thousand", sheet="Group deposits")["hits"], [])
+        self.assertTrue(self.tool(s, "search_workbook", number=3185, unit="thousand", sheet="Group deposits")["hits"])
 
     def test_an_entity_name_the_workbook_does_not_use_shuts_nothing_out(self):
         """The person typed the project's name; the tabs are titled for the company. Every table of the book then read as another entity's: what
@@ -803,17 +811,16 @@ class Scope(OfflineCase):
 
     def test_whose_table_a_cell_sits_in_by_where_the_title_stands(self):
         """Layouts met in real databooks, each a small grid: own (O) and sister (S) titles, and the rows (1-based) that are the sister's."""
-        from types import SimpleNamespace
         import pandas as pd
-        from fdd_agentic.sources.entities import other_entity
         from fdd_agentic.workbook.digest import _digest_sheet
+        from fdd_agentic.workbook.titles import names_of, read_titles
         O, S, x = "AR - Alder Logistics", "AR - Birch Storage", None
 
-        def theirs(rows, chosen="Alder Logistics", **where):
+        def theirs(rows, chosen="Alder Logistics", left=0, right=99):
             width = max(len(r) for r in rows)
             frame = pd.DataFrame([list(r) + [None] * (width - len(r)) for r in rows], dtype=object)
-            source = SimpleNamespace(digest={"sheets": {"T": _digest_sheet("T", frame, {})}}, entity_name=chosen, dfs={}, source_version="")
-            return [r + 1 for r in other_entity(source, "T", 0, len(rows) - 1, **where)[1]]
+            titles = read_titles({"sheets": {"T": _digest_sheet("T", frame, {})}})
+            return sorted({r + 1 for r, a, b, _whose in titles["T"].theirs(chosen, names_of(titles)) if left <= b and a <= right})
         table = [["", "2024-09-30"], ["Rent", 5.0], ["Total", 5.0]]
         self.assertEqual(theirs([[O], *table, [], [S], *table]), [6, 7, 8, 9])                      # one under the other, a blank row between
         self.assertEqual(theirs([[O], *table, [S], *table]), [5, 6, 7, 8])                          # and with none
@@ -829,9 +836,8 @@ class Scope(OfflineCase):
         self.assertEqual(theirs([[O], ["Rent - fixed", "Rent - turnover", "Area"], [1.0, 2.0, 3.0]]), [])
         self.assertEqual(theirs([[O], ["", "2024-09-30"], ["Rent - warehouse"], ["Zone A", 5.0], ["Rent - office"], ["Zone B", 6.0]]), [])
         self.assertEqual(theirs([[O], *table, [], ["Ageing - 30 Sep 24"], *table, [], ["Ageing - ZZ ZZZ 20ZZ"], *table]), [])
-        # and a sheet that names nobody, or only a name nobody chose: nothing on it is told apart
+        # and a sheet that names nobody: nothing on it is told apart
         self.assertEqual(theirs([["AR"], *table, [], ["Ageing"], *table]), [])
-        self.assertEqual(theirs([[S], *table], chosen="Project Alder"), [])
 
     def test_an_account_is_not_read_from_a_tab_that_holds_only_the_sister_companys_table(self):
         """On a real databook of three companies one account of the report on the first was read, and would have been written, from the third
@@ -844,7 +850,8 @@ class Scope(OfflineCase):
         listed = self.tool(s, "list_accounts")
         self.assertTrue([x for x in listed["financials_lines_with_no_tab"] if "payable" in x["line"].casefold()], listed.get("financials_lines_with_no_tab"))
         row = next(x for x in self.tool(s, "book_map")["sheets"] if x["sheet"] == "AP")
-        self.assertIn(OTHER_ENTITY, row["is"])
+        self.assertEqual(row["is"], "nothing on it is this report's to read")
+        self.assertIn(OTHER_ENTITY, row["left_out"])
         line = next(x["line"] for x in listed["financials_lines_with_no_tab"] if "payable" in x["line"].casefold())
         self.refused(self.tool(s, "propose_mapping", sheet="AP", financials_line=line), "DOES_NOT_TIE")
         self.assertNotIn("AP", s.source.contracts)
@@ -874,7 +881,7 @@ class Scope(OfflineCase):
         self.assertEqual((s.source.entity_name, s.source.read_as), ("Harbour Ridge", ENTITY))
         self.refused(self.tool(s, "pin_evidence", sheet="Group deposits", cells="C9"), "OTHER_ENTITY")
         # and the agent is told the workbook's name for it: it meets that name on every table, and was told only of the other one
-        self.assertIn(f"Entity: Harbour Ridge (only this entity's figures are evidence; the workbook titles its tables {ENTITY})", task_text(s))
+        self.assertIn(f"Entity: Harbour Ridge (only this entity's figures are evidence; its tables are titled for {ENTITY})", task_text(s))
         self.assertIn(f"Entity: {ENTITY} (only this entity's figures are evidence)", task_text(self.session(self.book(bridges=False), entity=ENTITY, include_bridges=False)))
 
     def test_half_of_a_two_language_name_is_that_entity(self):

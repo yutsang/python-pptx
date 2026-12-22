@@ -225,6 +225,25 @@ def _digest_sheet(name: str, frame: Any, profile: Dict[str, Any]) -> Dict[str, A
 
 # -- building ----------------------------------------------------------------
 
+def _shown_sheet(workbook_path: str, name: str, frame: Any, profile: Dict[str, Any]) -> Dict[str, Any]:
+    """The digest of a sheet as the report is shown it (FDD Agent 2.0, 2026-12-22). Every reader of the digest (the sheet map, a search, the label
+    beside a figure, the adjustment entries) takes titles, labels and units from here, and it was built from the whole frame: the title of a
+    hidden row and the label in a hidden column came back beside the cells a sheet does show. A frame that leaves nothing out has been
+    indexed already (workbook/scope.py); what is written into it later (mark_reached) goes into a copy."""
+    from .inspector import load_workbook_frames, profile_own_rows
+    from .scope import index
+    from .visibility import left_out, shown
+    if left_out(frame) == left_out(None) and load_workbook_frames(workbook_path).get(name) is frame:
+        entry = index(workbook_path)[0][name]
+        return {**entry, "cells": dict(entry["cells"]), "texts": [list(t) for t in entry["texts"]], "coverage": dict(entry["coverage"])}
+    seen = shown(frame)
+    read = profile_own_rows(seen, name)
+    entry = _digest_sheet(name, seen, {**profile, **{k: read[k] for k in ("title", "title_row_idx", "stage_row_idx", "date_row_idx", "unit_markers")}})
+    if not entry["texts"]:
+        entry["title"] = ""                                                  # nothing on it is shown: the word a sheet without a title is given is no title of it
+    return entry
+
+
 def _hidden_names(profiles: Dict[str, Dict[str, Any]]) -> set:
     return {name for name, p in profiles.items() if (p or {}).get("is_hidden")}
 
@@ -249,7 +268,7 @@ def build_workbook_digest(
     errors = resolution.get("normalization_errors") or {}
     sheets: Dict[str, Any] = {}
     for name, frame in (workbook_frames or {}).items():
-        sheet = _digest_sheet(str(name), frame, profiles.get(name) or {})
+        sheet = _shown_sheet(workbook_path, str(name), frame, profiles.get(name) or {})
         if name in mapped:
             sheet["status"], sheet["accounts"] = "mapped", mapped[name]
         elif sheet["kind"] == "financial_summary":

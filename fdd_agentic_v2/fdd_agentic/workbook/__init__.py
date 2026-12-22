@@ -134,17 +134,6 @@ from .preflight import (  # noqa: F401
     _strip_leading_date_fragment,
     _visible_non_blank_sheets,
 )
-from .text_export import (  # noqa: F401
-    TrimmedSheet,
-    export_selected_tabs_to_file,
-    render_selected_tabs_text,
-    _column_letter,
-    _is_blank_or_na_value,
-    _normalize_cell_value,
-    _render_sheet_table,
-    _trim_sheet,
-    _validate_selected_tabs,
-)
 from .statements import (  # noqa: F401
     extract_balance_sheet_and_income_statement,
     extract_financial_table,
@@ -213,7 +202,6 @@ from .schedules import (  # noqa: F401
     _is_composition_label,
     _is_numeric_enough,
     _is_pure_working_artifact,
-    _is_strict_entity_title_match,
     _local_date_row_index,
     _looks_like_supporting_note,
     _looks_like_working_remark,

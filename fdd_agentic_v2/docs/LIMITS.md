@@ -65,8 +65,9 @@ The product holds no price list. `python fdd_agent.py review SESSION --price IN 
 Four real databooks were read and written up by the stand-in on this machine, each to a deck. None of them has a QoE or NAV tab the
 reader locates, so the bridge pages have run on the synthetic databook only.
 
-`dev/sweep_books.py FOLDER` runs every tool that reads over every visible sheet of the databooks in a folder. On these four no tool broke
-(2026-12-22). It says nothing about a shape none of them has.
+`dev/sweep_books.py FOLDER` runs every tool that reads over every visible sheet of the databooks in a folder. On the five here no tool
+broke (2026-12-22), with the company named, with a name the workbook does not use, and with none. It says nothing about a shape none of
+them has.
 
 One of the four showed a fault that came over with the renderer: an account with 29 non-zero component facts was left out of the deck by
 the renderer's own test of "no period carries a balance". That test no longer decides for an account the agent wrote
@@ -75,35 +76,66 @@ product misreads, and the agent sees the misreading as its evidence.
 
 ## What is read of a workbook, and what is not
 
-- **A hidden sheet, a hidden row, a hidden column** are not read, found or pinned by the agent through `read_cells`, `search_workbook`
-  and `pin_evidence`. A read says that something was left out and where. **This is not yet true of everything the agent is handed**: a
-  second review (2026-12-22, recorded in `docs/DEVLOG.md`, not fixed yet) reports hidden text in the sheet map's titles, in the row label
-  given with a visible figure, in an account's notes by a fallback of the notes reader, and in the reasons of the QoE and NAV items.
-- **Another entity's cells are refused as a pin, and labelled in a read and a search.** Of the ways round this that the same review
-  reported, three are closed (2026-12-22, `tests.test_financial_safety.Scope`): a tab titled for a sister company is no longer read as an
-  account of this one, whether Python or `propose_mapping` asks for it; a cell that only reads like a title starts nothing; tables side by
-  side are each their own title's. Two are open: companies told apart by a column of one table are not told apart here, and a pin made
-  before the workbook changed is not asked again whose it is. A run on a workbook that holds more than one entity, or hidden rows, is to
-  be read with that in mind.
-- **A hidden row inside an account's own schedule is still one of its lines.** Python's extraction of a schedule is unchanged, so its
-  total is the workbook's (Excel's total counts a hidden row) and the row is offered with its figure. Only the free text of a hidden
-  row or column (a remark, a detail column) is kept back.
-- **A column narrowed to nothing, or text in a white font, is not hidden** as far as this goes: what is read is the row's and the
-  column's `hidden` mark in the file.
-- **The old binary format (`.xls`) says nothing about hidden rows and columns here**, and neither does a file this cannot open as a
-  zip: such a workbook is read as if it hid none.
+One module decides this for a workbook and the company the report is on (`workbook/scope.py`), and every reader works from its answer: the
+sheet map, the search, the label beside a figure, the notes, the supporting tables, a pin and the same pin read again (`tests.test_scope`).
+
+### What a sheet hides
+
+- **Nothing that stands on a hidden sheet, row or column is handed to the agent**: no title, label, note, remark, figure or ref. A read
+  says that something was left out and where. Hidden is what the file marks as hidden or gives no height or width. A narrow column and
+  text in a white font are not. A merged cell is hidden when its first row or column is.
+- **A hidden row of an account's schedule counts in the checks and is no line.** The total Excel wrote has it in, so Python keeps it in
+  the total, the tie to the Financials and the check of the lines, and the account says that the row is there. When the hidden row is the
+  total itself, the total given is the Financials' figure. A breakdown table is drawn only when the lines shown add up to the total.
+- **A hidden column of a schedule is not read.** Its period has the Financials' total and no lines, and the account says so. A period the
+  Financials do not have (the months folded under a year) is left out without a word. With the adjusted columns hidden and the audited
+  ones shown, the audited figures are read and held against the Financials.
+- **A schedule whose label column is hidden, or every column of figures, is not read as an account.** The delivery says that its line of
+  the Financials has no schedule tab.
+- **What a column is** (its stage, its date) is read from the header rows even when they are hidden. Only that is said of it: "Indicative
+  adjusted", 2024-09-30.
+- **The Financials sheet is read whole.** Its hidden lines are in the deck's statement tables and in the totals the accounts are held to,
+  and the delivery says so (`STATEMENTS_HIDE_CELLS`). The agent is not given their names.
+- **On the QoE and NAV pages a hidden row that a total adds is drawn**, because the total printed under it would not add up. It is no item,
+  has no reason beside it and is not in the opening lines, and the delivery says so (`BRIDGE_HIDDEN_ROWS`). The page's fixed sentence on
+  a tax exposure names no tax when the sheet hides one of the lines it is made of.
+- **A table beside a schedule with several hidden rows together** is read in parts: two blank rows part two tables.
+- **A workbook whose hidden rows and columns cannot be told is not read** (an `.xls`, a file that opens as no zip). The page says to save
+  it again as `.xlsx`.
+
+### Whose a table is
+
+- **The companies of a workbook are the names its schedules are titled with.** Read as a title: "subject - NAME" or "NAME - subject", the
+  dash (a hyphen or an en dash) with a space on each side, over the figures of a table and alone on its row but for a unit or a date. A
+  name that stands over tables of two subjects or more is known from then on, and is read where it stands alone or as one part of three.
+  A title with the name in brackets, after a colon or an em dash, or after a dash with no spaces is not read: such a sheet tells nothing
+  apart.
+- **One table can hold several companies**, told apart by a column or a row of headers that names them. That counts when the header says
+  they are companies, or when every one of them is a name the workbook titles tables with. A table that lists only other companies, under
+  no title, is not known as theirs.
+- **Which company the report is on is settled once, before anything is read**: the name the person gives, when the workbook uses it, in
+  either of its languages, with its legal form or without; else the one name on the Financials sheet; else the name whose tables come to
+  the figures of the Financials; else the name on more than half of the titled tables. When none of these settles it the page asks.
+- **Where no more than half of the schedules carry a name, the titles do not tell companies apart.** Nothing is left out, and the delivery is
+  for review and lists the names found (`COMPANY_NOT_SETTLED`).
+- **The other companies' cells are not read, found or pinned.** A read says whose they are.
+- **What stands after the dash is taken for a company** unless it is an account, a statement, a date or a period, "by ..." or words in
+  small letters. In a workbook whose tables carry the company's name, a table titled with a heading ("Accounts receivable - Breakdown"), a
+  phase, a bank or a counterparty is therefore left out. When its totals are figures of the report's own Financials, the page says so
+  before the run and the delivery is for review (`LEFT_OUT_HOLDS_ITS_FIGURES`): write that title without the dash and read the workbook
+  again. It is not taken back by itself, because an equal total does not say whose a table is.
+- **A company's name misspelt**, or written in a second language the workbook nowhere puts beside the first, reads as another company.
+- **A table headed by a sister company's bare name is hers**, also when it lists this company's balance with her.
+- **The first table of a tab is the account's.** A small table without a title that stands over it is read in its place.
+- **A company named on the Financials sheet and in no schedule's title** is not one of the workbook's companies.
+
+### Comments and formulas
+
 - **A cell's comment (the yellow note of Excel) is not read.** A remark that is to count is written in an ordinary visible cell: right
   of the figures on the account's tab it becomes a note of the account, elsewhere it is found by search and can be pinned.
 - **Formulas are shown, not followed.** `read_cells` with `formulas: true` prints a cell's formula; the agent reads where it points.
   Search does not look inside formulas. A workbook saved by a program that does not calculate has formulas with no stored value: those
   cells are named, and they hold no amount.
-- **Whose table a cell is in is read from the titles on the sheet**: a line "subject - NAME" over the figures of a table, with nothing
-  else on its row but a unit or a date. A sheet with no such titles tells nothing apart, and a figure of another entity on it is not known
-  as one. What follows the dash is taken for a company unless it is a date, a period or a unit, so a table titled "Rent income - accrual
-  basis" reads as another entity's when the chosen entity is one the titles use. One of the databooks here has one such title: 18 rows of
-  one tab are labelled, with the name that was read, and cannot be pinned.
-- **A name typed for the entity that the workbook does not use** ("Project X") tells no table from another. The first table of each tab
-  is then read, and the page says so beside the box.
 
 ## What Python does not check
 

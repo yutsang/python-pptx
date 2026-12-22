@@ -297,10 +297,9 @@ def _account_key(session: Any, account: str) -> str:
 
 
 def _raw_of(session: Any, df: pd.DataFrame) -> Tuple[str, Optional[pd.DataFrame]]:
-    from ..workbook.inspector import load_workbook_frames
+    from .explore import frames
     sheet = str(df.attrs.get("source_sheet_name") or "")
-    frames = load_workbook_frames(session.workbook_path) if session.workbook_path else {}
-    return sheet, frames.get(sheet)
+    return sheet, frames(session).get(sheet)
 
 
 def describe_account(session: Any, account: str, *, rows: int = 60, shape: bool = False) -> Dict[str, Any]:

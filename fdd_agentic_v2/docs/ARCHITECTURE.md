@@ -123,25 +123,35 @@ A paragraph that is written can still carry a mark for a person, coloured in the
 | `REASON_INFERRED` | blue | the cause is the agent's reading of the figures |
 | a paragraph that no longer holds after the workbook changed | red | blocks delivery |
 
-Pinning has its own refusals: `UNIT_UNKNOWN`, `PERIOD_CONFLICT`, `OTHER_ENTITY`, `FINANCIALS_SHEET`, `HIDDEN_SHEET`, `NOT_A_FIGURE`,
-`EMPTY_RANGE`. A pin that ties to a ref has its unit and its period confirmed by that tie: an equal amount of the same period, which is not
+Pinning has its own refusals: `UNIT_UNKNOWN`, `PERIOD_CONFLICT`, `OTHER_ENTITY`, `FINANCIALS_SHEET`, `HIDDEN_SHEET`, `HIDDEN_CELLS`,
+`NOT_A_FIGURE`, `EMPTY_RANGE`. A pin that ties to a ref has its unit and its period confirmed by that tie: an equal amount of the same period, which is not
 proof that it is the same item. One that ties to nothing can be cited and is printed with `FIGURE_AS_READ`.
 
 What Python cannot check is stated in `LIMITS.md`: that a cited remark really says what the sentence claims, and that the words around a
 handle describe the figure's own line.
 
-**Whose table a cell is in.** A workbook can hold several companies, a tab each or several on one tab. A title ("Accounts receivable -
-NAME") is known by where it stands: over the figures of a table, with nothing else on its row but a unit or a date. The cells of that
-table, and what stands beside or below it, are the named company's up to the next title (`workbook/titles.py`). Reading an account,
-showing cells, searching and pinning all ask that one module (`sources/entities.py`). A tab with no table of the report's entity is not
-read as its account, and a sister company's table beside an account is not filed as its support. The name a person typed is matched once
-to the name the workbook uses; when it uses none that fits, the entity is the one the accounts were read from.
+**What of a workbook is read.** A workbook can hold several companies, a tab each or several on one tab, and it can hide rows and columns.
+`workbook/scope.py` decides once, for a workbook and the company the report is on, what of it is this report's, and hands every reader its
+frames. A cell keeps its Excel address in them.
+
+| Frame | What is left out | Who reads it |
+|---|---|---|
+| own cells (`own_frames`) | the cells of other companies | Python, for what it computes: an account's total and lines, the tie to the Financials, the statements |
+| shown cells (`visibility.shown` of those) | what the sheet hides, too | whatever becomes words or a ref for the agent or the deck: the sheet map, a read, a search, a label, a note, a supporting table, a pin |
+
+`workbook/titles.py` reads whose a table is: from its title, known by where it stands, or from the column or header row of a table that
+names several companies. `report_entity` settles which company the report is on, from the name the person gave, the name on the Financials
+sheet, the Financials' figures and the tables, in that order. When none of them says, the reading stops and the page asks
+(`EntityError`). Each frame says what it leaves out, so a tool can say that something is there and why it is not read. `LIMITS.md` has
+the rules one by one.
 
 ## The delivery decision
 
 `report/render.py decide()` reads the report and gives `ready`, `review_required` or `blocked`. The agent's `submit_report` does not set the
-status. The findings come from the selection and the Financials tie-out, the report check (a section not dealt with, an open item, a
-person's flag, stale evidence, marks nobody accepted), the layout (`LAYOUT_OVERFLOW`, `LAYOUT_OVERLAP`, `LAYOUT_TEXT_NOT_FOUND`,
+status. The findings come from the selection and the Financials tie-out, the reading of the workbook (`COMPANY_NOT_SETTLED`,
+`LEFT_OUT_HOLDS_ITS_FIGURES` for a person to look at; `LEFT_OUT_OF_THE_READING`, `STATEMENTS_HIDE_CELLS`, `HIDDEN_ROWS`, `HIDDEN_COLUMNS`,
+`BRIDGE_HIDDEN_ROWS` to know), the report check (a section not dealt with, an open item, a person's flag, stale evidence, marks nobody
+accepted), the layout (`LAYOUT_OVERFLOW`, `LAYOUT_OVERLAP`, `LAYOUT_TEXT_NOT_FOUND`,
 `LAYOUT_TEXT_NOT_AS_CHECKED`, `LAYOUT_TABLE_NOT_DRAWN`, `LAYOUT_NOT_PREVIEWED`,
 `MARK_NOT_SHOWN`, `BRIDGE_ITEM_WITHOUT_REASON`, `BRIDGE_COMMENTARY_TRIMMED`) and the run itself (`RUN_INCOMPLETE`, `WORKBOOK_CHANGED`,
 `OFFLINE_DEMO_MODEL`, `STAND_IN_TEMPLATE`, `WRITTEN_BY_HAND`, `NO_COMMENTARY`).
@@ -200,8 +210,8 @@ it. No list of saved reports is drawn: on a machine that several people reach, o
 
 ## What was left with the first product
 
-The first product's `agent/` package had 38 modules. Six came here, the ones that read a workbook: `session`, `layout`, `tab_context`,
-`explore`, `state`, `investigate`, now under `sources/`. The inventory part of `graph.py` became `sources/survey.py`, and the arithmetic
+The first product's `agent/` package had 38 modules. Five are here, the ones that read a workbook: `session`, `layout`, `tab_context`,
+`explore`, `state`, now under `sources/`. The inventory part of `graph.py` became `sources/survey.py`, and the arithmetic
 and number-reading part of `ai/claims.py` became `ai/figures.py`.
 
 Not brought along, because what they decided is now the agent's to decide through tools:
@@ -216,7 +226,7 @@ Not brought along, because what they decided is now the agent's to decide throug
   sentence here names its figures.
 - `flag.py` and about forty `agent.*` keys. This product has three settings under `agent`: `budget`, `context_tokens`, `model_settings`.
 
-`docs/PROVENANCE.json` lists every file: 62 copied (38 untouched, 24 changed, each with its reason), 2 derived, 45 written here.
+`docs/PROVENANCE.json` lists every file: 60 copied (28 untouched, 32 changed, each with its reason), 2 derived, 46 written here.
 
 ## When a databook defeats the agent
 

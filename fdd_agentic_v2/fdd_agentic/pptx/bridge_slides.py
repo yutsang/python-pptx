@@ -147,7 +147,7 @@ def format_value(row: Any, col: str) -> str:
 
 def summary_text(bridge: Any, language: str) -> str:
     """One line for the summary band, from the cells and nothing else: the last period, then the first figure row and the subtotals, each as its label and figure."""
-    rows = display_rows(bridge)
+    rows = [r for r in display_rows(bridge) if not r.hidden]
     if not rows or not bridge.value_cols:
         return ""
     col = bridge.value_cols[-1]
@@ -293,10 +293,13 @@ def _item_text(row: Any, bridge: Any, language: str, yi_from: float = 0) -> str:
 
 #: the item of the table that says the tax exposure, and the sentence the team's own pages put under it, which is the same from one project to the next: only the taxes differ
 #: (QoE: 尽调期间，目标公司主要存在房产税、增值税以及印花税的税务风险敞口。详见税务主要发现). The owner's word, 2026-12-15: "两个的税务都和原本项目组的差不多，只是涉及的税项可能有分别，
-#: 分析是死的，可以写死". The taxes are the labels of the lines the item adds up from (hidden ones too), so no figure and no tax is the page's own.
+#: 分析是死的，可以写死". The taxes are the labels of the lines the item adds up from, so no figure and no tax is the page's own. V2, 2026-12-22: where the sheet hides one of
+#: those lines the sentence is said without the taxes. What a sheet hides is named in no sentence, and the taxes that are left would pass for all of them.
 _TAX_RISK = re.compile(r"税务风险|税务敞口|税项风险|tax\s+(?:risk|exposure)", re.I)
 _TAX_NOTE = {"zh": "尽调期间，目标公司主要存在{names}的税务风险敞口，详见税务主要发现。",
              "en": "During the due diligence period the target company's tax exposure mainly relates to {names}; see the key tax findings."}
+_TAX_NOTE_NO_NAMES = {"zh": "尽调期间，目标公司存在税务风险敞口，详见税务主要发现。",
+                      "en": "During the due diligence period the target company had a tax exposure; see the key tax findings."}
 
 
 def _joined(names: Sequence[str], chinese: bool) -> str:
@@ -311,14 +314,13 @@ def _tax_note(row: Any, bridge: Any, language: str) -> str:
     if not _TAX_RISK.search(row.label or ""):
         return ""
     by_row = {r.row: r for r in bridge.rows}
-    names: List[str] = []
-    for leaf in bridge.rows_adding_up_to(row.row) or []:
-        line = by_row.get(leaf)
-        if line is not None and line.label and any(v for v in line.values.values()) and line.label.strip() not in names:
-            names.append(line.label.strip())
+    chinese = _chinese(language)
+    lines = [by_row[leaf] for leaf in bridge.rows_adding_up_to(row.row) or [] if leaf in by_row and by_row[leaf].label and any(v for v in by_row[leaf].values.values())]
+    if any(line.hidden for line in lines):
+        return _TAX_NOTE_NO_NAMES["zh" if chinese else "en"]
+    names = list(dict.fromkeys(line.label.strip() for line in lines))
     if not names:
         return ""
-    chinese = _chinese(language)
     return _TAX_NOTE["zh" if chinese else "en"].format(names=_joined(names, chinese))
 
 
@@ -332,7 +334,8 @@ def _is_ratio(row: Any) -> bool:
 
 def _band_rows(bridge: Any) -> Dict[str, Any]:
     """The rows the band speaks of, found as the contract finds them: the table's total (the last subtotal above the 'other considerations' heading that names what the table is about),
-    the line it starts from and the lines it adds (by the sheet's own formulas), and the table's ratio row of that total. {} when the table has no total."""
+    the line it starts from and the lines it adds (by the sheet's own formulas), and the table's ratio row of that total. {} when the table has no total. A line the sheet hides is
+    not among them (V2, 2026-12-22): the table draws it where the total needs it, and no sentence names it; `whole` says whether every line is there."""
     rows = bridge.visible_rows()
     heading = bridge.consideration_heading()
     at = next((i for i, r in enumerate(rows) if r.row == heading), None) if heading is not None else None
@@ -361,7 +364,8 @@ def _band_rows(bridge: Any) -> Dict[str, Any]:
             break
     if ratio is None:
         ratio = next((r for r in rows[total_at + 1:] if _is_ratio(r) and r.label and bridge.names_the_measure(r.label)), None)
-    return {"total": total, "start": lines[0] if lines else None, "lines": lines[1:], "ratio": ratio}
+    return {"total": total, "start": lines[0] if lines and not lines[0].hidden else None, "lines": [r for r in lines[1:] if not r.hidden], "ratio": ratio,
+            "whole": not any(r.hidden for r in lines)}
 
 
 def _first_heading_items(schedule: Sequence[Dict[str, str]]) -> List[str]:
@@ -507,7 +511,7 @@ def _adjustments_block(bridge: Any, language: str, yi_from: float, see_bs: bool 
         text = f"截至{date}，目标公司管理层账面净资产为{before[0]}，经示意性调整后的净资产为{after[0]}，我方识别出的影响{date}净资产金额的示意性调整包括：{listed}" + (f"，{_LINK_WORDS['bs'][0]}。" if see_bs else "。")
     else:
         listed = "; ".join(f"{i}) {name}" for i, name in enumerate(names, 1))
-        text = (f"As at {date}, the net assets of the management accounts were {before[0]} and the net assets after the illustrative adjustments {after[0]}; the adjustments we identified are: "
+        text = (f"As at {date}, the net assets of the management accounts were {before[0]} and the net assets after the illustrative adjustments {after[0]}; the adjustments we identified {'are' if found['whole'] else 'include'}: "
                 f"{listed}" + (f"; {_LINK_WORDS['bs'][1]}." if see_bs else "."))
     label = heading or ("示意性调整" if chinese else "Illustrative adjustments")
     unit = "" if chinese or not getattr(bridge, "unit", "") else f" ({bridge.unit})"          # English quotes the table's own figures, so the unit is said at the first heading
@@ -540,7 +544,7 @@ def item_schedule(bridge: Any, language: str = "english", yi_from: float = 0, ca
     `source`, and an item with no reason of its own still carries the marker after it."""
     chinese = _chinese(language)
     causes = causes or {}
-    body = display_rows(bridge)
+    body = [r for r in display_rows(bridge) if not r.hidden]        # V2, 2026-12-22: a row the sheet hides is drawn for the sum only. It is no item: its name asked for a reason nobody can give
     if body and body[0].kind == "header" and not any(v is not None for v in body[0].values.values()) and not body[0].texts and body[0].label:
         body = body[1:]
     out: List[Dict[str, str]] = _adjustments_block(bridge, language, yi_from, see_bs, own_opening) if getattr(bridge, "kind", "") == "NAV" else []
@@ -567,8 +571,8 @@ def item_schedule(bridge: Any, language: str = "english", yi_from: float = 0, ca
         if section is None or row.kind in ("blank", "check", "header"):
             continue
         under_considerations = section.row == heading_of_considerations
-        # a row the sheet hides is drawn for the sum only, and its remark with it is not shown; a ratio row has no amount to list
-        said = "" if getattr(row, "hidden", False) or any("%" in str(f) for f in (row.formats or {}).values()) else (getattr(row, "remark", "") or "").strip()
+        # a ratio row has no amount to list
+        said = "" if any("%" in str(f) for f in (row.formats or {}).values()) else (getattr(row, "remark", "") or "").strip()
         # A row the databook wrote a remark beside is listed whatever else it is: no note number, no figure in any period (a label-only row was first read as the only such
         # case, 2026-12-16 morning; the same evening's run still did not show it, which can be a row of zeros). A line the item above adds up from stays its child.
         if not row.note and not under_considerations and (not said or row.row in adds):       # the old brief asked for every item of that list that has an amount, with or without a number
@@ -1220,8 +1224,7 @@ def append_bridge_slides(deck_path: str, template_path: str, bridges: Dict[str, 
             _leave_gap(further["textMainBullets"])
             _write_commentary(further["textMainBullets"], page_plan, chinese, links)
             slides.append(len(deck.slides))
-        added.append({"kind": kind, "slide": slides[0], "slides": slides, "pages": len(pages), "rows": drawn["rows"], "hidden_with_figures": [r.label for r in hidden],
-                      "hidden_drawn": [r.label for r in bridge.rows if r.row in also_drawn],
+        added.append({"kind": kind, "slide": slides[0], "slides": slides, "pages": len(pages), "rows": drawn["rows"], "hidden_with_figures": [r.row for r in hidden], "hidden_drawn": sorted(also_drawn),
                       "commentary_pending": not lines, "too_many_rows": drawn["rows"] > MAX_ROWS_ON_A_PAGE, "narrow": drawn["narrow"], "notice": under["notice"], "notice_fits": under["notice_fits"],
                       "table_bottom": int(placeholder.top) + drawn["height"], "source_line": under["source_bottom"] is not None,
                       "schedule_items": sum(1 for part in schedule if part["type"] == "item"), "remark_items": sum(1 for part in schedule if part["type"] in ("item", "note", "child") and part.get("remark")),

@@ -381,7 +381,7 @@ def build_contract(
     """The contract for one account. Pure and deterministic: same frame, same
     Financials, same contract."""
     from .facts import _full_periods, _period_lengths, _total_row_index, _value_columns
-    from ..workbook.authority import AUTHORITY_KEY
+    from ..workbook.authority import AUTHORITY_KEY, _sign_convention
 
     account = str(mapping_key)
     contract = EvidenceContract(account=account, statement_type=str(statement_type or ""),
@@ -421,7 +421,19 @@ def build_contract(
     if not isinstance(frame, pd.DataFrame) or frame.empty:
         contract.issues.append({"code": "NO_FRAME", "severity": "blocked", "message": "the account has no data frame"})
         return contract
+    source_kind = (binding.statement_source if binding else "") or ""
+    fin = {str(p): float(v) for p, v in (financials or {}).items() if _number(v) is not None}
+    if not fin:
+        fin = _financials_from_edges(account, graph_facts)
+    if source_kind == "synthesized":
+        fin = {}   # the "Financials" figures of a synthesized statement are these tabs' own totals
+    fin_sheet = (binding.financials_sheet if binding else "") or None
     periods = _value_columns(frame)
+    # A period whose column the sheet hides is one of the account's with the Financials' total and no line, as the periods of a hidden tab are
+    # (FDD Agent 2.0, 2026-12-22): without it the period before passed for the account's latest.
+    unseen_periods = attrs.get("unseen_periods") or {}
+    if set(unseen_periods) & set(fin) - set(periods):
+        periods = sorted({*periods, *(set(unseen_periods) & set(fin))})
     contract.periods = list(periods)
     period_lengths = _period_lengths(periods) if periods else {}
     full = set(_full_periods(periods)) if periods else set()
@@ -436,17 +448,11 @@ def build_contract(
 
     row_types = attrs.get("row_types_by_description") or (frame.attrs or {}).get("row_types_by_description") or {}
     desc_col = frame.columns[0]
-    total_idx = _total_row_index(frame, row_types, periods)
+    total_idx = _total_row_index(frame, row_types, [p for p in periods if p in frame.columns])
     record = attrs.get(AUTHORITY_KEY) or (frame.attrs or {}).get(AUTHORITY_KEY) or {}
-    source_kind = (binding.statement_source if binding else "") or ""
-    fin = {str(p): float(v) for p, v in (financials or {}).items() if _number(v) is not None}
-    if not fin:
-        fin = _financials_from_edges(account, graph_facts)
-    if source_kind == "synthesized":
-        fin = {}   # the "Financials" figures of a synthesized statement are these tabs' own totals
     taken: set = set()
-
-    fin_sheet = (binding.financials_sheet if binding else "") or None
+    # a total taken from the Financials is given the sign the tab writes the account with: an expense is negative on the one and positive on the other
+    sign = _sign_convention({p: _number(frame.at[total_idx, p]) or 0.0 for p in periods if p in frame.columns} if total_idx is not None else {}, fin)
 
     def add(period: str, basis: str, role: str, line: str, value: float, **extra: Any) -> str:
         fid = _fact_id(account, period, basis, line, taken)
@@ -473,6 +479,8 @@ def build_contract(
             ids[BASIS_FINANCIALS] = add(p, BASIS_FINANCIALS, ROLE_TOTAL, "", fin[p])
         if adjusted is not None:
             ids[BASIS_ADJUSTED] = add(p, BASIS_ADJUSTED, ROLE_TOTAL, "", adjusted, overridden=in_record, **loc)
+        elif p not in frame.columns:
+            ids[BASIS_ADJUSTED] = add(p, BASIS_ADJUSTED, ROLE_TOTAL, "", sign * fin[p], sheet=fin_sheet, from_financials=True)
         total_ids[p] = ids
 
     # -- components: the tab's own detail rows (raw_schedule, whatever happened to the total)
@@ -597,6 +605,14 @@ def build_contract(
         contract.permissions[p] = perm.to_dict()
         previous = p
 
+    _leave_out_unseen(contract, set(attrs.get("unseen_rows") or ()), {p: sign * v for p, v in fin.items()}, fin_sheet)
+    # a period the Financials do not have (the months folded under a year) is none of the report's
+    at = [f"{p} (column {letter})" for p, letter in sorted(unseen_periods.items()) if p in fin or not fin]
+    if at:
+        total = f"the total given for {'each' if len(at) > 1 else 'it'} is the Financials'" if fin else f"nothing gives {'their totals' if len(at) > 1 else 'its total'}"
+        contract.issues.append({"code": "HIDDEN_COLUMNS", "severity": "info", "message": f"the sheet hides the column of {', '.join(at[-6:])}"
+                                + (f" and of {len(at) - 6} periods before" if len(at) > 6 else "") + f": the figures there are not read, and {total}"})
+
     # -- notes: what a cause may rest on --------------------------------------------------
     seen_notes: set = set()
 
@@ -628,6 +644,30 @@ def build_contract(
     for i, item in enumerate(contract.notes, 1):
         item["ref"] = f"N{i}"
     return contract
+
+
+def _leave_out_unseen(contract: EvidenceContract, unseen: set, financials: Dict[str, float], financials_sheet: Optional[str]) -> None:
+    """Take the facts of the rows a sheet hides out of a contract whose checks are made (FDD Agent 2.0, 2026-12-22). The checks count them, because the
+    total Excel wrote does; what they are is not shown to a reader of the workbook, so nobody is handed their names or figures. The account's
+    total, when that is the row hidden, is the Financials' figure, as for a tab that is hidden whole."""
+    gone = {f["id"] for f in contract.facts if f.get("row") in unseen}
+    if not gone:
+        return
+    for f in contract.facts:
+        if f["id"] in gone and f["basis"] == BASIS_ADJUSTED and f["period"] in financials:
+            f.pop("row")
+            f.update(value=financials[f["period"]], sheet=financials_sheet, from_financials=True)
+            gone.discard(f["id"])
+        if f.get("nested_in") in gone:
+            f.pop("nested_in")
+    rows = sorted({int(f["row"]) + 1 for f in contract.facts if f["id"] in gone and f["value"]})
+    contract.facts = [f for f in contract.facts if f["id"] not in gone]
+    for check in contract.checks:
+        check["inputs"] = [i for i in check.get("inputs") or [] if i not in gone]
+    if rows:
+        contract.issues.append({"code": "HIDDEN_ROWS", "severity": "info", "rows": rows,
+                                "message": f"the sheet hides row{'s' if len(rows) > 1 else ''} {', '.join(map(str, rows))} of the schedule: the checks count "
+                                           f"{'them' if len(rows) > 1 else 'it'}, and what stands there is not shown and no evidence"})
 
 
 def _excel_col(index: int) -> str:

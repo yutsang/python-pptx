@@ -36,14 +36,14 @@ and of the paragraph check are listed in `ARCHITECTURE.md`.
 
 *read*
 
-The workbook's sheets: size, title, unit marks, and whether Python reads each as the Financials, as an account, or not at all.
+The workbook's sheets: size, title, unit marks, whether Python reads each as the Financials, as an account, or not at all, and what of it is left out (another company's tables, rows and columns the sheet hides): no tool reads that.
 
 
 ### `read_cells`
 
 *read*
 
-Read cells of a visible sheet as they are: numbers and text, with the row numbers and cell addresses. Give `cells` (A1 range) or `row` (reads `around` rows each side). Use it for a schedule, a table or a note that the account evidence does not hold. `formulas: true` also gives the formula of each cell that has one (=Financials!C39, =SUM(D4:D6)): what a figure is made of and where it comes from. A row or a column the sheet hides is not read.
+Read cells of a visible sheet as they are: numbers and text, with the row numbers and cell addresses. Give `cells` (A1 range) or `row` (reads `around` rows each side). Use it for a schedule, a table or a note that the account evidence does not hold. `formulas: true` also gives the formula of each cell that has one (=Financials!C39, =SUM(D4:D6)): what a figure is made of and where it comes from. A row or a column the sheet hides is not read, nor another company's table; the answer says where there is one.
 
 - `sheet` (string, required): sheet name, as book_map gives it
 - `cells` (string): A1 range, e.g. A1:H40
@@ -56,7 +56,7 @@ Read cells of a visible sheet as they are: numbers and text, with the row number
 
 *read*
 
-Find cells of the visible workbook by words (every word must be in the cell) or by a number (matched at the cell's own scale). For a note, a counterparty, an amount seen elsewhere.
+Find cells of the visible workbook by words (every word must be in the cell) or by a number (matched at the cell's own scale). For a note, a counterparty, an amount seen elsewhere. Cells the report may not read (see book_map) are not found.
 
 - `query` (string): words to find
 - `number` (number): an amount to find

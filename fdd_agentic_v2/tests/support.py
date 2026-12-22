@@ -19,7 +19,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, List, Optional
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -253,6 +253,41 @@ class OfflineCase(unittest.TestCase):
     @staticmethod
     def codes(findings: List[Dict[str, Any]], severity: Optional[str] = None) -> List[str]:
         return sorted({str(f.get("code")) for f in findings if severity is None or f.get("severity") == severity})
+
+
+def hide(path: str, sheet: str, rows: Iterable[int] = (), cols: str = "", **mark: str) -> str:
+    """Have a saved databook hide rows (1-based) and columns ("G", "B,L") of a sheet, written into the file's own XML: openpyxl would do it by loading
+    and saving the book, which drops the stored value of every formula. `mark` is the attribute written, hidden="1" unless told (ht="0")."""
+    import zipfile
+    from lxml import etree
+    from openpyxl.utils import column_index_from_string
+    with zipfile.ZipFile(path) as z:
+        members = {name: z.read(name) for name in z.namelist()}
+    names = [s.get("name") for s in etree.fromstring(members["xl/workbook.xml"]).iter("{*}sheet")]
+    member = f"xl/worksheets/sheet{names.index(sheet) + 1}.xml"             # openpyxl numbers them in the workbook's order
+    tree, mark = etree.fromstring(members[member]), mark or {"hidden": "1"}
+    wanted = set(rows)
+    for row in tree.iter("{*}row"):
+        if int(row.get("r")) in wanted:
+            row.attrib.update(mark)
+            wanted.discard(int(row.get("r")))
+    assert not wanted, f"rows {sorted(wanted)} of '{sheet}' hold no cell, so the file does not write them"
+    numbers = [column_index_from_string(c) for c in cols.split(",") if c]
+    if numbers:
+        data = tree.find("{*}sheetData")
+        box = tree.find("{*}cols")
+        if box is None:
+            box = etree.Element(data.tag.replace("sheetData", "cols"))
+            data.addprevious(box)
+        kept = [c for c in box if int(c.get("min")) not in numbers]
+        made = [etree.Element(data.tag.replace("sheetData", "col"), min=str(n), max=str(n), width="9", **mark) if "width" not in mark else
+                etree.Element(data.tag.replace("sheetData", "col"), min=str(n), max=str(n), **mark) for n in numbers]
+        box[:] = sorted(kept + made, key=lambda c: int(c.get("min")))
+    members[member] = etree.tostring(tree, xml_declaration=True, encoding="UTF-8", standalone=True)
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in members.items():
+            z.writestr(name, data)
+    return path
 
 
 def deck_text(path: str) -> List[List[str]]:

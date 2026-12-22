@@ -102,6 +102,42 @@ def bridge_inputs(session: Any) -> Tuple[Dict[str, str], Dict[str, List[str]], D
     return bands, body, causes
 
 
+def of_the_reading(session: Any) -> List[Tuple[str, str, str, str]]:
+    """[(code, severity, message, account)]: what of the workbook the report does not speak of because of where it stands (2026-12-22). No paragraph
+    shows it, and only a person who knows the workbook can tell whether it was right: a table headed "Loan - Bank of Alder" reads as the table of a
+    company of that name."""
+    from ..sources import explore
+    from ..workbook.scope import taken_for_others, unsettled
+    source = session.source
+    out: List[Tuple[str, str, str, str]] = []
+    own = str(getattr(source, "read_as", "") or "")
+    names = unsettled(str(source.workbook_path), own)
+    if names:
+        out.append(("COMPANY_NOT_SETTLED", "review", f"tables of the workbook are titled for {', '.join(names[:6])}{' and others' if len(names) > 6 else ''}, and nothing says that the "
+                    "report is on one of them, so none was left out. If the workbook holds more than one company, start again with the name of the right one", ""))
+    doubtful = taken_for_others(str(source.workbook_path), own, getattr(source, "financials_sheet", None), getattr(source, "financials_from", None))
+    if doubtful:
+        out.append(("LEFT_OUT_HOLDS_ITS_FIGURES", "review", f"tables titled for {', '.join(doubtful[:6])} were left out as another company's, and their totals are figures of this report's "
+                    "own Financials. If that is no company (a way of cutting the figures, a phase), write those titles without the dash and read the workbook again", ""))
+    statements = "" if getattr(source, "financials_from", None) else str(getattr(source, "financials_sheet", "") or "")
+    left = []
+    for sheet in explore.visible(source):
+        theirs, hides = explore.left_out_of(source, sheet)
+        if sheet == statements and hides:
+            out.append(("STATEMENTS_HIDE_CELLS", "info", f"'{sheet}' hides {hides}: a statement is read whole, so its lines are in the deck's tables and in the totals the accounts "
+                        "are held to. The text of the report does not speak of them", ""))
+        elif hides:
+            theirs = "; ".join(part for part in (theirs, f"{hides} hidden on the sheet") if part)
+        if theirs:
+            left.append(f"{sheet}: {theirs}")
+    if left:
+        out.append(("LEFT_OUT_OF_THE_READING", "info", "nothing in the report comes from these cells: " + ". ".join(left[:12]) + (f". And {len(left) - 12} more sheets" if len(left) > 12 else ""), ""))
+    for key, contract in (source.contracts or {}).items():
+        if key in session.report.sections:
+            out += [(str(issue["code"]), "info", str(issue["message"]), key) for issue in contract.issues or [] if issue.get("code") in ("HIDDEN_ROWS", "HIDDEN_COLUMNS")]
+    return out
+
+
 def decide(session: Any, check: Dict[str, Any], *, demo_template: bool = False, extra: Optional[List[Dict[str, Any]]] = None) -> DeliveryDecision:
     """The delivery decision of the report as it stands: ready, review_required or blocked, with every reason. Made by Python from the check
     of the report, the reading of the workbook and how the run ended; nothing the agent says sets it."""
@@ -119,6 +155,8 @@ def decide(session: Any, check: Dict[str, Any], *, demo_template: bool = False, 
         decision.add("WORKBOOK_CHANGED", "review", session.workbook_changed)
     for note in getattr(session, "bridge_notes", None) or []:
         decision.add(note["code"], note["severity"], note["message"], note.get("kind") or "")
+    for finding in of_the_reading(session):
+        decision.add(*finding)
     outcome = session.outcome or {}
     if outcome and outcome.get("status") not in (None, "", "submitted"):
         decision.add("RUN_INCOMPLETE", "review", f"the agent did not submit the report: {outcome.get('status')} ({outcome.get('why') or 'no reason recorded'}); "

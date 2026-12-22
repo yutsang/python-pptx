@@ -415,6 +415,22 @@ def profile_sheet(df: pd.DataFrame, sheet_name: str) -> Dict[str, Any]:
     }
 
 
+def first_filled_row(df: pd.DataFrame) -> int:
+    filled = df.notna().to_numpy().any(axis=1)
+    return int(filled.argmax()) if len(filled) else 0
+
+
+def profile_own_rows(df: pd.DataFrame, sheet_name: str) -> Dict[str, Any]:
+    """profile_sheet of a frame some of whose rows were emptied (FDD Agent 2.0, 2026-12-22, workbook/scope.py), taken from its first filled row. A
+    header is looked for in the first dozen rows, and with a sister company's table above it this company's begins lower: two of the three companies
+    of a real databook lost all their accounts to that."""
+    top = first_filled_row(df)
+    profile = profile_sheet(df.iloc[top:], sheet_name)
+    for place in (profile, profile["header_signature"]):
+        place.update({key: place[key] + top for key in ("title_row_idx", "stage_row_idx", "date_row_idx") if place.get(key) is not None})
+    return profile
+
+
 def _preflight_sheet_metadata(workbook_path: str) -> Dict[str, Dict[str, Any]]:
     """{sheet_name: {is_hidden, sheet_state, max_row, max_column}} from the
     read-only openpyxl preflight pass.
@@ -492,15 +508,14 @@ def _entity_blocks_for_sheet(df: pd.DataFrame, sheet_name: str, profile: Dict[st
 
     It is the only place that knows a sheet holds N entity blocks; the profile
     keeps the titles so a caller can see a multi-entity tab without re-deriving
-    it. Only the summary fields are kept -- the raw `context` string is a
-    5-row text dump per block and has no consumer here.
+    it. Only the summary fields are kept.
     """
     stage_row_idx = profile.get("stage_row_idx")
     if stage_row_idx is None:
         return []
     try:
         from .schedules import _select_entity_block  # local: schedules imports inspector, module-level would be a cycle
-        selected = _select_entity_block(df, sheet_name, int(stage_row_idx), None)
+        selected = _select_entity_block(df, sheet_name, int(stage_row_idx))
     except Exception as exc:  # pragma: no cover - block detection is best-effort enrichment
         logger.debug("Entity block detection failed for %s: %s", sheet_name, exc)
         return []

@@ -194,6 +194,6 @@ deck: 4 slides   delivery decided by Python: review_required
    1 x review:OPEN_ITEM
    2 x review:SELECTION_UNMATCHED_FINANCIALS
    1 x review:STAND_IN_TEMPLATE
-requests the loop made of its model: 54; their size added up: about 651,843 tokens (an estimate from the text: every request sends the conversation so far)
+requests the loop made of its model: 54; their size added up: about 653,732 tokens (an estimate from the text: every request sends the conversation so far)
 provider requests: 0 attempted, 0 sent
 ```

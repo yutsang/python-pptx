@@ -34,17 +34,21 @@ def book_map(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
             entry["title"] = row["title"]
         if row.get("units"):
             entry["units"] = row["units"]
-        if row["sheet"] in out["financials"]:
+        if row["sheet"] == str(getattr(source, "financials_sheet", "") or "") and not getattr(source, "financials_from", None):
             entry["is"] = "the Financials (the statements the report follows)"
+        elif row["sheet"] in out["financials"]:
+            entry["is"] = "a sheet of statements, not the one the report follows"
         elif row["sheet"] in by_sheet:
             key = by_sheet[row["sheet"]]
             entry["is"] = f"read as the account '{key}'" + ("" if not admitted or key in admitted else ", which no Financials line was matched to (not in the report as it stands)")
         elif row["sheet"] in pages:
             entry["is"] = f"read as the {pages[row['sheet']]} table: the {pages[row['sheet']]} page of the report"
-        elif (theirs := (source.digest or {}).get("sheets", {}).get(row["sheet"], {}).get("other_entity")):
-            entry["is"] = f"not read as an account: its table is titled for '{theirs}', and none on it for this report's entity"
+        elif row.get("left_out") and not row.get("numbers"):
+            entry["is"] = "nothing on it is this report's to read"
         else:
             entry["is"] = "not read by Python: whatever it holds is yours to read"
+        if row.get("left_out"):
+            entry["left_out"] = row["left_out"]
         rows.append(entry)
     return {"sheets": rows, "hidden_sheets": f"{out['hidden_sheets_not_read']} hidden sheet(s) exist and are never read: nothing on them is evidence"}
 
@@ -76,7 +80,7 @@ def search_workbook(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     hits = []
     for h in out.get("hits") or []:
         entry = {k: h[k] for k in ("sheet", "cell") if k in h}
-        for k in ("text", "value", "row_label", "scale", "period", "stage", "other_entity"):
+        for k in ("text", "value", "row_label", "scale", "period", "stage"):
             if h.get(k) not in (None, ""):
                 entry[k] = h[k]
         hits.append(entry)
@@ -84,11 +88,22 @@ def search_workbook(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     if out.get("truncated"):
         result["more"] = f"{out['truncated']} more hit(s): narrow the query or name a sheet"
     if not hits:
-        result["note"] = "nothing in the visible workbook matches: the databook does not say it in these words"
+        result["note"] = "nothing the report may read matches: the databook does not say it in these words. What of a sheet is left out, and why, is in book_map"
     return result
 
 
 # -- evidence ---------------------------------------------------------------------------------------------------------------------
+
+def _lines_with_no_tab(source: Any) -> List[Dict[str, str]]:
+    """The Financials' lines that have a balance and no schedule. One that stands on a row the sheet hides is not named: the statement counts it, and
+    the delivery tells the person that the sheet hides it."""
+    from ..sources import explore
+    from ..workbook.titles import key_of
+    lines = [{"statement": str(x.get("statement") or ""), "line": str(x.get("financials_account") or "")} if isinstance(x, dict) else {"line": str(x)}
+             for x in getattr(getattr(source, "selection", None), "unmatched_financials", None) or []]
+    unseen = explore.hidden_words(source, str(getattr(source, "financials_sheet", "") or "")) if not getattr(source, "financials_from", None) else set()
+    return [x for x in lines if key_of(x["line"]) not in unseen][:30]
+
 
 def list_accounts(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     source, report = session.source, session.report
@@ -123,10 +138,9 @@ def list_accounts(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
                                           "slot and the text beside it is capped; preview_report says which were drawn and what was left out")
         rows.append(row)
     out: Dict[str, Any] = {"accounts": rows, "amounts_in": "the databook's own unit (each account's evidence names it)"}
-    unmatched = list(getattr(selection, "unmatched_financials", None) or [])
+    unmatched = _lines_with_no_tab(source)
     if unmatched:
-        out["financials_lines_with_no_tab"] = [{"statement": str(x.get("statement") or ""), "line": str(x.get("financials_account") or "")} if isinstance(x, dict)
-                                               else {"line": str(x)} for x in unmatched][:30]
+        out["financials_lines_with_no_tab"] = unmatched
     summaries = [k for k, s in report.sections.items() if s.kind == "summary"]
     if summaries:
         out["summary_sections"] = {k: ("written" if report.sections[k].paragraphs else "not written") for k in summaries}
@@ -144,7 +158,7 @@ def get_account_evidence(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
             for row in item_schedule(bridge, "chinese" if session.evidence.chinese else "english"):
                 if row.get("type") in ("item", "child"):
                     items.append({"item": row.get("lead"), "figures": str(row.get("text") or "")[:200],
-                                  **({"databook_remark": str(row["why"])[:300]} if row.get("why") else {})})
+                                  **({"databook_remark" if row.get("remark") else "the_page_prints": str(row["why"])[:300]} if row.get("why") else {})})
             view["page_items"] = items
             view["page"] = ("this is a bridge page: write a band (role band: up to three sentences beside the table), and for an item whose reason you can support, "
                             "a paragraph with role item and the item's name; an item you write nothing for keeps the databook's own remark or is marked as to be added")
@@ -232,8 +246,7 @@ def propose_mapping(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
             break
     if key is None:
         raise ToolError("UNKNOWN_LINE", f"'{line}' is not a line the product has a definition for: name the Financials line as the Financials writes it",
-                        {"financials_lines_with_no_tab": [str(x.get("financials_account") if isinstance(x, dict) else x)
-                                                          for x in (getattr(getattr(source, 'selection', None), 'unmatched_financials', None) or [])][:30]})
+                        {"financials_lines_with_no_tab": [x["line"] for x in _lines_with_no_tab(source)]})
     before = dict(source.load_params.get("mapping_overrides") or {})
     change = session.reload(mapping_overrides={str(key): sheet})          # the resolver's shape: {the product's account definition: the tab that supports it}
     account = next((k for k, df in (source.dfs or {}).items() if str(df.attrs.get("source_sheet_name") or k) == sheet), None)
@@ -252,18 +265,19 @@ def propose_mapping(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
 
 
 TOOLS: List[Tool] = [
-    Tool("book_map", "The workbook's sheets: size, title, unit marks, and whether Python reads each as the Financials, as an account, or not at all.",
+    Tool("book_map", "The workbook's sheets: size, title, unit marks, whether Python reads each as the Financials, as an account, or not at all, and what of it is left out "
+                     "(another company's tables, rows and columns the sheet hides): no tool reads that.",
          obj({}), book_map, READ),
     Tool("read_cells", "Read cells of a visible sheet as they are: numbers and text, with the row numbers and cell addresses. Give `cells` (A1 range) or `row` "
                        "(reads `around` rows each side). Use it for a schedule, a table or a note that the account evidence does not hold. `formulas: true` also gives the formula "
                        "of each cell that has one (=Financials!C39, =SUM(D4:D6)): what a figure is made of and where it comes from. A row or a column the sheet "
-                       "hides is not read.",
+                       "hides is not read, nor another company's table; the answer says where there is one.",
          obj({"sheet": _str("sheet name, as book_map gives it"), "cells": _str("A1 range, e.g. A1:H40"), "row": {"type": "integer", "description": "1-based row to read around"},
               "around": {"type": "integer", "description": "rows each side of `row` (default 8)"}, "max_cells": {"type": "integer", "description": "cell limit, default 400"},
               "formulas": {"type": "boolean", "description": "also return the cells' formulas"}},
              ["sheet"]), read_cells, READ),
     Tool("search_workbook", "Find cells of the visible workbook by words (every word must be in the cell) or by a number (matched at the cell's own scale). "
-                            "For a note, a counterparty, an amount seen elsewhere.",
+                            "For a note, a counterparty, an amount seen elsewhere. Cells the report may not read (see book_map) are not found.",
          obj({"query": _str("words to find"), "number": {"type": "number", "description": "an amount to find"},
               "unit": _str("the unit `number` is written in", enum=["yuan", "thousand", "wan"]), "sheet": _str("search one sheet only"),
               "include_financials": {"type": "boolean", "description": "also search the Financials sheets (left out by default)"},

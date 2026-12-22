@@ -333,7 +333,8 @@ def _entity(info: Dict[str, Any]) -> None:
     if len(found) > 1 and typed == state.get(ENTITY_AUTO):
         st.caption(f"{len(found)} names were found in the workbook. Check that this is the one the report is about.")
     elif typed and found and not name_meant(typed, found):
-        st.caption("No table of the workbook is titled with this name, so the first table on each tab is read. If the workbook holds several companies, choose from the names found.")
+        st.caption("No table of the workbook is titled with this name. Which company the report is on is then read from the Financials sheet; if that does not say, you are asked "
+                   "to choose one of the names found.")
 
 
 def _sheet(info: Dict[str, Any]) -> None:

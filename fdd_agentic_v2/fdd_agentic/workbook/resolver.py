@@ -362,6 +362,7 @@ def _normalized_total_values(normalized: Dict[str, Any]) -> Dict[str, float]:
 def _build_financial_reference_context(
     workbook_path: str,
     profiles: Dict[str, Dict[str, Any]],
+    workbook_frames: Optional[Dict[str, pd.DataFrame]] = None,
 ) -> Dict[str, Any]:
     summary_sheet = _pick_financial_summary_sheet(profiles)
     if not summary_sheet:
@@ -372,7 +373,7 @@ def _build_financial_reference_context(
             "reference_stage": "missing_financial_summary",
         }
     try:
-        financial_results = extract_balance_sheet_and_income_statement(workbook_path, summary_sheet, debug=False)
+        financial_results = extract_balance_sheet_and_income_statement(workbook_path, summary_sheet, debug=False, frame=(workbook_frames or {}).get(summary_sheet))
     except Exception as exc:
         return {
             "summary_sheet": summary_sheet,
@@ -1070,7 +1071,7 @@ def resolve_workbook_mappings(
         profiles = profile_workbook(workbook_path)
     mapping_overrides = mapping_overrides or {}
     workbook_frames = workbook_frames or load_workbook_frames(workbook_path)
-    financial_context = _build_financial_reference_context(workbook_path, profiles)
+    financial_context = _build_financial_reference_context(workbook_path, profiles, workbook_frames)
     normalized_totals_cache: Dict[Tuple[str, str], Dict[str, float]] = {}
 
     resolved: Dict[str, Dict[str, Any]] = {}

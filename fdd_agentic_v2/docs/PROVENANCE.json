@@ -29,8 +29,9 @@
    "blob": "723bbc362efd324edfb0f643baf8795d5e1d834e",
    "copied_sha256": "0e3a673b077436f2145dc5dfa17062515c9cf2aa867b587c1c56f8380148eef5",
    "from": "fdd_utils/ai/evidence_contract.py",
-   "sha256": "0e3a673b077436f2145dc5dfa17062515c9cf2aa867b587c1c56f8380148eef5",
-   "state": "as copied"
+   "sha256": "1e2868a0c7b149c5f7387b27126779cf51b55d23524dccc73dff22279568beb5",
+   "state": "changed here",
+   "why": "what a schedule hides leaves the contract once its checks are made (workbook/schedules.py says which rows and periods): no fact of a hidden row or column, a total hidden with its row or its column is the Financials' figure, in the sign the tab writes the account with, and an issue says what is hidden"
   },
   "fdd_agentic/ai/facts.py": {
    "blob": "fe897d2e5c02c4e3123fe030725918ce0d861b27",
@@ -130,9 +131,9 @@
    "blob": "c19085afff7e19fa561cc84eabafbc90a23269ff",
    "copied_sha256": "276488a16d2af54fc2a3b4ef24d3a6d0faf33c29cf101d859a6d074a268b31a3",
    "from": "fdd_utils/pptx/bridge_slides.py",
-   "sha256": "02fa03ea2c1aa165697c279232d76d46b6ced7008b4e88088b85bd5d79a7b727",
+   "sha256": "463391f8602d710ccb2a34580acfeaf6b3254c33586f89afb586a5770b12a069",
    "state": "changed here",
-   "why": "imports ai/figures.py; the NAV page's opening paragraph and the split between the band and the box are the writer's when it wrote them (own_opening, bands), Python's wording stays the default for a page nobody wrote; an example label quoted in a comment uses a placeholder"
+   "why": "imports ai/figures.py; the NAV page's opening paragraph and the split between the band and the box are the writer's when it wrote them (own_opening, bands), Python's wording stays the default for a page nobody wrote; an example label quoted in a comment uses a placeholder; a row the sheet hides is drawn where a total adds it and is no item, no line of the opening or the band, and the fixed sentence on a tax exposure names no tax when one of the lines it is made of is hidden"
   },
   "fdd_agentic/pptx/exporters.py": {
    "blob": "15fa2e5b8773f84c4d2d7aff459acfb02e8ef264",
@@ -241,32 +242,25 @@
    "blob": "36b7048c65af202973ed091e15d77f2387267ad9",
    "copied_sha256": "2a821e7cc70da68f2ccb32f1d1843920e50744881971b97331c540025a4d4c32",
    "from": "fdd_utils/agent/explore.py",
-   "sha256": "7e6c96df4d829be1956aadb68b21c7b736fefcefb2a73ad26e56b01214759606",
+   "sha256": "fd1dc39eada1b33ba76b0781e602c56334613b366a873f50e0065d69abf14950",
    "state": "changed here",
-   "why": "a tool's refusal is errors.ToolError; a text cell is shown to 240 characters (60 cut a remark mid-sentence); a numeric cell is shown as a number whatever its digits; a row or a column the sheet hides is not read, found or bound by the agent (the cells are emptied where the agent reads, the addresses kept), a read and a search hit say which cells sit under a block titled for another entity (the rule is sources/entities.py's, asked with the columns as well as the rows), and a read can give the cells' formulas beside the values the workbook stored"
-  },
-  "fdd_agentic/sources/investigate.py": {
-   "blob": "5395b4e0c53c7532ce1ac8032712533e208e8d75",
-   "copied_sha256": "f7ac51b82c68d254bc6296052bc455374fbcb1c06906078e3469178f7901119d",
-   "from": "fdd_utils/agent/investigate.py",
-   "sha256": "a64b5b84515671effa1f49e55ec06e7223c958a30e421316e57854dcb5609855",
-   "state": "changed here",
-   "why": "imports ai/figures.py and errors.py; the ranking by an account's own sheets is always on (it sat behind agent.harness)"
+   "why": "a tool's refusal is errors.ToolError; a text cell is shown to 240 characters (60 cut a remark mid-sentence); a numeric cell is shown as a number whatever its digits; every read is of the report's own frames as the sheet shows them (workbook/scope.py, visibility.shown) and says what was left out of it; the stage and the period of a column are read from the header rows whole; a read can give the cells' formulas beside the values the workbook stored, at the sheet's own addresses"
   },
   "fdd_agentic/sources/layout.py": {
    "blob": "d6c3da9c51ad14b6227986097d8a5d3d9292f354",
    "copied_sha256": "5304d9a04a1576cb7bb8ec3b9356fc2b49c36244cdb13c80e56ec8fbe2f7686c",
    "from": "fdd_utils/agent/layout.py",
-   "sha256": "5304d9a04a1576cb7bb8ec3b9356fc2b49c36244cdb13c80e56ec8fbe2f7686c",
-   "state": "as copied"
+   "sha256": "7097d93ffd1b7bba963c67a9f6bc2f50d81f6616efbf04f064cb407091b1dd21",
+   "state": "changed here",
+   "why": "a tab is read from the report's own frames (sources/explore.py::frames), not from the workbook's"
   },
   "fdd_agentic/sources/session.py": {
    "blob": "deb7103fb3bb282c31302042ed597192dd2ac0f3",
    "copied_sha256": "29694b764268e9636ab3f95de16fcea08b53aaded6d3c3127779c2d0485d97b5",
    "from": "fdd_utils/agent/session.py",
-   "sha256": "700a8cd5a00e78fc076517dac9c40e3eb31d871a7947287c5916c4fd5c7f086d",
+   "sha256": "ace8e1c9d76cadff9c5d5825c4eab6ab3c7cf69b48aa9f6e720503174fb57252",
    "state": "changed here",
-   "why": "cut down to the reading of one workbook: the candidate paragraphs of the claim verifier, the base run, the overview's bookkeeping and add_related_evidence (a fixed list of account pairs) were left with the first product; the workbook is read under its own name for the entity a person typed (workbook_name, read_as), asked once and not tab by tab; a table beside an account's own that is titled for another company is not filed as its support, and that table's text is not among the account's notes (leave_out_theirs)"
+   "why": "cut down to the reading of one workbook: the candidate paragraphs of the claim verifier, the base run, the overview's bookkeeping and add_related_evidence (a fixed list of account pairs) were left with the first product; the company the report is on is settled before anything is read (workbook/scope.py::report_entity, kept as read_as), and the Financials sheet that names it is the one taken; the tables beside an account's own are read from the report's own frames as the sheet shows them"
   },
   "fdd_agentic/sources/state.py": {
    "blob": "c9e41b388928df75381cde08f986be0af9183934",
@@ -280,8 +274,9 @@
    "blob": "75926d8a43c2982ea5e509cd1c102850b566bd8c",
    "copied_sha256": "4b087fa05496fe525cf825b8513dc18422b9a07bc604e8a0c09fce43cd9528a9",
    "from": "fdd_utils/agent/tab_context.py",
-   "sha256": "4b087fa05496fe525cf825b8513dc18422b9a07bc604e8a0c09fce43cd9528a9",
-   "state": "as copied"
+   "sha256": "60496819777f26806e84b30c33497095bb79f051509912674a8c2229ff7a7e98",
+   "state": "changed here",
+   "why": "a candidate table is no longer asked whether it is another company's: the frame it is read from holds none"
   },
   "fdd_agentic/text_metrics.py": {
    "blob": "69558acee714288667570168d8180ebd985f8dc9",
@@ -310,8 +305,9 @@
    "blob": "4a535ce420ccd2974887143c7a8736332216264d",
    "copied_sha256": "5963271a3bb7259365b1678c69102e49175d9313c800447a6038b5346f41b196",
    "from": "fdd_utils/workbook/__init__.py",
-   "sha256": "5963271a3bb7259365b1678c69102e49175d9313c800447a6038b5346f41b196",
-   "state": "as copied"
+   "sha256": "1c224763efe614089a17c50141d47ac5dbdfe68f94272aa0fc536bf2c5abe037",
+   "state": "changed here",
+   "why": "does not export what is gone: text_export.py, and the match of a block's title with the company in schedules.py"
   },
   "fdd_agentic/workbook/analysis.py": {
    "blob": "cbd82ed47e5af01b9223138c7e1bb768b760b59f",
@@ -331,24 +327,25 @@
    "blob": "e0fa52424f26efdf5cc7d06576cc01a87945ed14",
    "copied_sha256": "188b822d5da16542b1de749f907c25dcaf7450c65d84b60651deffc2c2bc4fb7",
    "from": "fdd_utils/workbook/bridges.py",
-   "sha256": "48ae08faaaa45f66a1f54f1eaf6a0e821593bd9fc18f180853e7f82cb691e88a",
+   "sha256": "6d4bd18565cc56563dc884a808e63810a601945da5cc602f4c2afbb89c700305",
    "state": "changed here",
-   "why": "a header cell Excel holds as a date is read as the label it is (the page drew the date row twice and headed the column with a timestamp)"
+   "why": "a header cell Excel holds as a date is read as the label it is (the page drew the date row twice and headed the column with a timestamp); what the tab hides and what is another company's come with its frame (visibility.LeftOut), where this module read the hidden rows from the XML by itself and knew of no hidden column; a hidden row gives no label, header, unit or remark"
   },
   "fdd_agentic/workbook/databook.py": {
    "blob": "52e65ab336626afeb677d565b682827d1921966e",
    "copied_sha256": "af863756ed2692cff3cf6a2958501d27e92a0dd3b4ad51e714bd3af5f21b3da4",
    "from": "fdd_utils/workbook/databook.py",
-   "sha256": "8bfa38ce7a39b8dd8ab4c0d024ad19da54f8ad98859f4eece6c11a67d485c3f5",
+   "sha256": "513f0ee655827c3fce22978b487c728e7f0be57324c5a156fb249bc60aae26b7",
    "state": "changed here",
-   "why": "a tab that holds no table titled for the chosen entity is left out, with the reason, before the variants, the reconciliation and the selection are made: its account was read from the first table on it, a sister company's (the import of DIGEST_KEY moved up for it)"
+   "why": "the accounts are read from the report's own frames (workbook/scope.py), the cells of other companies emptied: a tab was read from the first table on it, a sister company's; a tab that holds nothing of the report's company is listed with that reason"
   },
   "fdd_agentic/workbook/digest.py": {
    "blob": "3de7e00ff49763ea2ea7fbad22125a5c7a2593e8",
    "copied_sha256": "c2af722b1e599803b47238b6bd61c97ce5041379a5e4662e75901d278e06c61e",
    "from": "fdd_utils/workbook/digest.py",
-   "sha256": "c2af722b1e599803b47238b6bd61c97ce5041379a5e4662e75901d278e06c61e",
-   "state": "as copied"
+   "sha256": "dc310a1dacc086614d6a274c3e554206b9be1a345dc55ee2121319c00c7cb314",
+   "state": "changed here",
+   "why": "a sheet is indexed as the report is shown it (_shown_sheet): the titles, labels and units every reader takes from here were read from the whole frame, hidden rows and other companies' tables with it"
   },
   "fdd_agentic/workbook/entity.py": {
    "blob": "fb0cfabfa34365540dc7b7e7d3004b3b20aaec81",
@@ -361,8 +358,9 @@
    "blob": "d5c2fb0166771249f6ed7027b7228efe1065f70c",
    "copied_sha256": "09b13e42ab0048e68a802caf8191780132d1991301d884edab7e6e5ebd092c24",
    "from": "fdd_utils/workbook/flow.py",
-   "sha256": "09b13e42ab0048e68a802caf8191780132d1991301d884edab7e6e5ebd092c24",
-   "state": "as copied"
+   "sha256": "2a42cdeb00c5300045428d044f02b31d80cdf7e35c2f10233520f099363b7703",
+   "state": "changed here",
+   "why": "the statements are read from the report's own frame of the Financials sheet"
   },
   "fdd_agentic/workbook/image_support.py": {
    "blob": "16b7c6a8bfba658af4d9e31834cd0a4226266f2a",
@@ -375,9 +373,9 @@
    "blob": "db798fb843dbabe93b821c2f1b541bdbc95501dd",
    "copied_sha256": "eef1a1f86d8abc8bd38b35a315a13b07acfa9b67b8969f97c083aee9fa7b195d",
    "from": "fdd_utils/workbook/inspector.py",
-   "sha256": "59cd4a92609b04b3f46e754aa68c62816815e244ef840a18409402ded7feffcb",
+   "sha256": "80eb4792f68bcf1463eaa813929159c29b5c52b9378c04eaff1529ac9e7a49bd",
    "state": "changed here",
-   "why": "the caches of a workbook's frames and profile are keyed by the file's modification time and size as well as its path: a databook saved again at the same path was read as a mix of the old and the new; each frame carries the rows and columns its sheet hides (workbook/visibility.py::mark_hidden)"
+   "why": "the caches of a workbook's frames and profile are keyed by the file's modification time and size as well as its path: a databook saved again at the same path was read as a mix of the old and the new; each frame carries the rows and columns its sheet hides (workbook/visibility.py::mark_hidden); a frame whose first rows were emptied is profiled from its first filled one (profile_own_rows)"
   },
   "fdd_agentic/workbook/mapping.py": {
    "blob": "23123a17af07df261cd0313b8ec7ec4628eb6055",
@@ -412,16 +410,17 @@
    "blob": "5fb14f214229410e63375942617f3943735d27c9",
    "copied_sha256": "29e1c418e35798690dd3f436447e3c2167c7c32a643f6897d139e7638ecdf55e",
    "from": "fdd_utils/workbook/resolver.py",
-   "sha256": "29e1c418e35798690dd3f436447e3c2167c7c32a643f6897d139e7638ecdf55e",
-   "state": "as copied"
+   "sha256": "44f4c88ee198145baf42b233230499428f9e68ccc84b4b24c5b8f5ad2293fd0d",
+   "state": "changed here",
+   "why": "the statements the mapping is made against are read from the frames it is given, not from the file again"
   },
   "fdd_agentic/workbook/schedules.py": {
    "blob": "0ad39ce0d1dffc70709134c37f8e0a04d4fabec3",
    "copied_sha256": "c983408f2a67e05ae3f8507e1a2925d6bf74dc0e18c21aa53ee0b0e79201818c",
    "from": "fdd_utils/workbook/schedules.py",
-   "sha256": "634a550982e3e3a6607996ca84bcfc9aefaa311a8e3438ef76d862fe6c0b1e79",
+   "sha256": "93d6d6e1e6145c8d11efe42e50c6150965ee4bf80b576dd9a8d4fbe2ccd66b19",
    "state": "changed here",
-   "why": "the style and indent indexes use the same file-keyed cache as inspector.py; the total row of an account's second table is known by its label lowered, as the main schedule's rows are (matched as written, a row 'Total' was counted as a component, the block tied to no period, and an English-labelled tab had no breakdown table); a remark on a hidden row or in a hidden column is not a note of the account (the figures of the rows are read as before)"
+   "why": "the style and indent indexes use the same file-keyed cache as inspector.py; the total row of an account's second table is known by its label lowered, as the main schedule's rows are (matched as written, a row 'Total' was counted as a component, the block tied to no period, and an English-labelled tab had no breakdown table); titles, notes, remarks and the second table are read from the tab as the sheet shows it, a hidden column gives no figure, a hidden row's figure counts in the checks only (unseen_rows, unseen_periods), and the stage and date of a column are read from the header rows whole; a tab's own first block is read, where the one whose title names the company was preferred"
   },
   "fdd_agentic/workbook/selection.py": {
    "blob": "9bcb598891613243a2bd6e0404f036e28e835205",
@@ -434,39 +433,34 @@
    "blob": "c10d85f609042bd68762439c6c245137be507582",
    "copied_sha256": "02365dc0f9bd111eadc9fc8eaadccc4b671af0ee8ed517daba2ae9f451ef54b3",
    "from": "fdd_utils/workbook/statements.py",
-   "sha256": "02365dc0f9bd111eadc9fc8eaadccc4b671af0ee8ed517daba2ae9f451ef54b3",
-   "state": "as copied"
+   "sha256": "5786327d96bd6a0e61b9a7c1d756ec53b3ccb42475a50a2ba1fa40b66cc840d2",
+   "state": "changed here",
+   "why": "takes the Financials sheet as a frame when the caller has it: a sheet with the statements of two companies was read from the first"
   },
   "fdd_agentic/workbook/supporting.py": {
    "blob": "41427b343cd3b4b5579fe48da9ce2d938918fd9d",
    "copied_sha256": "ae240697fbfbbe923cb64a23cc3e803153944a04d777db7c5b1784a7e28d0a0b",
    "from": "fdd_utils/workbook/supporting.py",
-   "sha256": "ae240697fbfbbe923cb64a23cc3e803153944a04d777db7c5b1784a7e28d0a0b",
-   "state": "as copied"
-  },
-  "fdd_agentic/workbook/text_export.py": {
-   "blob": "2004c0c492c541918c914b1f2368ef4399dc5870",
-   "copied_sha256": "5f905d0deafbfcf1566c48f64f6475bfbf932a74a0f939e127ccc49d6167cbaf",
-   "from": "fdd_utils/workbook/text_export.py",
-   "sha256": "5f905d0deafbfcf1566c48f64f6475bfbf932a74a0f939e127ccc49d6167cbaf",
-   "state": "as copied"
+   "sha256": "f3c120b9710c09274e67cb086a25001064e0965a2121451be5e16121daff8aa5",
+   "state": "changed here",
+   "why": "does not ask by itself whose a table is (_names_another_entity went by a word shared with the company's name): the frame it is given holds the report's own; a stage is not carried over a hidden column of the header"
   },
   "fdd_agentic/workbook/visibility.py": {
    "blob": "a4440f5df44212e16c1942def5d751f65f30f1b3",
    "copied_sha256": "ccb21a6f980d0970942f19bc10e45d82959283f45b15956789f5ca26a635d7b7",
    "from": "fdd_utils/workbook/visibility.py",
-   "sha256": "b6386b3fd32b4645db9c5700e3562929c4309827925dfa09e623a5a37a291194",
+   "sha256": "ca8d70851e50abbbc555cccef2c178549f071446f4222eff31e38725a93b1f19",
    "state": "changed here",
-   "why": "besides the hidden sheets it already listed, it reads which rows and columns each sheet hides (hidden_cells, mark_hidden, hidden_of)"
+   "why": "besides the hidden sheets it already listed, it reads which rows and columns each sheet hides (hidden_cells, with an XML parser), marks each frame with what it leaves out (LeftOut) and gives a frame as the sheet shows it (shown)"
   }
  },
  "counts": {
-  "as_copied": 38,
-  "changed_here": 24,
-  "copied": 62,
+  "as_copied": 28,
+  "changed_here": 32,
+  "copied": 60,
   "derived": 2,
-  "dropped": 5,
-  "written_here": 45
+  "dropped": 7,
+  "written_here": 46
  },
  "derived": {
   "fdd_agentic/ai/figures.py": {
@@ -485,6 +479,10 @@
    "from": "make_demo_databook.py",
    "why": "read once as a reference; demo/databook.py was written here"
   },
+  "fdd_agentic/sources/investigate.py": {
+   "from": "fdd_utils/agent/investigate.py",
+   "why": "nothing here used it, and it opened the workbook by itself: a reader that asks nobody which cells are the report's is a way round workbook/scope.py. The agent reads and searches through sources/explore.py"
+  },
   "fdd_agentic/ui/bottom.py": {
    "from": "fdd_utils/ui/bottom.py",
    "why": "the page's lower half is ui/page.py, written for the report session"
@@ -500,6 +498,10 @@
   "fdd_agentic/ui/state.py": {
    "from": "fdd_utils/ui/state.py",
    "why": "what the page remembers is the saved report session"
+  },
+  "fdd_agentic/workbook/text_export.py": {
+   "from": "fdd_utils/workbook/text_export.py",
+   "why": "nothing here used it, and it wrote whole tabs out as text, the hidden rows and other companies' tables with them"
   }
  },
  "what": "Where every file of the package fdd_agentic came from. 'copied' files were taken from the first product (fdd_utils) at the base commit with the package renamed; 'derived' files were cut out of a first-product file; 'written_here' is this product's own code. sha256 is of the file with LF line endings. Nothing at runtime reads the first product.",
@@ -548,6 +550,7 @@
   "fdd_agentic/ui/record.py",
   "fdd_agentic/ui/runner.py",
   "fdd_agentic/version.py",
+  "fdd_agentic/workbook/scope.py",
   "fdd_agentic/workbook/titles.py"
  ]
 }

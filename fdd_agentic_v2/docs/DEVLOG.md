@@ -15,6 +15,7 @@ been made from the development machine: those are the owner's, on the company's 
 | 2 report state, evidence ledger, handles, checks, delivery | done, under test |
 | 3 workbook tools, template and layout tools, trial deck | done, under test |
 | 4 page, command line, gate, package, documents, clean-folder run | done; the page drawn anew after the second run |
+| what is read of a workbook | one judgement for every reader; the findings of two scope reviews are fixed, a third reading by the reviewer is next |
 | Windows, a real model | two runs on a real databook, neither finished; what stopped each is fixed and waits for the third |
 | acceptance E, F | not done |
 
@@ -141,12 +142,11 @@ when asked for, once per sheet per file.
 
 The reviewer's script: 5 of 5, provider sent 0. The gate: 150 tests.
 
-## The second scope review, 2026-12-22: recorded, not fixed
+## The second scope review, 2026-12-22: as it was reported
 
 The same reviewer read `6ee13de` (fingerprint `801e37bfe0d8`): their five cases pass, the gate is 150 of 150, the playbook finding is
 closed. They then found the following with synthetic fixtures. The owner's decision: write them down, try the product on a machine
-first, fix afterwards. **Nothing below has been reproduced here yet**: each is the reviewer's finding with the place they name, to be
-confirmed by a failing test before it is changed.
+first, fix afterwards. What was done about each is under "One judgement of what is read" below.
 
 | | Reported | Where they point |
 |---|---|---|
@@ -258,12 +258,49 @@ holds that a copy is as good as a reading and that one test's changes reach no o
 where before each had a module and all waited for the longest. 107 s became 25 to 35 s on the development Mac, with no test taken out and
 23 more in it (180).
 
-### Where the second scope review stands
+## One judgement of what is read, 2026-12-22
 
-P0-1 is closed (a tab read or mapped for this entity that is titled for another). Of P0-4 the cell that only reads like a title and the
-tables side by side are closed; companies told apart by a column are not, and a workbook whose accounts carry no entity title still tells
-nothing apart. P0-2 (hidden text as metadata), P0-3 (hidden remarks), P0-5 (a pin made before the workbook changed), P0-6 (the `hidden`
-mark under an unusual XML prefix) and the P1 are as they were recorded above.
+The findings of the second scope review, fixed on the owner's word. Each was confirmed by a failing test first. The two reviews and the
+databook of three companies had found one fault in one reader after another: every reader had a check of its own, or none. The judgement
+is made once now, in `workbook/scope.py`, and it travels with the frames. *Own* cells are the sheet without the other companies' cells:
+Python computes an account's figures from these. *Shown* cells are the own cells without what the sheet hides: whatever becomes words or
+a ref for the agent is read from these.
+
+| | What it does now | Tests (`tests/test_scope.py`) |
+|---|---|---|
+| P0-1, P0-4 | whose a table is, is read from its title, or from the column or the header row that names companies; the company the report is on is settled for the whole workbook before anything is read, and when nothing settles it the person is asked. A Financials sheet of another company is refused. No tool returns another company's cell | `WhichCompany`, `SeveralCompanies`, `Layouts` |
+| P0-2, P0-3 | the sheet map, the search, the label beside a figure, the notes, the supporting tables and the reasons on the QoE and NAV pages are read from the shown cells. Words were hidden in fifteen places of the synthetic databook, each beside a word the sheet shows, and everything an agent can be handed of it was searched for both: before, eight of the fifteen came back | `Hidden`, the first two |
+| P0-5 | a pin is asked again whose its cells are and whether the sheet shows them when the workbook is read again. What was computed from it and what cites it end with it | `PinsHeld` |
+| P0-6 | the marks are read with an XML parser, tag by tag. A row or column of no height or width counts as hidden. A default of hidden rows (`zeroHeight`) is about rows the file does not write (looked at with LibreOffice, not Excel). A workbook whose marks cannot be read is not read | `Marks` |
+| P1 | formulas are read at the addresses of the sheet, also where no value is stored | `Formulas` |
+| a hidden row of an account's schedule | as the reviewer advised: it counts in the total and in both checks, and its name and figure are not handed over | `Hidden` |
+
+The Financials stay whole, and a hidden row the total of a QoE or NAV page adds is still drawn on it: a total has to add up. The delivery
+says both. `docs/LIMITS.md` has the rules as they are.
+
+### What trying to break it found
+
+Before it went back to the reviewer it was tried on wordings and layouts the tests did not have. Each of these was in the new code, was
+found on a synthetic workbook, and has a test now:
+
+| Found | What it did | Now |
+|---|---|---|
+| titles in the other order, "NAME - Accounts receivable" | every account was taken for a company, and the page asked which of eleven the report was on | the side that is an account's or a statement's name is the subject (`mappings.yml` has the names) |
+| headings after the dash: "- Ageing", "- Breakdown" | the same | the Financials' figures say whose the tables are. On the databook of three companies 21 to 23 of the 22 to 25 tables of the company a Financials sheet is of come to its figures, and two or three of each other company's |
+| one table titled with a heading in a workbook that names its company | left out without a word | left out still, and said on the page before the run and in the delivery (`LEFT_OUT_HOLDS_ITS_FIGURES`) |
+| the company's name alone over a table, or far above it, or with its legal form in one tab only | not read as a title, or read as another company | read, once the name stands over tables of two subjects |
+| the first column of "Indicative adjusted" hidden | the stage is written once, over that column: the ones beside it were read as the stage before, and the account lost its periods | the header rows are read whole. Only the columns shown give figures |
+| the column of the latest period hidden | the period was gone, and the one before it passed for the latest | the period has the Financials' total and no lines, and the account says why |
+| the row of dates hidden | the account was not read | read |
+
+Naming the company of the three-company databook had also cost it accounts: a small table titled with the company was taken in place of
+the account's own, untitled one. The tab's first own table is the account's now.
+
+Read against `2fe5a3a` on the five databooks here, account by account and fact by fact: three are the same. In one, naming the company
+gives an account back, and three accounts that were held to nothing now tie in every period. In the databook of three companies a report
+holds one company's accounts, 16, 18 and 19 of them for the three, each tied to that company's Financials or nil there.
+
+Two readers nothing called went out with this (`sources/investigate.py`, `workbook/text_export.py`): both read a sheet whole.
 
 ## Decisions
 
@@ -337,6 +374,13 @@ moves it.
   box. It pulls a reader back to the end (above). The style sheet does it now.
 - **Every text "A - B" a title.** The first form of the entity rule (`6ee13de`). It broke the reading tools on real tabs, and where it did
   not break them it shut out what stood below a tenant's name or a lease term. Where the text stands decides now.
+- **An equal total as proof of whose a table is.** Considered for the headings after a dash: a table that comes to the Financials would be
+  the report's own whatever it is titled. A sister company's table can come to the same total, which is the reviewer's first finding. The
+  figures are asked only where no name settles the company, for all tables together; otherwise the person is told.
+- **The company with more than half of the tables that tie.** The first form of that rule. A synthetic workbook with five tables of one
+  company and four of the other, all of them equal to the Financials, was settled for the five. A name needs at least half of its own
+  tables to tie and more than three quarters of all that do.
+- **Choosing an account's table by the company in its title.** It took the small side table (above).
 
 ## Suggestions for the first product (not made there)
 
@@ -368,9 +412,8 @@ Tool schemas (about 3,500 tokens per request) are not in these estimates.
 
 ## Next
 
-1. The owner runs the databook of the second run again on the company's machine, from the page, and sends back `review`'s text.
-2. What is open of the second scope review: a failing test for each finding, then one judgement of visibility and entity scope that the
-   metadata, the notes and the pins already made go through too.
+1. The reviewer of the two scope reviews reads this once more, all of it together.
+2. The owner runs the databook of the second run again on the company's machine, from the page, and sends back `review`'s text.
 3. From what the run measures: `agent.budget` and `agent.context_tokens` for a real databook.
 4. A deck of a whole report opened in real PowerPoint.
 5. Acceptance E and F, as `docs/ACCEPTANCE.md` has them.
