@@ -54,6 +54,17 @@ no name for; which of a change's two dates the words call the start; a statement
 account's own tab is. Whether a real model writes within these rules at a reasonable number of refusals is not known: acceptance E
 should count the refusals by code (`review` prints them).
 
+D was run on the slides themselves. The decks were opened with python-pptx alone and drawn with LibreOffice (not PowerPoint: it shows
+what is on a page, not where PowerPoint breaks a line), and every paragraph of the report was looked for in the deck's text. What that
+found, and what was changed for it:
+
+| Change | What a deck showed before | Tests |
+|---|---|---|
+| the renderer is given the report's language (`report/render.py`), and the group the agent is told is in it too | a Chinese report of an English-labelled databook kept English headings and group lines ("■ Cash at bank - 余额于…" under "Current assets") while the agent had been told the heading was 货币资金, its Chinese text was measured with Latin widths, and the trial deck took a continuation heading for an account starting there; an English report of a databook detected as Chinese was titled and headed in Chinese | `Deck.test_a_report_in_chinese_prints_the_house_amounts_and_the_chinese_names` (now holds the names), `Deck.test_the_deck_is_headed_in_the_reports_language_whatever_language_the_databook_is_in` |
+
+The language was a wiring error of this product: the renderer's flag is named `is_chinese_databook`, and the first product gives it the
+report's language at both its exports.
+
 ## Decisions
 
 **One loop, one model, seventeen tools.** `runtime/loop.py` is the only place the model is asked, and `ai/client.py::_send` the only

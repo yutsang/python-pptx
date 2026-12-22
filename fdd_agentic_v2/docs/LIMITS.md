@@ -106,6 +106,8 @@ from (`tests.test_financial_safety.NamedByTheDatabook`). It never reads the word
 - **A page can stay a few lines over.** The packer folds a nearly empty last slot back into the one before it, which can leave a slot at
   about 110% instead of opening a continuation page. The trial deck reports it as `LAYOUT_OVERFLOW` with the accounts in the slot and
   what each holds, and the agent shortens. The packing rules are the first product's and were left alone.
+- **Names of lines stay in the databook's language.** A Chinese report of an English-labelled databook prints the account headings and
+  the statement in Chinese (from `mappings.yml`), and the lines of a schedule as the schedule writes them.
 - **A bridge column headed by a date** prints the date as `2024-09-30` on the QoE and NAV pages.
 - **The inspector's `PARTIAL row` warnings** on the QoE and NAV tables are its reading of the tables' spacer column.
 - **One databook per run on the page.** The first product's batch of several files is not here. A roll-up workbook that holds the
