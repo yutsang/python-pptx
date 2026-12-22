@@ -182,12 +182,14 @@ diagnose_capacity_gap.py
 diagnose_summary.py
 fdd_agent.py
 fdd_agentic_v2/.gitignore
+fdd_agentic_v2/.streamlit/config.toml
 fdd_agentic_v2/README.md
 fdd_agentic_v2/config.example.yml
 fdd_agentic_v2/dev/patch_client.py
 fdd_agentic_v2/dev/patch_imports.py
 fdd_agentic_v2/dev/patch_paths.py
 fdd_agentic_v2/dev/port_from_v1.py
+fdd_agentic_v2/dev/sweep_books.py
 fdd_agentic_v2/dev/treeshake.py
 fdd_agentic_v2/docs/ACCEPTANCE.md
 fdd_agentic_v2/docs/ARCHITECTURE.md
@@ -263,6 +265,7 @@ fdd_agentic_v2/fdd_agentic/runtime/provider.py
 fdd_agentic_v2/fdd_agentic/runtime/registry.py
 fdd_agentic_v2/fdd_agentic/runtime/scripted.py
 fdd_agentic_v2/fdd_agentic/sources/__init__.py
+fdd_agentic_v2/fdd_agentic/sources/entities.py
 fdd_agentic_v2/fdd_agentic/sources/explore.py
 fdd_agentic_v2/fdd_agentic/sources/investigate.py
 fdd_agentic_v2/fdd_agentic/sources/layout.py
@@ -276,7 +279,9 @@ fdd_agentic_v2/fdd_agentic/tools/finish.py
 fdd_agentic_v2/fdd_agentic/tools/report.py
 fdd_agentic_v2/fdd_agentic/tools/workbook.py
 fdd_agentic_v2/fdd_agentic/ui/__init__.py
+fdd_agentic_v2/fdd_agentic/ui/look.py
 fdd_agentic_v2/fdd_agentic/ui/page.py
+fdd_agentic_v2/fdd_agentic/ui/record.py
 fdd_agentic_v2/fdd_agentic/ui/runner.py
 fdd_agentic_v2/fdd_agentic/ui/views.py
 fdd_agentic_v2/fdd_agentic/usage_ledger.py
@@ -301,6 +306,7 @@ fdd_agentic_v2/fdd_agentic/workbook/selection.py
 fdd_agentic_v2/fdd_agentic/workbook/statements.py
 fdd_agentic_v2/fdd_agentic/workbook/supporting.py
 fdd_agentic_v2/fdd_agentic/workbook/text_export.py
+fdd_agentic_v2/fdd_agentic/workbook/titles.py
 fdd_agentic_v2/fdd_agentic/workbook/visibility.py
 fdd_agentic_v2/fdd_app.py
 fdd_agentic_v2/make_package.py

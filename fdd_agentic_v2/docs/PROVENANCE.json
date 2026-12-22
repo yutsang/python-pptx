@@ -241,9 +241,9 @@
    "blob": "36b7048c65af202973ed091e15d77f2387267ad9",
    "copied_sha256": "2a821e7cc70da68f2ccb32f1d1843920e50744881971b97331c540025a4d4c32",
    "from": "fdd_utils/agent/explore.py",
-   "sha256": "be0f65daa149e251e5a7c3388e279b3a40363d9fa9ba56c13ef22a3427b68c53",
+   "sha256": "7e6c96df4d829be1956aadb68b21c7b736fefcefb2a73ad26e56b01214759606",
    "state": "changed here",
-   "why": "a tool's refusal is errors.ToolError; a text cell is shown to 240 characters (60 cut a remark mid-sentence); a numeric cell is shown as a number whatever its digits; a row or a column the sheet hides is not read, found or bound by the agent (the cells are emptied where the agent reads, the addresses kept), a read and a search hit say which cells sit under a block titled for another entity, and a read can give the cells' formulas beside the values the workbook stored"
+   "why": "a tool's refusal is errors.ToolError; a text cell is shown to 240 characters (60 cut a remark mid-sentence); a numeric cell is shown as a number whatever its digits; a row or a column the sheet hides is not read, found or bound by the agent (the cells are emptied where the agent reads, the addresses kept), a read and a search hit say which cells sit under a block titled for another entity (the rule is sources/entities.py's, asked with the columns as well as the rows), and a read can give the cells' formulas beside the values the workbook stored"
   },
   "fdd_agentic/sources/investigate.py": {
    "blob": "5395b4e0c53c7532ce1ac8032712533e208e8d75",
@@ -264,9 +264,9 @@
    "blob": "deb7103fb3bb282c31302042ed597192dd2ac0f3",
    "copied_sha256": "29694b764268e9636ab3f95de16fcea08b53aaded6d3c3127779c2d0485d97b5",
    "from": "fdd_utils/agent/session.py",
-   "sha256": "26788ed9bd9c6eaacb481428a84d6c2fc861735a212865ffa3ad3f973ad1ca68",
+   "sha256": "700a8cd5a00e78fc076517dac9c40e3eb31d871a7947287c5916c4fd5c7f086d",
    "state": "changed here",
-   "why": "cut down to the reading of one workbook: the candidate paragraphs of the claim verifier, the base run, the overview's bookkeeping and add_related_evidence (a fixed list of account pairs) were left with the first product"
+   "why": "cut down to the reading of one workbook: the candidate paragraphs of the claim verifier, the base run, the overview's bookkeeping and add_related_evidence (a fixed list of account pairs) were left with the first product; the workbook is read under its own name for the entity a person typed (workbook_name, read_as), asked once and not tab by tab; a table beside an account's own that is titled for another company is not filed as its support, and that table's text is not among the account's notes (leave_out_theirs)"
   },
   "fdd_agentic/sources/state.py": {
    "blob": "c9e41b388928df75381cde08f986be0af9183934",
@@ -339,8 +339,9 @@
    "blob": "52e65ab336626afeb677d565b682827d1921966e",
    "copied_sha256": "af863756ed2692cff3cf6a2958501d27e92a0dd3b4ad51e714bd3af5f21b3da4",
    "from": "fdd_utils/workbook/databook.py",
-   "sha256": "af863756ed2692cff3cf6a2958501d27e92a0dd3b4ad51e714bd3af5f21b3da4",
-   "state": "as copied"
+   "sha256": "8bfa38ce7a39b8dd8ab4c0d024ad19da54f8ad98859f4eece6c11a67d485c3f5",
+   "state": "changed here",
+   "why": "a tab that holds no table titled for the chosen entity is left out, with the reason, before the variants, the reconciliation and the selection are made: its account was read from the first table on it, a sister company's (the import of DIGEST_KEY moved up for it)"
   },
   "fdd_agentic/workbook/digest.py": {
    "blob": "3de7e00ff49763ea2ea7fbad22125a5c7a2593e8",
@@ -460,12 +461,12 @@
   }
  },
  "counts": {
-  "as_copied": 39,
-  "changed_here": 23,
+  "as_copied": 38,
+  "changed_here": 24,
   "copied": 62,
   "derived": 2,
   "dropped": 5,
-  "written_here": 41
+  "written_here": 45
  },
  "derived": {
   "fdd_agentic/ai/figures.py": {
@@ -536,13 +537,17 @@
   "fdd_agentic/runtime/registry.py",
   "fdd_agentic/runtime/scripted.py",
   "fdd_agentic/sources/__init__.py",
+  "fdd_agentic/sources/entities.py",
   "fdd_agentic/tools/__init__.py",
   "fdd_agentic/tools/finish.py",
   "fdd_agentic/tools/report.py",
   "fdd_agentic/tools/workbook.py",
   "fdd_agentic/ui/__init__.py",
+  "fdd_agentic/ui/look.py",
   "fdd_agentic/ui/page.py",
+  "fdd_agentic/ui/record.py",
   "fdd_agentic/ui/runner.py",
-  "fdd_agentic/version.py"
+  "fdd_agentic/version.py",
+  "fdd_agentic/workbook/titles.py"
  ]
 }

@@ -7,8 +7,9 @@ measured only as an estimate, and what the design leaves to a person.
 
 ### A real model
 
-No request has been sent to a provider from this product. Every run so far had a scripted stand-in in the model's place. Unknown until
-the first paid run (`docs/ACCEPTANCE.md`, part E):
+Two runs were started on a real model, both by the owner from the page on the company's machine on 2026-12-22. Neither wrote a report:
+each was stopped by a fault of this product (`docs/DEVLOG.md`). They show that the gateway answers and that the model calls the tools. In
+every other run a scripted stand-in had the model's place. Unknown until a run is finished (`docs/ACCEPTANCE.md`, part E):
 
 - whether the chosen model, through the company's gateway, takes native tool calls. If the gateway refuses the `tools` parameter the
   adapter changes to the JSON protocol once and says so in the run record; that path is tested against a fake gateway only;
@@ -43,7 +44,8 @@ The product holds no price list. `python fdd_agent.py review SESSION --price IN 
 
 ### The company's machine
 
-- **Windows.** Not run there. `start_app.bat` and the console guard are written for it and untested.
+- **Windows.** `check` passed there and the page runs there (Python 3.13.16, Streamlit 1.68.0, pandas 3.0.5). No whole report has been
+  written there yet, and `start_app.bat` was not tried.
 - **Python.** The gate passed on 3.13 and on 3.9, each in a new environment made from `requirements.txt` alone (`README.md`,
   "Verified on"). On 3.9 the two page tests that upload a file are skipped: the Streamlit pip installs there has a test harness that
   cannot upload. `requirements.txt` carries the first product's lower bounds; they were not tried one by one.
@@ -53,15 +55,18 @@ The product holds no price list. `python fdd_agent.py review SESSION --price IN 
   clean measure here is not a clean page there. One place to look first: the date columns of a breakdown table are exactly as wide as
   the measured header (`2022-12-31`, `2022年12月31日`). Drawn with LibreOffice in the acceptance of 2026-12-22, the header broke in two,
   the table grew by a line and its source line touched the table. LibreOffice is not PowerPoint, so this is a question and not a finding.
-- **The page beside the first product's.** The page was driven through Streamlit's test harness, which reads elements and draws
-  nothing. It was not compared with the first product's page at the same window size, and no screenshot was taken.
-- **The Stop button.** The harness cannot press a button while a run is in progress. The button calls `product.cancel`, and that call
-  is what the test of a stopped and continued run makes.
+- **How the page looks.** Looked at in Chrome on the development Mac, on Streamlit 1.68 in light and dark and on 1.50 in light, at
+  1280x720, 1536x864 and 1920x1040, with the scripted analyst at work. Not looked at in the company's browser. Streamlit before 1.51 does
+  not know the two palettes of `.streamlit/config.toml` and uses its own around this product's.
+- **Stop waits for the call in flight.** With a model that takes a minute to answer, the run ends when that answer has come.
 
 ### Real databooks
 
 Four real databooks were read and written up by the stand-in on this machine, each to a deck. None of them has a QoE or NAV tab the
 reader locates, so the bridge pages have run on the synthetic databook only.
+
+`dev/sweep_books.py FOLDER` runs every tool that reads over every visible sheet of the databooks in a folder. On these four no tool broke
+(2026-12-22). It says nothing about a shape none of them has.
 
 One of the four showed a fault that came over with the renderer: an account with 29 non-zero component facts was left out of the deck by
 the renderer's own test of "no period carries a balance". That test no longer decides for an account the agent wrote
@@ -74,11 +79,12 @@ product misreads, and the agent sees the misreading as its evidence.
   and `pin_evidence`. A read says that something was left out and where. **This is not yet true of everything the agent is handed**: a
   second review (2026-12-22, recorded in `docs/DEVLOG.md`, not fixed yet) reports hidden text in the sheet map's titles, in the row label
   given with a visible figure, in an account's notes by a fallback of the notes reader, and in the reasons of the QoE and NAV items.
-- **Another entity's cells are refused as a pin, and labelled in a read and a search. The same review reports ways round it**: a tab
-  mapped with `propose_mapping` is not asked whose it is, the reader falls back to every block when the chosen entity matches none, an
-  ordinary cell that reads like a title can start a block, tables side by side or told apart by a column are not blocks, and a pin made
-  before the workbook changed is not asked again. Until these are closed, a run on a workbook that holds more than one entity, or
-  hidden rows, is to be read with that in mind.
+- **Another entity's cells are refused as a pin, and labelled in a read and a search.** Of the ways round this that the same review
+  reported, three are closed (2026-12-22, `tests.test_financial_safety.Scope`): a tab titled for a sister company is no longer read as an
+  account of this one, whether Python or `propose_mapping` asks for it; a cell that only reads like a title starts nothing; tables side by
+  side are each their own title's. Two are open: companies told apart by a column of one table are not told apart here, and a pin made
+  before the workbook changed is not asked again whose it is. A run on a workbook that holds more than one entity, or hidden rows, is to
+  be read with that in mind.
 - **A hidden row inside an account's own schedule is still one of its lines.** Python's extraction of a schedule is unchanged, so its
   total is the workbook's (Excel's total counts a hidden row) and the row is offered with its figure. Only the free text of a hidden
   row or column (a remark, a detail column) is kept back.
@@ -91,8 +97,13 @@ product misreads, and the agent sees the misreading as its evidence.
 - **Formulas are shown, not followed.** `read_cells` with `formulas: true` prints a cell's formula; the agent reads where it points.
   Search does not look inside formulas. A workbook saved by a program that does not calculate has formulas with no stored value: those
   cells are named, and they hold no amount.
-- **Whose block a cell is in is read from the titles on the sheet**: a title line that names another entity starts a block that runs to
-  the next title. A sheet with no such titles has no blocks, and a figure of another entity on it is not known as one.
+- **Whose table a cell is in is read from the titles on the sheet**: a line "subject - NAME" over the figures of a table, with nothing
+  else on its row but a unit or a date. A sheet with no such titles tells nothing apart, and a figure of another entity on it is not known
+  as one. What follows the dash is taken for a company unless it is a date, a period or a unit, so a table titled "Rent income - accrual
+  basis" reads as another entity's when the chosen entity is one the titles use. One of the databooks here has one such title: 18 rows of
+  one tab are labelled, with the name that was read, and cannot be pinned.
+- **A name typed for the entity that the workbook does not use** ("Project X") tells no table from another. The first table of each tab
+  is then read, and the page says so beside the box.
 
 ## What Python does not check
 

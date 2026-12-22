@@ -210,7 +210,8 @@ class Registry:
         except Exception as exc:                                             # noqa: BLE001 -- a failed tool is a result the agent can read, and the report goes on
             if hasattr(session, "log"):
                 session.log("tool_failed", tool=tool.name, error=f"{type(exc).__name__}: {exc}", trace=traceback.format_exc()[-1500:])
-            return ToolResult(False, {}, "TOOL_FAILED", f"{tool.name} failed inside ({type(exc).__name__}: {str(exc)[:200]}); this is not about your arguments")
+            return ToolResult(False, {}, "TOOL_FAILED", f"{tool.name} broke while it ran ({type(exc).__name__}: {str(exc)[:200]}). That is a fault of the tool, not of your "
+                                                        "arguments, and the same call will fail again. Look another way, or go on with the evidence you have and record what stays open")
         if not isinstance(data, dict):
             data = {"value": data}
         size = len(json.dumps(data, ensure_ascii=False, default=str))

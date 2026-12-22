@@ -2,7 +2,7 @@
 
 Written by `python -m tests.show_trace --markdown`. Free: no model was called.
 
-The model's place is taken by the scripted analysts of `tests/analysts.py`, chained into one report over the synthetic databook (`fdd_agentic/demo/databook.py`: made-up figures, no client). They are not a model. Each chooses its next call from what the tools answered, by rules written for the tests. Everything else is the product as a real model meets it: `product.run_report`, the provider adapter, the tool registry and its permissions, the evidence ledger, the check on every paragraph, the session, the trial deck and the delivery decision. The trace therefore shows what the runtime does with an agent's decisions. It says nothing about how well a real model decides: that takes a paid run, which has not been made.
+The model's place is taken by the scripted analysts of `tests/analysts.py`, chained into one report over the synthetic databook (`fdd_agentic/demo/databook.py`: made-up figures, no client). They are not a model. Each chooses its next call from what the tools answered, by rules written for the tests. Everything else is the product as a real model meets it: `product.run_report`, the provider adapter, the tool registry and its permissions, the evidence ledger, the check on every paragraph, the session, the trial deck and the delivery decision. The trace therefore shows what the runtime does with an agent's decisions. It says nothing about how well a real model decides: that takes a finished run on one, and there is none yet.
 
 A real run is read the same way: `python fdd_agent.py trace <session> --full`.
 
@@ -194,6 +194,6 @@ deck: 4 slides   delivery decided by Python: review_required
    1 x review:OPEN_ITEM
    2 x review:SELECTION_UNMATCHED_FINANCIALS
    1 x review:STAND_IN_TEMPLATE
-requests the loop made of its model: 54; their size added up: about 647,901 tokens (an estimate from the text: every request sends the conversation so far)
+requests the loop made of its model: 54; their size added up: about 651,843 tokens (an estimate from the text: every request sends the conversation so far)
 provider requests: 0 attempted, 0 sent
 ```

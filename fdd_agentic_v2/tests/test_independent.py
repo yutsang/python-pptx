@@ -247,13 +247,13 @@ class ThePacker(unittest.TestCase):
         self.assertEqual(make_package.refused(paths), [])
         for needed in ("fdd_app.py", "fdd_agent.py", "run_gate.py", "requirements.txt", "config.example.yml", "README.md", "start_app.bat",
                        "start_app.command", "templates/README.md", "docs/PROVENANCE.json", "fdd_agentic/mappings.yml", "tests/test_independent.py",
-                       ".gitignore"):
+                       ".gitignore", ".streamlit/config.toml"):
             self.assertIn(needed, names)
         for name in names:
             parts = name.split("/")
             self.assertNotIn(parts[0], ("data", "dist", "dev", ".git"), name)
             self.assertNotIn(parts[-1], ("config.yml", "template.pptx", "session.json", "events.jsonl", "usage.jsonl"), name)
-            self.assertTrue(name == ".gitignore" or Path(name).suffix in (".py", ".yml", ".md", ".json", ".txt", ".bat", ".command"), name)
+            self.assertTrue(name in (".gitignore", ".streamlit/config.toml") or Path(name).suffix in (".py", ".yml", ".md", ".json", ".txt", ".bat", ".command"), name)
 
     def test_a_private_file_put_among_them_stops_the_build(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -441,11 +441,12 @@ deck = at.session_state["deck"]
 first = {"session": session.id, "outcome": session.outcome["status"], "runs": len(session.runs), "deck_status": deck["status"],
          "deck_is_a_zip": deck["data"][:2] == b"PK", "session_folder": str(session.folder)}
 
-# a second visit: the saved report is opened and its deck made again, with no model
-at = draw(AppTest.from_file(APP, default_timeout=600))
-at.selectbox(key="saved_pick").select(first["session"])
-draw(at)
-at.button(key="saved_open").click()
+# a second visit, after the server was started again: the report is opened from its page's address and its deck made again, with no model
+from fdd_agentic import product
+from fdd_agentic.ui import runner
+runner._RUNS.clear()
+at = AppTest.from_file(APP, default_timeout=600)
+at.query_params["report"] = product.page_key(session)
 draw(at)
 at.button(key="make_deck").click()
 draw(at)

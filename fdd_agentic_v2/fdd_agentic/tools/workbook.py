@@ -41,6 +41,8 @@ def book_map(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
             entry["is"] = f"read as the account '{key}'" + ("" if not admitted or key in admitted else ", which no Financials line was matched to (not in the report as it stands)")
         elif row["sheet"] in pages:
             entry["is"] = f"read as the {pages[row['sheet']]} table: the {pages[row['sheet']]} page of the report"
+        elif (theirs := (source.digest or {}).get("sheets", {}).get(row["sheet"], {}).get("other_entity")):
+            entry["is"] = f"not read as an account: its table is titled for '{theirs}', and none on it for this report's entity"
         else:
             entry["is"] = "not read by Python: whatever it holds is yours to read"
         rows.append(entry)

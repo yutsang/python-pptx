@@ -1,0 +1,37 @@
+# How the page looks (fdd_agentic/ui/look.py has the rest). Streamlit before 1.51 does not know the light and dark sections: it says so in the
+# console and uses its own two themes.
+[client]
+toolbarMode = "viewer"
+
+[browser]
+gatherUsageStats = false
+
+[theme]
+# the names after the first are for Chinese: left to the browser, a Windows machine may draw it in SimSun
+font = "'Source Sans', 'PingFang SC', 'Microsoft YaHei', sans-serif"
+primaryColor = "#b9532f"
+baseRadius = "0.6rem"
+baseFontSize = 15
+showWidgetBorder = true
+
+[theme.light]
+primaryColor = "#b9532f"
+backgroundColor = "#faf9f5"
+secondaryBackgroundColor = "#f1efe7"
+textColor = "#1f1e1d"
+borderColor = "#dedbd0"
+
+[theme.light.sidebar]
+backgroundColor = "#f3f1ea"
+secondaryBackgroundColor = "#e9e6dc"
+
+[theme.dark]
+primaryColor = "#d97757"
+backgroundColor = "#262624"
+secondaryBackgroundColor = "#30302e"
+textColor = "#f0eee6"
+borderColor = "#45443f"
+
+[theme.dark.sidebar]
+backgroundColor = "#1f1e1d"
+secondaryBackgroundColor = "#2a2928"

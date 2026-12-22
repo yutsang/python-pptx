@@ -38,10 +38,18 @@ python -m streamlit run fdd_app.py
 
 Windows: double-click `start_app.bat`. macOS: double-click `start_app.command`. Both run the line above in this folder.
 
-The page works as the first product's does: upload a databook, check the entity and the Financials sheet, choose the model, the language
-and "inc NAV&QoE", press Process Data. While the agent works the page shows what it is doing and can be stopped. Afterwards: the
-Financials, the supporting tabs, the commentary with its marks, the NAV and QoE pages, a review list, remarks, a rewrite of chosen
-sections, and Download. Saved reports can be opened again and exported with no model call.
+Upload a databook, check the entity and the Financials sheet, choose the model, the language and "inc NAV&QoE", press Process Data. The
+work then goes on behind the page, which shows its record as it grows: what the LLM says and every step taken for it, each tagged `LLM` or
+`CODE`, with the time it took and how it came out. A step opens to what was asked and what was answered, and the record scrolls, so an
+earlier step can be read while the run goes on. The left column lists the sections and ticks them off. Stop ends the run after the step it
+is in, and what is written stays.
+
+Afterwards the left column chooses a section, and the page has the Financials, the supporting tabs, the commentary with its marks, the NAV
+and QoE pages, the review list, the run's record, remarks, a rewrite of chosen sections, and Download.
+
+The page shows the report it is working on and lists no other. Its address holds a key of that report: a refresh, or the same address
+opened again, finds it. A report whose address is lost is reached from the command line (`python fdd_agent.py sessions`, then `export`,
+`continue` or `review`).
 
 ### Trying the page, and reading the run back
 
@@ -129,6 +137,7 @@ fdd_agentic/                    the package
   ui/                           the page
   playbooks/                    guidance the agent reads when it wants to
 config.example.yml              the settings, with no key
+.streamlit/config.toml          the page's colours and font
 templates/README.md             where the company template goes
 tests/  run_gate.py             the offline gate
 make_package.py                 the deployable zip
@@ -148,7 +157,8 @@ data/sessions  output  uploads  logs    made on first use     (not in git, not i
 python run_gate.py
 ```
 
-Free, a few minutes, with a progress bar. Every test runs with the offline switch on, away from this machine's `config.yml` and template.
+Free, about half a minute on a machine with twelve processors, with a progress bar (`--jobs N` sets how many tests run at once). Every test
+runs with the offline switch on, away from this machine's `config.yml` and template.
 It ends with `GATE PASSED` and `provider requests sent: 0`. What it covers, and what only a real model, the company's template and real
 PowerPoint can show, is in `docs/ACCEPTANCE.md` and `docs/LIMITS.md`.
 
@@ -171,10 +181,11 @@ All on macOS, offline, with the gate run from a copy of the package unpacked out
 | Python | Installed by | pandas | Streamlit | openai | httpx | Gate |
 |---|---|---|---|---|---|---|
 | 3.13.18 | the development environment | 3.1.0 | 1.66.1 | 3.45.0 | 0.28.1 | passed |
-| 3.13.18 | a new environment, `pip install -r requirements.txt` | 3.1.2 | 1.68.0 | 3.74.1 | 0.29.0 | passed |
+| 3.13.18 | a new environment, with the versions of the company's machine | 3.0.5 | 1.68.0 | 3.74.1 | 0.29.0 | passed |
 | 3.9.6 | a new environment, `pip install -r requirements.txt` | 2.3.3 | 1.50.0 | 2.48.0 | 0.28.1 | passed, 2 page tests skipped |
 
 On Python 3.9 pip installs a Streamlit whose test harness cannot upload a file, so the two page tests that upload are skipped there. The
 other packages in every row: openpyxl 3.1.5, python-pptx 1.0.2, jieba 0.42.1, PyYAML 6.0.3 or 6.0.5, lxml 6.1.3 or 6.2.1, pillow 11.3.0 or
-13.0.0. The lower bounds in `requirements.txt` are the first product's and were not tried one by one. Not yet run on Windows, with a real
-model or in real PowerPoint: `docs/LIMITS.md`.
+13.0.0. The lower bounds in `requirements.txt` are the first product's, but for Streamlit's on Python 3.9, and were not tried one by one. On
+Windows the check and the page have run; a whole report by a real model, and a deck opened in real PowerPoint, are still to be seen:
+`docs/LIMITS.md`.

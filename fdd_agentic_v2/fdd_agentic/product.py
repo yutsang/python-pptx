@@ -11,6 +11,8 @@ another model, and the offline scripted analyst is used only when it is chosen b
 from __future__ import annotations
 
 import os
+import re
+import secrets
 import shutil
 import time
 from pathlib import Path
@@ -134,13 +136,15 @@ def keep_upload(name: str, data: bytes) -> str:
 def open_workbook(workbook: str) -> Dict[str, Any]:
     """Entities, Financials sheets and the detected language of a workbook: what the page offers before Process."""
     from .workbook import build_workbook_preflight, detect_databook_language, extract_entity_names_from_preflight, get_financial_sheet_options
+    from .workbook.titles import is_a_time
     if not os.path.exists(str(workbook)):
         raise ProductError(f"there is no workbook at {workbook}")
     out: Dict[str, Any] = {"workbook": str(workbook), "entities": [], "financials_sheets": [], "language": "Eng"}
     preflight: Dict[str, Any] = {}
     try:
         preflight = build_workbook_preflight(str(workbook))
-        out["entities"] = [str(x) for x in (extract_entity_names_from_preflight(preflight) or [])]
+        # a remark written "cut-off - 30 September" names no company; three of five real databooks have one, and the page filled the date in
+        out["entities"] = [str(x) for x in (extract_entity_names_from_preflight(preflight) or []) if not is_a_time(str(x))]
     except Exception as exc:                                                 # noqa: BLE001 -- a workbook whose entities cannot be listed still takes a typed name
         out["entities_error"] = f"{type(exc).__name__}: {exc}"
     try:
@@ -239,6 +243,43 @@ def cancel(session_or_folder: Any) -> None:
     folder = Path(getattr(session_or_folder, "folder", session_or_folder))
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "cancel").write_text(time.strftime("%Y-%m-%dT%H:%M:%S"), encoding="utf-8")
+
+
+# -- a report on the page ---------------------------------------------------------------------------------------------------------
+
+PAGE_KEY = "page_key"
+
+
+def page_key(session: ReportSession) -> str:
+    """The secret in the address of a report's page: with it a page that is refreshed, or opened again tomorrow, finds its report. One for each
+    session, kept in its folder. The page lists no reports (the owner, 2026-12-22: nobody may come upon another person's report there), so
+    whoever has not been given the address does not reach the report from the page."""
+    path = Path(session.folder) / PAGE_KEY
+    if not path.exists():
+        keep_page_key(session, secrets.token_urlsafe(16))
+    return path.read_text(encoding="utf-8").strip()
+
+
+def keep_page_key(session: ReportSession, key: str) -> None:
+    (Path(session.folder) / PAGE_KEY).write_text(str(key), encoding="utf-8")
+
+
+def report_of_page(key: str) -> Optional[ReportSession]:
+    """The saved report whose page has this key in its address; None when there is none."""
+    root = paths.sessions_dir()
+    for path in root.glob(f"*/{PAGE_KEY}") if key and root.exists() else []:
+        if secrets.compare_digest(path.read_text(encoding="utf-8").strip().encode(), str(key).encode()):
+            return open_report(path.parent)
+    return None
+
+
+def file_name(path: Any, session: Optional[ReportSession] = None) -> str:
+    """A databook's or a deck's name as a person knows it: without the mark keep_upload adds to keep two files of one name apart, and without the
+    id of the session a deck was made from."""
+    name = os.path.basename(str(path))
+    if session is not None:
+        name = name.replace(f"-{session.id}", "", 1)
+    return re.sub(r"__[0-9a-f]{12}(?=[._]|$)", "", name)
 
 
 # -- what a person does to a report -------------------------------------------------------------------------------------------------
@@ -378,7 +419,6 @@ def page_errors(session_id: str = "", last: int = 5) -> List[Dict[str, Any]]:
     return [r for r in rows if session_id and r.get("session") == session_id] + [r for r in rows if not r.get("session")][-last:]
 
 
-__all__ = ["OFFLINE_DEMO", "ProductError", "accept_mark", "add_remark", "cancel", "clear_remarks", "default_model", "export_report", "keep_upload",
-           "list_sessions", "load_config", "make_provider", "model_choices", "note_error", "open_report", "open_workbook", "page_errors", "page_model_choices", "remove_session",
-           "run_report", "scope_of",
-           "start_report", "summary", "trajectory", "type_paragraph"]
+__all__ = ["OFFLINE_DEMO", "ProductError", "accept_mark", "add_remark", "cancel", "clear_remarks", "default_model", "export_report", "file_name", "keep_page_key",
+           "keep_upload", "list_sessions", "load_config", "make_provider", "model_choices", "note_error", "open_report", "open_workbook", "page_errors", "page_key",
+           "page_model_choices", "remove_session", "report_of_page", "run_report", "scope_of", "start_report", "summary", "trajectory", "type_paragraph"]

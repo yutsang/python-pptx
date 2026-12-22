@@ -121,7 +121,7 @@ def lines(seen: Dict[str, Any], markdown: bool = False) -> List[str]:
                 "answered, by rules written for the tests. Everything else is the product as a real model meets it: `product.run_report`, the provider "
                 "adapter, the tool registry and its permissions, the evidence ledger, the check on every paragraph, the session, the trial deck and "
                 "the delivery decision. The trace therefore shows what the runtime does with an agent's decisions. It says nothing about how well a "
-                "real model decides: that takes a paid run, which has not been made.", "",
+                "real model decides: that takes a finished run on one, and there is none yet.", "",
                 "A real run is read the same way: `python fdd_agent.py trace <session> --full`.", "", "```text"]
     out.append(f"FDD Agent {version.__version__}   model: {run_.get('model')}   tool calls: {run_.get('protocol')}")
     out.append(f"run ended {seen['outcome']['status']}: {seen['outcome']['why']}   {run_.get('turns')} turns, {seen['trace']} tool calls, "

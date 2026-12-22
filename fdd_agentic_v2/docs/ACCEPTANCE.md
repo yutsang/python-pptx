@@ -19,8 +19,8 @@ its output has to say. A to D are free and are done. E and F call a real model a
 python run_gate.py
 ```
 
-Free. About a minute on the development Mac, with a progress bar. Five modules, each in a process of its own with the offline switch on
-and away from this machine's `config.yml` and template. It passes when it ends with:
+Free. About half a minute on the development Mac, with a progress bar. The tests of five modules are handed out one at a time to several
+processes, each with the offline switch on and away from this machine's `config.yml` and template. It passes when it ends with:
 
 ```
 provider requests sent: 0
@@ -60,7 +60,8 @@ python -m streamlit run fdd_app.py
 ```
 
 `check` ends with `check passed`. `demo` ends with `provider requests this process: 0 attempted, 0 sent` and names a deck under
-`data/output/`. The page opens with "Use the demo databook" available, which needs no key.
+`data/output/`. The page opens on the form of a new report. With no key in `config.yml` it offers the offline analyst, and
+`python fdd_agent.py demo-databook demo-databook.xlsx` writes a workbook to upload.
 
 The first product is untouched when `git status --short` and `git diff --stat` in its repository read the same before and after the
 work, with this folder as the one new untracked entry.
@@ -105,9 +106,13 @@ A whole run, turn by turn, is `docs/TRACE.md` (`python -m tests.show_trace`).
 
 ## D. The page and the deck
 
-`tests.test_ui_and_deck`. `Page` drives `fdd_app.py` through Streamlit's own test harness: upload, the demo databook, a saved report
-opened and exported with no model, a remark, a flag, a rewrite of one section, text a person types, a stopped run that goes on, a file
-that is not a databook. `Deck` opens the exported file: the template's layouts, native tables, the report in its slots, the colours of
+`tests.test_ui_and_deck`. `Page` drives `fdd_app.py` through Streamlit's own test harness: upload, the entity it suggests, a report
+opened again from its own address and exported with no model, no other report in sight, a remark, a flag, a rewrite of one section, text a
+person types, a stopped run that goes on, a file that is not a databook. `WhileItRuns` looks at the page while a run goes on: each step is
+tagged LLM or CODE, nothing of the form is left under it, a refresh finds the same run, Stop keeps what is written, and Stop while the
+workbook is being read asks no model. `TheRecordOfARun` holds that record to the session's log: words for every tool and every way a run
+ends, the reason of a refusal and of a tool that broke, a log read while it grows, and text of a workbook shown as text. `Deck` opens the
+exported file: the template's layouts, native tables, the report in its slots, the colours of
 the marks, the two sidecars, two exports that are the same deck, a report in Chinese with its Chinese headings, an English report of a
 databook detected as Chinese (titles, headings, group lines and the continuation mark are the report's), a long report whose
 accounts run over slots (every account's pieces, read from the deck in order, are its paragraph as it was checked), and a commentary
@@ -129,8 +134,8 @@ python -m fdd_agentic.inspect_pptx DECK.pptx
 That is the first product's inspector. It checks the model of the page against itself (geometry and font metrics). Where the lines
 break is known only to real PowerPoint.
 
-Not shown by the gate: the page beside the first product's at the same window size (the harness reads the page's elements, it draws
-nothing); the company's template on the company's machine; real PowerPoint, and in it a page with a breakdown table first. These are
+Not shown by the gate: how the page looks (the harness reads its elements, it draws nothing; it was looked at in Chrome on 2026-12-22,
+`docs/DEVLOG.md`); the company's template on the company's machine; real PowerPoint, and in it a page with a breakdown table first. These are
 in `docs/LIMITS.md`.
 
 ## When A to D are closed
@@ -215,7 +220,8 @@ for, did native calling work, were replies cut at the output limit), then at wha
 clearer tool description or a provider setting. A rule for one account, or a search every account is made to run, is what this product
 was built to do without.
 
-The page does the same run: start it, choose the model, press "Use the demo databook", Process Data. `review` reads that session too.
+The page does the same run: write the workbook with `demo-databook`, start the page, upload it, choose the model, Process Data. `review`
+reads that session too.
 
 ## F. One real databook through the page
 

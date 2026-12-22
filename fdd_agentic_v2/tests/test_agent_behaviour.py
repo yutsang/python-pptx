@@ -314,9 +314,35 @@ class B7Recovery(OfflineCase):
         answers_ = self.results(session, "list_accounts")
         self.assertIn("accounts", answers_[0])
         self.assertTrue(all("same_as_before" in answer for answer in answers_[1:]))
-        self.assertEqual(len(answers_), 7)                                   # one that brought something, six that did not
-        hints = [e for e in session.conversation if e.get("role") == "user" and "brought nothing new" in str(e.get("text"))]
-        self.assertEqual(len(hints), 1)
+        self.assertEqual(len(answers_), 13)                                  # one that brought something, twelve that did not
+        hints = [str(e.get("text")) for e in session.conversation if e.get("role") == "user" and "Nothing new came back" in str(e.get("text"))]
+        self.assertEqual(len(hints), 3)
+        self.assertIn("list_accounts", hints[0])                             # what was asked again, and what is still to be written
+        self.assertIn("Cash", hints[0])
+
+    def test_a_tool_that_breaks_does_not_end_the_report(self):
+        """2026-12-22, the second run on the company's machine: read_cells raised on every range of a real tab. The model was told that its
+        arguments were not at fault, asked again, and the run was ended after six such turns with none of the 22 sections written. A model that
+        needs longer than that to change its way still gets to write the report, and it is told what broke and what is left to do."""
+        from unittest import mock
+        seen = {"answers": [], "notes": []}
+
+        def play(view):
+            for turn in range(8):
+                results = yield say("Looking at the tab.", call("read_cells", sheet="AR", cells=f"A1:M{20 + turn}"))
+                seen["answers"].append(results[0])
+                seen["notes"].append(results.note)
+
+        session = self.session()
+        with mock.patch("fdd_agentic.sources.explore.read_range", side_effect=TypeError("'<' not supported between instances of 'NoneType' and 'str'")):
+            outcome = self.run_agent(session, Script(play, then=DemoAnalyst()))
+        self.assertEqual(outcome["status"], "submitted")
+        self.assertTrue(all(s.dealt_with() for s in session.report.sections.values()))
+        self.refused(seen["answers"][0], "TOOL_FAILED")
+        self.assertIn("the same call will fail again", seen["answers"][0]["error"]["message"])
+        self.assertEqual([bool(note) for note in seen["notes"]], [False, False, True, False, False, True, False, False])
+        self.assertIn("read_cells broke", seen["notes"][2])
+        self.assertIn("Cash", seen["notes"][2])
 
     def test_a_person_stops_the_run_and_it_is_continued_from_the_saved_session(self):
         class Stopped(DemoAnalyst):

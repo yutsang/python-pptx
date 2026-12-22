@@ -63,7 +63,7 @@ session is saved. The run ends with one of these statuses.
 | `offline` | a provider was attempted while the offline switch was on; nothing was sent |
 | `format` | more than three replies in a row could not be read |
 | `idle` | the model stopped calling tools without handing over |
-| `no_progress` | six turns in a row brought nothing new |
+| `no_progress` | twelve turns in a row brought nothing new; after three, six and nine of them the agent is told what it has been calling, how that ended, and which sections are not dealt with |
 
 Every status leaves a session that can be opened, exported or continued. A run that did not end `submitted` gives a deck marked
 `RUN_INCOMPLETE`.
@@ -130,6 +130,13 @@ proof that it is the same item. One that ties to nothing can be cited and is pri
 What Python cannot check is stated in `LIMITS.md`: that a cited remark really says what the sentence claims, and that the words around a
 handle describe the figure's own line.
 
+**Whose table a cell is in.** A workbook can hold several companies, a tab each or several on one tab. A title ("Accounts receivable -
+NAME") is known by where it stands: over the figures of a table, with nothing else on its row but a unit or a date. The cells of that
+table, and what stands beside or below it, are the named company's up to the next title (`workbook/titles.py`). Reading an account,
+showing cells, searching and pinning all ask that one module (`sources/entities.py`). A tab with no table of the report's entity is not
+read as its account, and a sister company's table beside an account is not filed as its support. The name a person typed is matched once
+to the name the workbook uses; when it uses none that fits, the entity is the one the accounts were read from.
+
 ## The delivery decision
 
 `report/render.py decide()` reads the report and gives `ready`, `review_required` or `blocked`. The agent's `submit_report` does not set the
@@ -178,6 +185,19 @@ marked, and the delivery carries `WORKBOOK_CHANGED` until a whole-report run han
 Opening a session for reading and export calls no model. A partial rewrite (`continue --sections ...`, or the page's rewrite) lets the
 agent change only the sections named and their summary.
 
+## The page
+
+`ui/page.py` draws. It calls no model and holds no figure. `ui/runner.py` does the work in a thread of its own, in three phases: the
+workbook is read, the agent runs, the deck is made. The page looks at it once a second and redraws that part only.
+
+`ui/record.py` turns the session's log into the steps a person reads. A step is `LLM` (what the model said, and its reasoning when the
+provider returns it), `CODE` (what a tool of this product did, what it answered, or why it refused) or `YOU` (what a person asked for or
+typed). It reads `events.jsonl` as the file grows, so the record of a run made from the command line, or of one long over, is the same
+record. It works nothing out that the log does not say. `ui/look.py` holds how things look, in light and dark.
+
+The page shows one report. Its address carries a random key, kept in the session's folder (`page_key`), and a refresh finds the report by
+it. No list of saved reports is drawn: on a machine that several people reach, one person's report is not another's to come upon.
+
 ## What was left with the first product
 
 The first product's `agent/` package had 38 modules. Six came here, the ones that read a workbook: `session`, `layout`, `tab_context`,
@@ -196,7 +216,7 @@ Not brought along, because what they decided is now the agent's to decide throug
   sentence here names its figures.
 - `flag.py` and about forty `agent.*` keys. This product has three settings under `agent`: `budget`, `context_tokens`, `model_settings`.
 
-`docs/PROVENANCE.json` lists every file: 62 copied (39 untouched, 23 changed, each with its reason), 2 derived, 41 written here.
+`docs/PROVENANCE.json` lists every file: 62 copied (38 untouched, 24 changed, each with its reason), 2 derived, 45 written here.
 
 ## When a databook defeats the agent
 

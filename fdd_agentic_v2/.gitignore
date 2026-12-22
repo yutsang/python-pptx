@@ -9,7 +9,10 @@
 __pycache__/
 *.pyc
 
-# files of this product that the root rules would leave out (*.txt, *.md, docs/)
+# files of this product that the root rules would leave out (*.txt, *.md, docs/, .streamlit/); a secrets.toml beside the page's theme stays out
 !requirements.txt
 !*.md
 !/docs/
+!/.streamlit/
+/.streamlit/*
+!/.streamlit/config.toml

@@ -68,11 +68,12 @@ class ReportSession:
               mapping_overrides: Optional[Dict[str, str]] = None, layout_overrides: Optional[Dict[str, Dict[str, str]]] = None,
               folder: Optional[Path] = None) -> "ReportSession":
         from ..sources.session import SourceSession
+        began = time.time()
         source = SourceSession.load(str(workbook), entity=entity, sheet=sheet, financials_from=financials_from, financials_sheet=financials_sheet,
                                     mapping_overrides=mapping_overrides, layout_overrides=layout_overrides)
         session = cls(source, language=language or str(source.language or "Eng"), project=project, include_bridges=include_bridges, folder=folder)
         session.log("session_started", workbook=os.path.basename(str(workbook)), entity=entity, language=session.language,
-                    accounts=len([k for k in source.contracts if not str(k).startswith("__")]), include_bridges=include_bridges)
+                    accounts=len([k for k in source.contracts if not str(k).startswith("__")]), include_bridges=include_bridges, seconds=round(time.time() - began, 1))
         return session
 
     @classmethod

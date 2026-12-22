@@ -6,7 +6,7 @@
     python make_package.py --list           what would go in; nothing is written
 
 What goes in is a list, not "everything except": the two entries, the package, the tests and the gate, the requirements, config.example.yml,
-the README and docs, and the note that says where the company template goes. What can never go in is checked a second time on the files chosen
+the page's theme, the README and docs, and the note that says where the company template goes. What can never go in is checked a second time on the files chosen
 (a config.yml, a template or a deck, a workbook, a session, a log, anything under data/, a string shaped like a key): the build stops and names
 the file. The private template and config.yml are copied onto the machine by hand, once (README, "First time on a machine").
 
@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parent
 #: single files of the product folder. .gitignore goes along: a copy put under version control on another machine keeps its config.yml, its
 #: template and its data/ out of it the same way.
 FILES = ("fdd_app.py", "fdd_agent.py", "run_gate.py", "make_package.py", "requirements.txt", "config.example.yml", "README.md",
-         "start_app.bat", "start_app.command", "templates/README.md", ".gitignore")
+         "start_app.bat", "start_app.command", "templates/README.md", ".gitignore", ".streamlit/config.toml")
 #: folders, with the suffixes taken from each
 TREES = (("fdd_agentic", (".py", ".yml", ".md", ".json")), ("tests", (".py",)), ("docs", (".md", ".json")))
 

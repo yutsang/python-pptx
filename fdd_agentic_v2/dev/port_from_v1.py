@@ -86,13 +86,16 @@ CHANGED = {
     "fdd_agentic/sources/explore.py":
         "a tool's refusal is errors.ToolError; a text cell is shown to 240 characters (60 cut a remark mid-sentence); a numeric cell is shown "
         "as a number whatever its digits; a row or a column the sheet hides is not read, found or bound by the agent (the cells are emptied "
-        "where the agent reads, the addresses kept), a read and a search hit say which cells sit under a block titled for another entity, and "
-        "a read can give the cells' formulas beside the values the workbook stored",
+        "where the agent reads, the addresses kept), a read and a search hit say which cells sit under a block titled for another entity "
+        "(the rule is sources/entities.py's, asked with the columns as well as the rows), and a read can give the cells' formulas beside the "
+        "values the workbook stored",
     "fdd_agentic/sources/investigate.py":
         "imports ai/figures.py and errors.py; the ranking by an account's own sheets is always on (it sat behind agent.harness)",
     "fdd_agentic/sources/session.py":
         "cut down to the reading of one workbook: the candidate paragraphs of the claim verifier, the base run, the overview's bookkeeping and "
-        "add_related_evidence (a fixed list of account pairs) were left with the first product",
+        "add_related_evidence (a fixed list of account pairs) were left with the first product; the workbook is read under its own name for the "
+        "entity a person typed (workbook_name, read_as), asked once and not tab by tab; a table beside an account's own that is titled for "
+        "another company is not filed as its support, and that table's text is not among the account's notes (leave_out_theirs)",
     "fdd_agentic/sources/state.py":
         "imports sources/survey.py, the part of the first product's agent/graph.py this product kept",
     "fdd_agentic/text_metrics.py":
@@ -101,6 +104,9 @@ CHANGED = {
         "the ledger's paths are worked out when used, so the data folder can be moved by an environment variable after import",
     "fdd_agentic/workbook/bridges.py":
         "a header cell Excel holds as a date is read as the label it is (the page drew the date row twice and headed the column with a timestamp)",
+    "fdd_agentic/workbook/databook.py":
+        "a tab that holds no table titled for the chosen entity is left out, with the reason, before the variants, the reconciliation and the "
+        "selection are made: its account was read from the first table on it, a sister company's (the import of DIGEST_KEY moved up for it)",
     "fdd_agentic/workbook/inspector.py":
         "the caches of a workbook's frames and profile are keyed by the file's modification time and size as well as its path: a databook saved "
         "again at the same path was read as a mix of the old and the new; each frame carries the rows and columns its sheet hides "

@@ -7,12 +7,12 @@
 There is no second runner, no per-account sub-loop, no role that writes and another that repairs: one model, one conversation, one registry,
 for the whole report. Python does not choose the next tool, does not force a lookup and does not rewrite a sentence. What it does here: count
 the budget, keep the conversation inside its room, tell the model when its reply could not be read, notice a run that has stopped getting
-anywhere (the same calls again, nothing but refusals) and say so once before ending it, and save the session after every turn so that a stop
-of any kind leaves a report that can be opened, exported or continued."""
+anywhere (the same calls again, nothing but refusals), say what it has been doing and what is still unwritten a few times before ending it,
+and save the session after every turn so that a stop of any kind leaves a report that can be opened, exported or continued."""
 from __future__ import annotations
 
 import time
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .. import offline
 from . import context as C
@@ -45,8 +45,26 @@ def _close_open_calls(conversation: List[Dict[str, Any]]) -> None:
                                  "result": {"ok": False, "error": {"code": "NOT_RUN", "message": "the session stopped before this call ran"}}})
 
 
+def _nothing_new(session: Any, lately: List[Tuple[str, str]], turns: int) -> str:
+    """Said to the model when no turn has brought anything for a while: what it has been calling and how that ended, and what is still to be
+    written. It is told as a state; what to do about it stays the model's to decide."""
+    how = {"": "gave the answer it had given before", "TOOL_FAILED": "broke"}
+    counted: Dict[str, int] = {}
+    for tool, code in lately:
+        said = f"{tool} {how.get(code, 'was refused (' + code + ')')}"
+        counted[said] = counted.get(said, 0) + 1
+    left = [key for key, section in session.report.sections.items() if not section.dealt_with() and (session.edit_scope is None or key in session.edit_scope)]
+    lines = [f"Nothing new came back in the last {turns} turns: " + "; ".join(f"{said}, {n} times" if n > 1 else said for said, n in counted.items()) + "."]
+    if left:
+        lines.append(f"Not dealt with yet, {len(left)} of {len(session.report.sections)} sections: {', '.join(left[:40])}{' ...' if len(left) > 40 else ''}. Each account can be "
+                     "written from its own evidence (get_account_evidence), and what you could not look into goes in as an open item.")
+    else:
+        lines.append("Every section is dealt with: hand the report over with submit_report, or change something in it.")
+    return " ".join(lines)
+
+
 def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, on_event: Optional[Callable[[Dict[str, Any]], None]] = None,
-              context_limit: int = C.DEFAULT_LIMIT, max_format_errors: int = 3, max_idle: int = 2, hint_after: int = 3, stop_after: int = 6) -> Dict[str, Any]:
+              context_limit: int = C.DEFAULT_LIMIT, max_format_errors: int = 3, max_idle: int = 2, hint_after: int = 3, stop_after: int = 12) -> Dict[str, Any]:
     """Run the agent over the session until it hands the report over or something stops it. Returns the outcome {"status", "why"}; the session is
     saved either way. A session that already has a conversation is continued, not started again."""
     emit = on_event or (lambda event: None)
@@ -65,12 +83,13 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
     run = {"model": provider.name, "scripted": provider.scripted, "started": _now(), "protocol": provider.protocol}
     session.runs.append(run)
     session.model = provider.name
+    remarks = [str(r.get("text")) for k in session.edit_scope or [] for r in session.report.sections[k].remarks[-1:]]
     session.log("run_started", model=provider.name, protocol=provider.protocol, scripted=provider.scripted, budget=budget.to_dict(),
-                edit_scope=session.edit_scope, tools=registry.names())
+                edit_scope=session.edit_scope, tools=registry.names(), asked="\n".join(remarks) or session.instructions)
     status, why = "", ""
     turn_no = max([int(r.get("turns") or 0) for r in session.runs[:-1]] + [0])          # turns are numbered through the session, whatever each run's budget
     format_errors = in_a_row = idle = stalled = tool_calls = cut_replies = 0
-    hinted = False
+    lately: List[Tuple[str, str]] = []                       # the calls since something new last came back, and how each ended
     try:
         while True:
             if session.cancel_requested():
@@ -99,7 +118,7 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
                 entry["reasoning"] = turn.reasoning[:6000]
             conversation.append(entry)
             session.log("model", turn=turn_no, protocol=turn.protocol, say=turn.text[:2000], calls=[{"tool": c.name, "args": c.args} for c in turn.calls],
-                        usage=turn.usage, format_error=turn.format_error)
+                        usage=turn.usage, format_error=turn.format_error, **({"thinking": turn.reasoning[:4000]} if turn.reasoning else {}))
             emit({"type": "turn", "turn": turn_no, "say": turn.text[:300], "calls": [c.name for c in turn.calls]})
             cut = turn.finish == "length"                    # the provider says the reply stopped at its output limit
             if cut:
@@ -135,6 +154,7 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
                     wire = {"ok": True, "same_as_before": f"identical to your earlier call (tool call #{result.repeated}) and nothing has changed since: use that result"}
                 elif result.ok:
                     progressed = True
+                lately.append((call.name, result.code))
                 conversation.append({"role": "tool", "id": call.id, "name": call.name, "args": call.args, "result": wire, "n": len(session.trace)})
                 emit({"type": "tool", "turn": turn_no, "tool": call.name, "ok": result.ok, "code": result.code,
                       "section": str((call.args or {}).get("section") or (call.args or {}).get("account") or "")})
@@ -150,8 +170,12 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
             if submitted:
                 status, why = SUBMITTED, "the agent handed the report over"
                 break
+            # 2026-12-22: this ended a run after six such turns and said so once, in general words. On a real databook read_cells broke on every
+            # range of a tab (sources/entities.py): the model asked again with other ranges and lost the whole report, 0 of 22 sections. A turn
+            # that brings nothing costs one call, a run that ends costs the report, so it gets longer, and each time it is told what broke.
             if progressed:
-                stalled, hinted = 0, False
+                stalled = 0
+                lately.clear()
             else:
                 stalled += 1
             if stalled >= stop_after:
@@ -160,10 +184,8 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
             notes: List[str] = []
             if cut:
                 notes.append(CUT)
-            if stalled >= hint_after and not hinted:
-                hinted = True
-                notes.append("The last turns brought nothing new: the same calls, or calls that were refused for the same reason. Work with what you have: write what "
-                             "the evidence supports, record what stays open, and move on or hand the report over.")
+            if stalled and stalled % hint_after == 0:
+                notes.append(_nothing_new(session, lately, stalled))
             left = budget.nearly_out()
             if left:
                 notes.append(f"Budget: {left}. Bring the report to a state you can hand over: what is supported is written, what is open is recorded, then submit_report.")

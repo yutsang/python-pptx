@@ -9,8 +9,10 @@ that goes through the product's own entry (product.run_report), the real provide
 results and not a fixed list of answers."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import pickle
 import shutil
 import socket
 import sys
@@ -28,6 +30,7 @@ from fdd_agentic.demo.databook import build_demo_databook                     # 
 from fdd_agentic.runtime.budget import Budget                                 # noqa: E402
 from fdd_agentic.runtime.provider import Provider, ScriptedBackend, ToolCall  # noqa: E402
 from fdd_agentic.runtime.scripted import call, say                            # noqa: E402,F401
+from fdd_agentic.sources.session import SourceSession                         # noqa: E402
 from fdd_agentic.tools import build_registry                                  # noqa: E402
 
 _ENV = ("FDD_AGENTIC_DATA", "FDD_AGENTIC_OFFLINE", "FDD_AGENTIC_CONFIG", "FDD_AGENTIC_TEMPLATE", "FDD_AGENTIC_HOME", "FDD_AGENTIC_SYNC",
@@ -45,6 +48,64 @@ def _guarded_connect(self: socket.socket, address: Any) -> Any:
         return _REAL_CONNECT(self, address)
     _network.append(str(address))
     raise AssertionError(f"an offline test tried to reach the network: {address!r}")
+
+
+# -- a databook built once, a workbook read once ------------------------------------------------------------------------------------
+#
+# 2026-12-22: nearly every test built the same databook and read it, 1.5 to 2 seconds each time: that was most of the gate's time. A databook
+# of the same options is now built once, and a workbook of the same bytes is read once with the same arguments. Every test is handed its own
+# copy of both, so nothing a test does to what was read reaches another. The reading is the product's own, every different workbook is still
+# read, and test_financial_safety.Reading holds that two readings of one workbook are the same. The gate's processes share a folder
+# (FDD_GATE_SHARED, made and removed by run_gate.py), so that each is built and read once for all of them.
+
+_KEPT: Dict[str, bytes] = {}
+_REAL_LOAD = SourceSession.__dict__["load"].__func__
+
+
+def _keep(key: str, data: bytes) -> bytes:
+    _KEPT[key] = data
+    shared = os.environ.get("FDD_GATE_SHARED")
+    if shared and not (Path(shared) / key).exists():
+        mine = Path(shared) / f"{key}.{os.getpid()}"
+        mine.write_bytes(data)
+        try:
+            os.replace(mine, Path(shared) / key)
+        except OSError:                                                      # Windows, when another process has just put the same there and a third has it open
+            pass
+    return data
+
+
+def _kept(key: str) -> Optional[bytes]:
+    shared = os.environ.get("FDD_GATE_SHARED")
+    if key not in _KEPT and shared:
+        try:
+            _KEPT[key] = (Path(shared) / key).read_bytes()
+        except OSError:                                                      # not there, or being put there: it is made once more
+            pass
+    return _KEPT.get(key)
+
+
+def _key(kind: str, *parts: Any) -> str:
+    return f"{kind}-{hashlib.sha256(repr(parts).encode('utf-8')).hexdigest()}"
+
+
+def _read_once(cls: Any, workbook: str, **how: Any) -> SourceSession:
+    if how.get("financials_from") or how.get("extraction") is not None:      # a second workbook, or a reading made elsewhere: read as it comes
+        return _REAL_LOAD(cls, workbook, **how)
+    key = _key("reading", hashlib.sha256(Path(workbook).read_bytes()).hexdigest(), os.path.basename(workbook), sorted((k, repr(v)) for k, v in how.items() if v))
+    data = _kept(key)
+    if data is None:
+        data = _keep(key, pickle.dumps(_REAL_LOAD(cls, workbook, **how), protocol=4))
+    source = pickle.loads(data)
+    source.workbook_path = source.load_params["workbook"] = workbook         # the one thing in a reading that says where the file lies
+    return source
+
+
+SourceSession.load = classmethod(_read_once)                                 # type: ignore[assignment]
+
+
+def read_afresh(workbook: str, **how: Any) -> SourceSession:
+    return _REAL_LOAD(SourceSession, workbook, **how)
 
 
 class Results(list):
@@ -117,7 +178,14 @@ class OfflineCase(unittest.TestCase):
     # -- building ---------------------------------------------------------------------------------------------------------------
 
     def book(self, name: str = "databook.xlsx", **options: Any) -> str:
-        return build_demo_databook(str(self.tmp / name), **options)
+        path = self.tmp / name
+        key = _key("databook", sorted((k, repr(v)) for k, v in options.items()))
+        data = _kept(key)
+        if data is None:
+            _keep(key, Path(build_demo_databook(str(path), **options)).read_bytes())
+        else:
+            path.write_bytes(data)
+        return str(path)
 
     def session(self, book: Optional[str] = None, **options: Any) -> Any:
         options.setdefault("include_bridges", True)

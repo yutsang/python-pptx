@@ -10,11 +10,14 @@ import os
 import unittest
 
 from fdd_agentic import product
+from fdd_agentic.demo.databook import ENTITY, OTHER_ENTITY
+from fdd_agentic.runtime.brief import task_text
 from fdd_agentic.runtime.scripted import DemoAnalyst
+from fdd_agentic.sources.session import SourceSession
 from fdd_agentic.tools import build_registry
 
 from tests import analysts as A
-from tests.support import BLUE, ORANGE, RED, OfflineCase, Script, deck_text, run_colours
+from tests.support import BLUE, ORANGE, RED, OfflineCase, Script, deck_text, read_afresh, run_colours
 
 
 class Case(OfflineCase):
@@ -656,6 +659,29 @@ class Completeness(OfflineCase):
         self.assertEqual(sum("to be added" in line for slide in deck_text(delivery["deck"]) for line in slide), 2)
 
 
+class Reading(OfflineCase):
+    """The tests are handed a copy of one reading of their workbook (tests/support.py). That stands for a reading of their own only while the
+    same workbook read twice gives the same."""
+
+    def told(self, source) -> dict:
+        """Everything of a reading a report is made from."""
+        return {"facts": source.snapshot(), "version": source.source_version, "language": source.language, "mappings": source.mappings, "financials": source.financials_by_key,
+                "notes": {k: [(n.get("id"), n.get("text")) for n in c.notes] for k, c in source.contracts.items()}, "read_as": source.read_as,
+                "frames": {k: (list(df.columns), df.astype(object).where(df.notna(), None).values.tolist()) for k, df in source.dfs.items()}}
+
+    def test_a_workbook_read_twice_reads_the_same_and_a_copy_is_as_good(self):
+        path = self.book(other_entity=True)
+        first, second = read_afresh(path, entity=ENTITY), read_afresh(path, entity=ENTITY)
+        self.assertEqual(self.told(first), self.told(second))
+        one, other = SourceSession.load(path, entity=ENTITY), SourceSession.load(path, entity=ENTITY)      # as product.start_report asks for it
+        self.assertEqual(self.told(one), self.told(first))
+        one.contracts["AR"].facts.clear()                                      # what a test does to its copy
+        one.dfs["AR"].attrs.clear()
+        self.assertEqual(self.told(other), self.told(first))                   # reaches no other
+        self.assertTrue(other.dfs["AR"].attrs)
+        self.assertEqual(self.told(SourceSession.load(path, entity=ENTITY)), self.told(first))
+
+
 class Scope(OfflineCase):
     """What the agent may be shown and may cite, whichever tool it comes through (the review of 054aca1, 2026-12-22): not a row or a column the
     sheet hides, not a range that runs into another entity's block, not a file outside the playbooks. And what it may see that it could not: the
@@ -728,6 +754,136 @@ class Scope(OfflineCase):
         self.assertIn("not evidence", hit["other_entity"])
         self.assertNotIn("other_entity", self.tool(s, "read_cells", sheet="Group deposits", cells="B2:D4"))
         self.assertNotIn("other_entity", self.tool(s, "read_cells", sheet="AR", cells="B5:L5"))
+
+    # -- what a real databook looks like (2026-12-22, the second run on the company's machine) ---------------------------------------------
+    # read_cells failed on every range of a tenancy list and the run ended with nothing written. The entity rule took any text shaped like
+    # "A - B" for a title, and compared a title with the plain text beside it. The synthetic book had no such row, so no test saw it.
+
+    def test_a_row_that_holds_a_dashed_text_and_a_plain_one_is_read_searched_and_pinned(self):
+        s = self.session(self.book(bridges=False, edits={("Lease schedule", "J6"): "Unit B - Alder Road", ("Lease schedule", "K6"): "let until the summer"}),
+                         include_bridges=False)
+        read = self.tool(s, "read_cells", sheet="Lease schedule", cells="A1:M20")
+        self.assertTrue(read["ok"], read)
+        self.assertIn("Unit B - Alder Road", json.dumps(read))
+        self.assertNotIn("other_entity", read)
+        hits = self.tool(s, "search_workbook", query="Alder Road")["hits"]
+        self.assertEqual([(h["cell"], "other_entity" in h) for h in hits], [("J6", False)])
+        self.assertTrue(self.tool(s, "pin_evidence", sheet="Lease schedule", cells="K6", what="text")["ok"])
+
+    def test_a_dashed_text_inside_a_table_or_beside_it_is_no_title(self):
+        """What names a table's entity is the text over the table. A label, a remark or a period written "A - B" closes nothing below it,
+        and one inside another entity's table that names this entity opens nothing either."""
+        s = self.session(self.book(bridges=False, other_entity=True, edits={
+            ("Lease schedule", "B6"): "Tenant Birch - East Yard", ("Lease schedule", "N5"): "term from January - to December, see the contract file",
+            ("Group deposits", "D9"): "transferred from - Harbour Ridge Logistics", ("Group deposits", "B10"): "Interest accrued", ("Group deposits", "C10"): 15.0}),
+            include_bridges=False)
+        self.assertNotIn("other_entity", self.tool(s, "read_cells", sheet="Lease schedule", cells="B2:N10"))
+        self.assertTrue(self.tool(s, "pin_evidence", sheet="Lease schedule", cells="H9", unit="yuan")["ok"])
+        self.refused(self.tool(s, "pin_evidence", sheet="Group deposits", cells="C10"), "OTHER_ENTITY")
+
+    def test_tables_side_by_side_are_each_whose_their_own_title_says(self):
+        s = self.session(self.book(bridges=False, other_entity=True, edits={
+            ("Group deposits", "G2"): "Tenant deposits held - Northgate Cold Chain", ("Group deposits", "G3"): "CNY'000", ("Group deposits", "H3"): "2024-09-30",
+            ("Group deposits", "G4"): "Deposits held", ("Group deposits", "H4"): 777.0}), include_bridges=False)
+        self.assertTrue(self.tool(s, "pin_evidence", sheet="Group deposits", cells="C4")["ok"])
+        self.refused(self.tool(s, "pin_evidence", sheet="Group deposits", cells="H4", period="2024-09-30"), "OTHER_ENTITY")
+        self.refused(self.tool(s, "pin_evidence", sheet="Group deposits", cells="B4:H4", what="text"), "OTHER_ENTITY")
+        self.assertIn("not evidence", self.tool(s, "search_workbook", number=777, unit="thousand", sheet="Group deposits")["hits"][0]["other_entity"])
+
+    def test_an_entity_name_the_workbook_does_not_use_shuts_nothing_out(self):
+        """The person typed the project's name; the tabs are titled for the company. Every table of the book then read as another entity's: what
+        the agent found was "not evidence for this report" and every pin was refused. A name no title uses cannot tell tables apart, so the
+        report's own entity is the one its accounts were read from. A table titled for a different company is still another's."""
+        for typed in ("Project Alder", "Alder"):
+            s = self.session(self.book(bridges=False, other_entity=True), entity=typed, include_bridges=False)
+            self.assertNotIn("other_entity", self.tool(s, "read_cells", sheet="AR", cells="A1:P20"), typed)
+            self.assertTrue(self.tool(s, "pin_evidence", sheet="AR", cells="O14")["ok"], typed)
+            self.assertTrue(self.tool(s, "pin_evidence", sheet="Group deposits", cells="C4")["ok"], typed)
+            self.refused(self.tool(s, "pin_evidence", sheet="Group deposits", cells="C9"), "OTHER_ENTITY")
+
+    def test_whose_table_a_cell_sits_in_by_where_the_title_stands(self):
+        """Layouts met in real databooks, each a small grid: own (O) and sister (S) titles, and the rows (1-based) that are the sister's."""
+        from types import SimpleNamespace
+        import pandas as pd
+        from fdd_agentic.sources.entities import other_entity
+        from fdd_agentic.workbook.digest import _digest_sheet
+        O, S, x = "AR - Alder Logistics", "AR - Birch Storage", None
+
+        def theirs(rows, chosen="Alder Logistics", **where):
+            width = max(len(r) for r in rows)
+            frame = pd.DataFrame([list(r) + [None] * (width - len(r)) for r in rows], dtype=object)
+            source = SimpleNamespace(digest={"sheets": {"T": _digest_sheet("T", frame, {})}}, entity_name=chosen, dfs={}, source_version="")
+            return [r + 1 for r in other_entity(source, "T", 0, len(rows) - 1, **where)[1]]
+        table = [["", "2024-09-30"], ["Rent", 5.0], ["Total", 5.0]]
+        self.assertEqual(theirs([[O], *table, [], [S], *table]), [6, 7, 8, 9])                      # one under the other, a blank row between
+        self.assertEqual(theirs([[O], *table, [S], *table]), [5, 6, 7, 8])                          # and with none
+        self.assertEqual(theirs([[O], *table, [], [S], [], *table]), [6, 8, 9, 10])                 # a title that stands apart from its table
+        self.assertEqual(theirs([[O], *table, [], [S], *table, [], ["Balances were confirmed by letter"]]), [6, 7, 8, 9, 11])     # a note under it
+        self.assertEqual(theirs([[O], *table, [], [S], *[r + [x, x, x, "seen the contract"] for r in table]]), [6, 7, 8, 9])
+        self.assertEqual(theirs([[O], *table, [], [S], *[r + [x, x, x, "seen the contract"] for r in table]], left=5), [7, 8, 9])  # remarks beside it
+        self.assertEqual(theirs([[O + " (CNY'000)"], *table, [], [S + " (CNY'000)"], *table]), [6, 7, 8, 9])
+        beside = [[O, x, x, S], ["", "2024-09-30", x, "", "2024-09-30"], ["Rent", 5.0, x, "Rent", 6.0]]                             # one blank column between
+        self.assertEqual((theirs(beside, right=1), theirs(beside, left=3), theirs(beside)), ([], [1, 2, 3], [1, 2, 3]))
+        # what is no title: a row label, a column header beside another, a section inside a table, a date after the dash, the blank date of a template
+        self.assertEqual(theirs([[O], *table, ["Deposit - Birch Storage", 1.0], ["Other", 2.0]]), [])
+        self.assertEqual(theirs([[O], ["Rent - fixed", "Rent - turnover", "Area"], [1.0, 2.0, 3.0]]), [])
+        self.assertEqual(theirs([[O], ["", "2024-09-30"], ["Rent - warehouse"], ["Zone A", 5.0], ["Rent - office"], ["Zone B", 6.0]]), [])
+        self.assertEqual(theirs([[O], *table, [], ["Ageing - 30 Sep 24"], *table, [], ["Ageing - ZZ ZZZ 20ZZ"], *table]), [])
+        # and a sheet that names nobody, or only a name nobody chose: nothing on it is told apart
+        self.assertEqual(theirs([["AR"], *table, [], ["Ageing"], *table]), [])
+        self.assertEqual(theirs([[S], *table], chosen="Project Alder"), [])
+
+    def test_an_account_is_not_read_from_a_tab_that_holds_only_the_sister_companys_table(self):
+        """On a real databook of three companies one account of the report on the first was read, and would have been written, from the third
+        one's schedule: a tab with no table of the chosen entity gave the first table on it. The account is now left without a tab, which the
+        agent and the person are told, and a mapping proposed to that tab is not kept."""
+        s = self.session(self.book(bridges=False, edits={("AP", "B2"): f"Accounts payable - {OTHER_ENTITY}"}), entity=ENTITY, include_bridges=False)
+        self.assertNotIn("AP", s.source.contracts)
+        self.assertNotIn("AP", s.report.sections)
+        self.assertIn("AR", s.report.sections)
+        listed = self.tool(s, "list_accounts")
+        self.assertTrue([x for x in listed["financials_lines_with_no_tab"] if "payable" in x["line"].casefold()], listed.get("financials_lines_with_no_tab"))
+        row = next(x for x in self.tool(s, "book_map")["sheets"] if x["sheet"] == "AP")
+        self.assertIn(OTHER_ENTITY, row["is"])
+        line = next(x["line"] for x in listed["financials_lines_with_no_tab"] if "payable" in x["line"].casefold())
+        self.refused(self.tool(s, "propose_mapping", sheet="AP", financials_line=line), "DOES_NOT_TIE")
+        self.assertNotIn("AP", s.source.contracts)
+        # the same book read for the sister company, or with a name the workbook does not use, keeps the tab
+        self.assertIn("AP", self.session(self.book(bridges=False, edits={("AP", "B2"): f"Accounts payable - {OTHER_ENTITY}"}), entity=OTHER_ENTITY, include_bridges=False).source.contracts)
+
+    def test_a_table_beside_the_account_that_is_the_sister_companys_is_not_its_support(self):
+        """Companies of one group share a word of their names, and the check of a supporting table's title took one shared word for the same
+        company: on a real databook of three, two of them had the others' schedules filed as facts of their accounts."""
+        sister = "Harbour Point Storage"
+        s = self.session(self.book(bridges=False, edits={("AR", "N12"): f"Third-party receivables by tenant - {sister}"}), include_bridges=False)
+        evidence = json.dumps(self.tool(s, "get_account_evidence", account="AR", lines=60))
+        self.assertIn("Within 90 days", evidence)                                # the table over it, titled for nobody, is the account's
+        self.assertNotIn("Tenant Cedar", evidence)
+        self.assertNotIn("Rent in dispute", evidence)
+        self.refused(self.tool(s, "pin_evidence", sheet="AR", cells="O14"), "OTHER_ENTITY")
+        self.assertFalse([f for f in s.source.contracts["AR"].facts if sister in str(f.get("table_title"))])
+
+    def test_the_name_a_person_types_is_read_as_the_workbooks_own(self):
+        from fdd_agentic.workbook.titles import name_meant
+        names = ["Alder Bay Logistics", "Birch Bay Logistics", "港湾物流 Harbour Logistics"]
+        for typed, meant in {"Alder Bay Logistics": names[0], "alder bay": names[0], "Alder Bay Logistics Co., Ltd.": names[0], "Alder Storage": names[0], "港湾": names[2],
+                             "港湾物流": names[2], "Harbour Logistics": names[2], "Bay Logistics": "", "Project Cedar": "", "Logistics": "", "": ""}.items():
+            self.assertEqual(name_meant(typed, names), meant, typed)
+        # what was typed stays what the report is called; the workbook is read under the name it uses
+        s = self.session(self.book(bridges=False, other_entity=True), entity="Harbour Ridge", include_bridges=False)
+        self.assertEqual((s.source.entity_name, s.source.read_as), ("Harbour Ridge", ENTITY))
+        self.refused(self.tool(s, "pin_evidence", sheet="Group deposits", cells="C9"), "OTHER_ENTITY")
+        # and the agent is told the workbook's name for it: it meets that name on every table, and was told only of the other one
+        self.assertIn(f"Entity: Harbour Ridge (only this entity's figures are evidence; the workbook titles its tables {ENTITY})", task_text(s))
+        self.assertIn(f"Entity: {ENTITY} (only this entity's figures are evidence)", task_text(self.session(self.book(bridges=False), entity=ENTITY, include_bridges=False)))
+
+    def test_half_of_a_two_language_name_is_that_entity(self):
+        """The page offers each half of a name written in two languages, and fills in the one in the report's language."""
+        from fdd_agentic.workbook.titles import same_entity
+        titles = {"港湾物流 Harbour Logistics", "北门冷链 Northgate Cold Chain"}
+        for chosen in ("港湾物流", "Harbour Logistics", "港湾物流 Harbour Logistics", " harbour  logistics "):
+            self.assertEqual({t for t in titles if same_entity(t, chosen)}, {"港湾物流 Harbour Logistics"}, chosen)
+        self.assertEqual({t for t in titles if same_entity(t, "Harbour")}, set())
 
     def test_a_playbook_is_one_of_the_listed_ones_and_nothing_else_on_the_machine(self):
         s = self.session(self.book(bridges=False), include_bridges=False)

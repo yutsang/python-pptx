@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any, Dict, Iterable, List, Optional
 
 
+from .digest import DIGEST_KEY
 from .inspector import build_workbook_semantic_profile, load_workbook_frames, profile_workbook
 from .schedules import INTERNAL_ROW_KEY, _build_indent_signal_index, normalize_financial_schedule
 from .resolver import resolve_workbook_mappings
@@ -600,10 +601,22 @@ def _extract_normalized_data_from_excel(databook_path, mode="All", entity_name=N
     timings["semantic_profile"] = time.perf_counter() - semantic_started
     digest_started = time.perf_counter()
     try:
-        from .digest import DIGEST_KEY, build_workbook_digest
+        from .digest import build_workbook_digest
         resolution[DIGEST_KEY] = build_workbook_digest(databook_path, profiles, resolution, workbook_frames)
     except Exception as exc:  # a record of the workbook, never a gate on reading it
         logger.warning("Workbook digest skipped for %s: %s", os.path.basename(databook_path), exc)
+
+    # A tab that holds no table of the chosen entity was read from the first table on it, a sister company's (V2, 2026-12-22: one account of a real
+    # databook of three companies). It is dropped here, before the variants, the reconciliation and the selection are made, so its Financials line
+    # is one with no tab.
+    if entity_name and resolution.get(DIGEST_KEY):
+        from .titles import read_from_others
+        for sheet_name, theirs in read_from_others(resolution[DIGEST_KEY], entity_name, normalized_results).items():
+            normalized_results.pop(sheet_name, None)
+            workbook_list.remove(sheet_name)
+            why = f"its table is titled for '{theirs}', and no table on it for {entity_name}"
+            resolution["normalization_errors"][sheet_name] = why
+            resolution[DIGEST_KEY]["sheets"][sheet_name].update(status="unmapped", accounts=[], reason=why, other_entity=theirs)
 
     timings["digest"] = time.perf_counter() - digest_started
     resolution["timings"] = timings

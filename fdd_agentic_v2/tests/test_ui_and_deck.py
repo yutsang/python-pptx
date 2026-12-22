@@ -7,13 +7,15 @@ happen inside the click, so a test sees the page after it. The deck is opened wi
 What these cannot show: where real PowerPoint breaks the lines, and the company's own template. Both need the company's machine."""
 from __future__ import annotations
 
+import html
 import json
 import os
+import re
 import unittest
 from pathlib import Path
 
 from tests import analysts as A
-from tests.support import BLUE, ORANGE, RED, ROOT, OfflineCase, deck_tables, deck_text, run_colours
+from tests.support import BLUE, ORANGE, RED, ROOT, OfflineCase, Script, call, deck_tables, deck_text, run_colours, say
 
 from fdd_agentic import offline, product
 from fdd_agentic.report.render import deck_names
@@ -28,9 +30,12 @@ class PageCase(OfflineCase):
         super().setUp()
         os.environ["FDD_AGENTIC_SYNC"] = "1"
 
-    def page(self):
+    def page(self, report: str = ""):
+        """The page as it opens; with `report`, from an address that carries that key."""
         from streamlit.testing.v1 import AppTest
         at = AppTest.from_file(str(ROOT / "fdd_app.py"), default_timeout=300)
+        if report:
+            at.query_params["report"] = report
         return self.draw(at)
 
     def draw(self, at):
@@ -44,11 +49,35 @@ class PageCase(OfflineCase):
 
     @staticmethod
     def said(at, kind: str) -> str:
-        """Everything the page says in one kind of box (error, warning, info, success), sidebar included."""
-        return " | ".join(str(e.value) for e in getattr(at, kind))
+        """Everything the page says in one kind of box (error, warning, caption, markdown), sidebar included. Markdown is read without its tags
+        and without the page's style sheet."""
+        texts = [str(e.value) for e in getattr(at, kind)]
+        return " | ".join(html.unescape(re.sub(r"<[^>]+>", " ", t)) for t in texts if not t.startswith("<style>"))
+
+    @staticmethod
+    def drawn(at) -> str:
+        """The page's own HTML, as it is sent to the browser."""
+        return "\n".join(str(e.value) for e in at.markdown if not str(e.value).startswith("<style>"))
+
+    @staticmethod
+    def keys(at) -> list:
+        return [str(b.key) for b in at.button if b.key]
+
+    @staticmethod
+    def state(at, name: str):
+        return at.session_state[name] if name in at.session_state else None                     # an older harness' state has no .get
+
+    @staticmethod
+    def address(at) -> str:
+        key = at.query_params.get("report") or ""
+        return str(key[0] if isinstance(key, list) else key)
+
+    def step(self, at, name: str):
+        next(r for r in at.radio if r.label == "Step").set_value(name)
+        return self.draw(at)
 
     def written_report(self, **options):
-        """A report the demo analyst wrote, saved in this test's data folder (what the page lists under Saved reports)."""
+        """A report the demo analyst wrote, saved in this test's data folder."""
         session = self.session(**options)
         self.assertEqual(self.run_agent(session, DemoAnalyst())["status"], "submitted")
         return session
@@ -58,16 +87,17 @@ class PageCase(OfflineCase):
         at.session_state["temp_path"], at.session_state["uploaded_filename"] = str(path), name or os.path.basename(str(path))
         return self.draw(at)
 
-    def open_saved(self, at, session):
-        at.selectbox(key="saved_pick").select(session.id)
-        return self.press(self.draw(at), "saved_open")
+    def opened(self, session):
+        """The page of a saved report, opened from its own address."""
+        at = self.page(product.page_key(session))
+        self.assertEqual(at.session_state["report"].id, session.id)
+        return at
 
 
 class Page(PageCase):
     def test_an_uploaded_databook_becomes_a_report_and_a_deck(self):
         at = self.page()
-        self.assertIn("Please upload a databook file to begin", self.said(at, "warning"))
-        self.assertIn("Upload a databook, set entity name and sheet", self.said(at, "info"))
+        self.assertIn("Upload a databook.", self.said(at, "markdown"))
         models = at.selectbox[0]
         self.assertIn(product.OFFLINE_DEMO_LABEL, list(models.options))
         self.assertEqual(models.value, product.OFFLINE_DEMO)                                   # no provider is configured here: a new report starts on the offline analyst
@@ -77,29 +107,33 @@ class Page(PageCase):
         data = Path(self.book("Harbour Ridge databook.xlsx")).read_bytes()
         at.file_uploader(key="file_uploader").set_value(("Harbour Ridge databook.xlsx", data, XLSX))
         self.draw(at)
-        self.assertIn("File loaded: Harbour Ridge databook.xlsx", self.said(at, "success"))
         self.assertEqual(at.selectbox(key="sheet_select").value, "Financials")
         self.assertEqual(at.text_input(key="entity_text_input").value, "Harbour Ridge Logistics")
-        self.assertEqual(next(r for r in at.radio if r.label == "🌐 Language").value, "Eng")
+        self.assertEqual(next(r for r in at.radio if r.label == "Report language").value, "Eng")
         self.assertTrue(next(c for c in at.checkbox if c.label == "inc NAV&QoE").value)
-        self.assertIn("the offline scripted analyst: no model is called", self.said(at, "info"))
+        self.assertIn("The offline scripted analyst writes it: no model is called.", self.said(at, "caption"))
         self.press(at, "process_data_main")
         session = at.session_state["report"]
         self.assertEqual(session.outcome["status"], "submitted")
         self.assertTrue(all(s.dealt_with() for s in session.report.sections.values()))
         self.assertTrue(any(s.kind == "bridge" for s in session.report.sections.values()))
+        self.assertEqual(self.address(at), product.page_key(session))                           # the address finds this report again, and no other
         deck = at.session_state["deck"]
         self.assertEqual((deck["status"], deck.get("error")), ("review_required", None))
-        self.assertTrue(deck["name"].endswith("_REVIEW.pptx"), deck["name"])
+        self.assertEqual(deck["name"], "Harbour Ridge databook_REVIEW.pptx")                     # the name a person knows, without the marks of the folder it is kept in
         self.assertEqual(deck["data"][:2], b"PK")
         self.assertEqual(at.download_button(key="ws_bar_download").label if hasattr(at, "download_button") else "Download", "Download")
-        steps = next(r for r in at.radio if r.label == "Step")
-        self.assertEqual(list(steps.options), ["Financials", "Supporting", "Comments", "NAV & QoE", "Review"])
-        for step in ("1", "2", "3", "5", "6"):
-            next(r for r in at.radio if r.label == "Step").set_value(step)
-            self.draw(at)
-        self.assertTrue(len(at.dataframe) >= 1)                                                # the review lists what a person should read
-        self.assertIn("The agent's own note at hand-over", self.said(at, "info"))
+        self.assertEqual(list(next(r for r in at.radio if r.label == "Step").options), ["Financials", "Supporting", "Comments", "NAV & QoE", "Review", "Run log"])
+        self.assertNotIn("process_data_main", self.keys(at))                                   # the form is gone: one thing on the page at a time
+        seen = {step: self.said(self.step(at, step), "markdown") for step in ("1", "2", "3", "5", "6", "7")}
+        self.assertIn("4,490,000", seen["1"])                                                  # the figures of the Financials, with separators
+        self.assertIn("(18,777,000)", seen["1"])                                               # and a negative in brackets, as the deck prints it
+        self.assertIn("4,490,000", self.said(self.press(self.step(at, "2"), "go_Cash"), "markdown"))
+        self.assertIn("Cash at bank", self.said(at, "markdown"))
+        self.assertIn("Illustratively adjusted EBITDA", seen["5"])
+        self.assertIn(str(session.report.submitted["note"]), seen["6"])                         # the LLM's own words at hand-over, before the points for a person
+        self.assertIn("The LLM handed the report over.", seen["7"])
+        self.assertIn("Checked the text of", seen["7"])
 
     def test_the_demo_databook_without_the_nav_and_qoe_pages(self):
         at = self.page()
@@ -111,34 +145,56 @@ class Page(PageCase):
         session = at.session_state["report"]
         self.assertEqual(session.outcome["status"], "submitted")
         self.assertFalse(any(s.kind == "bridge" for s in session.report.sections.values()))
-        self.assertEqual(list(next(r for r in at.radio if r.label == "Step").options), ["Financials", "Supporting", "Comments", "Review"])
+        self.assertEqual(list(next(r for r in at.radio if r.label == "Step").options), ["Financials", "Supporting", "Comments", "Review", "Run log"])
         from pptx import Presentation
         import io
         self.assertEqual(len(Presentation(io.BytesIO(at.session_state["deck"]["data"])).slides), 2)
 
-    def test_a_saved_report_is_opened_and_exported_with_no_model(self):
+    def test_a_report_is_opened_again_from_its_address_and_exported_with_no_model(self):
         session = self.written_report()
         runs, trace = len(session.runs), len(session.trace)
-        at = self.open_saved(self.page(), session)
+        at = self.opened(session)
         opened = at.session_state["report"]
-        self.assertEqual(opened.id, session.id)
-        deck = at.session_state["deck"] if "deck" in at.session_state else None                # an older harness' state has no .get
-        self.assertFalse((deck or {}).get("data"))
+        self.assertIsNone(self.state(at, "deck"))                                              # none was made of it yet
         self.press(at, "make_deck")
-        deck = at.session_state["deck"]
-        self.assertEqual(deck["status"], "review_required")
+        made = at.session_state["deck"]
+        self.assertEqual(made["status"], "review_required")
         self.assertEqual((len(opened.runs), len(opened.trace)), (runs, trace))                 # nothing was written and no model was asked
         self.assertEqual(offline.attempts(), 0)
+        again = self.opened(session)                                                           # a day later, or the server started again: the deck is there to download
+        kept = again.session_state["deck"]
+        self.assertEqual((kept["data"], kept["name"], kept["status"], kept["revision"]), (made["data"], made["name"], made["status"], made["revision"]))
+        self.press(self.press(again, "go_Cash"), "typed_Cash")                                 # an empty box replaces nothing
+        self.assertIn("Type the text in the box first.", self.said(again, "warning"))
+        product.type_paragraph(again.session_state["report"], "Cash", "Cash was held in two accounts.", by="reviewer")
+        self.assertIsNone(self.state(self.opened(session), "deck"))                            # the report moved on since that deck: it is not shown as the report's
+
+    def test_the_page_shows_no_report_but_its_own(self):
+        """2026-12-22, the owner: no saved reports on the page, nobody may come upon another person's report. Until then the page listed every
+        session of the machine by workbook and entity, and opened the one that was picked."""
+        mine, theirs = self.written_report(), self.session(self.book("Second book.xlsx", other_entity=True), entity="Harbour Ridge Logistics")
+        for address in ("", "not-a-key", theirs.id, "../" + theirs.id):
+            at = self.page(address)
+            self.assertIsNone(self.state(at, "report"), address)
+            self.assertIn("New report", self.said(at, "markdown"))
+            self.assertEqual(self.address(at), "", address)                                     # an address that is nobody's is not kept
+            everything = self.drawn(at) + " ".join(str(o) for box in at.selectbox for o in box.options) + self.said(at, "caption")
+            for name in (mine.id, theirs.id, "databook.xlsx", "Second book", "Harbour Ridge"):
+                self.assertNotIn(name, everything)
+        at = self.opened(mine)
+        self.assertNotIn("Second book", self.drawn(at))
+        self.assertNotEqual(product.page_key(mine), product.page_key(theirs))
+        self.assertGreater(len(product.page_key(mine)), 20)                                    # long enough that nobody arrives at it by trying
+        self.press(at, "new_report")
+        self.assertIsNone(self.state(at, "report"))
+        self.assertEqual(self.address(at), "")
 
     def test_a_remark_a_flag_and_a_rewrite_of_one_section(self):
         session = self.written_report()
-        at = self.open_saved(self.page(), session)
+        at = self.opened(session)
         opened = at.session_state["report"]
         before = self.snapshot(opened)
-        next(r for r in at.radio if r.label == "Step").set_value("3")
-        self.draw(at)
-        next(r for r in at.radio if r.label == "Account").set_value("AR")
-        self.draw(at)
+        self.press(at, "go_AR")
         at.text_area(key="remark_AR").set_value("Management says the provision covers the two tenants in dispute.")
         at.checkbox(key="flag_AR").check()
         self.draw(at)
@@ -155,21 +211,22 @@ class Page(PageCase):
         self.assertGreater(after["AR"]["paragraphs"][0][2], before["AR"]["paragraphs"][0][2])       # the paragraph's revision moved on
         deck = at.session_state["deck"]
         self.assertIn("PERSON_FLAG", [f["code"] for f in deck["delivery"]["findings"]])
+        self.assertIn("Rewrite Accounts receivable, Balance sheet summary", self.said(self.step(at, "7"), "markdown"))      # the record says what was asked, and by whom
+        self.assertIn("Management says the provision covers the two tenants in dispute.", self.said(at, "markdown"))
 
     def test_text_a_person_types_is_kept_and_marked_when_its_figure_is_not_in_the_evidence(self):
         session = self.written_report()
-        at = self.open_saved(self.page(), session)
+        at = self.opened(session)
         opened = at.session_state["report"]
-        next(r for r in at.radio if r.label == "Step").set_value("3")
-        self.draw(at)
-        next(r for r in at.radio if r.label == "Account").set_value("Cash")
-        self.draw(at)
+        self.press(at, "go_Cash")
         at.text_area(key="remark_Cash").set_value("Cash included CNY2.00 million held in escrow for the retention.")
         self.draw(at)
         self.press(at, "typed_Cash")
         typed = [p for p in opened.report.sections["Cash"].paragraphs if p.by == "person"]
         self.assertEqual([p.rendered for p in typed], ["Cash included CNY2.00 million held in escrow for the retention."])
         self.assertEqual([m["code"] for m in typed[0].marks if m["severity"] == "review"], ["UNTRACED_FIGURE"])
+        self.assertIn('class="fa-mark orange"', self.drawn(at))                                  # marked on the page as in the deck
+        self.assertIn('<span class="fa-tag fa-you">YOU</span> wrote the text', self.drawn(at))   # and said to be the person's, not the LLM's
         self.press(at, "make_deck")
         deck = at.session_state["deck"]
         path = self.tmp / "typed.pptx"
@@ -180,15 +237,30 @@ class Page(PageCase):
         session = self.session()
         stopped = self.run_agent(session, DemoAnalyst(), budget=Budget(model_calls=6))
         self.assertEqual(stopped["status"], "budget")
-        at = self.open_saved(self.page(), session)
-        self.assertIn("The agent did not hand the report over (budget", self.said(at, "warning"))
-        next(r for r in at.radio if r.label == "Step").set_value("6")
-        self.draw(at)
+        at = self.opened(session)
+        done = sum(1 for s in session.report.sections.values() if s.dealt_with())
+        self.assertLess(done, len(session.report.sections))
+        self.assertIn(f"The run used up its budget before the report was handed over. {done} of {len(session.report.sections)} sections are done.", self.said(at, "warning"))
         self.press(at, "continue_run")
         opened = at.session_state["report"]
         self.assertEqual(opened.outcome["status"], "submitted")
         self.assertEqual([r["status"] for r in opened.runs], ["budget", "submitted"])
-        self.assertNotIn("did not hand the report over", self.said(at, "warning"))
+        self.assertEqual(self.said(at, "warning"), "")
+        self.assertNotIn("continue_run", self.keys(at))
+
+    def test_a_workbook_that_cannot_be_read_brings_the_form_back_and_says_why(self):
+        at = self.uploaded(self.page(), self.book())
+        real = product.start_report
+        product.start_report = lambda *a, **k: (_ for _ in ()).throw(ValueError("the sheet has no dates"))
+        self.addCleanup(setattr, product, "start_report", real)
+        self.press(at, "process_data_main")
+        self.assertIn("The workbook could not be read: ValueError: the sheet has no dates", self.said(at, "error"))
+        self.assertIn("process_data_main", self.keys(at))                                      # and the file is still there to try again with
+        self.assertEqual(self.entity_box(at), "Harbour Ridge Logistics")
+        product.start_report = real
+        self.press(at, "process_data_main")
+        self.assertEqual(at.session_state["report"].outcome["status"], "submitted")
+        self.assertEqual(self.said(at, "error"), "")
 
     def entity_box(self, at) -> str:
         return str(next(t for t in at.text_input if t.key == "entity_text_input").value or "")
@@ -204,7 +276,9 @@ class Page(PageCase):
         options = list(next(s for s in at.selectbox if s.key == "entity_dropdown").options)
         self.assertTrue({ENTITY, OTHER_ENTITY, "Alder"} <= set(options), options)               # the file's own name is offered beside the workbook's
         self.assertEqual(self.entity_box(at), options[1])                                       # several: the first is filled in, and the page says to check it
-        self.assertIn("entities were found", " ".join(str(c.value) for c in at.caption))
+        self.assertIn("2 names were found in the workbook. Check that this is the one", self.said(at, "caption"))
+        next(t for t in at.text_input if t.key == "entity_text_input").set_value("Alder")
+        self.assertIn("No table of the workbook is titled with this name", self.said(self.draw(at), "caption"))
         from openpyxl import Workbook
         plain = self.tmp / "plain.xlsx"
         book = Workbook()
@@ -219,10 +293,20 @@ class Page(PageCase):
         self.draw(at)
         self.assertEqual(self.entity_box(at), "Typed by hand")
 
+    def test_a_date_after_a_dash_is_not_offered_as_the_entity(self):
+        """2026-12-22: three of five real databooks have a title that ends in a date where others have the entity ("Balance sheet - 30 September
+        2024"). A date sorts before a name, so once the box was filled in by itself (above) it was filled with the date."""
+        for when in ("30 September 2024", "30 Sep 2024", "2024-09-30", "ZZ ZZZ 20ZZ"):
+            book = self.book("dated.xlsx", edits={("Financials", "B1"): f"Balance sheet - {when}"})
+            self.assertEqual(product.open_workbook(book)["entities"], ["Harbour Ridge Logistics"], when)
+        at = self.uploaded(self.page(), book, "databook.xlsx")
+        self.assertEqual(self.entity_box(at), "Harbour Ridge Logistics")
+        self.assertFalse([s for s in at.selectbox if s.key == "entity_dropdown"])                # one name: nothing to choose from
+
     def test_what_is_not_a_databook_is_refused_on_the_page(self):
         at = self.page()
         self.press(at, "process_data_main")
-        self.assertIn("Please upload a file first", self.said(at, "error"))
+        self.assertIn("Please upload a databook first.", self.said(at, "error"))
         if not hasattr(at, "file_uploader"):
             self.skipTest("this Streamlit's test harness cannot upload a file")
         at.file_uploader(key="file_uploader").set_value(("notes.txt", b"not a workbook", "text/plain"))
@@ -235,6 +319,219 @@ class Page(PageCase):
         self.assertEqual([row["where"] for row in product.page_errors()], ["reading the workbook's sheets"])
         self.press(at, "process_data_main")
         self.assertNotIn("report", at.session_state)
+
+
+class WhileItRuns(PageCase):
+    """2026-12-22, the owner after the second run on the company's machine: the page has to show the steps so that one can scroll back through
+    them, how far the work is, and whether each step is the LLM's or the code's. What it showed was the last ten calls as fixed-width text, with
+    the Process Data button still under it."""
+
+    def held(self, turns: int, policy=None, choose: str = ""):
+        """The page of a run whose model is made to wait before its turn number `turns` until `self.go` is set."""
+        import threading
+        from fdd_agentic.ui import runner
+        os.environ.pop("FDD_AGENTIC_SYNC", None)
+        self.go, self.waiting, inner, asked = threading.Event(), threading.Event(), policy or DemoAnalyst(), []
+
+        def play(view, tools):
+            asked.append(1)
+            if len(asked) == turns:
+                self.waiting.set()
+                self.assertTrue(self.go.wait(60))
+            return inner(view, tools)
+
+        real = product.make_provider
+        product.make_provider = lambda *a, **k: self.provider(play)
+        self.addCleanup(setattr, product, "make_provider", real)
+        self.addCleanup(self.go.set)
+        at = self.uploaded(self.page(), self.book())
+        if choose:
+            self.model_box(at).set_value(choose)
+            self.draw(at)
+        self.press(at, "process_data_main")
+        run = at.session_state["run"]
+        self.assertIs(runner.find(run.key), run)
+        self.assertTrue(self.waiting.wait(60), run.error)
+        return self.seen(at), run
+
+    def seen(self, at):
+        """The page once a run has begun. The harness of an older Streamlit keeps what was drawn before st.rerun() in its tree, and fails on it at
+        the next step (a browser does not): there the page is opened again from its address, as a refresh does."""
+        return self.draw(at) if hasattr(at, "file_uploader") else self.page(self.address(at))
+
+    def let_go(self, at, run):
+        self.go.set()
+        run.thread.join(60)
+        self.assertFalse(run.running)
+        return self.draw(at)
+
+    def test_the_page_of_a_run_shows_each_step_and_who_did_it_and_nothing_of_the_form(self):
+        at, run = self.held(8)
+        self.assertEqual(sorted(self.keys(at)), ["new_report", "stop_run"])                      # no Process Data, no Download, no other way in
+        self.assertTrue(at.button(key="new_report").disabled)
+        text, drawn = self.said(at, "markdown"), self.drawn(at)
+        for said in ("Read the workbook", "Write the report", "Make the deck", "Cash: writing what the evidence supports.", "Read the evidence of  Cash at bank",
+                     "deciding what to do next", "7  replies"):
+            self.assertIn(said, text)
+        self.assertRegex(text, r"[1-9]\d* of 14 sections")
+        rows = re.findall(r'<div class="fa-step fa-is-(\w+)[^"]*"><span class="fa-tag fa-(\w+)">(\w+)</span>', drawn)
+        self.assertEqual({kind: tag for kind, tag, _ in rows}, {"llm": "llm", "code": "code", "you": "you"})
+        self.assertEqual(sum(1 for kind, _, _ in rows if kind == "llm"), 7)                       # every reply of the model is a row of its own
+        self.assertEqual(sum(1 for kind, _, _ in rows if kind == "code"), 1 + len(run.session.trace))    # and every call, after the reading of the workbook
+        self.assertIn('<details><summary>', drawn)                                              # a call opens to what was asked and what came back
+        self.assertIn(self.text(run.session, "Cash").split(".")[0], text)                         # the text of a section, the moment it is kept
+        with_address = self.page(self.address(at))                                              # the browser refreshed in the middle of it: the same run
+        self.assertIs(with_address.session_state["run"], run)
+        self.assertIn("Read the evidence of  Cash at bank", self.said(with_address, "markdown"))
+        at = self.let_go(at, run)
+        self.assertEqual(at.session_state["report"].outcome["status"], "submitted")
+        self.assertNotIn("stop_run", self.keys(at))
+        self.assertEqual(at.session_state["deck"]["status"], "review_required")
+
+    def test_the_page_names_the_model_that_is_at_work_whatever_is_chosen_since(self):
+        """A page that is refreshed has the default model in its list again, and a person can choose another for the next run: neither is the
+        one at work."""
+        for name, value in {"page_model_choices": lambda: [{"key": k, "label": f"Model {k}", "ready": True} for k in "ab"], "default_model": lambda: "a"}.items():
+            self.addCleanup(setattr, product, name, getattr(product, name))
+            setattr(product, name, value)
+        at, run = self.held(3, choose="b")
+        self.assertEqual(run.model, "b")
+        self.assertIn("English · Model b", self.said(at, "markdown"))
+        refreshed = self.page(self.address(at))
+        self.assertIn("English · Model b", self.said(refreshed, "markdown"))
+        self.assertEqual(self.model_box(refreshed).value, "b")
+        self.model_box(refreshed).set_value("a")
+        self.assertIn("English · Model b", self.said(self.draw(refreshed), "markdown"))
+        self.let_go(at, run)
+
+    @staticmethod
+    def model_box(at):
+        return next(s for s in at.selectbox if s.label == "LLM")
+
+    def test_a_run_is_stopped_from_the_page_and_what_is_written_stays(self):
+        at, run = self.held(8)
+        self.press(at, "stop_run")
+        self.assertIn("stopping after the step it is in", self.said(at, "markdown"))
+        self.assertTrue(at.button(key="stop_run").disabled)
+        at = self.let_go(at, run)
+        session = at.session_state["report"]
+        done = sum(1 for s in session.report.sections.values() if s.dealt_with())
+        self.assertGreater(done, 0)
+        self.assertEqual(session.outcome["status"], "cancelled")
+        self.assertIn(f"You stopped the run. {done} of 14 sections are done.", self.said(at, "warning"))
+        self.assertIn("continue_run", self.keys(at))
+
+    def test_a_stop_while_the_workbook_is_read_asks_no_model(self):
+        import threading
+        os.environ.pop("FDD_AGENTIC_SYNC", None)
+        read, go, real = threading.Event(), threading.Event(), product.start_report
+
+        def slow(*a, **k):
+            read.set()
+            self.assertTrue(go.wait(60))
+            return real(*a, **k)
+
+        product.start_report = slow
+        self.addCleanup(setattr, product, "start_report", real)
+        self.addCleanup(go.set)
+        at = self.uploaded(self.page(), self.book())
+        self.press(at, "process_data_main")
+        self.assertTrue(read.wait(60))
+        at = self.seen(at)
+        self.assertIn("reading the workbook and tying each account to the Financials", self.said(at, "markdown"))
+        run = at.session_state["run"]
+        self.press(at, "stop_run")
+        go.set()
+        run.thread.join(60)
+        self.draw(at)
+        session = at.session_state["report"]
+        self.assertEqual((session.outcome["status"], session.runs, session.trace), ("cancelled", [], []))
+        self.assertIn("You stopped the run. 0 of 14 sections are done.", self.said(at, "warning"))
+
+
+class TheRecordOfARun(OfflineCase):
+    """ui/record.py: what the page says of each step, read from the session's log."""
+
+    def record(self, session, **names):
+        from fdd_agentic.ui.record import Record
+        return Record(session.folder, names).follow()
+
+    def test_every_tool_and_every_ending_has_words_a_person_can_read(self):
+        from fdd_agentic.runtime import loop
+        from fdd_agentic.tools import build_registry
+        from fdd_agentic.ui import record
+        self.assertEqual(set(record.WORDS), set(build_registry().names()))
+        ends = {getattr(loop, name) for name in ("SUBMITTED", "BUDGET", "CANCELLED", "PROVIDER", "OFFLINE", "FORMAT", "IDLE", "NO_PROGRESS")}
+        self.assertEqual(set(record.ENDINGS), ends | {"error"})
+
+    def test_a_refusal_and_a_broken_tool_say_what_was_wrong(self):
+        """The page said "refused: TOOL_FAI" of a tool that broke on every range of a tab: nobody could tell what had happened to the run."""
+        import fdd_agentic.tools as T
+        s, real = self.session(), T.build_registry
+
+        def breaking():
+            registry = real()
+            tool = registry.tools["read_cells"]
+            read = tool.handler
+            tool.handler = lambda session, args: read(session, args) if args.get("sheet") != "Cash" else 1 < "one"
+            return registry
+
+        def play(view):
+            yield say("A sheet that is not there.", call("read_cells", sheet="Lease list", cells="A1:C3"))
+            yield say("A figure from memory.", call("write_section", section="Cash", paragraphs=[{"text": "The balance stood at CNY9.99 million."}]))
+            yield say("", call("read_cells", sheet="Cash", cells="A1:C3"))
+
+        T.build_registry = breaking
+        self.addCleanup(setattr, T, "build_registry", real)
+        self.run_agent(s, Script(play))
+        record = self.record(s, Cash="Cash at bank")
+        calls = [step for step in record.steps if step.who == "CODE" and step.asked]
+        self.assertEqual([(c.what, c.about, c.state) for c in calls], [("Read cells", "Lease list A1:C3", "refused"), ("Checked the text of", "Cash at bank", "refused"),
+                                                                       ("Read cells", "Cash A1:C3", "broke")])
+        self.assertIn("no visible sheet 'Lease list'", calls[0].why)
+        self.assertIn("CNY9.99 million is typed in the paragraph and nothing it cites holds that amount", calls[1].why)
+        self.assertIn("not supported between", calls[2].why)
+        self.assertEqual((record.refused, record.broke), (2, 1))
+        drawn = "".join(record.pieces())
+        self.assertIn("no visible sheet &#x27;Lease list&#x27;", drawn)                          # on the row itself, without opening it
+        self.assertEqual(record.steps[-1].what, "The run stopped: the LLM stopped calling tools before the report was finished.")
+
+    def test_the_record_is_read_on_as_the_log_grows(self):
+        from fdd_agentic.ui.record import PIECE, Record
+        s = self.session()
+        self.assertEqual(self.run_agent(s, DemoAnalyst())["status"], "submitted")
+        whole = self.record(s)
+        lines = (Path(s.folder) / "events.jsonl").read_bytes().splitlines(keepends=True)
+        folder = self.tmp / "growing"
+        folder.mkdir()
+        log, growing, first = folder / "events.jsonl", Record(folder), ""
+        self.assertEqual(growing.follow().steps, [])                                            # no log yet
+        with open(log, "ab") as handle:
+            for n, line in enumerate(lines):
+                handle.write(line[:len(line) // 2])                                             # a line half written, as a reader may well find it
+                handle.flush()
+                before = len(growing.follow().steps)
+                handle.write(line[len(line) // 2:])
+                handle.flush()
+                self.assertGreaterEqual(len(growing.follow().steps), before)
+                if len(growing.steps) >= PIECE and not first:
+                    first = growing.pieces()[0]
+        self.assertEqual(growing.steps, whole.steps)
+        self.assertEqual((growing.replies, growing.calls, growing.tokens), (whole.replies, whole.calls, whole.tokens))
+        self.assertEqual(growing.calls, len(s.trace))
+        self.assertEqual(growing.pieces()[0], first)                                            # a full piece is never drawn again: the browser keeps it as it is
+        self.assertEqual("".join(growing.pieces()), "".join(whole.pieces()))
+        self.assertNotIn("\n", "".join(whole.pieces()))                                        # one line of HTML: a blank line would end it for Markdown
+
+    def test_what_comes_from_a_workbook_or_a_model_is_shown_and_never_run(self):
+        from fdd_agentic.ui import look
+        import pandas as pd
+        s = self.session()
+        self.run_agent(s, Script(lambda view: iter([say("<img src=x onerror=alert(1)>", call("search_workbook", query="<script>alert(1)</script>"))])))
+        drawn = "".join(self.record(s, Cash="<b>Cash</b>").pieces()) + look.table(pd.DataFrame({"<i>x</i>": ["<script>1</script>", 5]})) + look.header("<u>t</u>", ["<u>f</u>"])
+        for markup in ("<script", "<img", "<i>", "<u>", "<b>Cash"):
+            self.assertNotIn(markup, drawn)
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", drawn)
 
 
 class Deck(OfflineCase):

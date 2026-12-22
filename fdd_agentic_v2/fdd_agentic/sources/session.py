@@ -15,7 +15,7 @@ import hashlib
 import json
 import os
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
 
@@ -133,11 +133,45 @@ def frame_fingerprint(df: Any) -> Optional[str]:
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
 
 
-def attach_supporting_tables(workbook: str, dfs: Dict[str, Any], contracts: Dict[str, Any], digest: Optional[Dict[str, Any]]) -> None:
+def _titled_for(df: Any, titles: Dict[str, Any]) -> Tuple[Any, str]:
+    """(the titled tables of the tab an account was read from, the company its own table is titled for), or (None, '') when it names none."""
+    from ..workbook import INTERNAL_ROW_KEY
+    tab = titles.get(str(df.attrs.get("source_sheet_name") or ""))
+    if tab is None or INTERNAL_ROW_KEY not in df.columns:
+        return None, ""
+    own = tab.name_over(df[INTERNAL_ROW_KEY].tolist(), [c.get("col_idx") for c in df.attrs.get("normalized_columns") or []])
+    return (tab, own) if own else (None, "")
+
+
+def leave_out_theirs(df: Any, titles: Dict[str, Any]) -> None:
+    """The notes and remarks read with an account, without the text of a table beside it that is titled for another company. The reader joins the
+    text cells of a row with ' | ', whatever table each stands in; what a sister company's table says is no reason for this one's figures."""
+    tab, own = _titled_for(df, titles)
+    theirs = tab.texts_of_others(own) if tab is not None else set()
+    if not theirs:
+        return
+
+    def kept(note: str) -> str:
+        parts = str(note).split(" | ")
+        left = [part for part in parts if part not in theirs]
+        return note if len(left) == len(parts) else " | ".join(left) if len(left) > 1 else ""      # one part left is the row's own label, no note
+    df.attrs["supporting_notes"] = [text for note in df.attrs.get("supporting_notes") or [] if (text := kept(note))]
+    remarks = []
+    for remark in df.attrs.get("table_linked_remarks") or []:
+        if remark.get("source") == "row_note":
+            text = kept(remark.get("summary") or "")
+            remarks += [{**remark, "summary": text}] if text else []
+        elif not any(str(item.get("value") or "") in theirs for item in remark.get("remarks") or []):
+            remarks.append(remark)
+    df.attrs["table_linked_remarks"] = remarks
+
+
+def attach_supporting_tables(workbook: str, dfs: Dict[str, Any], contracts: Dict[str, Any], digest: Optional[Dict[str, Any]], titles: Dict[str, Any]) -> None:
     """The other tables on each account's own tab (beside or below its schedule) filed as citable facts. Visible tabs only:
     a hidden sheet is never read. Every schedule on the tab is excluded, not only the account's own."""
     from ..workbook import supporting as sp
     from ..workbook.inspector import load_workbook_frames
+    from .explore import parse_a1
     try:
         frames = load_workbook_frames(workbook)
     except Exception:
@@ -166,11 +200,21 @@ def attach_supporting_tables(workbook: str, dfs: Dict[str, Any], contracts: Dict
                 continue        # a tab this reader cannot make sense of keeps the evidence it had
             from .tab_context import candidate_ok, column_checks, promotable_columns
             inputs = attrs.get("source_inputs") or {}
+            # A table titled for a sister company is not this account's support. supporting.py asks whether the two names share a word, and the
+            # companies of one group do: on a real databook of three, two had the others' schedules filed as facts (2026-12-22). Here the title
+            # that stands over the table is asked, as it is for a cell the agent reads or pins.
+            tab, own = _titled_for(dfs[key], titles)
+
+            def of_another(region: Any) -> bool:
+                return bool(tab is not None and region and tab.others_in(region, own))
+            blocks = [b for b in blocks if not of_another(parse_a1(str(b.get("where") or "")))]
             # On a shared sheet the account's own scan can contain its neighbour's
             # headline. Exclude every mapped headline before making a prompt.
             if len(keys) > 1 or not inputs:
                 inputs = sp.collect_source_inputs(raw, attrs, sheet_name=sheet, exclude=regions)
                 attrs["source_inputs"] = inputs
+            for candidate in inputs.get("supporting_candidates") or []:
+                candidate["other_entity"] = bool(candidate.get("other_entity")) or of_another((candidate.get("provenance") or {}).get("region"))
             if len(keys) > 1:
                 # No unambiguous owner for separate workpapers: not reportable,
                 # even when two accounts happen to have the same balance.
@@ -186,6 +230,22 @@ def attach_supporting_tables(workbook: str, dfs: Dict[str, Any], contracts: Dict
             for b in blocks:
                 b["column_checks"] = column_checks(contracts[key], b)
             ec.add_supporting_tables(contracts[key], blocks, max_tables=8)
+
+
+def workbook_name(workbook: str, entity: str) -> str:
+    """The name the workbook is read under for the entity a person chose or typed: the workbook's own name for it, '' when it uses none that
+    could be meant (a project's name: the first table of each tab is then read, as when no entity is chosen). Asked once for the whole
+    workbook: tab by tab, a typed "Project X" was read from one company's table on one tab and from another's on the next, for the word
+    "project" (2026-12-22, a real databook of three companies)."""
+    from ..workbook import build_workbook_preflight, extract_entity_names_from_preflight
+    from ..workbook.titles import is_a_time, name_meant
+    if not str(entity or "").strip():
+        return ""
+    try:
+        names = [n for n in extract_entity_names_from_preflight(build_workbook_preflight(str(workbook))) or [] if not is_a_time(n)]
+    except Exception:                                                        # noqa: BLE001 -- a workbook whose names cannot be listed is read under the name given
+        return str(entity)
+    return name_meant(entity, names)
 
 
 class SourceSession:
@@ -213,6 +273,8 @@ class SourceSession:
         self.financials_from = financials_from
         self.financials_sheet = financials_sheet
         self.entity_name = entity_name
+        #: the workbook's own name for that entity, which it was read under ('' when it uses none that the person's could mean)
+        self.read_as: str = entity_name
         #: the person ticked "inc NAV&QoE" for this book; the bridge tables found in the workbook for it (read off the file, never saved)
         self.include_bridges: bool = False
         self.bridges: Dict[str, Any] = {}
@@ -254,7 +316,8 @@ class SourceSession:
         overrides = {str(k): str(v) for k, v in (mapping_overrides or {}).items() if k and v}
         from .layout import clean_overrides
         layouts = clean_overrides(layout_overrides)             # {sheet: {"item_col": "C", "category_col": "B"}}: a person's reading of a tab's columns
-        read_with = dict(temp_path=workbook, entity_name=entity or "", selected_sheet=(None if financials_from else fin_sheet),
+        read_as = workbook_name(workbook, entity)
+        read_with = dict(temp_path=workbook, entity_name=read_as, selected_sheet=(None if financials_from else fin_sheet),
                          financials_from=financials_from, financials_sheet=(financials_sheet if financials_from else None),
                          mapping_overrides=overrides or None, layout_overrides=layouts or None)
         handed = None
@@ -278,12 +341,15 @@ class SourceSession:
         for statement in ("balance_sheet", "income_statement"):
             for key, values in build_financials_by_key({statement: bs_is.get(statement)}, dfs, mappings).items():
                 fin.setdefault(key, {}).update(values)
+        from ..workbook.titles import read_titles
+        titles = read_titles(digest)
         contracts = {}
         for key, df in dfs.items():
+            leave_out_theirs(df, titles)
             stype = str((df.attrs.get("integrity") or {}).get("statement_type") or "")
             contracts[key] = ec.build_contract(key, df, statement_type=stype, financials=fin.get(key),
                                                binding=binding, digest=digest)
-        attach_supporting_tables(workbook, dfs, contracts, digest)
+        attach_supporting_tables(workbook, dfs, contracts, digest, titles)
         from .tab_context import file_source_notes
         for key, contract in contracts.items():
             file_source_notes(contract, dfs[key].attrs.get('source_inputs') or {})
@@ -294,6 +360,7 @@ class SourceSession:
             entity_name=entity or "", financials_by_key=fin,
             reconciliation=internal.get("reconciliation"), resolution=internal.get("resolution"))
         session.extraction_reused = handed is not None
+        session.read_as = read_as
         session.load_params = {"workbook": workbook, "entity": entity, "sheet": sheet, "financials_from": financials_from,
                                "financials_sheet": financials_sheet, "mapping_overrides": overrides, "layout_overrides": layouts}
         return session
@@ -314,7 +381,7 @@ class SourceSession:
             raise RuntimeError("this session was not loaded from a workbook; there is nothing to read again")
         before = self.snapshot()
         fresh = SourceSession.load(**self.load_params)
-        for name in ("binding", "dfs", "contracts", "selection", "bs_is_results", "mappings", "language", "digest",
+        for name in ("binding", "dfs", "contracts", "selection", "bs_is_results", "mappings", "language", "digest", "read_as",
                      "reconciliation", "resolution", "financials_by_key", "load_params", "extraction_reused"):
             setattr(self, name, getattr(fresh, name))
         self.text_cache = {}

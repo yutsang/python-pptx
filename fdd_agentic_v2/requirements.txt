@@ -7,9 +7,9 @@ lxml>=4.9.0
 jieba>=0.42.1
 pillow>=10.0.0
 tqdm>=4.65.0
-# the page
+# the page (1.50 is the last Streamlit for Python 3.9)
 streamlit>=1.52.0; python_version >= "3.10"
-streamlit>=1.28.0; python_version < "3.10"
+streamlit>=1.50.0; python_version < "3.10"
 # a real model (the offline demo and the offline gate need neither)
 openai>=1.0.0
 httpx>=0.24.0

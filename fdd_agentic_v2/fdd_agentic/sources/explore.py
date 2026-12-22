@@ -22,6 +22,8 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from .entities import other_entity
+
 MAX_READ_CELLS = 600
 MAX_GREP_HITS = 20
 TEXT_CUT = 240                                  # characters of a text cell the agent is shown (60 before FDD Agent 2.0: a remark was cut mid-sentence)
@@ -154,62 +156,6 @@ def hidden_in(source: Any, sheet: str, region: Tuple[int, int, int, int]) -> str
     parts = ([("rows " if len(in_rows) > 1 else "row ") + ", ".join(str(r + 1) for r in in_rows[:12]) + (" ..." if len(in_rows) > 12 else "")] if in_rows else []) \
         + ([("columns " if len(in_cols) > 1 else "column ") + ", ".join(letter(c) for c in in_cols[:12]) + (" ..." if len(in_cols) > 12 else "")] if in_cols else [])
     return " and ".join(parts)
-
-
-def own_entities(source: Any) -> set:
-    """The entity the report is about, as the workbook names it: the one the person chose, or, when none was chosen, the entity each account
-    tab is titled for (the block Python read the account from). Empty when the workbook names none. (Moved here from the evidence ledger,
-    2026-12-22, so that reading, searching and pinning ask one rule.)"""
-    from ..workbook.schedules import _extract_entity_name_from_block_title
-    chosen = str(getattr(source, "entity_name", "") or "").strip().casefold()
-    if chosen:
-        return {chosen}
-    stamp = str(getattr(source, "source_version", ""))
-    cached = getattr(source, "_own_entities_cache", None)
-    if cached and cached[0] == stamp:
-        return cached[1]
-    names = set()
-    sheets = visible(source)
-    for key, df in (getattr(source, "dfs", None) or {}).items():
-        texts = (sheets.get(str(df.attrs.get("source_sheet_name") or key)) or {}).get("texts") or []
-        for t in sorted(texts, key=lambda item: int(item[0])):
-            name = _extract_entity_name_from_block_title(str(t[2]))
-            if name:
-                names.add(name.strip().casefold())
-                break
-    try:
-        source._own_entities_cache = (stamp, names)
-    except Exception:                                                        # noqa: BLE001
-        pass
-    return names
-
-
-def entity_blocks(source: Any, sheet: str) -> List[Tuple[int, str]]:
-    """[(row of the title, entity or '' for the report's own)] for every block of the sheet that is titled for an entity, top to bottom."""
-    from ..workbook.schedules import _extract_entity_name_from_block_title
-    own = own_entities(source)
-    if not own:
-        return []
-    texts = (visible(source).get(sheet) or {}).get("texts") or []
-    titled = sorted({(int(t[0]), _extract_entity_name_from_block_title(str(t[2]))) for t in texts})
-    return [(r, "" if name.strip().casefold() in own else name) for r, name in titled if name]
-
-
-def other_entity(source: Any, sheet: str, first: int, last: Optional[int] = None) -> Tuple[str, List[int]]:
-    """The other entity whose block the rows `first`..`last` (0-based) run into, and those rows; ('', []) when every row is the report's own.
-    A row belongs to the nearest titled block above it. A range is asked row by row: one that begins in this entity's block and ends in a
-    sister company's read as this entity's when only its first row was asked (the review of 054aca1)."""
-    blocks = entity_blocks(source, sheet)
-    if not blocks:
-        return "", []
-    last = first if last is None else last
-    name, rows = "", []
-    for row in range(first, last + 1):
-        above = [entity for r, entity in blocks if r <= row]
-        if above and above[-1]:
-            name = name or above[-1]
-            rows.append(row)
-    return name, rows
 
 
 def _cell(value: Any) -> Any:
@@ -366,7 +312,7 @@ def grep(source: Any, query: str = "", number: Any = None, unit: str = "yuan", s
                                  "role": t[4] if len(t) > 4 else "", "row_label": str((s.get("row_labels") or {}).get(str(t[0])) or "")[:50]})
     total = len(hits)
     for h in hits[:max_hits]:
-        entity, _rows = other_entity(source, h["sheet"], h["row"])
+        entity, _rows = other_entity(source, h["sheet"], h["row"], left=h["col"], right=h["col"])
         if entity:
             h["other_entity"] = f"under a block titled for '{entity}': not evidence for this report"
     return {"hits": hits[:max_hits], "total": total, "sheets_searched": searched, "left_out": sorted(skip & set(sheets)),
@@ -494,7 +440,7 @@ def read_range(source: Any, sheet: str, cells: str = "", row: int = 0, around: i
            "columns": f"{letter(c0)}-{letter(c1)} ({per_row})", "cut": cut}
     if says_hidden:
         out["hidden"] = says_hidden
-    entity, theirs = other_entity(source, sheet, r0, last)
+    entity, theirs = other_entity(source, sheet, r0, last, c0, c1)
     if entity:
         out["other_entity"] = f"rows {_spans(theirs)} sit under a block titled for '{entity}': not evidence for this report, and a range that takes them in is not pinned"
     if with_formulas:

@@ -468,16 +468,6 @@ class Evidence:
         keys = self._period_keys(title)
         return (keys, title[:80], "the sheet's title") if keys else ([], "", "")
 
-    def _own_entities(self) -> set:
-        from ..sources import explore
-        return explore.own_entities(self.source)
-
-    def _other_entity(self, sheet: str, row: int, last: Optional[int] = None) -> str:
-        """The name of another entity a cell or a range runs into: the rule is the source's (sources/explore.py::other_entity), so reading,
-        searching and pinning ask the same one."""
-        from ..sources import explore
-        return explore.other_entity(self.source, sheet, row, last)[0]
-
     def pin(self, *, sheet: str, cells: str, what: str = "figure", label: str = "", period: str = "", unit: str = "", measure: str = "money",
             total: bool = False, ties_to: str = "", home: str = "") -> Dict[str, Any]:
         from ..financial_common import cell_text, coerce_numeric
@@ -493,8 +483,8 @@ class Evidence:
         if r0 > r1 or c0 > c1:
             raise ToolError("EMPTY_RANGE", f"{cells} is outside the sheet")
         # 2026-12-22, the review of 054aca1: only the first row of a range was asked, so "Group deposits!B4:D9", which begins in this entity's
-        # block and ends in the sister company's, was pinned and its text written as a cause. Every row of the range is asked now.
-        other = self._other_entity(sheet, r0, r1)
+        # block and ends in the sister company's, was pinned and its text written as a cause. Every cell of the range is asked now.
+        other = explore.other_entity(self.source, sheet, r0, r1, c0, c1)[0]
         if other:
             raise ToolError("OTHER_ENTITY", f"{sheet}!{cells} " + ("sits under" if (r0, c0) == (r1, c1) else "runs into") + f" a block titled for '{other}', not for the "
                                             "entity of this report: it is not evidence here" + ("" if (r0, c0) == (r1, c1) else ". Pin the cells of this entity's own block"))

@@ -27,8 +27,16 @@ EVIDENCE (held by Python; the tools enforce it)
 
 WORKING
 - The tools return facts and refusals with reasons; use them in whatever order serves the report, several in one turn when they do not depend on each other. read_template and preview_report tell you whether the pages work, and you can shorten, hide or show a table, or rearrange. read_playbook holds the team's style when you want it.
+- Your view of this conversation is limited: as it grows, the oldest tool results drop out of it (their refs stay citable). Write a section while its evidence is in front of you, and come back to it when you find more, instead of reading the whole workbook first.
 - Write in the language the task names, in the register of a professional report: specific, compact, no filler, no commentary about your own process.
 - Finish with submit_report. Python then decides the delivery status from the report itself."""
+
+
+def _titled(source: Any) -> str:
+    """What the workbook's tables of this entity are titled with, when that is not what the person wrote: a project's name, half of a name."""
+    from ..sources.entities import own_entities
+    names = sorted(own_entities(source) - {str(source.entity_name)})
+    return f"; the workbook titles its tables {', '.join(names)}" if names else ""
 
 
 def task_text(session: Any, budget: Any = None, *, resumed: str = "") -> str:
@@ -39,7 +47,7 @@ def task_text(session: Any, budget: Any = None, *, resumed: str = "") -> str:
     lines: List[str] = ["REPORT TASK" if not resumed else "REPORT TASK (resumed)"]
     lines.append(f"Workbook: {os.path.basename(str(source.workbook_path))}")
     if getattr(source, "entity_name", ""):
-        lines.append(f"Entity: {source.entity_name} (only this entity's figures are evidence)")
+        lines.append(f"Entity: {source.entity_name} (only this entity's figures are evidence{_titled(source)})")
     lines.append(f"Report language: {'Chinese (Simplified, as the databook writes it)' if session.evidence.chinese else 'English'}")
     lines.append(f"Account sections ({len(accounts)}): {', '.join(accounts) or 'none'}")
     if summaries:

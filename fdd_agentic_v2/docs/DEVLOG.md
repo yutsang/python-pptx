@@ -3,10 +3,10 @@
 Where the work stands, what was decided and why, and what was tried and taken back. Read this first when picking the work up. Entries
 about something that was tried and dropped stay here: the record is what stops the same attempt being made twice.
 
-## State on 2026-12-21
+## State on 2026-12-22
 
-Built from the first product at commit `94c7f03`, in this folder only. Nothing here is staged, committed or pushed, and no request has
-been sent to a model provider. The owner decides each of those.
+Built from the first product at commit `94c7f03`, in this folder only, and on `main` since 2026-12-21. No request to a model provider has
+been made from the development machine: those are the owner's, on the company's machine.
 
 | Phase of the plan | State |
 |---|---|
@@ -14,8 +14,9 @@ been sent to a model provider. The owner decides each of those.
 | 1 provider adapter, registry, session, loop | done, under test |
 | 2 report state, evidence ledger, handles, checks, delivery | done, under test |
 | 3 workbook tools, template and layout tools, trial deck | done, under test |
-| 4 page, command line, gate, package, documents, clean-folder run | done offline |
-| acceptance E, F (a real model) and Windows | not started: needs a go-ahead and the company's machine |
+| 4 page, command line, gate, package, documents, clean-folder run | done; the page drawn anew after the second run |
+| Windows, a real model | two runs on a real databook, neither finished; what stopped each is fixed and waits for the third |
+| acceptance E, F | not done |
 
 To check the state, free:
 
@@ -189,6 +190,75 @@ Not known: which of the two causes of the failed rename it was on that machine (
 happen on macOS as Windows does it; the tests put the refusal in by hand). Whether the entity box now does what the owner expects on
 that workbook: what its sheets name was not seen here.
 
+## The second run on the company's machine, 2026-12-22
+
+The code of `0350263`, the same machine, a real databook, a real model from the page. It ended `no_progress` with every section empty and
+the deck a blocked draft. The owner sent two photos of the page and asked why it keeps failing, for a page that is not ugly, and that
+nobody can see another person's reports on it.
+
+| What the owner saw | What it was | What was done | Test |
+|---|---|---|---|
+| `read_cells` answered `TOOL_FAILED` turn after turn, and went through later on other cells | a fault put in by `6ee13de`. The rule that keeps another entity's cells out took any text written "A - B" for a title, wherever it stood, and sorted a row's titles together with its plain texts (a name against `None`), which raises. A tenancy list, a lease term or a remark has such a text on a row with plain ones. `search_workbook` and `pin_evidence` broke on the same rows | a title is known by where it stands, over the figures of a table (`workbook/titles.py`), and one module answers whose table a cell is in (`sources/entities.py`) | `Scope.test_a_row_that_holds_a_dashed_text_and_a_plain_one_...`, `..._a_dashed_text_inside_a_table_or_beside_it_is_no_title`, `..._whose_table_a_cell_sits_in_...` |
+| the run ended with nothing written | six turns in a row that brought nothing new ended a run, and a tool that broke counted as nothing new. The hint before that came once, in general words | twelve turns; after three, six and nine the agent is told which calls gave nothing and how each ended, and which sections are not dealt with; a tool that breaks says the fault is its own and that the same call will fail again; the brief says that old results leave the view, so a section is written while its evidence is in front | `B7Recovery.test_a_tool_that_breaks_does_not_end_the_report`, `..._hinted_then_stopped` |
+| "Process Data" under the progress of a run | the page drew the run by calling itself every second and never came to its end, so what it had held before stayed on it | the workbook, the run and the deck are done behind the page (`ui/runner.py`); the page redraws one part of itself | `WhileItRuns`, the first |
+| a list of saved reports | the page listed every session saved on the machine, whoever had started it | gone from the page; a report is found again by the key in its address (`product.page_key`) | `Page.test_the_page_shows_no_report_but_its_own` |
+
+The gate was green on that code because the synthetic databook has no row with a dashed text beside a plain one. The tests above put one
+in, and `dev/sweep_books.py` now runs every tool that reads over every sheet of the databooks in a folder: on the code of that run it
+broke on most tabs of the real databooks here, on this code on none.
+
+### A databook of three companies
+
+One of the sweep's databooks holds the tables of three companies. On the code before:
+
+- for two of the three, accounts were read from another company's table (three accounts for one, one for the other, and one of each in its
+  report), because a tab with no table of the chosen entity gave the first table on it;
+- tables of the other companies were filed as facts of an account, 126 facts for one of the three. The check of a supporting table's title
+  asks whether two names share a word, and the companies of one group do.
+
+Both are closed: such a tab is left out, with the reason, before the reconciliation and the selection (`workbook/databook.py`), and a
+table titled for another company is not filed (`sources/session.py`). The other databooks read the same as before, account by account
+and fact by fact, but for one account that a placeholder entity name had cost one of them.
+
+The same files showed that the page offered dates as entity names: a line like "Balance sheet - 30 September 2024" was listed, in three of
+them.
+
+### The page
+
+The plan asked for a page that looks and works like the first product's. The owner changed that after seeing it: a page that shows the
+work the way an assistant's own page does, with a record to scroll back through, how far it has got, and which steps are the LLM's and
+which are code's. The way of working is kept (the same form, the same steps after the run); the look is this product's own.
+
+It was looked at in Chrome through the whole flow (Streamlit 1.68 and 1.50, light and dark, 1280x720 to 1920x1040): the form with one name
+and with several, an unreadable file, the reading, a run, a refresh in the middle of it, scrolling back, Stop, Continue, a model's service
+that fails, the review steps, a report in Chinese. What only that showed:
+
+- **Scrolling back during a run was undone** on 1.68. Streamlit can follow the end of a container by itself, and it takes a scroll that
+  falls together with a new line for its own, so a person reading an earlier step was pulled to the end again. The record follows by its
+  style sheet now: the box is laid out from its bottom up, and the browser keeps the place of whoever scrolled away. Held in five tries of
+  five on both versions, with an opened step still open.
+- **A service that failed said only "The run stopped"**: the page knew that ending under another name than the loop gives it. The endings
+  are keyed by the loop's own constants now, and a test asks for words for every one (`TheRecordOfARun`).
+- **The record's height did nothing**: a container of fixed height sits in a wrapper that holds the height too.
+
+Read again before the commit, the page named the model chosen in the list as the one at work: after a refresh that was the default one. The
+run keeps the name it was started with (`WhileItRuns.test_the_page_names_the_model_that_is_at_work_...`).
+
+### The gate
+
+The owner: it wastes time. Measured by test, 68 of the 82 seconds of the longest module were the same synthetic databook read again. A
+databook of the same options is now built once and read once in a gate, and each test gets a copy of its own (`tests/support.py`); a test
+holds that a copy is as good as a reading and that one test's changes reach no other (`Reading`). The processes take tests from one list,
+where before each had a module and all waited for the longest. 107 s became 25 to 35 s on the development Mac, with no test taken out and
+22 more in it (179).
+
+### Where the second scope review stands
+
+P0-1 is closed (a tab read or mapped for this entity that is titled for another). Of P0-4 the cell that only reads like a title and the
+tables side by side are closed; companies told apart by a column are not, and a workbook whose accounts carry no entity title still tells
+nothing apart. P0-2 (hidden text as metadata), P0-3 (hidden remarks), P0-5 (a pin made before the workbook changed), P0-6 (the `hidden`
+mark under an unusual XML prefix) and the P1 are as they were recorded above.
+
 ## Decisions
 
 **One loop, one model, seventeen tools.** `runtime/loop.py` is the only place the model is asked, and `ai/client.py::_send` the only
@@ -257,6 +327,11 @@ moves it.
   `consolidate_trailing_near_empty_slot`), which can leave a slot at about 110%. The first product's packing history is long and its
   comments say what each rule cost to get right. The agent sees the overflow and shortens.
 
+- **Streamlit's own following of a container's end.** Used first for the record of a run, by itself and by way of a chat message in the
+  box. It pulls a reader back to the end (above). The style sheet does it now.
+- **Every text "A - B" a title.** The first form of the entity rule (`6ee13de`). It broke the reading tools on real tabs, and where it did
+  not break them it shut out what stood below a tenant's name or a lease term. Where the text stands decides now.
+
 ## Suggestions for the first product (not made there)
 
 Found in code that was copied. The first product was not touched.
@@ -287,9 +362,9 @@ Tool schemas (about 3,500 tokens per request) are not in these estimates.
 
 ## Next
 
-1. The owner tries the page on the company's machine with the synthetic databook and a real model, and sends back `review`'s text.
-   (Acceptance E from the command line is the same run without the page: `python fdd_agent.py demo --model KEY`, then `review`.)
-1a. The second scope review above: a failing test for each finding, then one judgement of visibility and entity scope.
-2. From what E measures: `agent.budget` and `agent.context_tokens` for a real databook.
-3. The company's machine: install from the zip, `check`, the page, a deck opened in real PowerPoint.
-4. Acceptance F on a real databook, through the page.
+1. The owner runs the databook of the second run again on the company's machine, from the page, and sends back `review`'s text.
+2. What is open of the second scope review: a failing test for each finding, then one judgement of visibility and entity scope that the
+   metadata, the notes and the pins already made go through too.
+3. From what the run measures: `agent.budget` and `agent.context_tokens` for a real databook.
+4. A deck of a whole report opened in real PowerPoint.
+5. Acceptance E and F, as `docs/ACCEPTANCE.md` has them.
