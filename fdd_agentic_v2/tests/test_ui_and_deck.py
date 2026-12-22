@@ -520,6 +520,42 @@ class BreakdownTables(OfflineCase):
         for key in ("Cost", "OP"):                                                                 # with a table or without, the commentary is the checked text
             self.assertEqual(held[key], self.squash(s.report.sections[key].text()), key)
 
+    def test_what_the_renderer_leaves_out_beside_a_table_is_said_and_is_in_the_agents_hands(self):
+        """Beside a breakdown table it draws, the renderer prints a capped text above it and a capped one below. A commentary of 1,565
+        characters came out as 945: the rest was on no slide, in no finding, and the deck's status did not change. The renderer is as it was;
+        the slides are read back against the checked text, and what is not there is a layout problem like the others."""
+        s = self.report()
+        self.cost_of(s, 6)
+        preview, out, drawn, held = self.page(s)
+        checked = self.squash(s.report.sections["Cost"].text())
+        self.assertEqual(len(drawn), 1)
+        self.assertLess(len(held["Cost"]), len(checked) - 300)                                     # the case is in this deck
+        said = [p for p in preview["problems"] if p["code"].startswith("LAYOUT_")]
+        self.assertEqual([(p["code"], p["section"]) for p in said], [("LAYOUT_TEXT_NOT_AS_CHECKED", "Cost")])
+        self.assertGreater(said[0]["characters_left_out"], 300)
+        self.assertIn("hide the table", said[0]["message"])
+        self.assertIn("LAYOUT_TEXT_NOT_AS_CHECKED", self.codes(out["delivery"]["findings"], "review"))
+        again = self.tool(s, "submit_report")
+        self.assertFalse(again["accepted"])
+        self.assertEqual([(f["code"], f["section"]) for f in again["still_in_your_hands"] if f["code"].startswith("LAYOUT_")], [("LAYOUT_TEXT_NOT_AS_CHECKED", "Cost")])
+        self.assertTrue(self.tool(s, "write_section", section="Cost", table="hide")["ok"])      # one of the two ways out the message names
+        preview, out, drawn, held = self.page(s)
+        self.assertEqual(([p["code"] for p in preview["problems"] if p["code"].startswith("LAYOUT_")], drawn), ([], []))
+        self.assertEqual(held["Cost"], checked)
+
+    def test_a_sentence_the_renderer_takes_out_because_its_table_is_not_drawn_is_said(self):
+        """The renderer takes "the breakdown is set out below" out of an account whose table it does not draw (the slide then read
+        "...CNY3.19 million. ."): right for the page, and the text was no longer the paragraph Python checked, with nothing saying so."""
+        s = self.report()
+        usual = s.report.sections["OP"].paragraphs[0].text
+        self.assertTrue(self.tool(s, "write_section", section="OP", paragraphs=[{"text": usual + " The breakdown is set out below."}])["ok"])
+        preview, out, drawn, held = self.page(s)
+        self.assertEqual(preview["tables"]["OP"], "not drawn")
+        said = [p for p in preview["problems"] if p["code"] == "LAYOUT_TEXT_NOT_AS_CHECKED"]
+        self.assertEqual([(p["section"], p["characters_left_out"]) for p in said], [("OP", 25)])
+        self.assertIn('"The breakdown is set out below"', said[0]["message"])
+        self.assertNotIn("setoutbelow", held["OP"])
+
 
 def product_template(session) -> str:
     from fdd_agentic.report.render import resolve_template
