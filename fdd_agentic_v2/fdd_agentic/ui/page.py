@@ -13,6 +13,7 @@ import html
 import inspect
 import os
 import time
+import traceback
 from typing import Any, Dict, List, Optional
 
 import pandas as pd
@@ -176,6 +177,7 @@ def _controls() -> None:
     info = state.get("workbook_info") or {}
     unreadable = info.get("error") or (info.get("entities_error") if have_file and not info.get("financials_sheets") else "")
     if have_file and unreadable:
+        product.note_error("reading the workbook's sheets", str(unreadable))
         st.error(f"This file could not be read as a workbook ({str(unreadable)[:200]}). Upload the databook as an .xlsx file.")
     label_entity, label_sheet = st.columns(2)
     label_entity.markdown("**🏢 Entity Name**")
@@ -277,6 +279,7 @@ def _process() -> None:
                 financials_from=state.get("rollup_temp_path"), financials_sheet=state.get("rollup_sheet"), language=state.get("language") or "Eng",
                 include_bridges=bool(state.get(NAV_QOE_KEY, True)), instructions=state.get("instructions") or "")
         except Exception as exc:                                             # noqa: BLE001
+            product.note_error("reading the workbook", f"{type(exc).__name__}: {exc}", trace=traceback.format_exc())
             st.error(f"❌ Error processing data: {type(exc).__name__}: {exc}")
             return
     state["report"], state["deck"] = session, None
@@ -322,6 +325,7 @@ def _make_deck(session: Any) -> None:
             state["deck"] = {"data": handle.read(), "name": os.path.basename(exported["deck"]), "status": exported["status"], "delivery": exported["delivery"],
                              "revision": session.report.revision, "path": exported["deck"]}
     except Exception as exc:                                                 # noqa: BLE001
+        product.note_error("making the deck", f"{type(exc).__name__}: {exc}", session=session, trace=traceback.format_exc())
         state["deck"] = {"error": f"{type(exc).__name__}: {exc}"}
 
 
@@ -619,11 +623,15 @@ def main() -> None:
         keep_console_running()
     except Exception:                                                        # noqa: BLE001
         pass
-    _sidebar()
-    session = st.session_state.get("report")
-    if session is None:
-        _controls()
-    else:
-        st.caption(f"{os.path.basename(str(session.source.workbook_path))} · {getattr(session.source, 'entity_name', '') or ''} · "
-                   f"{'中文' if session.evidence.chinese else 'Eng'} · report {session.id}")
-        _workspace(session)
+    try:
+        _sidebar()
+        session = st.session_state.get("report")
+        if session is None:
+            _controls()
+        else:
+            st.caption(f"{os.path.basename(str(session.source.workbook_path))} · {getattr(session.source, 'entity_name', '') or ''} · "
+                       f"{'中文' if session.evidence.chinese else 'Eng'} · report {session.id}")
+            _workspace(session)
+    except Exception as exc:                                                 # noqa: BLE001 -- written down, then shown by Streamlit as before
+        product.note_error("the page", f"{type(exc).__name__}: {exc}", session=st.session_state.get("report"), trace=traceback.format_exc())
+        raise

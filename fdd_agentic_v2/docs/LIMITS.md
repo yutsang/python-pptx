@@ -70,8 +70,15 @@ product misreads, and the agent sees the misreading as its evidence.
 
 ## What is read of a workbook, and what is not
 
-- **A hidden sheet, a hidden row, a hidden column** are not read, found or pinned by the agent. A read says that something was left
-  out and where.
+- **A hidden sheet, a hidden row, a hidden column** are not read, found or pinned by the agent through `read_cells`, `search_workbook`
+  and `pin_evidence`. A read says that something was left out and where. **This is not yet true of everything the agent is handed**: a
+  second review (2026-12-22, recorded in `docs/DEVLOG.md`, not fixed yet) reports hidden text in the sheet map's titles, in the row label
+  given with a visible figure, in an account's notes by a fallback of the notes reader, and in the reasons of the QoE and NAV items.
+- **Another entity's cells are refused as a pin, and labelled in a read and a search. The same review reports ways round it**: a tab
+  mapped with `propose_mapping` is not asked whose it is, the reader falls back to every block when the chosen entity matches none, an
+  ordinary cell that reads like a title can start a block, tables side by side or told apart by a column are not blocks, and a pin made
+  before the workbook changed is not asked again. Until these are closed, a run on a workbook that holds more than one entity, or
+  hidden rows, is to be read with that in mind.
 - **A hidden row inside an account's own schedule is still one of its lines.** Python's extraction of a schedule is unchanged, so its
   total is the workbook's (Excel's total counts a hidden row) and the row is offered with its figure. Only the free text of a hidden
   row or column (a remark, a detail column) is kept back.

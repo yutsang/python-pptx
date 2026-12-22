@@ -43,6 +43,22 @@ and "inc NAV&QoE", press Process Data. While the agent works the page shows what
 Financials, the supporting tabs, the commentary with its marks, the NAV and QoE pages, a review list, remarks, a rewrite of chosen
 sections, and Download. Saved reports can be opened again and exported with no model call.
 
+### Trying the page, and reading the run back
+
+```
+python fdd_agent.py check
+python fdd_agent.py demo-databook demo-databook.xlsx
+python -m streamlit run fdd_app.py
+python fdd_agent.py review
+```
+
+`check` says what is missing before anything is tried. `demo-databook` writes the made-up workbook to upload (its figures are invented,
+so a run on it sends nothing of a client's to a provider). After a run on the page, `review` reads the session saved last: nothing to
+fill in, no model call. It prints the code and the machine, what stopped the run or the page if something did (with the end of the
+traceback), the model the provider says answered, tokens, tools, refusals, what each section cites, the trial decks and the delivery. The
+same lines are written to `data/output/review-SESSION.txt` in UTF-8, which is the file to send to whoever is looking at the run. An error
+the page showed is kept in `data/logs/page_errors.jsonl`, so it is in the review after the page has moved on.
+
 ## First time on a machine
 
 Two private files are never in the package and never in git. Put them in place once; an update of the code leaves them alone.
@@ -86,7 +102,7 @@ python fdd_agent.py check
 | `python fdd_agent.py export SESSION` | the deck of a session as it stands | free |
 | `python fdd_agent.py sessions` | the saved sessions | free |
 | `python fdd_agent.py trace SESSION` | every tool call of a session, in order | free |
-| `python fdd_agent.py review SESSION` | what a run did: the model that answered, tokens, tools, refusals, cites, trial decks | free |
+| `python fdd_agent.py review` | what the last run did (or `review SESSION`): the code and the machine, what stopped it, the model that answered, tokens, tools, refusals, cites, trial decks. Also saved as `data/output/review-SESSION.txt` | free |
 | `python fdd_agent.py remark SESSION SECTION "text"` | a person's remark, kept with the report | free |
 | `python fdd_agent.py tools` | the agent's tools, as the registry holds them | free |
 | `python fdd_agent.py demo` | the made-up databook, written by the stand-in | free |

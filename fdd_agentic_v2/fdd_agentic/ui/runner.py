@@ -38,6 +38,7 @@ class Run:
                                               on_event=self.events.append)
         except product.ProductError as exc:
             self.error = str(exc)
+            self.session.log("run_refused", error=self.error)
         except Exception as exc:                                             # noqa: BLE001 -- the page shows what stopped the run; the session is saved up to the last turn
             self.error = f"{type(exc).__name__}: {exc}"
             self.session.log("run_crashed", error=self.error, trace=traceback.format_exc()[-4000:])

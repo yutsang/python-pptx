@@ -140,6 +140,40 @@ when asked for, once per sheet per file.
 
 The reviewer's script: 5 of 5, provider sent 0. The gate: 150 tests.
 
+## The second scope review, 2026-12-22: recorded, not fixed
+
+The same reviewer read `6ee13de` (fingerprint `801e37bfe0d8`): their five cases pass, the gate is 150 of 150, the playbook finding is
+closed. They then found the following with synthetic fixtures. The owner's decision: write them down, try the product on a machine
+first, fix afterwards. **Nothing below has been reproduced here yet**: each is the reviewer's finding with the place they name, to be
+confirmed by a failing test before it is changed.
+
+| | Reported | Where they point |
+|---|---|---|
+| P0-1 | `propose_mapping` keeps a tab that ties to the Financials without asking whose block it is: another entity's remark came back from `get_account_evidence` with an N ref, and a section citing it was written with no mark. The first reading has the same door: when the chosen entity matches no block, every block is a candidate | `tools/workbook.py:222, 236`; `workbook/schedules.py:156` |
+| P0-2 | hidden text still comes back as metadata: the sheet map's title of a hidden row, and the hidden row label given with a visible figure by a search and by a pin. The digest reads the whole frame | `workbook/digest.py:126`; `sources/state.py:233`; `sources/explore.py:349`; `report/evidence.py:506` |
+| P0-3 | hidden remarks still reach an account's evidence: the fallback of `_extract_supporting_notes` scans the whole row, `_auxiliary_header_context` reads a hidden header, and the reason beside a QoE or NAV item is read from a hidden column into `page_items` | `workbook/schedules.py:1528`; `workbook/bridges.py:520` |
+| P0-4 | what starts an entity block is any text cell shaped like "title - entity": a remark naming this entity inside another's block makes the rows below it citable; a sheet that tells entities apart by a column, and tables side by side, are not blocks at all; with no entity chosen, another entity can enter the set inferred from the mapped tabs. A read and a search still return another entity's cells, with the label | `sources/explore.py:194` |
+| P0-5 | a pin made in this entity's block stays valid after the block's title is changed to another entity's and the workbook is read again (pinning the same cell anew is refused) | `report/evidence.py:653` |
+| P0-6 | the hidden mark is missed for a namespace prefix with a hyphen in it (the regular expression takes word characters only), and `sheetFormatPr zeroHeight` is not read. They ask for a streaming XML parser here instead of more exceptions to the expression | `workbook/visibility.py:103` |
+| P1 | a formula with no stored value outside the bounds of the values frame is `EMPTY_RANGE`: the range is cut to the frame before the formulas are read | `sources/explore.py:452` |
+
+Their answer to the question put to them, whether a hidden row inside an account's own schedule stays a line: keep it in Python's
+totals and the tie to the Financials, and do not hand its name and figures to the agent as citable facts. That reverses the exception
+`docs/LIMITS.md` records, and it is theirs and the owner's to decide, not a fault of the code as written.
+
+What they ask for is two things and no rule by account: one judgement of visibility and of entity scope that the metadata, the tool
+answers, the contracts, the mapping and the refs already made all go through; and formulas read at the real Excel addresses.
+
+Their line for a real model: a synthetic or anonymised databook can be tried now; a client's databook waits for these.
+
+### For trying the page on a machine
+
+`review` takes no session now and reads the one saved last; it prints the code and the machine, and what stopped a run or the page with
+the end of the traceback (`run_crashed`, `run_refused`, `tool_failed` of the session's log, and the errors the page showed, which it
+now writes to `data/logs/page_errors.jsonl`: the page showed them once and kept nothing). The lines are also saved as
+`data/output/review-SESSION.txt`. Tests: `ReadingARunBack.test_review_with_no_session_named_...`, `..._what_stopped_a_run_or_the_page_is_in_the_review`,
+and the page test of an unreadable workbook.
+
 ## Decisions
 
 **One loop, one model, seventeen tools.** `runtime/loop.py` is the only place the model is asked, and `ai/client.py::_send` the only
@@ -238,7 +272,9 @@ Tool schemas (about 3,500 tokens per request) are not in these estimates.
 
 ## Next
 
-1. The owner's go-ahead for acceptance E: `python fdd_agent.py demo --model KEY`, then `review`. One run, the synthetic databook.
+1. The owner tries the page on the company's machine with the synthetic databook and a real model, and sends back `review`'s text.
+   (Acceptance E from the command line is the same run without the page: `python fdd_agent.py demo --model KEY`, then `review`.)
+1a. The second scope review above: a failing test for each finding, then one judgement of visibility and entity scope.
 2. From what E measures: `agent.budget` and `agent.context_tokens` for a real databook.
 3. The company's machine: install from the zip, `check`, the page, a deck opened in real PowerPoint.
 4. Acceptance F on a real databook, through the page.

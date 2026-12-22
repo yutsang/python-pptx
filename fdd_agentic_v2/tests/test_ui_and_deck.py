@@ -196,6 +196,8 @@ class Page(PageCase):
         at.file_uploader(key="file_uploader").set_value(("broken.xlsx", b"this is not a zip archive", XLSX))
         self.draw(at)
         self.assertIn("could not be read as a workbook", self.said(at, "error"))
+        # what the page showed is written down, to be read back with `fdd_agent.py review` after the page has moved on
+        self.assertEqual([row["where"] for row in product.page_errors()], ["reading the workbook's sheets"])
         self.press(at, "process_data_main")
         self.assertNotIn("report", at.session_state)
 

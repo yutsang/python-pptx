@@ -331,6 +331,42 @@ def remove_session(session_id: str) -> None:
         shutil.rmtree(folder)
 
 
+PAGE_ERRORS = "page_errors.jsonl"
+
+
+def note_error(where: str, error: str, *, session: Any = None, trace: str = "") -> None:
+    """Something the page showed a person as an error, written down so that it can be read back (`fdd_agent.py review`): the page shows it once
+    and it is gone with the next click. One line in data/logs/page_errors.jsonl, with the session it belongs to when there is one. Writing it
+    never stops the page."""
+    import json
+    try:
+        row = {"where": str(where), "error": str(error)[:1000], "trace": str(trace)[-2000:], "session": str(getattr(session, "id", "") or "")}
+        path = paths.logs_dir() / PAGE_ERRORS
+        if path.exists():                                                    # the page is drawn again on every click: the same error is one line
+            lines = path.read_text(encoding="utf-8").splitlines()
+            before = json.loads(lines[-1]) if lines else {}
+            if all(before.get(k) == row[k] for k in ("where", "error", "session")):
+                return
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps({"t": time.strftime("%Y-%m-%dT%H:%M:%S"), **row}, ensure_ascii=False) + "\n")
+    except Exception:                                                        # noqa: BLE001
+        pass
+
+
+def page_errors(session_id: str = "", last: int = 5) -> List[Dict[str, Any]]:
+    """The errors of `session_id` the page wrote down, and the last few written before any session existed (a workbook that could not be read)."""
+    import json
+    path = paths.logs_dir() / PAGE_ERRORS
+    rows: List[Dict[str, Any]] = []
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            try:
+                rows.append(json.loads(line))
+            except ValueError:
+                continue
+    return [r for r in rows if session_id and r.get("session") == session_id] + [r for r in rows if not r.get("session")][-last:]
+
+
 __all__ = ["OFFLINE_DEMO", "ProductError", "accept_mark", "add_remark", "cancel", "clear_remarks", "default_model", "export_report", "keep_upload",
-           "list_sessions", "load_config", "make_provider", "model_choices", "open_report", "open_workbook", "remove_session", "run_report", "scope_of",
+           "list_sessions", "load_config", "make_provider", "model_choices", "note_error", "open_report", "open_workbook", "page_errors", "remove_session", "run_report", "scope_of",
            "start_report", "summary", "trajectory", "type_paragraph"]

@@ -281,15 +281,31 @@ def cmd_demo(args: argparse.Namespace) -> int:
 
 
 def cmd_review(args: argparse.Namespace) -> int:
-    from . import product, review
-    session = product.open_report(args.session, read_only=True)
+    from . import paths, product, review
+    which = args.session
+    if not which:                                                            # nothing named: the session saved last, which is the one just tried
+        rows = product.list_sessions(1)
+        if not rows:
+            _say(f"no saved session under {paths.sessions_dir()}: run a report first (the page, or `demo`)")
+            for row in product.page_errors():
+                _say(f"stopped   the page, {row.get('where')} ({row.get('t')}): {row.get('error')}")
+            return 1
+        which = rows[0]["id"]
+    session = product.open_report(which, read_only=True)
     seen = review.facts(session, price=(float(args.price[0]), float(args.price[1])) if args.price else None)
     if args.json:
         _say(json.dumps(seen, ensure_ascii=False, indent=1, default=str))
         return 0
-    for line in review.lines(seen):
+    lines = review.lines(seen)
+    for line in lines:
         _say(line)
     _say(_provider_line())
+    try:                                                                     # the same lines as a UTF-8 file: a console is a poor place to copy from
+        kept = paths.output_dir() / f"review-{session.id}.txt"
+        kept.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        _say(f"saved     {kept}")
+    except OSError as exc:
+        _say(f"saved     nowhere ({type(exc).__name__}: {exc})")
     return 0
 
 
@@ -393,7 +409,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--full", action="store_true")
     p.set_defaults(func=cmd_trace)
     p = sub.add_parser("review", help="what a run did, read from its session: provider, tokens, tools, refusals, cites, layout rounds (no model call)")
-    p.add_argument("session", help="a session id, or its folder")
+    p.add_argument("session", nargs="?", help="a session id, or its folder (default: the session saved last)")
     p.add_argument("--price", nargs=2, type=float, metavar=("IN", "OUT"), help="what a million prompt and a million completion tokens cost, to print the cost")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_review)

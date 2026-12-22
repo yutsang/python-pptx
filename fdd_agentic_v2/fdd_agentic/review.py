@@ -112,9 +112,52 @@ def facts(session: Any, price: Optional[Tuple[float, float]] = None) -> Dict[str
            "sections": sections, "layout": layout,
            "check": {"status": check["status"], "codes": dict(Counter(f"{f['severity']}:{f['code']}" for f in check["findings"]))},
            "decks": [{"deck": Path(str(e.get("deck"))).name, "status": e.get("status"), "template": e.get("template")} for e in session.exports]}
+    out["product"] = _product()
+    out["stopped"] = _stopped(session, events)
     known = known_answers(session, out)
     if known is not None:
         out["known_answers"] = known
+    return out
+
+
+def _product() -> Dict[str, Any]:
+    """Which code read the session back, on which machine: the first thing asked of a run someone else made."""
+    import sys
+    from . import version
+    packages = {}
+    for shown, name in (("pandas", "pandas"), ("openpyxl", "openpyxl"), ("python-pptx", "pptx"), ("streamlit", "streamlit")):
+        try:
+            packages[shown] = str(getattr(__import__(name), "__version__", "present"))
+        except Exception:                                                    # noqa: BLE001
+            packages[shown] = "MISSING"
+    return {"version": version.__version__, "code": version.code_fingerprint(), "python": sys.version.split()[0], "platform": sys.platform, "packages": packages}
+
+
+def _tail(trace: Any, last: int = 3) -> List[str]:
+    return [line.strip()[:200] for line in str(trace or "").splitlines() if line.strip()][-last:]
+
+
+def _stopped(session: Any, events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """What went wrong outside the report: a run that crashed or was not started, a tool that raised, an error the page showed. Each with the
+    end of its traceback when one was kept. A tool's refusal is not here (it is an answer the agent was given: `refused`)."""
+    from . import product
+    out: List[Dict[str, Any]] = []
+    for e in events:
+        if e.get("event") == "run_crashed":
+            out.append({"what": "the run crashed", "error": str(e.get("error")), "at": e.get("t"), "trace": _tail(e.get("trace"))})
+        elif e.get("event") == "run_refused":
+            out.append({"what": "the run was not started", "error": str(e.get("error")), "at": e.get("t"), "trace": []})
+    failed: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    for e in events:
+        if e.get("event") == "tool_failed":
+            row = failed.setdefault((str(e.get("tool")), str(e.get("error"))), {"times": 0, "trace": [], "at": e.get("t")})
+            row["times"] += 1
+            row["trace"] = row["trace"] or _tail(e.get("trace"))
+    for (tool, error), row in failed.items():
+        out.append({"what": f"tool {tool} failed x{row['times']}", "error": error, "at": row["at"], "trace": row["trace"]})
+    for row in product.page_errors(str(session.id)):
+        out.append({"what": f"the page, {row.get('where')}" + ("" if row.get("session") else f" (no session yet, {row.get('t')})"), "error": str(row.get("error")),
+                    "at": row.get("t"), "trace": _tail(row.get("trace"))})
     return out
 
 
@@ -188,6 +231,13 @@ def known_answers(session: Any, seen: Dict[str, Any]) -> Optional[Dict[str, Any]
 def lines(seen: Dict[str, Any]) -> List[str]:
     yes = lambda flag: "yes" if flag else "NO"                                   # noqa: E731
     out = [f"session   {seen['id']}   {seen['workbook']}"]
+    made = seen.get("product") or {}
+    if made:
+        out.append(f"product   FDD Agent {made['version']}  code {made['code']}; python {made['python']} on {made['platform']}; "
+                   + ", ".join(f"{name} {v}" for name, v in made["packages"].items()))
+    for item in seen.get("stopped") or []:
+        out.append(f"stopped   {item['what']}: {item['error']}")
+        out.extend(f"            {line}" for line in item["trace"])
     for run in seen["runs"]:
         out.append(f"run       {run.get('model')}: {run.get('status')} ({run.get('why')}); {run.get('turns')} turns, {run.get('tool_calls')} tool calls, "
                    f"{run.get('format_errors')} unreadable replies" + (f", {run['cut_replies']} cut at the output limit" if run.get("cut_replies") else "")

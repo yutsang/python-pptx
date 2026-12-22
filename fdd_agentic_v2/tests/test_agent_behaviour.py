@@ -552,6 +552,49 @@ class ReadingARunBack(OfflineCase):
         self.assertFalse(any(line.startswith("known answers") for line in review.lines(seen)))
         self.assertTrue(seen["sections"]["Cash"]["paragraphs"])
 
+    def test_review_with_no_session_named_reads_the_one_saved_last_and_keeps_what_it_printed(self):
+        """What a person does after trying the page: one command with nothing to fill in, and a text file to paste from."""
+        from fdd_agentic import cli, paths, version
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(cli.main(["review"]), 1)                                           # nothing has been run yet: it says so
+        self.assertIn("no saved session", out.getvalue())
+        first, last = self.session(), self.session(self.book("second.xlsx"))
+        os.utime(first.folder, (1, 1))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(cli.main(["review"]), 0)
+        printed = out.getvalue()
+        self.assertIn(f"session   {last.id}", printed)
+        self.assertNotIn(first.id, printed)
+        self.assertIn(f"code {version.code_fingerprint()}", printed)                            # which code and which machine the run was on
+        kept = paths.output_dir() / f"review-{last.id}.txt"
+        self.assertIn(str(kept), printed)
+        self.assertIn(f"session   {last.id}", kept.read_text(encoding="utf-8"))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.main(["review", first.id]), 0)                                 # a session named is still the one read
+        self.assertTrue((paths.output_dir() / f"review-{first.id}.txt").exists())
+
+    def test_what_stopped_a_run_or_the_page_is_in_the_review(self):
+        from fdd_agentic import review
+        session = self.session()
+        self.assertFalse(any(line.startswith("stopped") for line in review.lines(review.facts(session))))
+        session.log("run_crashed", error="KeyError: 'x'", trace='Traceback (most recent call last):\n  File "loop.py", line 3, in run\nKeyError: \'x\'')
+        session.log("run_refused", error="the model is not configured")
+        session.log("tool_failed", tool="read_cells", error="ValueError: bad range", trace="Traceback\n  File \"explore.py\", line 9, in read_range\nValueError: bad range")
+        session.log("tool_failed", tool="read_cells", error="ValueError: bad range", trace="")
+        product.note_error("making the deck", "PermissionError: the deck is open", session=session)
+        product.note_error("reading the workbook", "ValueError: not a workbook", trace='  File "page.py", line 5, in _process\nValueError: not a workbook')
+        other = self.session(self.book("other.xlsx"))
+        product.note_error("making the deck", "OSError: another session's", session=other)
+        text = "\n".join(review.lines(review.facts(session)))
+        for expected in ("stopped   the run crashed: KeyError: 'x'", 'File "loop.py", line 3, in run', "the run was not started: the model is not configured",
+                         "tool read_cells failed x2: ValueError: bad range", 'File "explore.py", line 9, in read_range',
+                         "the page, making the deck: PermissionError: the deck is open",
+                         "the page, reading the workbook (no session yet", "ValueError: not a workbook", 'File "page.py", line 5, in _process'):
+            self.assertIn(expected, text)
+        self.assertNotIn("another session's", text)
+
 
 if __name__ == "__main__":
     unittest.main()
