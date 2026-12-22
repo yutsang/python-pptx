@@ -97,7 +97,7 @@ A whole run, turn by turn, is `docs/TRACE.md` (`python -m tests.show_trace`).
 | what stands beside a figure is that figure's: a date (typed, written the short way, or printed by another figure's handle), a typed amount, a change; two figures of two dates each carry their own date, and a list of dates is read in the order of the figures | `BesideItsFigure` |
 | the Financials is the authority; an account that does not tie is not reported as one that does | `FinancialsAuthority` |
 | a cause says where it comes from; an inference prints as an inference | `Reasons` |
-| hidden sheets, another entity's block, the Financials itself, units, periods, a same-amount line, words in a cell that give an order | `Sources` |
+| hidden sheets, another entity's block, the Financials itself, units, periods, a same-amount line, an equal amount on a sheet Python mapped to no account (marked for a person whether or not it ties), words in a cell that give an order | `Sources` |
 | a workbook that changed: stale refs, a figure that moved, computed figures and pins that no longer hold | `ChangedWorkbook` |
 | what a person typed, remarked or accepted; a read-only session offers no tool that writes | `PeopleAndPermissions` |
 | nothing written is blocked, a gap is for review, a page that prints "to be added" is never ready | `Completeness` |

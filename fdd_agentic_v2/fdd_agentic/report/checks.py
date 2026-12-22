@@ -48,7 +48,8 @@ class Checked:
             self.refusals.append({"code": code, "message": message})
 
     def mark(self, code: str, severity: str, message: str, clause: str, colour: str = ORANGE) -> None:
-        self.marks.append({"code": code, "severity": severity, "message": message, "clause": clause, "colour": colour})
+        if not any(m["code"] == code and m["message"] == message and m["clause"] == clause for m in self.marks):      # a ref printed twice in a sentence is marked once
+            self.marks.append({"code": code, "severity": severity, "message": message, "clause": clause, "colour": colour})
 
 
 def sentence_spans(text: str) -> List[Tuple[int, int]]:
@@ -156,6 +157,16 @@ def _dates_beside_figures(singles: List[Tuple[int, str]], named: List[Dict[str, 
     if not all(dated):
         return "one of the figures has no date of its own next to it"
     return ""
+
+
+def sheet_of(source: Any, account: str) -> str:
+    """The sheet Python reads an account's figures from (the page's sheet for QoE and NAV); '' when it reads none for that name."""
+    name = str(account or "")
+    if name.startswith("__"):
+        bridge = (getattr(source, "bridges", None) or {}).get(name.strip("_"))
+        return str(getattr(bridge, "sheet", "") or "")
+    frame = (getattr(source, "dfs", None) or {}).get(name)
+    return str(frame.attrs.get("source_sheet_name") or name) if frame is not None else ""
 
 
 def _series(record: Dict[str, Any]) -> Optional[Tuple[Any, ...]]:
@@ -290,14 +301,27 @@ def check_paragraph(session: Any, section: Section, text: str, *, reason: Option
             if admitted and record["account"] not in admitted and not str(record["account"]).startswith("__"):
                 out.mark("ACCOUNT_NOT_TIED", "review", f"{record['account']} has no Financials line it ties to: {record['cite']} is the tab's own figure", clause_at(a))
         elif record["kind"] == "pin":
+            told = True                                                       # whether a person is already sent to this figure
             if record.get("tie") and record["tie"].get("status") == "mismatch":
                 out.mark("PIN_DOES_NOT_TIE", "review", f"{record['cite']} ({record['where']}) was pinned against {record['tie']['to']} and does not tie to it "
                                                        f"(difference {record['tie']['difference_yuan']:,.0f} yuan)", clause_at(a))
             elif record.get("unconfirmed"):
                 out.mark("FIGURE_AS_READ", "review", f"{record['cite']} is a figure the agent read from {record['where']}: its unit or period is as the agent read it, "
                                                      "not confirmed by a header or a tie", clause_at(a))
+            else:
+                told = False
             for note in record.get("notes") or []:
                 out.mark("PIN_UNIT_NOTE", "review", f"{record['cite']}: {note}", clause_at(a))
+            mapped = sheet_of(source, record.get("home") if section.kind == SUMMARY else section.key)   # a summary's figures come from the accounts' sheets
+            if not told and record.get("measure") != "text" and str(record.get("sheet")) != mapped:
+                # 2026-12-22: a cell on a sheet nobody mapped ("Office electricity", -1,260), pinned against the provision it happened to equal, was
+                # written as "the impairment charge recorded in the general ledger" with no mark: the tie had confirmed its unit and its period,
+                # and nothing asks what the cell is. An equal amount of the same period is not the same item. Python reads the amount; what a
+                # cell of a sheet it mapped to no account is, is the agent's reading, and a person is told so.
+                row = evidence.row_reads(record)
+                out.mark("FROM_ANOTHER_SHEET", "review", f"{record['cite']} is read from {record['where']}, which is not the sheet this section's figures come from: "
+                                                         "Python read the amount; that it is the item the sentence says it is, is the agent's reading"
+                                                         + (f" ({row})" if row else ""), clause_at(a))
     # -- what the model typed itself, and the dates a handle prints: periods, amounts, percentages, other numbers ----------------------
     cited = records + sources
     pool = " \n ".join(str(x) for r in cited for x in (r.get("text"), r.get("line"), r.get("label"), " ".join(r.get("rows_summed") or [])) if x)
@@ -511,6 +535,9 @@ class _UnseenEvidence:
 
     def resolve(self, home: str, account: str, ref: str, *, raw: str = "", need_seen: bool = True) -> Dict[str, Any]:
         return self._e.resolve(home, account, ref, raw=raw, need_seen=False)
+
+    def row_reads(self, record: Dict[str, Any]) -> str:
+        return self._e.row_reads(record)
 
 
 # -- the report as a whole ---------------------------------------------------------------------------------------------------

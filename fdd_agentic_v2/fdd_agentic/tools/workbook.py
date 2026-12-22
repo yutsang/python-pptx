@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
+from ..report import checks as K
 from ..errors import ToolError
 from ..runtime.registry import READ, WRITE, Tool, obj
 
@@ -200,6 +201,10 @@ def pin_evidence(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
                                                "A tie to a figure it should equal (ties_to) confirms both")
     if record.get("notes"):
         out["notes"] = record["notes"]
+    if not record.get("unconfirmed") and (record.get("tie") or {}).get("status") != "mismatch" and str(record["sheet"]) != K.sheet_of(session.source, home):
+        out["on_another_sheet"] = ("Python mapped this sheet to no account it could file these cells under" if not home else f"this is not the sheet {home}'s figures are read from") + (
+            ": what the cells are is your reading, and a sentence that prints them is marked for a person to check it. A tie shows an equal amount of the "
+            "same period, not that it is the same item (" + (session.evidence.row_reads(record) or "its row carries no label") + ")")
     out["cite_as"] = "{{%s}}" % record["ref"]
     return out
 

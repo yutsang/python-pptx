@@ -78,6 +78,11 @@ sentence, and in a sentence with figures of more than one date each date stands 
   words mean what the sentence says is read by a person.
 - **That the words around a figure describe it.** `{{AR:F15}}` prints the right amount for that ref. A sentence can still call it by
   the wrong name. The lineage beside the deck gives the line and the cell of every figure so that a reader can check.
+- **What a pinned cell is.** Python reads a pinned cell's amount, its unit and its period, and whether it equals the figure it is tied
+  to. An equal amount of the same period is not the same item. A figure pinned from a sheet Python mapped to no account is therefore
+  always marked for a person (`FROM_ANOTHER_SHEET`, with the first label of its row as the workbook writes it), whether or not it ties,
+  and a report that cites one is for review until a person has accepted the sentence. A cell pinned on the account's own tab is not
+  marked: it is on the sheet Python mapped to that account, and what the sentence calls it is words, as in the point above.
 - **Which end of a change a date is.** A date in the sentence of a change must be one of the two dates the change runs between. Whether
   the sentence names the right one as the starting point is words: a rise since 31 December 2023 written as "higher than at 30 September
   2024" (its own end date) is not caught. Stating the change beside both of its figures, each with its date, leaves nothing to misread.

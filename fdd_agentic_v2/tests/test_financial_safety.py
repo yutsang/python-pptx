@@ -294,8 +294,9 @@ class Sources(Case):
         right = self.tool(self.s, "pin_evidence", sheet="Lease schedule", cells="H10", unit="yuan", ties_to=deposits)
         self.assertEqual((right["tie"]["status"], right["value_yuan"]), ("pass", 3185000.0))
         self.assertNotIn("marked_for_review_when_cited", right)
+        self.assertIn("on_another_sheet", right)                                    # the unit is confirmed; what the cell is, is not
         self.printed(self.write("OP", "Deposits per the tenancy schedule were {{%s}}; a first reading gave {{%s}}." % (right["ref"], wrong["ref"])))
-        self.assertEqual(self.marks("OP"), ["PIN_DOES_NOT_TIE"])
+        self.assertEqual(self.marks("OP"), ["FROM_ANOTHER_SHEET", "PIN_DOES_NOT_TIE"])     # was ["PIN_DOES_NOT_TIE"] until 2026-12-22: see the test below
 
     def test_a_period_is_the_one_the_cells_own_header_or_title_states(self):
         self.refused(self.tool(self.s, "pin_evidence", sheet="Cash", cells="E5", period="2023-12-31"), "PERIOD_CONFLICT")          # a stage column
@@ -321,6 +322,45 @@ class Sources(Case):
         self.printed(self.write("Cost", "Repairs and maintenance rose by {{%s}}; a fire system upgrade of {{%s}} is in the capital budget." % (jump["ref"], budget["ref"])))
         self.assertEqual(self.marks("Cost"), ["FIGURE_AS_READ"])
         self.assertEqual(self.tool(self.s, "check_report")["status_if_exported_now"], "review_required")
+
+    def test_an_equal_amount_on_a_sheet_python_mapped_to_no_account_is_not_shown_to_be_the_same_item(self):
+        """The third review's false source: a ledger row "Office electricity" whose amounts equal the provision for bad debts, period by period,
+        written as the impairment charge. The tie is true (an equal amount of the same period); it does not say what the row is."""
+        from openpyxl import load_workbook
+        book = self.book()
+        wb = load_workbook(book)
+        ws = wb.create_sheet("Ledger")
+        ws["A1"], ws["A2"] = "General ledger extract - Harbour Ridge Logistics", "CNY'000"
+        for column, head in zip("BCD", ("FY22", "FY23", "9M24")):
+            ws[f"{column}4"] = head
+        ws["A5"] = "Office electricity"
+        receivables = self.evidence("AR")
+        provision = next(row for row in receivables["lines"] if row["line"].startswith("Provision"))
+        for column, period in zip("BCD", [p["period"] for p in receivables["periods"]]):
+            ws[f"{column}5"] = provision["values"][period]["value"]              # the evidence shows the databook's own unit, as the ledger states it
+        wb.save(book)
+        s = self.session(book)
+        self.tool(s, "get_account_evidence", account="AR")
+        latest = receivables["periods"][-1]["period"]
+        ref = "AR:" + provision["values"][latest]["ref"]
+        pin = self.tool(s, "pin_evidence", sheet="Ledger", cells="D5", period=latest, ties_to=ref, account="AR", label="impairment charge")
+        self.assertEqual((pin["tie"]["status"], pin["period"]), ("pass", latest))
+        self.assertIn("'Office electricity'", pin["on_another_sheet"])             # the agent is told what the row is labelled before it writes
+        text = "The provision of {{%s}} is the impairment charge recorded in the general ledger ({{%s}})." % (provision["values"][latest]["ref"], pin["ref"])
+        self.refused(self.tool(s, "write_section", section="AR", paragraphs=[{"text": text, "reason": {"status": "databook", "sources": [pin["ref"]]}}]),
+                     "NOT_A_REASON_SOURCE", inside=True)                           # a figure is never the databook's reason
+        self.printed(self.tool(s, "write_section", section="AR", paragraphs=[{"text": text}]))
+        marks = s.report.sections["AR"].paragraphs[0].marks
+        self.assertEqual([(m["code"], m["severity"]) for m in marks], [("FROM_ANOTHER_SHEET", "review")])
+        self.assertIn("Ledger!D5", marks[0]["message"])
+        self.assertIn("the first label of its row reads 'Office electricity'", marks[0]["message"])
+        self.assertEqual(self.tool(s, "check_report")["status_if_exported_now"], "review_required")
+        # the same account's own tab, and a figure already sent to a person, are not marked a second time
+        gross = A.line_at(receivables, "Third-party receivables")["ref"]
+        table = self.tool(s, "pin_evidence", sheet="AR", cells="O14:O18", total=True, ties_to=gross)
+        self.printed(self.tool(s, "write_section", section="AR", paragraphs=[{"text": "Third-party receivables of {{%s}} are listed by tenant ({{%s}})." % (gross, table["ref"])}]))
+        self.assertEqual(s.report.sections["AR"].paragraphs[0].marks, [])
+        self.assertNotIn("on_another_sheet", table)
 
     def test_cells_inside_a_table_that_ties_share_its_unit_and_period(self):
         receivables = self.evidence("AR")
@@ -481,10 +521,18 @@ class Completeness(OfflineCase):
         deck = Presentation(template)
         deck.core_properties.keywords = ""                                         # a template of the house's own, not the stand-in
         deck.save(template)
+        # until 2026-12-22 this run was ready as the agent left it. The agent cites the lease schedule's total, a figure of a sheet Python mapped to
+        # no account, against the deposits it equals: what that figure is, is the agent's reading, so a person reads the sentence first.
+        first = product.export_report(s, str(self.tmp / "first.pptx"), template=template)
+        self.assertEqual([(f["code"], f["severity"], f["account"]) for f in first["delivery"]["findings"] if f["severity"] != "info"],
+                         [("FROM_ANOTHER_SHEET", "review", "OP")])
+        self.assertEqual(first["status"], "review_required")
+        cited = next(p for p in s.report.sections["OP"].paragraphs if p.marks)
+        product.accept_mark(s, "OP", cited.id, "FROM_ANOTHER_SHEET", by="reviewer", note="the lease schedule's total is the tenants' deposits")
         delivery = product.export_report(s, str(self.tmp / "final.pptx"), template=template)
         self.assertEqual([(f["code"], f["severity"], f["account"]) for f in delivery["delivery"]["findings"]],
-                         [("REASON_INFERRED", "info", "__QoE__"), ("REASON_INFERRED", "info", "__NAV__")])   # recorded, and nothing for a person to do
-        self.assertEqual(delivery["status"], "ready")
+                         [("ACCEPTED_BY_PERSON", "info", "OP"), ("REASON_INFERRED", "info", "__QoE__"), ("REASON_INFERRED", "info", "__NAV__")])
+        self.assertEqual(delivery["status"], "ready")                              # recorded, and nothing left for a person to do
         self.assertEqual(os.path.basename(delivery["deck"]), "final.pptx")
         marked = [c for c in run_colours(delivery["deck"]) if c["rgb"] in (RED, ORANGE, BLUE)]
         self.assertEqual([(c["slide"], c["rgb"]) for c in marked], [(4, BLUE), (5, BLUE)])           # the two readings, printed as readings on their pages
@@ -496,7 +544,8 @@ class Completeness(OfflineCase):
         self.assertEqual(self.run_agent(s, Script(A.unmatched_tabs, then=DemoAnalyst()))["status"], "submitted")
         delivery = product.export_report(s, str(self.tmp / "demo.pptx"))
         self.assertEqual(delivery["status"], "review_required")
-        self.assertEqual(self.codes(delivery["delivery"]["findings"]), ["BRIDGE_ITEM_WITHOUT_REASON", "OFFLINE_DEMO_MODEL", "STAND_IN_TEMPLATE"])
+        self.assertEqual(self.codes(delivery["delivery"]["findings"]),              # FROM_ANOTHER_SHEET since 2026-12-22: the lease schedule's total
+                         ["BRIDGE_ITEM_WITHOUT_REASON", "FROM_ANOTHER_SHEET", "OFFLINE_DEMO_MODEL", "STAND_IN_TEMPLATE"])
 
     def test_a_page_that_prints_to_be_added_is_never_ready(self):
         s = self.session(self.book(equity_tabs=True))

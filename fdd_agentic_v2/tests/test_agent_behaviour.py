@@ -85,7 +85,10 @@ class B2NewTableShape(OfflineCase):
         self.assertEqual(pin["value_yuan"], answers(0)["tenant_deposits_yuan"])
         payables = session.report.sections["OP"].paragraphs[0]
         self.assertIn("agreed to the lease schedule (CNY3.19 million)", payables.rendered)
-        self.assertEqual([m["code"] for m in payables.marks if m["severity"] != "info"], [])
+        # was [] until 2026-12-22. The schedule's total is on a sheet Python mapped to no account: the tie shows it equals the line, and what it is
+        # stays the agent's reading, which a person is told (tests.test_financial_safety.Sources: the unrelated cell of the same amount).
+        self.assertEqual([m["code"] for m in payables.marks if m["severity"] != "info"], ["FROM_ANOTHER_SHEET"])
+        self.assertIn("'Total'", payables.marks[-1]["message"])
 
     def test_a_mapping_that_does_not_tie_is_taken_back(self):
         session = self.session()
