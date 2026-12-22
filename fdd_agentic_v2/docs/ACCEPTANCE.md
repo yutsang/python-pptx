@@ -124,6 +124,27 @@ break is known only to real PowerPoint.
 Not shown by the gate: the page beside the first product's at the same window size (the harness reads the page's elements, it draws
 nothing); the company's template on the company's machine; real PowerPoint. These are in `docs/LIMITS.md`.
 
+## When A to D are closed
+
+The owner asked for conditions that end the free part, so that it does not turn into one review round after another. A to D are closed
+for a commit when all of these hold on it. Each is a command, not a reading of the code:
+
+1. `python run_gate.py` ends with `provider requests sent: 0` and `GATE PASSED`, and no test is skipped.
+2. The package `python make_package.py` writes, unpacked in a folder outside the repository with an environment built from
+   `requirements.txt` alone, passes `python fdd_agent.py check`, writes the offline demo deck with its two sidecars, and passes the gate
+   there (part A, by hand).
+3. Nothing of the first product differs from the base revision but `ad-hoc/workbench/main_hashes.txt`, and
+   `ad-hoc/workbench/test_stale_files.py` passes.
+4. The wrong sentences, the wrong sources and the wrong pages found so far are fixed tests (`tests.test_financial_safety`:
+   `BesideItsFigure`, `NamedByTheDatabook`, `Sources`, `HardNumbers`, `Reasons`, `Completeness`; `tests.test_ui_and_deck`: `Deck`), and
+   what they do not hold is a sentence of `docs/LIMITS.md`, not an open question.
+
+After that, a check is added or changed only for a failure seen in a report: the sentence or the page that was wrong, a fixed test of
+it, and what the change costs in right sentences refused. A case found by reading the code alone is written into `docs/LIMITS.md` and
+waits for E or F to show whether it happens. E counts the refusals by code (`review` prints them): a rule a real model runs into again
+and again is a cost to weigh against what the rule holds, and the three refusals added in the acceptance of 2026-12-22
+(`NAME_NOT_PRINTED`, `CHANGE_WITHOUT_ITS_BASE`, `DATE_NOT_BESIDE_ITS_FIGURE`) are the first to look at.
+
 ## E. Three known situations on a real model
 
 **Needs a go-ahead. Nothing here has been run.**
