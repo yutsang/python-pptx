@@ -161,7 +161,7 @@ def deck_names(session: Any) -> Dict[str, Dict[str, Any]]:
     cached = getattr(session, "_deck_names", None)
     if cached and cached[0] == stamp:
         return cached[1]
-    from ..pptx import build_pptx_structured_payloads
+    from ..pptx import build_pptx_structured_payloads, translate_category_to_chinese
     names: Dict[str, Dict[str, str]] = {}
     try:
         accounts = {key: {"final": "-"} for key, section in session.report.sections.items() if section.kind == ACCOUNT}
@@ -170,8 +170,10 @@ def deck_names(session: Any) -> Dict[str, Dict[str, Any]]:
         for items in payloads.values():
             for item in items:
                 heading = item.get("display_name_zh") if session.evidence.chinese else item.get("display_name")
+                group = str(item.get("category") or "")
                 names[str(item.get("account_name"))] = {"heading": str(heading or item.get("display_name") or item.get("account_name") or ""),
-                                                         "group": str(item.get("category") or ""), "table_rows": _table_rows(item)}
+                                                         "group": str(translate_category_to_chinese(group) or group) if session.evidence.chinese else group,
+                                                         "table_rows": _table_rows(item)}
     except Exception:                                                        # noqa: BLE001 -- a name that cannot be worked out is simply not told
         names = {}
     session._deck_names = (stamp, names)
@@ -203,7 +205,11 @@ def _render(session: Any, output_path: str, template: str, decision: DeliveryDec
     export_pptx_from_structured_data_combined(
         template, payloads.get("BS") or [], payloads.get("IS") or [], output_path, project_name=project, language=language,
         temp_path=source.workbook_path, selected_sheet=None if source.financials_from else source.financials_sheet,
-        is_chinese_databook=str(source.language or "").lower().startswith(("chi", "chn")), bs_is_results=source.bs_is_results,
+        # The renderer's flag of this name is the report's language, not the workbook's: it chooses the heading before each account's commentary,
+        # the group lines, the page titles, the continuation mark and the font metrics the text is measured with. Given the language the workbook
+        # was detected as (until acceptance D), a Chinese report of an English-labelled databook kept English headings and measured Chinese text
+        # with Latin widths, and an English report of a Chinese databook was headed and titled in Chinese.
+        is_chinese_databook=session.evidence.chinese, bs_is_results=source.bs_is_results,
         skip_summary_ai=True, pre_generated_summaries=summaries(session) or {"BS": "", "IS": ""}, mappings=source.mappings,
         financials_from=source.financials_from, delivery=decision)
     pages: List[Dict[str, Any]] = []

@@ -16,6 +16,7 @@ from tests import analysts as A
 from tests.support import BLUE, ORANGE, RED, ROOT, OfflineCase, deck_tables, deck_text, run_colours
 
 from fdd_agentic import offline, product
+from fdd_agentic.report.render import deck_names
 from fdd_agentic.runtime.budget import Budget
 from fdd_agentic.runtime.scripted import DemoAnalyst
 
@@ -369,6 +370,37 @@ class Deck(OfflineCase):
         self.assertRegex(cash, r"449\.0?万元")
         self.assertEqual([p["code"] for p in out["layout"]["problems"] if p["code"].startswith("LAYOUT_")], [])
         self.assertEqual(out["status"], "review_required")
+        # The names. The databook's labels are English; the report is Chinese, and so is what the page prints before each account's commentary
+        # and between the groups. Until acceptance D the renderer was given the language the workbook was detected as: this line began
+        # "■ Cash at bank - " under "Current assets", while the agent had been told the heading was 货币资金.
+        self.assertTrue(cash.startswith("■ 货币资金 - "), cash[:40])
+        self.assertIn("流动资产", text[0])
+        self.assertNotIn("Current assets", text[0])
+        told = deck_names(s)
+        self.assertEqual((told["Cash"]["heading"], told["Cash"]["group"]), ("货币资金", "流动资产"))
+        self.assertEqual({key for key, names in told.items() if names["heading"] not in " ".join(text[0] + text[1])}, set())   # every heading it was told is on its page
+
+    def test_the_deck_is_headed_in_the_reports_language_whatever_language_the_databook_is_in(self):
+        """An English report of a databook detected as Chinese (the usual databook of this practice): the page titles, the headings before the
+        commentary, the group lines and the continuation mark are the report's. The flag that chooses them is named for the databook in the
+        renderer; the first product gives it the report's language at both its exports, and so does this one."""
+        s = self.session(entity="Harbour Ridge Logistics")
+        s.source.language = "Chi"                                              # as the reader detects a databook with Chinese labels
+        analyst = A.Verbose()
+        analyst.times = 8                                                      # long enough to run on to a continuation page
+        self.assertEqual(self.run_agent(s, analyst)["status"], "submitted")
+        out = product.export_report(s, str(self.tmp / "en-of-zh.pptx"))
+        text = deck_text(out["deck"])
+        self.assertEqual(text[0][0], "Financial Overview - Balance Sheet (Harbour Ridge Logistics)")
+        self.assertTrue(any(line.startswith("■ Cash at bank - The balance stood at") for line in text[0]), text[0][:6])
+        self.assertIn("Current assets", text[0])
+        everything = "\n".join(line for page in text for line in page)
+        self.assertIn("(cont'd)", everything)
+        for chinese in ("货币资金", "流动资产", "财务概览", "(续)", "（续）"):
+            self.assertNotIn(chinese, everything)
+        told = deck_names(s)
+        self.assertEqual((told["Cash"]["heading"], told["Cash"]["group"]), ("Cash at bank", "Current assets"))
+        self.assertEqual([p["code"] for p in out["layout"]["problems"] if p["code"].startswith("LAYOUT_")], [])
 
 
 def product_template(session) -> str:
