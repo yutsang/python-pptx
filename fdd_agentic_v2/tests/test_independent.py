@@ -345,6 +345,7 @@ class InACleanFolder(unittest.TestCase):
         self.assertIn("check passed", done.stdout)
         self.assertIn("is not loaded: this product runs on its own", done.stdout)
         self.assertIn(f"product folder {self.home}", done.stdout)
+        self.assertRegex(done.stdout, r"page settings  .*config\.toml  \(found\)")
         probe = self.drivers / "probe.py"
         probe.write_text(
             "import json, os, sys\n"

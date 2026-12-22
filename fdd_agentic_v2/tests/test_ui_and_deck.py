@@ -388,6 +388,13 @@ class WhileItRuns(PageCase):
         self.assertNotIn("stop_run", self.keys(at))
         self.assertEqual(at.session_state["deck"]["status"], "review_required")
 
+    def test_the_settings_of_the_page_keep_streamlit_from_holding_it_up(self):
+        """As Streamlit comes, the page of the first run after a start stayed on the form until the whole workbook was read (7 s on a real one here):
+        its server registers every module the reading has loaded with a file watcher, on the thread that sends the page. That is seen in a browser
+        only; what is held here is that the settings the page ships with turn it off."""
+        settings = (ROOT / ".streamlit" / "config.toml").read_text(encoding="utf-8")
+        self.assertRegex(settings, r'(?ms)^\[server\]$[^\[]*^fileWatcherType = "none"$')
+
     def test_the_page_names_the_model_that_is_at_work_whatever_is_chosen_since(self):
         """A page that is refreshed has the default model in its list again, and a person can choose another for the next run: neither is the
         one at work."""

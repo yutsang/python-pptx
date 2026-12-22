@@ -152,6 +152,8 @@ def cmd_check(args: argparse.Namespace) -> int:
     template = paths.template_path()
     _say(f"template       {template}  ({'found' if template.exists() else 'not there: decks are drawn on the plain stand-in and say so'})")
     _say(f"data           {paths.data_dir()}  (sessions, output, uploads, logs)")
+    settings = paths.home() / ".streamlit" / "config.toml"
+    _say(f"page settings  {settings}  ({'found' if settings.exists() else 'not there: the page has other colours, and stands still while its first workbook is read'})")
     _say(f"offline switch {'ON (FDD_AGENTIC_OFFLINE=1: no provider can be called)' if offline.offline() else 'off'}")
     _say("check passed" if not problems else f"check found {problems} problem(s)")
     return 0 if not problems else 1

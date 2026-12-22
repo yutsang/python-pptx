@@ -195,7 +195,7 @@ a14e746329b3c5cd  fdd_agentic_v2/fdd_agentic/ai/client.py
 213c77f220f5a098  fdd_agentic_v2/fdd_agentic/ai/figures.py
 31392a6885120b45  fdd_agentic_v2/fdd_agentic/ai/response_cache.py
 2cc9dff99b08680c  fdd_agentic_v2/fdd_agentic/ai/validator.py
-73b7e7ff3a153d8e  fdd_agentic_v2/fdd_agentic/cli.py
+62fd171ac733d5d4  fdd_agentic_v2/fdd_agentic/cli.py
 ee9e5e9e2b8418e0  fdd_agentic_v2/fdd_agentic/console_guard.py
 42d18e0600650461  fdd_agentic_v2/fdd_agentic/delivery.py
 e3b0c44298fc1c14  fdd_agentic_v2/fdd_agentic/demo/__init__.py
@@ -295,9 +295,9 @@ e3b0c44298fc1c14  fdd_agentic_v2/tests/__init__.py
 00c7bd0612967e2d  fdd_agentic_v2/tests/support.py
 5e1cd5a2730b4ae6  fdd_agentic_v2/tests/test_agent_behaviour.py
 1043db69e1b2ce11  fdd_agentic_v2/tests/test_financial_safety.py
-55e8263e7b2ddac9  fdd_agentic_v2/tests/test_independent.py
+4bb7ab89df4f5745  fdd_agentic_v2/tests/test_independent.py
 2b07180f1b7e8dfb  fdd_agentic_v2/tests/test_runtime.py
-4a2f087c2ceda112  fdd_agentic_v2/tests/test_ui_and_deck.py
+645d73ac03b7a132  fdd_agentic_v2/tests/test_ui_and_deck.py
 3b0a069a929890da  fdd_app.py
 5768771098a63e93  fdd_utils/__init__.py
 0b8891bce3cd7fc9  fdd_utils/agent/__init__.py

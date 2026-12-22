@@ -6,6 +6,11 @@ toolbarMode = "viewer"
 [browser]
 gatherUsageStats = false
 
+[server]
+# Watching the source files is for whoever changes them. The server registers every module a run has loaded, on the thread that also sends the
+# page, and in the first run after a start the page stood on the form until the whole workbook was read. New code needs a restart of the page.
+fileWatcherType = "none"
+
 [theme]
 # the names after the first are for Chinese: left to the browser, a Windows machine may draw it in SimSun
 font = "'Source Sans', 'PingFang SC', 'Microsoft YaHei', sans-serif"

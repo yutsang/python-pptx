@@ -137,7 +137,7 @@ fdd_agentic/                    the package
   ui/                           the page
   playbooks/                    guidance the agent reads when it wants to
 config.example.yml              the settings, with no key
-.streamlit/config.toml          the page's colours and font
+.streamlit/config.toml          the page's colours and font, and the server's settings
 templates/README.md             where the company template goes
 tests/  run_gate.py             the offline gate
 make_package.py                 the deployable zip
@@ -172,7 +172,8 @@ Writes `dist/fdd-agent-<version>-<code>.zip` and prints its sha256. What goes in
 `requirements.txt`, `config.example.yml`); a `config.yml`, a template, a workbook, a deck, a session or a string shaped like a key among the
 chosen files stops the build. On the other machine: unpack it, install, add the two private files, `python fdd_agent.py check`.
 
-To update a machine, replace the code and keep `config.yml`, `templates/template.pptx` and `data/`.
+To update a machine, replace the code, keep `config.yml`, `templates/template.pptx` and `data/`, and start the page again: it does not
+notice by itself that its code has changed.
 
 ## Verified on
 

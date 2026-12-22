@@ -241,6 +241,12 @@ that fails, the review steps, a report in Chinese. What only that showed:
   are keyed by the loop's own constants now, and a test asks for words for every one (`TheRecordOfARun`).
 - **The record's height did nothing**: a container of fixed height sits in a wrapper that holds the height too.
 
+- **The form stood still while the first workbook was read**, with the page started as it ships. Streamlit's server registers every module a
+  run has loaded with its file watcher, on the thread that also sends the page; in the first run after a start that kept the page on the
+  form, its button as if nobody had pressed it, for the 7 seconds a real databook took to be read. The earlier looks at the page had the
+  watcher switched off and did not show it. It is off in `.streamlit/config.toml` now: the progress is there at once and nothing on the
+  page waits longer than about a second. `check` says whether that file is in place.
+
 Read again before the commit, the page named the model chosen in the list as the one at work: after a refresh that was the default one. The
 run keeps the name it was started with (`WhileItRuns.test_the_page_names_the_model_that_is_at_work_...`).
 
@@ -250,7 +256,7 @@ The owner: it wastes time. Measured by test, 68 of the 82 seconds of the longest
 databook of the same options is now built once and read once in a gate, and each test gets a copy of its own (`tests/support.py`); a test
 holds that a copy is as good as a reading and that one test's changes reach no other (`Reading`). The processes take tests from one list,
 where before each had a module and all waited for the longest. 107 s became 25 to 35 s on the development Mac, with no test taken out and
-22 more in it (179).
+23 more in it (180).
 
 ### Where the second scope review stands
 
