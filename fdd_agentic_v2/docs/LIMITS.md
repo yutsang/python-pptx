@@ -69,13 +69,22 @@ product misreads, and the agent sees the misreading as its evidence.
 ## What Python does not check
 
 Python holds every figure: a number in a paragraph is a fact, a computed figure or a pinned cell, printed by Python, in the period and
-the direction the evidence has. Two things it cannot hold.
+the direction the evidence has. It also holds where things stand: a date, a typed amount and a change belong to the figures of their own
+sentence, and in a sentence with figures of more than one date each date stands next to its own figure
+(`tests.test_financial_safety.BesideItsFigure`). It never reads the words between them. What that leaves:
 
 - **That a cited text supports the cause stated.** A paragraph that gives a cause says where it is from (`databook`, with the note or
   the pinned text; `inference`, printed as one). Python checks that the source exists and is words from the workbook. Whether those
   words mean what the sentence says is read by a person.
 - **That the words around a figure describe it.** `{{AR:F15}}` prints the right amount for that ref. A sentence can still call it by
   the wrong name. The lineage beside the deck gives the line and the cell of every figure so that a reader can check.
+- **Which end of a change a date is.** A date in the sentence of a change must be one of the two dates the change runs between. Whether
+  the sentence names the right one as the starting point is words: a rise since 31 December 2023 written as "higher than at 30 September
+  2024" (its own end date) is not caught. Stating the change beside both of its figures, each with its date, leaves nothing to misread.
+- **A sentence that prints one date for two figures of different dates** is refused although it may be right ("X as at D, against Y a
+  year earlier"): Python cannot tell it from the same sentence with X and Y exchanged. The refusal says how to write it (each figure with
+  its own date, or no date).
+- **A statement with no figure in it.** "The balance was collected in full" prints no handle and no amount, so nothing holds it.
 
 ## Known behaviour
 

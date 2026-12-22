@@ -31,6 +31,29 @@ def _identity(*parts: Any) -> str:
     return hashlib.sha256(json.dumps(parts, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:12]
 
 
+_FY = re.compile(r"(?<![A-Za-z0-9])FY\s*(\d{4}|\d{2})(?![A-Za-z0-9])", re.I)
+_MONTHS_TO = re.compile(r"(?<![A-Za-z0-9])(\d{1,2})M(\d{4}|\d{2})(?![A-Za-z0-9])")
+_ISO_DATE = re.compile(r"(?<!\d)(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})(?!\d)")
+
+
+def short_period_forms(text: str) -> List[Tuple[int, int, Tuple[int, ...]]]:
+    """(start, end, period) of the short forms a databook's headers use: FY25, 9M24, 2024-09-30. One reader for the header of a pinned cell
+    and for a sentence of the report, so that a form Python takes as a period in the workbook is not passed over as no period in the text
+    beside a figure ("FY23 costs were ..." beside the figure of another year was written with nothing said)."""
+    text = str(text or "")
+    found: List[Tuple[int, int, Tuple[int, ...]]] = []
+    for m in _FY.finditer(text):
+        year = int(m.group(1))
+        found.append((m.start(), m.end(), (year if year > 99 else 2000 + year,)))
+    for m in _MONTHS_TO.finditer(text):
+        year = int(m.group(2))
+        if 1 <= int(m.group(1)) <= 12:
+            found.append((m.start(), m.end(), (year if year > 99 else 2000 + year, int(m.group(1)))))
+    for m in _ISO_DATE.finditer(text):
+        found.append((m.start(), m.end(), (int(m.group(1)), int(m.group(2)), int(m.group(3)))))
+    return found
+
+
 def _tolerance(target: float, scale: float) -> float:
     """How far two figures may sit apart and still be the same: half a unit of the cell's scale, or half a percent of the figure."""
     return max(0.5 * float(scale or 1.0), 0.005 * abs(float(target)))
@@ -413,15 +436,7 @@ class Evidence:
         keys: List[Tuple[int, ...]] = []
         for m in figures.period_mentions(text):
             keys.append((m["year"], m["month"], m["day"]) if m["kind"] == "date" else (m["year"], m["month"]) if m["kind"] == "month" else (m["year"],))
-        for m in re.finditer(r"(?<![A-Za-z0-9])FY\s*(\d{4}|\d{2})(?![A-Za-z0-9])", text, re.I):
-            year = int(m.group(1))
-            keys.append((year if year > 99 else 2000 + year,))
-        for m in re.finditer(r"(?<![A-Za-z0-9])(\d{1,2})M(\d{4}|\d{2})(?![A-Za-z0-9])", text):
-            year = int(m.group(2))
-            if 1 <= int(m.group(1)) <= 12:
-                keys.append((year if year > 99 else 2000 + year, int(m.group(1))))
-        for m in re.finditer(r"(?<!\d)(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})(?!\d)", text):
-            keys.append((int(m.group(1)), int(m.group(2)), int(m.group(3))))
+        keys += [key for _start, _end, key in short_period_forms(text)]
         return list(dict.fromkeys(keys))
 
     @staticmethod
