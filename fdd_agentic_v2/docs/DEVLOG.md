@@ -61,9 +61,16 @@ found, and what was changed for it:
 | Change | What a deck showed before | Tests |
 |---|---|---|
 | the renderer is given the report's language (`report/render.py`), and the group the agent is told is in it too | a Chinese report of an English-labelled databook kept English headings and group lines ("■ Cash at bank - 余额于…" under "Current assets") while the agent had been told the heading was 货币资金, its Chinese text was measured with Latin widths, and the trial deck took a continuation heading for an account starting there; an English report of a databook detected as Chinese was titled and headed in Chinese | `Deck.test_a_report_in_chinese_prints_the_house_amounts_and_the_chinese_names` (now holds the names), `Deck.test_the_deck_is_headed_in_the_reports_language_whatever_language_the_databook_is_in` |
+| a paragraph pulled back across a cut between two slots gets back the white space the cut took (`pptx/gen_packing.py::_cut_between`) | "...31 December 2023.The balance stood...": one space short of the paragraph Python had checked, in English decks whose accounts run over slots | `Deck.test_a_paragraph_that_runs_over_slots_is_on_the_slides_as_it_was_checked` |
 
 The language was a wiring error of this product: the renderer's flag is named `is_chinese_databook`, and the first product gives it the
 report's language at both its exports.
+
+The lost space is in the packing code as it was copied, and the first product's copy has the same line
+(`fdd_utils/pptx/gen_packing.py`, the bare join in `_extend_continuation_in_place`); it was changed here only. The join now counts the
+white space in its offsets, so the pass also says "nothing moved" when only that space was taken: without that it asked for ever. The
+same reports at seven lengths in both languages were exported with the packing as it was and as it is: the same pages, the same lines,
+the same delivery, and the only differences are the spaces that had been lost (English, at four of the lengths).
 
 ## Decisions
 
