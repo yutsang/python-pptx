@@ -56,8 +56,9 @@ The product holds no price list. `python fdd_agent.py review SESSION --price IN 
   the measured header (`2022-12-31`, `2022年12月31日`). Drawn with LibreOffice in the acceptance of 2026-12-22, the header broke in two,
   the table grew by a line and its source line touched the table. LibreOffice is not PowerPoint, so this is a question and not a finding.
 - **How the page looks.** Looked at in Chrome on the development Mac, on Streamlit 1.68 in light and dark and on 1.50 in light, at
-  1280x720, 1536x864 and 1920x1040, with the scripted analyst at work. Not looked at in the company's browser. Streamlit before 1.51 does
-  not know the two palettes of `.streamlit/config.toml` and uses its own around this product's.
+  1280x720, 1536x864 and 1920x1040, with the scripted analyst at work. The question whose the tables are was looked at on 1.68, in both
+  themes. Not looked at in the company's browser. Streamlit before 1.51 does not know the two palettes of `.streamlit/config.toml` and
+  uses its own around this product's.
 - **Stop waits for the call in flight.** With a model that takes a minute to answer, the run ends when that answer has come.
 
 ### Real databooks
@@ -65,9 +66,10 @@ The product holds no price list. `python fdd_agent.py review SESSION --price IN 
 Four real databooks were read and written up by the stand-in on this machine, each to a deck. None of them has a QoE or NAV tab the
 reader locates, so the bridge pages have run on the synthetic databook only.
 
-`dev/sweep_books.py FOLDER` runs every tool that reads over every visible sheet of the databooks in a folder. On the five here no tool
-broke (2026-12-22), with the company named, with a name the workbook does not use, and with none. It says nothing about a shape none of
-them has.
+`dev/sweep_books.py FOLDER` runs every tool that reads over every visible sheet of the databooks in a folder, once for each answer to whose
+the tables are, and looks through what came back for texts and figures that stand only in cells left out of that reading. On the five here
+(2026-12-22) no tool broke, and of the 312 texts and figures left out of the databook of three companies none was handed over. It says
+nothing about a shape none of them has.
 
 One of the four showed a fault that came over with the renderer: an account with 29 non-zero component facts was left out of the deck by
 the renderer's own test of "no period carries a balance". That test no longer decides for an account the agent wrote
@@ -105,37 +107,59 @@ sheet map, the search, the label beside a figure, the notes, the supporting tabl
 
 ### Whose a table is
 
-- **The companies of a workbook are the names its schedules are titled with.** Read as a title: "subject - NAME" or "NAME - subject", the
-  dash (a hyphen or an en dash) with a space on each side, over the figures of a table and alone on its row but for a unit or a date. A
-  name that stands over tables of two subjects or more is known from then on, and is read where it stands alone or as one part of three.
-  A title with the name in brackets, after a colon or an em dash, or after a dash with no spaces is not read: such a sheet tells nothing
-  apart.
-- **One table can hold several companies**, told apart by a column or a row of headers that names them. That counts when the header says
-  they are companies, or when every one of them is a name the workbook titles tables with. A table that lists only other companies, under
-  no title, is not known as theirs.
-- **Which company the report is on is settled once, before anything is read**: the name the person gives, when the workbook uses it, in
-  either of its languages, with its legal form or without; else the one name on the Financials sheet; else the name whose tables come to
-  the figures of the Financials; else the name on more than half of the titled tables. When none of these settles it the page asks.
-- **Where no more than half of the schedules carry a name, the titles do not tell companies apart.** Nothing is left out, and the delivery is
-  for review and lists the names found (`COMPANY_NOT_SETTLED`).
+- **The names of a workbook are the ones its schedules are titled with.** Read as a title: "subject - NAME" or "NAME - subject", the
+  dash (a hyphen or an en dash) with a space on each side, over the figures of a table and alone on its row but for a unit, a date or a
+  link that has its column to itself. A name that stands over tables of two subjects or more is known from then on, and is read where it
+  stands alone or as one part of three. A title with the name in brackets, after a colon or an em dash, or after a dash with no spaces is
+  not read: such a sheet tells nothing apart, and is read as this report's.
+- **A person says which of these names are the report's.** Python settles it alone in three cases: the tables name nobody; the name typed
+  is written on them, in either of its languages, with its legal form or without; or the name typed is a part of one of them, or only one
+  is found, and that one is on more than half of the schedules or on the Financials. Otherwise the page asks before anything is read
+  (`--own NAME` on the command line, once for each name), and says which name the Financials or the number of tables point to. Nothing is
+  chosen for the person.
+- **What stands after the dash is taken for a name** unless it is an account, a statement, a date or a period, "by ..." or words in small
+  letters. A bank, a phase or an ageing is asked about like a company, and its table is left out unless the person chooses it. When a name
+  that was not chosen stands on tables that come to the report's own Financials, the delivery is for review and says which
+  (`LEFT_OUT_HOLDS_ITS_FIGURES`). It is not taken back by itself, because an equal total does not say whose a table is.
+- **A second name in the headings of the company's own tables** (its group's, or "Alder Group - Databook" on every tab) is asked about too.
+  Not chosen, those tables are left out, and a run with no schedule left to read stops and says so.
 - **The other companies' cells are not read, found or pinned.** A read says whose they are.
-- **What stands after the dash is taken for a company** unless it is an account, a statement, a date or a period, "by ..." or words in
-  small letters. In a workbook whose tables carry the company's name, a table titled with a heading ("Accounts receivable - Breakdown"), a
-  phase, a bank or a counterparty is therefore left out. When its totals are figures of the report's own Financials, the page says so
-  before the run and the delivery is for review (`LEFT_OUT_HOLDS_ITS_FIGURES`): write that title without the dash and read the workbook
-  again. It is not taken back by itself, because an equal total does not say whose a table is.
-- **A company's name misspelt**, or written in a second language the workbook nowhere puts beside the first, reads as another company.
+- **One table can hold several companies**, told apart by a column or a row of headers that names them. That counts when the header says
+  they are companies ("Company", "公司名称"), or when every one of them is a name the workbook titles tables with. A table of companies
+  that no title of the workbook uses and no person names is read: nothing in the workbook says that they are not the report's.
+- **A sister company as a counterparty is still a sister company.** In a table of this company's customers the row of a company whose tables
+  the workbook also holds is left out with them.
+- **A company's name misspelt**, or written in a second language the workbook nowhere puts beside the first, is a second name in the
+  question: choose both.
 - **A table headed by a sister company's bare name is hers**, also when it lists this company's balance with her.
 - **The first table of a tab is the account's.** A small table without a title that stands over it is read in its place.
-- **A company named on the Financials sheet and in no schedule's title** is not one of the workbook's companies.
+- **One name on the Financials sheet alone is not asked about**: it is as often the project's. Two or more are, when one of them titles a
+  schedule too or no schedule is titled.
+- **The Financials of another workbook go by the same rules**: whose statements they are, and which of their rows are hidden. A Financials
+  sheet, in this workbook or another, that not one schedule comes to in any period stops the reading: it is another company's, or another
+  version.
 
-### Comments and formulas
+### When the workbook reads differently
 
+- **The conversation belongs to one reading.** A file saved again, a row hidden since, another answer to whose the tables are, or an update
+  of the product makes it another reading: the agent begins a new conversation, and what it wrote that nothing vouches for (an open item,
+  a reason to leave a section, a label, a paragraph whose refs no longer hold) is kept out of its sight and stays in the report for a
+  person.
+- **A sentence that repeats a text hidden since in the agent's own words, and cites figures that still hold, stays.** Python does not know
+  where the words came from. After hiding a remark, read the paragraphs of its account.
+
+### Comments, pictures and formulas
+
+- **A picture or a chart on a sheet is not read, and no tool says that one is there.** A figure or a remark that stands only in a picture
+  has to be typed into a cell.
 - **A cell's comment (the yellow note of Excel) is not read.** A remark that is to count is written in an ordinary visible cell: right
   of the figures on the account's tab it becomes a note of the account, elsewhere it is found by search and can be pinned.
 - **Formulas are shown, not followed.** `read_cells` with `formulas: true` prints a cell's formula; the agent reads where it points.
   Search does not look inside formulas. A workbook saved by a program that does not calculate has formulas with no stored value: those
   cells are named, and they hold no amount.
+- **In a table beside a schedule a whole number of four digits is taken for a year.** A table in whole thousands (1500, 4720) loses those
+  rows as facts, and all of its rows when the first is one of them. The cells can still be read and pinned. That reading is the first
+  product's; on the five databooks here it costs nothing.
 
 ## What Python does not check
 

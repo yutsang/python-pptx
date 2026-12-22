@@ -18,6 +18,7 @@ from tests import analysts as A
 from tests.support import BLUE, ORANGE, RED, ROOT, OfflineCase, Script, call, deck_tables, deck_text, run_colours, say
 
 from fdd_agentic import offline, product
+from fdd_agentic.demo.databook import ENTITY, OTHER_ENTITY
 from fdd_agentic.report.render import deck_names
 from fdd_agentic.runtime.budget import Budget
 from fdd_agentic.runtime.scripted import DemoAnalyst
@@ -268,17 +269,11 @@ class Page(PageCase):
     def test_the_entity_is_filled_in_from_the_workbook_or_from_the_files_name(self):
         """2026-12-22, the owner on the first run: the entity name was no longer found by itself. With one entity in the workbook the box was
         filled; with none, or with several, it was left empty, and the name the first product read off the file was not offered."""
-        from fdd_agentic.demo.databook import ENTITY, OTHER_ENTITY
         at = self.uploaded(self.page(), self.book())                                            # one entity in the workbook
-        self.assertEqual(self.entity_box(at), ENTITY)
-        two = self.book("two.xlsx", edits={("AP", "B2"): f"Accounts payable - {OTHER_ENTITY}"})  # one tab titled for a second entity
-        at = self.uploaded(self.page(), two, "Project Alder_databook_final.xlsx")
-        options = list(next(s for s in at.selectbox if s.key == "entity_dropdown").options)
-        self.assertTrue({ENTITY, OTHER_ENTITY, "Alder"} <= set(options), options)               # the file's own name is offered beside the workbook's
-        self.assertEqual(self.entity_box(at), options[1])                                       # several: the first is filled in, and the page says to check it
-        self.assertIn("2 names were found in the workbook. Check that this is the one", self.said(at, "caption"))
+        self.assertEqual((self.entity_box(at), self.question(at)), (ENTITY, None))
         next(t for t in at.text_input if t.key == "entity_text_input").set_value("Alder")
-        self.assertIn("No table of the workbook is titled with this name", self.said(self.draw(at), "caption"))
+        self.assertIn(f"The tables of the workbook are titled for {ENTITY}. They are read as this report's", self.said(self.draw(at), "caption"))
+        self.assertIsNone(self.question(at))
         from openpyxl import Workbook
         plain = self.tmp / "plain.xlsx"
         book = Workbook()
@@ -293,6 +288,59 @@ class Page(PageCase):
         self.draw(at)
         self.assertEqual(self.entity_box(at), "Typed by hand")
 
+    @staticmethod
+    def question(at):
+        """The page's question whose the tables are, None while it is not asked."""
+        return next((m for m in at.multiselect if m.key == "own_names"), None)
+
+    def test_whose_the_tables_are_is_asked_and_nothing_is_read_before_it_is_answered(self):
+        """The review of e862eaa: with two names in the workbook the page put the first of the alphabet in the box and passed it on as if a person had
+        chosen it. Pressing Process at once wrote the other company's one account up as the report."""
+        book = self.book("two.xlsx", bridges=False, edits={("OP", "B2"): "Other payables - AAA Other Holdings", ("OP", "L5"): "SISTERREMARK"})
+        at = self.uploaded(self.page(), book, "Project Alder_databook_final.xlsx")
+        asked = self.question(at)
+        self.assertEqual((list(asked.options), list(asked.value)), ([f"{ENTITY} (10 tables)", "AAA Other Holdings (OP)", "None of these"], []))        # nothing is chosen for the person
+        self.assertFalse(getattr(asked.proto, "select_all", 0))                                 # a newer Streamlit offers it by itself: one click, and every company's tables are the report's
+        self.assertEqual(self.entity_box(at), ENTITY)                                           # the suggestion stands in the box, and is no answer
+        self.assertIn(f"point to {ENTITY}.", self.said(at, "caption"))
+        self.press(at, "process_data_main")
+        self.assertIn("Please say which of the names found are this report's company.", self.said(at, "warning"))
+        self.assertNotIn("report", at.session_state)
+        self.question(at).set_value(["AAA Other Holdings"])                                     # a name on one tab can be a bank's: its table is the report's, and the box is not named after it
+        self.assertEqual(self.entity_box(self.draw(at)), "Alder")
+        self.question(at).set_value([ENTITY])
+        self.assertEqual(self.entity_box(self.draw(at)), ENTITY)
+        self.press(at, "process_data_main")
+        source = at.session_state["report"].source
+        self.assertEqual((source.entity_name, source.read_as, source.load_params["own"], "OP" in source.contracts), (ENTITY, ENTITY, [ENTITY], False))
+        self.assertNotIn("SISTERREMARK", json.dumps(at.session_state["report"].conversation, ensure_ascii=False))
+
+    def test_a_name_typed_in_full_answers_it_and_the_sheet_follows_the_company(self):
+        """Three things of the page hang together: the name in the box, the question, and the Financials sheet, which is the company's own until a person picks one."""
+        from openpyxl import load_workbook
+        path = self.book("two.xlsx", bridges=False, edits={("OP", "B2"): f"Other payables - {OTHER_ENTITY}", ("Financials", "B1"): f"Balance sheet - {ENTITY}"})
+        book = load_workbook(path)
+        sister = book.copy_worksheet(book["Financials"])
+        sister.title, sister["B1"] = "Statements (Financials)", f"Balance sheet - {OTHER_ENTITY}"
+        book.save(path)
+        book.close()
+        at = self.uploaded(self.page(), path)
+        self.assertEqual(at.selectbox(key="sheet_select").value, "Financials")                   # the suggested company's
+        box = next(t for t in at.text_input if t.key == "entity_text_input")
+        box.set_value(OTHER_ENTITY)
+        self.draw(at)
+        self.assertEqual((self.question(at), at.selectbox(key="sheet_select").value), (None, "Statements (Financials)"))
+        next(t for t in at.text_input if t.key == "entity_text_input").set_value("Alder")        # none of the names: it is asked again, and None of these is an answer
+        self.draw(at)
+        self.assertEqual(list(self.question(at).value), [])
+        self.question(at).set_value([""])
+        at.selectbox(key="sheet_select").set_value("Statements (Financials)")
+        self.draw(at)
+        self.assertEqual((self.entity_box(at), at.selectbox(key="sheet_select").value), ("Alder", "Statements (Financials)"))               # what a person chose stays
+        self.press(at, "process_data_main")
+        self.assertNotIn("report", at.session_state)
+        self.assertIn(f"the Financials sheet 'Statements (Financials)' is {OTHER_ENTITY}'s, and the report is on Alder", self.said(at, "error"))
+
     def test_a_date_after_a_dash_is_not_offered_as_the_entity(self):
         """2026-12-22: three of five real databooks have a title that ends in a date where others have the entity ("Balance sheet - 30 September
         2024"). A date sorts before a name, so once the box was filled in by itself (above) it was filled with the date."""
@@ -301,7 +349,7 @@ class Page(PageCase):
             self.assertEqual(product.open_workbook(book)["entities"], ["Harbour Ridge Logistics"], when)
         at = self.uploaded(self.page(), book, "databook.xlsx")
         self.assertEqual(self.entity_box(at), "Harbour Ridge Logistics")
-        self.assertFalse([s for s in at.selectbox if s.key == "entity_dropdown"])                # one name: nothing to choose from
+        self.assertIsNone(self.question(at))                                                     # one name: nothing to choose from
 
     def test_what_is_not_a_databook_is_refused_on_the_page(self):
         at = self.page()

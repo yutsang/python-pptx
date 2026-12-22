@@ -535,13 +535,11 @@ def _entity_blocks_for_sheet(df: pd.DataFrame, sheet_name: str, profile: Dict[st
 
 def build_workbook_semantic_profile(
     workbook_path: str,
-    profiles: Optional[Dict[str, Dict[str, Any]]] = None,
+    profiles: Dict[str, Dict[str, Any]],
+    workbook_frames: Dict[str, pd.DataFrame],
     resolution: Optional[Dict[str, Any]] = None,
-    workbook_frames: Optional[Dict[str, pd.DataFrame]] = None,
 ) -> Dict[str, Any]:
     started = time.perf_counter()
-    profiles = profiles if profiles is not None else profile_workbook(workbook_path)
-    workbook_frames = workbook_frames if workbook_frames is not None else load_workbook_frames(workbook_path)
     resolution = resolution or {}
 
     resolved = resolution.get("resolved") or {}

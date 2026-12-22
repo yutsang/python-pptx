@@ -108,14 +108,18 @@ def process_workbook_data(
     bs_is_results = None
     if _financials_sheet_name:
         bs_started = time.perf_counter()
-        # FDD Agent 2.0 (2026-12-22): from the frames of this report's own company, as its accounts are. A sheet of another file is that file's.
-        from .scope import own_frames
+        # FDD Agent 2.0 (2026-12-22): from the frames of this report's own company, as its accounts are, and a sheet of another file no less: with two
+        # companies' statements on that one the first was taken (the third scope review).
+        from .inspector import first_filled_row
+        from .scope import statements
+        from .visibility import left_out
+        _statements = statements(temp_path, entity_name, _financials_sheet_name, financials_from)
         with debug_ctx:
             bs_is_results = extract_balance_sheet_and_income_statement(
                 workbook_path=_financials_workbook_path,
                 sheet_name=_financials_sheet_name,
                 debug=debug,
-                frame=None if financials_from else own_frames(temp_path, entity_name)[0].get(_financials_sheet_name),
+                frame=_statements,
             )
         logger.debug(
             "Extracted financial summary sheet %s (from %s) in %.2fs",
@@ -127,6 +131,7 @@ def process_workbook_data(
         # Where the statement tables came from. A deck whose tables are built from
         # the schedule tabs (below) has never been tied to anything independent;
         # delivery.decide_delivery reads this to say so.
+        bs_is_results["unit_rows"] = _statements.iloc[first_filled_row(_statements) if left_out(_statements).theirs else 0:].head(20)     # pptx/gen_tables.py
         bs_is_results["statement_source"] = "financials"
         bs_is_results["statement_source_sheet"] = _financials_sheet_name
     _lap("financials")

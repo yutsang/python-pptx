@@ -35,8 +35,10 @@ KINDS = {"2": (ACCOUNT,), "3": (SUMMARY, ACCOUNT), "5": (BRIDGE,)}
 NAV_QOE_KEY = "include_nav_qoe"
 GROUPS = {"BS": "Balance sheet", "IS": "Income statement", "QoE": "NAV & QoE", "NAV": "NAV & QoE"}
 BRIDGE_NAMES = {"QoE": "Quality of earnings", "NAV": "Net assets"}
-#: what the page itself last put in the entity box and in its dropdown: a value that still equals it was not chosen by a person
-ENTITY_AUTO, ENTITY_DROPDOWN_AUTO = "_entity_auto", "_entity_dropdown_auto"
+#: what the page itself last put in the entity box and in the list of sheets: a value that still equals it was not chosen by a person
+ENTITY_AUTO, SHEET_AUTO = "_entity_auto", "_sheet_auto"
+#: the answer that none of the names the tables are titled with is the report's company
+NONE_OF_THEM = ""
 #: words of a file name that say what the file is, not whose it is (the first product's list, in its fdd_app.py)
 _FILENAME_STRIP_WORDS = {"project", "databook", "data", "book", "workbook", "fdd", "template", "final", "draft", "copy", "v1", "v2", "v3", "xlsx", "xls", "confidential"}
 _CLASS = {K.RED: "red", K.ORANGE: "orange", K.BLUE: "blue"}
@@ -61,6 +63,11 @@ def _wide(widget: Any) -> Dict[str, Any]:
         return {"width": "stretch"} if "width" in inspect.signature(widget).parameters else {"use_container_width": True}
     except (TypeError, ValueError):
         return {}
+
+
+def _no_select_all(widget: Any) -> Dict[str, Any]:
+    """A newer Streamlit heads a list of choices with "Select all": one click, and every company's tables are this report's."""
+    return {"select_all": False} if "select_all" in inspect.signature(widget).parameters else {}
 
 
 # -- one report, and the page's address ---------------------------------------------------------------------------------------------------
@@ -144,8 +151,7 @@ def _new_report() -> None:
 def _new_workbook(path: str, name: str) -> None:
     state = st.session_state
     state["temp_path"], state["uploaded_filename"] = path, name
-    for key in ("workbook_info", "entity_name", "entity_text_input", "entity_dropdown", "selected_sheet", "language_user_set", "prev_entity_dropdown", "setup_error",
-                ENTITY_AUTO, ENTITY_DROPDOWN_AUTO):
+    for key in ("workbook_info", "entity_name", "entity_text_input", "own_names", "sheet_select", "selected_sheet", "language_user_set", "setup_error", ENTITY_AUTO, SHEET_AUTO):
         state.pop(key, None)
 
 
@@ -226,23 +232,28 @@ def _setup() -> None:
             st.error(state["setup_error"])
         path = _databook()
         info = _look_into(path)
+        names: Dict[str, Any] = {}
         if path:
-            _entity(info)
+            entity = st.container()
             sheet, language = st.columns(2)
-            with sheet:
-                _sheet(info)
             with language:
                 _language(info)
             st.checkbox("inc NAV&QoE", value=True, key=NAV_QOE_KEY,
                         help="Also add the quality-of-earnings (QoE) and net-asset (NAV) tables of the databook as two pages at the end of the deck, when the workbook has them.")
             with st.expander("Financials in another workbook"):
                 _rollup()
+            with entity:                                                     # drawn above, asked after: whose the tables are can stand on the other workbook's Financials
+                names = _entity(info)
+            with sheet:
+                _sheet(info, names)
             st.text_area("Instructions (optional)", key="instructions", height=90,
                          placeholder="What you want from this report, in your own words: a focus, something to check, a length, a view on an account…")
         if st.button("Process Data", type="primary", key="process_data_main", **_wide(st.button)):
             has_financials = bool(state.get("selected_sheet")) or (bool(state.get("rollup_temp_path")) and bool(state.get("rollup_sheet")))
             if not path:
                 st.error("Please upload a databook first.")
+            elif names.get("ask") and not state.get("own_names"):
+                st.warning("Please say which of the names found are this report's company.")
             elif not state.get("entity_name"):
                 st.warning("Please enter the entity's name.")
             elif not has_financials:
@@ -252,7 +263,7 @@ def _setup() -> None:
                 rollup = state.get("rollup_temp_path")
                 _start(read=dict(workbook=path, entity=state["entity_name"], sheet=None if rollup else state.get("selected_sheet"), financials_from=rollup,
                                  financials_sheet=state.get("rollup_sheet"), language=state.get("language") or "Eng", include_bridges=bool(state.get(NAV_QOE_KEY, True)),
-                                 instructions=state.get("instructions") or ""))
+                                 instructions=state.get("instructions") or "", own=[n for n in state["own_names"] if n != NONE_OF_THEM] if names.get("ask") else None))
                 st.rerun()
         if path:
             st.caption("The offline scripted analyst writes it: no model is called." if state.get("model_choice_key") == product.OFFLINE_DEMO
@@ -291,7 +302,7 @@ def _look_into(path: str) -> Dict[str, Any]:
             except Exception as exc:                                         # noqa: BLE001
                 state["workbook_info"] = {"workbook": path, "entities": [], "financials_sheets": [], "language": "Eng", "error": f"{type(exc).__name__}: {exc}"}
     info = state["workbook_info"]
-    unreadable = info.get("error") or ("" if info.get("financials_sheets") else info.get("entities_error"))
+    unreadable = info["unreadable"] = info.get("error") or ("" if info.get("financials_sheets") else info.get("entities_error"))
     if unreadable:
         product.note_error("reading the workbook's sheets", str(unreadable))
         st.error(f"This file could not be read as a workbook ({str(unreadable)[:200]}). Upload the databook as an .xlsx file.")
@@ -300,51 +311,68 @@ def _look_into(path: str) -> Dict[str, Any]:
     return info
 
 
-def _entity(info: Dict[str, Any]) -> None:
-    """Whose report it is: a box that holds a suggestion until a person picks or types something else, and the names found beside it.
+def _entity(info: Dict[str, Any]) -> Dict[str, Any]:
+    """Whose report it is: a box that fills itself in until a person writes something else, and, where the workbook leaves open whose its tables are, the
+    question which of its names are this report's. Returns what product.names_in says of the workbook.
 
-    2026-12-22, the owner on the first run: the entity was no longer found by itself. Three things were short of the first product's page. The
-    name read off the file was not offered, so a workbook that names no entity left the box empty. The language was set further down the page,
-    after this, so the half of a two-language name was never chosen. And the box was filled once and never again. Now: the workbook's names and
-    the file's; the box holds the suggestion until a person picks or types something else (the first product's batch page does the same); with
-    several names the first is filled in and the page says to check it."""
+    2026-12-22, the owner on the first run: the entity was no longer found by itself. The name read off the file was not offered, so a workbook that names no
+    entity left the box empty; the language was not known yet, so the half of a two-language name was never chosen; the box was filled once and never
+    again. The review of e862eaa, the same day: with several names the first of the alphabet was filled in, and passed on as if a person had chosen it.
+    What the page puts in the box by itself settles nothing now: a question that is open stays open until a person answers it."""
     from ..workbook.titles import name_meant
     from .views import build_entity_selector_model
     state = st.session_state
-    found = list(info.get("entities") or [])
-    from_file = entity_from_filename(state.get("uploaded_filename") or "")
     stored = str(state.get("entity_text_input") or "")
     still_auto = not stored or stored == state.get(ENTITY_AUTO, "")
-    model = build_entity_selector_model(found + ([from_file] if from_file and from_file not in found else []),
-                                        current_entity_name="" if still_auto else stored, preferred_language=state.get("language"))
-    options = [""] + model["dropdown_options"]
-    suggested = model["text_value"] or (options[1] if len(options) > 1 else "")
+    other = state.get("rollup_temp_path")
+    chosen_sheet = state.get("sheet_select") if state.get("sheet_select") != state.get(SHEET_AUTO) else None
+    own = [n for n in state.get("own_names") or [] if n != NONE_OF_THEM]
+    names = {"names": [], "ask": False, "company": "", "suggested": "", "beside": [], "financials": ""}
+    if not info["unreadable"]:
+        try:
+            names = product.names_in(str(info["workbook"]), "" if still_auto else stored, own, sheet=chosen_sheet, financials_from=other, financials_sheet=state.get("rollup_sheet") if other else None)
+        except Exception as exc:                                             # noqa: BLE001 -- the reading of the workbook says why, when it is started
+            product.note_error("reading the names in the workbook", f"{type(exc).__name__}: {exc}", trace=traceback.format_exc())
     if still_auto:
-        state["entity_text_input"], state[ENTITY_AUTO] = suggested, suggested
-    left, right = st.columns(2) if len(options) > 2 else (st.container(), None)
-    if right is not None:
-        if state.get("entity_dropdown") not in options or state.get("entity_dropdown") == state.get(ENTITY_DROPDOWN_AUTO):
-            state["entity_dropdown"] = state[ENTITY_DROPDOWN_AUTO] = suggested if (still_auto and suggested in options) else ""
-        picked = right.selectbox("Names found", options=options, key="entity_dropdown", help="The names the workbook's tables are titled with, and the one in the file's name")
-        if picked and picked != state.get("prev_entity_dropdown", ""):
-            state["entity_text_input"], state["prev_entity_dropdown"] = picked, picked
-    typed = str(left.text_input("Entity", placeholder="The company this report is about", key="entity_text_input") or "").strip()
-    state["entity_name"] = typed
-    if len(found) > 1 and typed == state.get(ENTITY_AUTO):
-        st.caption(f"{len(found)} names were found in the workbook. Check that this is the one the report is about.")
-    elif typed and found and not name_meant(typed, found):
-        st.caption("No table of the workbook is titled with this name. Which company the report is on is then read from the Financials sheet; if that does not say, you are asked "
-                   "to choose one of the names found.")
+        # a name on one tab only is as often a bank's or a phase's: its table can be the report's, and the report is not on it
+        companies = [c["name"] for c in names["names"] if c["shown"] and len(c["tabs"]) > 1]
+        said = own if state.get("own_names") else [names["suggested"]]
+        name = names["company"] or next((n for n in [names["suggested"], *companies] if n in said and n in companies), "") or entity_from_filename(state.get("uploaded_filename") or "")
+        name = build_entity_selector_model([name] if name else [], "", state.get("language"))["text_value"] or name
+        state["entity_text_input"], state[ENTITY_AUTO] = name, name
+    state["entity_name"] = str(st.text_input("Entity", placeholder="The company this report is about", key="entity_text_input") or "").strip()
+    if names["ask"]:
+        _whose(names)
+    elif names["company"] and state["entity_name"] and not still_auto and not name_meant(state["entity_name"], [names["company"]]):
+        st.caption(f"The tables of the workbook are titled for {names['company']}. They are read as this report's, and the deck carries the name in the box.")
+    return names
 
 
-def _sheet(info: Dict[str, Any]) -> None:
+def _whose(names: Dict[str, Any]) -> None:
+    state, found = st.session_state, {c["name"]: c for c in names["names"]}
+    if state.get("own_names"):                                               # another Financials was chosen since: a name can be gone
+        state["own_names"] = [n for n in state["own_names"] if n in found or n == NONE_OF_THEM]
+
+    def said(name: str) -> str:
+        if name == NONE_OF_THEM:
+            return "None of these"
+        c = found[name]
+        return f"{name} ({', '.join(t or 'the Financials' for t in c['tabs']) if len(c['tabs']) < 3 else str(c['tables']) + ' tables'}{'' if c['shown'] else ', on hidden rows only'})"
+    st.multiselect("Whose tables are this report's?", options=[*found, NONE_OF_THEM], format_func=said, key="own_names", placeholder="Choose the company this report is about",
+                   help="Choose the company itself, and any heading that is no company but stands over its tables: a bank, a phase, an ageing.", **_no_select_all(st.multiselect))
+    st.caption(("Tables of this workbook are titled with these names" if len(found) > 1 else "Some tables of this workbook are titled with this name")
+               + ". The tables of a name you do not choose are not read." + (f" The Financials, or the number of its tables, point to {names['suggested']}." if names["suggested"] else "")
+               + (f" {names['beside'][0]} stands over the company's own tables: choose it too when it is its group, or no company." if names["beside"] else ""))
+
+
+def _sheet(info: Dict[str, Any], names: Dict[str, Any]) -> None:
+    """The Financials sheet: the company's own while nobody has chosen another."""
     state = st.session_state
     sheets = list(info.get("financials_sheets") or [])
     if sheets:
-        if state.get("selected_sheet") not in sheets:
-            state["selected_sheet"] = sheets[0]
-        state["selected_sheet"] = st.selectbox("Financials sheet", options=sheets, index=sheets.index(state["selected_sheet"]), key="sheet_select",
-                                               help="The sheet that holds both the balance sheet and the income statement")
+        if state.get("sheet_select") not in sheets or state["sheet_select"] == state.get(SHEET_AUTO):
+            state["sheet_select"] = state[SHEET_AUTO] = names.get("financials") if names.get("financials") in sheets else sheets[0]
+        state["selected_sheet"] = st.selectbox("Financials sheet", options=sheets, key="sheet_select", help="The sheet that holds both the balance sheet and the income statement")
     else:
         st.warning("No sheets found")
         state["selected_sheet"] = None

@@ -15,7 +15,7 @@ been made from the development machine: those are the owner's, on the company's 
 | 2 report state, evidence ledger, handles, checks, delivery | done, under test |
 | 3 workbook tools, template and layout tools, trial deck | done, under test |
 | 4 page, command line, gate, package, documents, clean-folder run | done; the page drawn anew after the second run |
-| what is read of a workbook | one judgement for every reader; the findings of two scope reviews are fixed, a third reading by the reviewer is next |
+| what is read of a workbook | one judgement for every reader, and a person says whose the tables are wherever the workbook leaves it open; the findings of three scope reviews are fixed, the last ones wait for the reviewer to read them again |
 | Windows, a real model | two runs on a real databook, neither finished; what stopped each is fixed and waits for the third |
 | acceptance E, F | not done |
 
@@ -266,6 +266,9 @@ is made once now, in `workbook/scope.py`, and it travels with the frames. *Own* 
 Python computes an account's figures from these. *Shown* cells are the own cells without what the sheet hides: whatever becomes words or
 a ref for the agent is read from these.
 
+What is written below of how the company was settled, by the names and the figures, was the rule for a few hours. The third review the same
+day took it back ("The third scope review").
+
 | | What it does now | Tests (`tests/test_scope.py`) |
 |---|---|---|
 | P0-1, P0-4 | whose a table is, is read from its title, or from the column or the header row that names companies; the company the report is on is settled for the whole workbook before anything is read, and when nothing settles it the person is asked. A Financials sheet of another company is refused. No tool returns another company's cell | `WhichCompany`, `SeveralCompanies`, `Layouts` |
@@ -302,6 +305,74 @@ holds one company's accounts, 16, 18 and 19 of them for the three, each tied to 
 
 Two readers nothing called went out with this (`sources/investigate.py`, `workbook/text_export.py`): both read a sheet whole.
 
+## The third scope review, 2026-12-22
+
+The same reviewer ran the acceptance on `e862eaa` (fingerprint `72339d8727cc`), offline, with two scripts of their own. The gate was 212 of
+212 and their five old cases passed. The commit did not: seven findings of the first order, two of the second, and two of the nine choices
+put to them not agreed with. Each was reproduced on that code before anything was changed.
+
+| | Reported | What it was | Now | Tests |
+|---|---|---|---|---|
+| F01 | the Financials in another workbook, with two companies' statements on the sheet: the accounts were held to the other company's | that sheet was read by itself, past the judgement | `scope.statements` hands out the statements of any file, and the function that reads them opens none | `Rollup` |
+| F04 | a line hidden on that sheet was named to the agent, and the delivery did not say that it hides one | the same | the same | `Rollup.test_a_line_it_hides_...` |
+| F02 | a remark "Comment - COMPANY" written inside another company's table brought the rows under it into the report | a text shaped like a title counted when it named a company the workbook knows | a table begins where headers stand under its title | `SeveralCompanies.test_a_remark_in_...` |
+| F03 | a formula with no stored value, under another company's table, was shown | whose it is was told by the filled cells at its left, and it has none | the same judgement is asked for its address | `Formulas.test_one_in_another_companys_...` |
+| F05 | a company named on hidden rows only was named in the task | the name that settled the reading was also passed on | it settles whose a table is, and is said to nobody | `Hidden.test_a_company_named_only_on_...` |
+| F06 | a run continued after a row was hidden sent the model that row again | the conversation of the run before was sent as it was | a conversation belongs to one reading of the workbook | `test_runtime.AnotherReading` |
+| F07 | the page filled in the first name of the alphabet and passed it on as the person's own | the box could not tell its suggestion from an answer | the page asks; what it filled in by itself settles nothing | `Page.test_whose_the_tables_are_...` |
+| F08 | an account left out although it ties was not pointed at | the comparison wanted figures of four digits, and a small account has three | two figures of one row that stand in one row of the Financials | `WhichCompany.test_what_was_left_out_...` |
+| F09 | two hidden rows in a table beside a schedule cut it in two, and the half without the header was lost | the table was looked for on the shown cells | where a table is, is asked of the whole frame; what it says, of the shown cells | `Hidden.test_a_table_beside_...` |
+| G01 | a list headed "Company" that names only another company was read | such a list counted only when it named the report's own | the header is enough when the workbook knows the company | `SeveralCompanies.test_a_list_of_companies_...` |
+| G03 | with few titles in a workbook everything was read, and a finding said so afterwards | reading too much was thought the smaller fault | the person is asked first | `WhichCompany`, most of it |
+
+G02 stays as it was: a name in brackets, after a colon, an em dash or a dash without spaces is not read as a title. The reviewer asked for no
+more rules about dashes, and `docs/LIMITS.md` says it.
+
+### What was changed instead of patched
+
+Three reviews in a day had found faults of the same two kinds, each time in a place nobody had thought of. So the way of doing it was changed,
+twice.
+
+**Python picks no company.** There had been a rule for each case: the name on most tables, the one whose totals come to the Financials, a word
+shared with the name typed. For each there is now a synthetic workbook on which it reads another company's figures. The rules make a
+suggestion; a person answers, on the page or with `--own NAME`, before anything is read. It costs a question on every workbook that has a
+bank, a phase or an ageing in a title. Python still settles alone what is not open: a workbook that names nobody, a name typed as the tables
+write it, the only name there is when it is on most schedules or on the Financials.
+
+**No function goes round the judgement.** Seven functions opened the file by themselves when their caller handed them no frame, and one always
+did (the unit of the statement tables). They ask for the frame now, and a test has the list of everything that opens a workbook, with what
+for (`WhoOpensTheFile`; on `e862eaa` it names these eight and the reader of pictures below). A second test asks no reader at all: it runs a
+scripted agent over a whole report and looks through everything the model was sent for a text or a figure that stands only in what was left
+out (`Sent`). On `e862eaa` it finds F01 and F04. Its workbook is built with such a sheet; where it would come out is written nowhere in it.
+
+### What trying to break it found
+
+| Found | What it did | Now |
+|---|---|---|
+| "Alder" typed for a report on Alder West, whose own tables have no title, in a workbook with one table titled for Alder East | hers was read as this report's: a part of a name was enough | a part of a name settles it only for the workbook's own company, the one on most schedules or on the Financials |
+| a group's name in the headings of every tab, or "Alder Group - Databook" | not chosen, it closed every table, and nothing said why | the page asks for it by name, and a reading with no schedule left says what to look at |
+| a link back to the index beside a title | the title was not read as one, and the table was this report's | a text whose column holds nothing else may stand beside a title |
+| the label of a pin | the agent's own words from before went into the new conversation with the list of pins | the list says "pinned before the workbook was read again" |
+| the unit of the statement tables | read from the first rows of the sheet, another company's when her statements stand first | from the report's own statements |
+| "Select all", which Streamlit since 1.66 puts at the head of such a question | one click, and every company's tables are the report's | switched off. Only the look in a browser showed it |
+
+The reader of the pictures on a tab went out (`workbook/image_support.py`, with the part of `sources/tab_context.py` that asked for it).
+Nothing here called it, and it read a tab whole. Pictures were not read before either; `docs/LIMITS.md` says so now.
+
+Read against `e862eaa` on the five databooks here, one of them once for each of its three companies, account by account and fact by fact: the
+same in all seven readings. `dev/sweep_books.py` on them: no tool broke, and of 312 texts and figures left out none was sent.
+
+The gate: 233 tests, 212 before, in about 50 s; also with the versions of the company's machine and on Python 3.9. On `e862eaa` 22 of the 46
+of `test_scope`, the five of `AnotherReading` and the two of the page's question fail. The reviewer's two scripts were run again: each
+finding reads as it should, with no request to a provider.
+
+### Seen and left
+
+- **A line of text in the row over a tab's title** can keep Python from telling which account the tab is; the agent sees the tab as not
+  matched and can propose it. Seen on the synthetic Loans tab, which ties to nothing as built. The same before this change.
+- **A table beside a schedule in whole thousands** loses the rows of four digits, all of them when the first is one: they are taken for years.
+  Counted on the databooks here with that rule narrowed to the years there can be: not one fact more. Left as copied.
+
 ## Decisions
 
 **One loop, one model, seventeen tools.** `runtime/loop.py` is the only place the model is asked, and `ai/client.py::_send` the only
@@ -323,6 +394,12 @@ each holds.
 
 **The delivery is Python's.** `ready`, `review_required` or `blocked`, from the report as it stands. No tool sets it and no sentence
 moves it.
+
+**Whose the tables are is a person's to say.** Where the workbook leaves it open, Python suggests and asks before anything is read. What is
+certain is settled without a question. (The third scope review.)
+
+**A conversation belongs to one reading of the workbook.** When the files, the company or the code are not what they were, it begins again.
+Searching the old one for what may no longer be said would need to know what that is. (The same.)
 
 **Opening for reading writes one log line.** `session_opened` goes to `events.jsonl` on every opening, read-only included. The report
 (`session.json`) is not rewritten.
@@ -376,10 +453,14 @@ moves it.
   not break them it shut out what stood below a tenant's name or a lease term. Where the text stands decides now.
 - **An equal total as proof of whose a table is.** Considered for the headings after a dash: a table that comes to the Financials would be
   the report's own whatever it is titled. A sister company's table can come to the same total, which is the reviewer's first finding. The
-  figures are asked only where no name settles the company, for all tables together; otherwise the person is told.
+  figures were then asked only where no name settled the company, for all tables together. Since the third review they settle nothing: they
+  make the suggestion, and the warning about a table that was left out.
 - **The company with more than half of the tables that tie.** The first form of that rule. A synthetic workbook with five tables of one
-  company and four of the other, all of them equal to the Financials, was settled for the five. A name needs at least half of its own
-  tables to tie and more than three quarters of all that do.
+  company and four of the other, all of them equal to the Financials, was settled for the five. The second form (at least half of a name's
+  own tables, and more than three quarters of all that tie) lasted until the third review. No share of ties is proof.
+- **Reading everything when few tables are titled, and saying so in the delivery.** The delivery comes after the model has been sent it.
+- **Filling in a name for the person to check.** A caption asked for the check; the reviewer pressed Process Data without it, and so will
+  others.
 - **Choosing an account's table by the company in its title.** It took the small side table (above).
 
 ## Suggestions for the first product (not made there)
@@ -396,7 +477,10 @@ Found in code that was copied. The first product was not touched.
 7. Beside a breakdown table the commentary over the caps of `_split_table_commentary` is dropped with nothing said, and the packer's
    refusal of a table that fits no slot is in the log only.
 8. `_extend_continuation_in_place` joins a paragraph across a cut without the space the cut took.
-9. The renderer's count of a slot's lines (`_compute_slot_used_lines`) and the inspector's (`content_units`) differ by a fraction of
+9. `workbook/statements.py` reads the first statements on a sheet that holds two companies', and `pptx/gen_tables.py` takes the unit of the
+   tables from the first rows of the sheet.
+10. `workbook/supporting.py` takes a whole number of four digits for a year ("Seen and left" above).
+11. The renderer's count of a slot's lines (`_compute_slot_used_lines`) and the inspector's (`content_units`) differ by a fraction of
    a line, and both are held against the same tolerance: a box can be set to shrink while the inspector's overflow flag is off. The
    inspector does flag the shrink on its own line (`AUTOFIT SHRINK`); whether the first product's delivery reads it was not looked at.
 
@@ -412,7 +496,7 @@ Tool schemas (about 3,500 tokens per request) are not in these estimates.
 
 ## Next
 
-1. The reviewer of the two scope reviews reads this once more, all of it together.
+1. The reviewer runs their two scripts again and reads what was changed for the third review.
 2. The owner runs the databook of the second run again on the company's machine, from the page, and sends back `review`'s text.
 3. From what the run measures: `agent.budget` and `agent.context_tokens` for a real databook.
 4. A deck of a whole report opened in real PowerPoint.

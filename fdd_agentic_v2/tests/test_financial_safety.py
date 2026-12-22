@@ -359,6 +359,7 @@ class Sources(Case):
     """What may become evidence: visible cells of this entity, in a unit and a period the workbook itself states or a tie confirms."""
 
     book_options = {"other_entity": True}
+    entity = ENTITY
 
     def test_a_hidden_sheet_is_never_read(self):
         self.refused(self.tool(self.s, "read_cells", sheet="Working (hidden)", cells="A1:B3"), "HIDDEN_SHEET")
@@ -687,6 +688,8 @@ class Scope(OfflineCase):
     sheet hides, not a range that runs into another entity's block, not a file outside the playbooks. And what it may see that it could not: the
     formula of a cell."""
 
+    entity = ENTITY
+
     def hidden_book(self) -> str:
         from openpyxl import load_workbook
         path = self.book(bridges=False, other_entity=True)
@@ -800,10 +803,10 @@ class Scope(OfflineCase):
 
     def test_an_entity_name_the_workbook_does_not_use_shuts_nothing_out(self):
         """The person typed the project's name; the tabs are titled for the company. Every table of the book then read as another entity's: what
-        the agent found was "not evidence for this report" and every pin was refused. A name no title uses cannot tell tables apart, so the
-        report's own entity is the one its accounts were read from. A table titled for a different company is still another's."""
+        the agent found was "not evidence for this report" and every pin was refused. A name no title uses cannot tell tables apart, so the person
+        says which of the names are its own. A table titled for a different company is still another's."""
         for typed in ("Project Alder", "Alder"):
-            s = self.session(self.book(bridges=False, other_entity=True), entity=typed, include_bridges=False)
+            s = self.session(self.book(bridges=False, other_entity=True), entity=typed, own=[ENTITY], include_bridges=False)
             self.assertNotIn("other_entity", self.tool(s, "read_cells", sheet="AR", cells="A1:P20"), typed)
             self.assertTrue(self.tool(s, "pin_evidence", sheet="AR", cells="O14")["ok"], typed)
             self.assertTrue(self.tool(s, "pin_evidence", sheet="Group deposits", cells="C4")["ok"], typed)
@@ -873,7 +876,7 @@ class Scope(OfflineCase):
     def test_the_name_a_person_types_is_read_as_the_workbooks_own(self):
         from fdd_agentic.workbook.titles import name_meant
         names = ["Alder Bay Logistics", "Birch Bay Logistics", "港湾物流 Harbour Logistics"]
-        for typed, meant in {"Alder Bay Logistics": names[0], "alder bay": names[0], "Alder Bay Logistics Co., Ltd.": names[0], "Alder Storage": names[0], "港湾": names[2],
+        for typed, meant in {"Alder Bay Logistics": names[0], "alder bay": names[0], "Alder Bay Logistics Co., Ltd.": names[0], "Alder Storage": "", "港湾": names[2],
                              "港湾物流": names[2], "Harbour Logistics": names[2], "Bay Logistics": "", "Project Cedar": "", "Logistics": "", "": ""}.items():
             self.assertEqual(name_meant(typed, names), meant, typed)
         # what was typed stays what the report is called; the workbook is read under the name it uses
@@ -881,7 +884,7 @@ class Scope(OfflineCase):
         self.assertEqual((s.source.entity_name, s.source.read_as), ("Harbour Ridge", ENTITY))
         self.refused(self.tool(s, "pin_evidence", sheet="Group deposits", cells="C9"), "OTHER_ENTITY")
         # and the agent is told the workbook's name for it: it meets that name on every table, and was told only of the other one
-        self.assertIn(f"Entity: Harbour Ridge (only this entity's figures are evidence; its tables are titled for {ENTITY})", task_text(s))
+        self.assertIn(f"Entity: Harbour Ridge (only this entity's figures are evidence; tables titled for {ENTITY} are its own)", task_text(s))
         self.assertIn(f"Entity: {ENTITY} (only this entity's figures are evidence)", task_text(self.session(self.book(bridges=False), entity=ENTITY, include_bridges=False)))
 
     def test_half_of_a_two_language_name_is_that_entity(self):

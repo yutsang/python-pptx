@@ -13,8 +13,7 @@ So the work is in this order, and the order is the cost:
      reads values only). What the sheet hides and what is another company's comes with the frame (V2, 2026-12-22: visibility.LeftOut, the one mark
      every reader goes by; this module read the hidden rows from the XML by itself, no hidden column, and a remark in one came out as an item's reason).
   3. the CHECK row decides: a candidate with no CHECK row, or one that does not read 0, is a candidate, not a bridge.
-Python reads; nothing here calls a model. Where the agent has to choose between candidates (more than one passes, or none does and the owner ticked the box),
-it binds a range with agent.explore and `read_range` below reads the same thing and holds it to the same check.
+Python reads; nothing here calls a model. More than one tab that passes is not chosen between: no page is made, and the delivery says so.
 """
 from __future__ import annotations
 
@@ -22,7 +21,6 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from .inspector import load_workbook_frames
 from .visibility import LeftOut, left_out
 
 KINDS = ("QoE", "NAV")
@@ -428,25 +426,24 @@ def _read_styles(path: str, sheet: str, max_row: int, max_col: int) -> List[List
         return []
 
 
-def read_bridge(path: str, sheet: str, kind: str, top: Optional[int] = None, bottom: Optional[int] = None, marks: Optional[LeftOut] = None) -> Optional[Bridge]:
-    """Read one tab as a bridge of `kind`; None when it has no label column with numbers beside it. `top`/`bottom` limit it to a block (an agent bound a range).
-    `marks`: what the tab's frame leaves out. A hidden column and another company's cells are not read; a hidden row is one of the table's rows, for its totals and
-    its CHECK, and says nothing: which column is which, the periods, the unit and the remarks are read from the rows the sheet shows."""
-    if marks is None:
-        marks = left_out(load_workbook_frames(path).get(sheet))
+def read_bridge(path: str, sheet: str, kind: str, marks: LeftOut) -> Optional[Bridge]:
+    """Read one tab as a bridge of `kind`; None when it has no label column with numbers beside it.
+
+    `marks`: what the tab's frame leaves out, asked of the caller each time (looked up here, it knew nothing of another company's cells). A hidden column
+    and another company's cells are not read. A hidden row is one of the table's rows, for its totals and its CHECK, and says nothing: which column is
+    which, the periods, the unit and the remarks are read from the rows the sheet shows."""
     try:
-        formulas, values, formats = (_without(grid, marks) for grid in _read_grid(path, sheet, bottom or MAX_ROWS, MAX_COLS))
+        formulas, values, formats = (_without(grid, marks) for grid in _read_grid(path, sheet, MAX_ROWS, MAX_COLS))
     except Exception:                        # noqa: BLE001 -- unreadable: not a bridge
         return None
-    first = max(0, (top or 1) - 1)
-    rows_f, rows_v, rows_n = formulas[first:], values[first:], formats[first:]
+    rows_f, rows_v, rows_n = formulas, values, formats
     if not rows_v:
         return None
     # V2, 2026-12-21: a cell Excel holds as a date is a label like any text one. A date-typed header was read as no label at all: the page drew the databook's own header
     # row a second time under its own, and the column was headed "2024-09-30 00:00:00" (the synthetic databook's NAV tab, whose header is a date cell as many real ones are).
     rows_v = [[_date_label(v) for v in r] for r in rows_v]
     width = max(len(r) for r in rows_v)
-    hidden = [first + i in marks.rows for i in range(len(rows_v))]
+    hidden = [i in marks.rows for i in range(len(rows_v))]
     seen = [r for r, is_hidden in zip(rows_v, hidden) if not is_hidden]
 
     def num_count(col: int) -> int:
@@ -465,7 +462,7 @@ def read_bridge(path: str, sheet: str, kind: str, top: Optional[int] = None, bot
     if not value_idx:
         return None
     note_header = next((_text(r[note_idx]) for r in seen if 0 <= note_idx < len(r) and isinstance(r[note_idx], str) and _NOTE_HEADER.match(_text(r[note_idx]))), "")
-    styles = _read_styles(path, sheet, bottom or MAX_ROWS, MAX_COLS)[first:]
+    styles = _read_styles(path, sheet, MAX_ROWS, MAX_COLS)
     # the period labels: the nearest text above the first numeric row, per value column
     first_numeric = next((i for i, r in enumerate(rows_v) if not hidden[i] and any(_number(r[c]) is not None for c in value_idx if c < len(r))), 0)
     periods: Dict[str, str] = {}
@@ -477,7 +474,7 @@ def read_bridge(path: str, sheet: str, kind: str, top: Optional[int] = None, bot
                 break
     out: List[BridgeRow] = []
     for i, (rf, rv, rn) in enumerate(zip(rows_f, rows_v, rows_n)):
-        number = first + i + 1
+        number = i + 1
         label = _text(rv[label_idx]) if label_idx < len(rv) else ""
         vals = {_column_letter(c + 1): _number(rv[c]) if c < len(rv) else None for c in value_idx}
         fms = {_column_letter(c + 1): str(rf[c]) for c in value_idx if c < len(rf) and isinstance(rf[c], str) and str(rf[c]).startswith("=")}
@@ -533,19 +530,12 @@ def read_bridge(path: str, sheet: str, kind: str, top: Optional[int] = None, bot
                   periods, out, [r.row for r in checks], check_ok, ties, evidence, unit, note_header)
 
 
-def read_range(path: str, sheet: str, kind: str, first_row: int, last_row: int) -> Optional[Bridge]:
-    """The same reading for a block an agent bound (agent.explore): the result is held to the same CHECK row."""
-    return read_bridge(path, sheet, kind, top=max(1, int(first_row)), bottom=max(1, int(last_row)))
-
-
 # ---------------------------------------------------------------------------------------------------------------------------
 # 3. the whole thing
 # ---------------------------------------------------------------------------------------------------------------------------
-def locate(path: str, frames: Optional[Dict[str, Any]] = None, visible: Optional[Sequence[str]] = None, financials_sheet: str = "") -> Located:
+def locate(path: str, frames: Dict[str, Any], visible: Optional[Sequence[str]] = None, financials_sheet: str = "") -> Located:
     """Shortlist by labels, read each shortlisted tab, keep the ones whose CHECK row reads 0. With nothing shortlisted (most databooks) this opens nothing
-    but the frames the profile already has."""
-    if frames is None:
-        frames = load_workbook_frames(path)
+    but the frames it is given, the report's own (workbook/scope.py)."""
     if visible is None:
         try:
             from .visibility import visible_sheet_names

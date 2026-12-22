@@ -5,7 +5,6 @@ Resolve workbook tabs to FDD mapping keys using workbook metadata and fuzzy alia
 """
 
 from .mapping import load_mappings, should_skip_account_label
-from .inspector import load_workbook_frames, profile_workbook
 from .statements import extract_balance_sheet_and_income_statement
 from .schedules import normalize_financial_schedule
 
@@ -667,8 +666,8 @@ def _rank_candidates_with_financial_signals(
     config: Dict[str, Any],
     candidates: List[Dict[str, Any]],
     profiles: Dict[str, Dict[str, Any]],
+    workbook_frames: Dict[str, Any],
     financial_context: Optional[Dict[str, Any]] = None,
-    workbook_frames: Optional[Dict[str, Any]] = None,
     normalized_totals_cache: Optional[Dict[Tuple[str, str], Dict[str, float]]] = None,
     materiality_threshold: float = 0.005,
     absolute_tolerance: float = 1.0,
@@ -677,7 +676,6 @@ def _rank_candidates_with_financial_signals(
     if not candidates:
         return []
     financial_context = financial_context or {}
-    workbook_frames = workbook_frames or load_workbook_frames(workbook_path)
     normalized_totals_cache = normalized_totals_cache if normalized_totals_cache is not None else {}
     financial_results = financial_context.get("financial_results") or {}
     statement_df = (
@@ -1057,8 +1055,8 @@ def _build_unresolved_sheet_entries(
 
 def resolve_workbook_mappings(
     workbook_path: str,
-    profiles: Optional[Dict[str, Dict[str, Any]]] = None,
-    workbook_frames: Optional[Dict[str, pd.DataFrame]] = None,
+    profiles: Dict[str, Dict[str, Any]],
+    workbook_frames: Dict[str, pd.DataFrame],
     mappings_path: Optional[str] = None,
     use_ai_for_ambiguity: bool = False,  # AI disambiguation removed — sequential AI calls during upload were a major slowdown; deterministic ranking only
     ai_decider: Optional[Callable[[str, List[Dict[str, Any]]], Optional[str]]] = None,
@@ -1067,10 +1065,7 @@ def resolve_workbook_mappings(
     mapping_overrides: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     mappings = load_mappings(mappings_path)
-    if profiles is None:
-        profiles = profile_workbook(workbook_path)
     mapping_overrides = mapping_overrides or {}
-    workbook_frames = workbook_frames or load_workbook_frames(workbook_path)
     financial_context = _build_financial_reference_context(workbook_path, profiles, workbook_frames)
     normalized_totals_cache: Dict[Tuple[str, str], Dict[str, float]] = {}
 

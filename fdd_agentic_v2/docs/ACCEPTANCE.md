@@ -104,24 +104,28 @@ must still pass.
 | a workbook that changed: stale refs, a figure that moved, computed figures and pins that no longer hold | `ChangedWorkbook` |
 | what a person typed, remarked or accepted; a read-only session offers no tool that writes | `PeopleAndPermissions` |
 | nothing a sheet hides reaches the agent, whichever tool is asked, and what it shows beside it does; the total and both checks still count a hidden row; a hidden total or period has the Financials' figure | `test_scope.Hidden`, `test_scope.Marks` |
-| one company's report holds one company's tables: which company that is, when the person is asked, how a title, a column or a header row says whose a table is | `test_scope.WhichCompany`, `test_scope.SeveralCompanies`, `test_scope.Layouts` |
+| one company's report holds one company's tables: the person is asked which that is wherever the workbook leaves it open, and how a title, a column or a header row says whose a table is | `test_scope.WhichCompany`, `test_scope.SeveralCompanies`, `test_scope.Layouts` |
+| the Financials of another workbook go by the same rules, and statements no account comes to stop the reading | `test_scope.Rollup` |
 | a pin whose cells become another company's, or are hidden, ends; formulas are read where they stand | `test_scope.PinsHeld`, `test_scope.Formulas` |
+| a run on a workbook that reads differently since is sent nothing of the reading before: not the conversation, not what the agent wrote that nothing vouches for | `test_runtime.AnotherReading` |
+| no function goes to the workbook by itself, and nothing left out of a reading is in anything a model is sent over a whole run | `test_scope.WhoOpensTheFile`, `test_scope.Sent` |
 | nothing written is blocked, a gap is for review, a page that prints "to be added" is never ready | `Completeness` |
 
 ## D. The page and the deck
 
-`tests.test_ui_and_deck`. `Page` drives `fdd_app.py` through Streamlit's own test harness: upload, the entity it suggests, a report
-opened again from its own address and exported with no model, no other report in sight, a remark, a flag, a rewrite of one section, text a
-person types, a stopped run that goes on, a file that is not a databook. `WhileItRuns` looks at the page while a run goes on: each step is
-tagged LLM or CODE, nothing of the form is left under it, a refresh finds the same run, Stop keeps what is written, and Stop while the
-workbook is being read asks no model. `TheRecordOfARun` holds that record to the session's log: words for every tool and every way a run
-ends, the reason of a refusal and of a tool that broke, a log read while it grows, and text of a workbook shown as text. `Deck` opens the
-exported file: the template's layouts, native tables, the report in its slots, the colours of
-the marks, the two sidecars, two exports that are the same deck, a report in Chinese with its Chinese headings, an English report of a
-databook detected as Chinese (titles, headings, group lines and the continuation mark are the report's), a long report whose
-accounts run over slots (every account's pieces, read from the deck in order, are its paragraph as it was checked), and a commentary
-grown a sentence at a time across the length at which the renderer starts to shrink a box (a box set to shrink in the deck and an
-overflow told to the agent and listed for the person go together, also where the inspector counts the box inside its tolerance).
+`tests.test_ui_and_deck`. `Page` drives `fdd_app.py` through Streamlit's own test harness: upload, the entity it fills in, the question
+whose the tables are (nothing is read before it is answered), a report opened again from its own address and exported with no model, no
+other report in sight, a remark, a flag, a rewrite of one section, text a person types, a stopped run that goes on, a file that is not a
+databook. `WhileItRuns` looks at the page while a run goes on: each step is tagged LLM or CODE, nothing of the form is left under it, a
+refresh finds the same run, Stop keeps what is written, and Stop while the workbook is being read asks no model. `TheRecordOfARun` holds
+that record to the session's log: words for every tool and every way a run ends, the reason of a refusal and of a tool that broke, a log
+read while it grows, and text of a workbook shown as text. `Deck` opens the exported file: the template's layouts, native tables, the
+report in its slots, the colours of the marks, the two sidecars, two exports that are the same deck, a report in Chinese with its Chinese
+headings, an English report of a databook detected as Chinese (titles, headings, group lines and the continuation mark are the report's),
+a long report whose accounts run over slots (every account's pieces, read from the deck in order, are its paragraph as it was checked),
+and a commentary grown a sentence at a time across the length at which the renderer starts to shrink a box (a box set to shrink in the
+deck and an overflow told to the agent and listed for the person go together, also where the inspector counts the box inside its
+tolerance).
 
 `BreakdownTables` gives two tabs of the synthetic databook a second table (as built it has none, so no deck of the gate had drawn one)
 and opens the deck: the table is the account's whatever the capitals of its total row; it is drawn by the renderer's ranking, hidden
@@ -243,8 +247,8 @@ Then:
 python -m streamlit run fdd_app.py
 ```
 
-Upload the databook, check the entity and the Financials sheet, choose one model, tick "inc NAV&QoE" where it applies, Process Data,
-Download. Afterwards, free:
+Upload the databook, check the entity and the Financials sheet, answer whose the tables are when the page asks, choose one model, tick
+"inc NAV&QoE" where it applies, Process Data, Download. Afterwards, free:
 
 ```
 python fdd_agent.py sessions

@@ -92,7 +92,7 @@ def _key(kind: str, *parts: Any) -> str:
 def _read_once(cls: Any, workbook: str, **how: Any) -> SourceSession:
     if how.get("financials_from") or how.get("extraction") is not None:      # a second workbook, or a reading made elsewhere: read as it comes
         return _REAL_LOAD(cls, workbook, **how)
-    key = _key("reading", hashlib.sha256(Path(workbook).read_bytes()).hexdigest(), os.path.basename(workbook), sorted((k, repr(v)) for k, v in how.items() if v))
+    key = _key("reading", hashlib.sha256(Path(workbook).read_bytes()).hexdigest(), os.path.basename(workbook), sorted((k, repr(v)) for k, v in how.items() if v or v == []))
     data = _kept(key)
     if data is None:
         data = _keep(key, pickle.dumps(_REAL_LOAD(cls, workbook, **how), protocol=4))
@@ -147,6 +147,8 @@ class Script:
 
 class OfflineCase(unittest.TestCase):
     maxDiff = None
+    #: the company a person names when a report is started; '' leaves it to the workbook, which settles it only while it names one company
+    entity = ""
 
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="fdd-agentic-test-"))
@@ -189,6 +191,7 @@ class OfflineCase(unittest.TestCase):
 
     def session(self, book: Optional[str] = None, **options: Any) -> Any:
         options.setdefault("include_bridges", True)
+        options.setdefault("entity", self.entity)
         return product.start_report(book or self.book(), **options)
 
     # -- running ----------------------------------------------------------------------------------------------------------------

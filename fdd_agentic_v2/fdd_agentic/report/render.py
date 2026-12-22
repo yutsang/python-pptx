@@ -107,23 +107,28 @@ def of_the_reading(session: Any) -> List[Tuple[str, str, str, str]]:
     shows it, and only a person who knows the workbook can tell whether it was right: a table headed "Loan - Bank of Alder" reads as the table of a
     company of that name."""
     from ..sources import explore
-    from ..workbook.scope import taken_for_others, unsettled
+    from ..sources.entities import own_names
+    from ..workbook.scope import taken_for_others
+    from ..workbook.titles import is_one_of, name_meant
     source = session.source
     out: List[Tuple[str, str, str, str]] = []
-    own = str(getattr(source, "read_as", "") or "")
-    names = unsettled(str(source.workbook_path), own)
-    if names:
-        out.append(("COMPANY_NOT_SETTLED", "review", f"tables of the workbook are titled for {', '.join(names[:6])}{' and others' if len(names) > 6 else ''}, and nothing says that the "
-                    "report is on one of them, so none was left out. If the workbook holds more than one company, start again with the name of the right one", ""))
-    doubtful = taken_for_others(str(source.workbook_path), own, getattr(source, "financials_sheet", None), getattr(source, "financials_from", None))
+    ours, named = own_names(source), str(getattr(source, "entity_name", "") or "")
+    others = [name for name in ours if not is_one_of(name, [named]) and not name_meant(named, [name])]
+    if others and named:
+        said = (getattr(source, "load_params", None) or {}).get("own") is not None
+        out.append(("ENTITY_NAMED_OTHERWISE", "info" if said else "review", f"the report is on {named}, and tables titled for {', '.join(others)} are read as its own" + (
+            ", as a person said" if said else ": it is the only name the workbook's tables have. If that is another company, this is not the workbook for the report"), ""))
+    doubtful = taken_for_others(str(source.workbook_path), ours, getattr(source, "financials_sheet", None), getattr(source, "financials_from", None))
     if doubtful:
         out.append(("LEFT_OUT_HOLDS_ITS_FIGURES", "review", f"tables titled for {', '.join(doubtful[:6])} were left out as another company's, and their totals are figures of this report's "
-                    "own Financials. If that is no company (a way of cutting the figures, a phase), write those titles without the dash and read the workbook again", ""))
-    statements = "" if getattr(source, "financials_from", None) else str(getattr(source, "financials_sheet", "") or "")
+                    "own Financials. If they are this company's all the same (a bank, a phase, a way of cutting the figures), read the workbook again and say so", ""))
+    statements, other_file = str(getattr(source, "financials_sheet", "") or ""), getattr(source, "financials_from", None)
+    frames = explore.frames(source)
+    sheets = [(sheet, frames.get(sheet), sheet == statements and not other_file) for sheet in explore.visible(source)]
     left = []
-    for sheet in explore.visible(source):
-        theirs, hides = explore.left_out_of(source, sheet)
-        if sheet == statements and hides:
+    for sheet, frame, is_the_financials in sheets + ([(statements, explore.statements(source), True)] if other_file else []):
+        theirs, hides = explore.left_out_of(frame)
+        if is_the_financials and hides:
             out.append(("STATEMENTS_HIDE_CELLS", "info", f"'{sheet}' hides {hides}: a statement is read whole, so its lines are in the deck's tables and in the totals the accounts "
                         "are held to. The text of the report does not speak of them", ""))
         elif hides:

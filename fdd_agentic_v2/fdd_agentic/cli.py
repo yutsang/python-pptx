@@ -4,7 +4,7 @@
     python fdd_agent.py models                      the models config.yml offers
     python fdd_agent.py demo                        a synthetic databook, written up by the offline analyst, exported (no model call, no key)
     python fdd_agent.py demo --model KEY            the same synthetic databook written up by a real model: the first paid trial (docs/ACCEPTANCE.md)
-    python fdd_agent.py inspect  WORKBOOK           entities, Financials sheets and language of a workbook
+    python fdd_agent.py inspect  WORKBOOK           entities, Financials sheets and language of a workbook, and whose its tables are
     python fdd_agent.py run      WORKBOOK --entity NAME [--model KEY] ...      the agent writes the report and the deck is exported
     python fdd_agent.py continue SESSION [--sections AR,AP] [--instructions "..."]   go on with a session, or rewrite the sections named
     python fdd_agent.py export   SESSION [--out deck.pptx]                     the deck of a session as it stands (no model call)
@@ -170,6 +170,7 @@ def cmd_models(args: argparse.Namespace) -> int:
 def cmd_inspect(args: argparse.Namespace) -> int:
     from . import product
     info = product.open_workbook(args.workbook)
+    info["titled"] = product.names_in(args.workbook)
     _say(json.dumps(info, ensure_ascii=False, indent=1))
     return 0
 
@@ -202,7 +203,8 @@ def _run_and_export(session: Any, args: argparse.Namespace, *, sections: Optiona
 
 def cmd_run(args: argparse.Namespace) -> int:
     from . import product
-    session = product.start_report(args.workbook, entity=args.entity or "", sheet=args.sheet, financials_from=args.financials_from,
+    own = None if args.own is None else [n for n in args.own if n.strip().lower() != "none"]
+    session = product.start_report(args.workbook, entity=args.entity or "", own=own, sheet=args.sheet, financials_from=args.financials_from,
                                    financials_sheet=args.financials_sheet, language=args.language, project=args.project or "",
                                    include_bridges=not args.no_bridges, instructions=args.instructions or "", template=args.template)
     _say(f"read {os.path.basename(args.workbook)}: {len([s for s in session.report.sections.values() if s.kind == 'account'])} accounts, "
@@ -373,6 +375,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("run", help="the agent writes the report; the deck is exported")
     p.add_argument("workbook")
     p.add_argument("--entity", required=True, help="the entity the report is about, as the databook names it")
+    p.add_argument("--own", action="append", metavar="NAME", help="a name the workbook's tables are titled with that is this report's (once for each, or none): needed "
+                                                                 "when they are titled for several (`inspect` lists them)")
     p.add_argument("--sheet", help="the Financials sheet (default: found by the reader)")
     p.add_argument("--financials-from", help="a roll-up workbook that holds the Financials, when this databook has none")
     p.add_argument("--financials-sheet", help="the sheet of the roll-up workbook")

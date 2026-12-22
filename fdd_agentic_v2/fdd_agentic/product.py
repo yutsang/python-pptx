@@ -1,6 +1,7 @@
 """The product's own entry: what the command line and the page both call.
 
     open_workbook    what a workbook offers before a report is started (entities, Financials sheets, language)
+    names_in         the names its tables are titled with, and whether a person has to say which of them the report is on
     start_report     read the workbook into a new Report Session (no model)
     run_report       the agent writes, or continues, or rewrites the sections a person names (the one place a model is called)
     export_report    the deck of a session as it stands, with its delivery and lineage sidecars (no model)
@@ -17,7 +18,7 @@ import shutil
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, List, Optional
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence
 
 from . import paths
 from .report.session import ReportSession, list_sessions
@@ -172,19 +173,47 @@ def open_workbook(workbook: str) -> Dict[str, Any]:
     return out
 
 
+def names_in(workbook: str, typed: str = "", own: Optional[Sequence[str]] = None, *, sheet: Optional[str] = None, financials_from: Optional[str] = None,
+             financials_sheet: Optional[str] = None) -> Dict[str, Any]:
+    """Whose the tables of a workbook are, as far as it says (workbook/scope.py::settle), for a person to look at before a report is started.
+
+    names      the names its tables are titled with: {name, tabs, tables, shown}, the one on most tables first
+    ask        whether a person has to say which of them are the report's (`own` of start_report); `typed` is a name a person wrote, and settles it when it is one of them
+    company    the workbook's own name for the company when nothing has to be asked, '' when it has none
+    suggested  the one it most likely is when a person is asked: a suggestion, passed on to nothing
+    beside     names in the headings of the company's own tables: its group's, or no company's at all ("Alder Group - Databook"); then a person has to say that too
+    financials the Financials sheet that is this company's alone, when exactly one is (of `own` when it is given)
+
+    A name that stands only where a sheet hides it is listed with shown False, and never offered as the company's: the agent would be told it."""
+    from .workbook import scope
+    named = financials_sheet if financials_from else sheet
+    with _said_plainly():
+        found = scope.companies(workbook, typed, named, financials_from)
+        beside: Sequence[str] = ()
+        try:
+            company, ask = scope.settle(workbook, typed, None, named, financials_from)[1], False
+        except scope.EntityError as exc:
+            company, ask, beside = "", True, exc.beside
+        likely = scope.suggested(workbook, found, named, financials_from) if ask else ""
+        return {"names": [c._asdict() for c in found], "ask": ask, "company": company, "suggested": likely if any(c.name == likely and c.shown for c in found) else "",
+                "beside": [n for n in beside if any(c.name == n and c.shown for c in found)],
+                "financials": scope.financials_of(workbook, (own if ask else None) or company or likely) or ""}
+
+
 # -- a report -----------------------------------------------------------------------------------------------------------------
 
 def start_report(workbook: str, *, entity: str = "", sheet: Optional[str] = None, financials_from: Optional[str] = None, financials_sheet: Optional[str] = None,
                  language: Optional[str] = None, project: str = "", include_bridges: bool = True, instructions: str = "",
-                 template: Optional[str] = None) -> ReportSession:
-    """Read the workbook into a new Report Session and save it. Calls no model."""
+                 template: Optional[str] = None, own: Optional[Sequence[str]] = None) -> ReportSession:
+    """Read the workbook into a new Report Session and save it. Calls no model. `own` is what a person said of the names the workbook's tables are titled
+    with (names_in): the ones whose tables are this report's, [] for none of them; None when nobody was asked. ProductError when it has to be asked."""
     if not os.path.exists(str(workbook)):
         raise ProductError(f"there is no workbook at {workbook}")
     if template and not os.path.exists(str(template)):
         raise ProductError(f"there is no template at {template}")
     with _said_plainly():
         session = ReportSession.start(str(Path(workbook).resolve()), entity=entity, sheet=sheet, financials_from=financials_from, financials_sheet=financials_sheet,
-                                      language=language, project=project, include_bridges=include_bridges)
+                                      language=language, project=project, include_bridges=include_bridges, own=own)
     session.instructions = str(instructions or "").strip()
     session.template_path = str(Path(template).resolve()) if template else ""
     session.save()
@@ -434,5 +463,5 @@ def page_errors(session_id: str = "", last: int = 5) -> List[Dict[str, Any]]:
 
 
 __all__ = ["OFFLINE_DEMO", "ProductError", "accept_mark", "add_remark", "cancel", "clear_remarks", "default_model", "export_report", "file_name", "keep_page_key",
-           "keep_upload", "list_sessions", "load_config", "make_provider", "model_choices", "note_error", "open_report", "open_workbook", "page_errors", "page_key",
+           "keep_upload", "list_sessions", "load_config", "make_provider", "model_choices", "names_in", "note_error", "open_report", "open_workbook", "page_errors", "page_key",
            "page_model_choices", "remove_session", "report_of_page", "run_report", "scope_of", "start_report", "summary", "trajectory", "type_paragraph"]

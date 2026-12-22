@@ -76,6 +76,9 @@ CHANGED = {
         "decks, text that was not the paragraph Python checked), and that pass says nothing moved when only that space was taken; the verdict "
         "of the check that an account and its breakdown table fit no slot is kept on the generator (_tables_refused), because it went to the log "
         "only and the preview told the agent the table was drawn",
+    "fdd_agentic/pptx/gen_tables.py":
+        "the unit written over the statement tables is read from the first rows of the report's own statements (unit_rows of workbook/flow.py), not "
+        "from the first rows of the sheet in the file: those are another company's when its statements stand first",
     "fdd_agentic/pptx/helpers.py":
         "a marked clause is still found when the renderer dropped the sentence-ending mark at the end of the commentary (the mark's colour was "
         "lost on such a sentence)",
@@ -97,13 +100,16 @@ CHANGED = {
         "a tab is read from the report's own frames (sources/explore.py::frames), not from the workbook's",
     "fdd_agentic/sources/session.py":
         "cut down to the reading of one workbook: the candidate paragraphs of the claim verifier, the base run, the overview's bookkeeping and "
-        "add_related_evidence (a fixed list of account pairs) were left with the first product; the company the report is on is settled before "
-        "anything is read (workbook/scope.py::report_entity, kept as read_as), and the Financials sheet that names it is the one taken; the "
-        "tables beside an account's own are read from the report's own frames as the sheet shows them",
+        "add_related_evidence (a fixed list of account pairs) were left with the first product; which of the workbook's names are the report's "
+        "company is settled, by a person where it is open, before anything is read (workbook/scope.py::settle, kept as ours and read_as); the "
+        "Financials sheet that names the company is the one taken, and one no account comes to in any period is refused; the tables beside an "
+        "account's own are read from the report's own frames, and an account's schedule goes down to its last row, hidden or not",
     "fdd_agentic/sources/state.py":
         "imports sources/survey.py, the part of the first product's agent/graph.py this product kept",
     "fdd_agentic/sources/tab_context.py":
-        "a candidate table is no longer asked whether it is another company's: the frame it is read from holds none",
+        "a candidate table is no longer asked whether it is another company's: the frame it is read from holds none; the context the first "
+        "product's prepared write was given (source_context and what used it, the text read off a tab's pictures in it) was cut out: nothing "
+        "here called it",
     "fdd_agentic/text_metrics.py":
         "the template's location comes from paths.py",
     "fdd_agentic/usage_ledger.py":
@@ -112,8 +118,9 @@ CHANGED = {
         "does not export what is gone: text_export.py, and the match of a block's title with the company in schedules.py",
     "fdd_agentic/workbook/bridges.py":
         "a header cell Excel holds as a date is read as the label it is (the page drew the date row twice and headed the column with a timestamp); "
-        "what the tab hides and what is another company's come with its frame (visibility.LeftOut), where this module read the hidden rows from "
-        "the XML by itself and knew of no hidden column; a hidden row gives no label, header, unit or remark",
+        "what the tab hides and what is another company's come with its frame (visibility.LeftOut) and are asked of the caller, where this "
+        "module read the hidden rows from the XML by itself and knew of no hidden column; a hidden row gives no label, header, unit or remark; "
+        "read_range, a block an agent bound, is gone with the agent that bound it",
     "fdd_agentic/workbook/databook.py":
         "the accounts are read from the report's own frames (workbook/scope.py), the cells of other companies emptied: a tab was read from the "
         "first table on it, a sister company's; a tab that holds nothing of the report's company is listed with that reason",
@@ -121,27 +128,31 @@ CHANGED = {
         "a sheet is indexed as the report is shown it (_shown_sheet): the titles, labels and units every reader takes from here were read from "
         "the whole frame, hidden rows and other companies' tables with it",
     "fdd_agentic/workbook/flow.py":
-        "the statements are read from the report's own frame of the Financials sheet",
+        "the statements are read from the report's own frame of the Financials sheet, in this workbook or in another file (scope.statements), and "
+        "the first rows of that frame are handed on for the unit of the tables (unit_rows)",
     "fdd_agentic/workbook/inspector.py":
         "the caches of a workbook's frames and profile are keyed by the file's modification time and size as well as its path: a databook saved "
         "again at the same path was read as a mix of the old and the new; each frame carries the rows and columns its sheet hides "
-        "(workbook/visibility.py::mark_hidden); a frame whose first rows were emptied is profiled from its first filled one (profile_own_rows)",
+        "(workbook/visibility.py::mark_hidden); a frame whose first rows were emptied is profiled from its first filled one (profile_own_rows); "
+        "the semantic profile asks for the frames and does not open the file when it is given none",
     "fdd_agentic/workbook/reconcile.py":
         "the default mappings file is the package's own, not a path relative to the launch folder",
     "fdd_agentic/workbook/resolver.py":
-        "the statements the mapping is made against are read from the frames it is given, not from the file again",
+        "the statements the mapping is made against are read from the frames it is given, not from the file again, and it asks for them: with none "
+        "given it opened the file",
     "fdd_agentic/workbook/schedules.py":
         "the style and indent indexes use the same file-keyed cache as inspector.py; the total row of an account's second table is known by its "
         "label lowered, as the main schedule's rows are (matched as written, a row 'Total' was counted as a component, the block tied to no "
         "period, and an English-labelled tab had no breakdown table); titles, notes, remarks and the second table are read from the tab as the "
         "sheet shows it, a hidden column gives no figure, a hidden row's figure counts in the checks only (unseen_rows, unseen_periods), and "
         "the stage and date of a column are read from the header rows whole; a tab's own first block is read, where the one whose title names "
-        "the company was preferred",
+        "the company was preferred; a tab's frame is asked of the caller, where the file was read again when none was given",
     "fdd_agentic/workbook/statements.py":
-        "takes the Financials sheet as a frame when the caller has it: a sheet with the statements of two companies was read from the first",
+        "takes the Financials sheet as a frame and opens no file: a sheet with the statements of two companies was read from the first",
     "fdd_agentic/workbook/supporting.py":
         "does not ask by itself whose a table is (_names_another_entity went by a word shared with the company's name): the frame it is given "
-        "holds the report's own; a stage is not carried over a hidden column of the header",
+        "holds the report's own; where a table is, is asked of the whole frame, and what it says of the shown cells, for two hidden rows cut a "
+        "table in two; a stage is not carried over a hidden column of the header",
     "fdd_agentic/workbook/visibility.py":
         "besides the hidden sheets it already listed, it reads which rows and columns each sheet hides (hidden_cells, with an XML parser), marks "
         "each frame with what it leaves out (LeftOut) and gives a frame as the sheet shows it (shown)",
@@ -174,6 +185,10 @@ DROPPED = {
     "fdd_agentic/workbook/text_export.py": {
         "from": "fdd_utils/workbook/text_export.py",
         "why": "nothing here used it, and it wrote whole tabs out as text, the hidden rows and other companies' tables with them"},
+    "fdd_agentic/workbook/image_support.py": {
+        "from": "fdd_utils/workbook/image_support.py",
+        "why": "nothing here used it, and it read the pictures of a whole tab, whosever the rows are that they stand on. Pictures are not read here "
+               "(docs/LIMITS.md)"},
 }
 
 

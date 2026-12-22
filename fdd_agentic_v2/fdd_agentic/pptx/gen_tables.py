@@ -2139,7 +2139,9 @@ class _TablesMixin:
                 currency_unit = _table_unit_label(False)                      # CNY'000; made 人民币千元 below for a Chinese report
             else:
                 try:
-                    excel_df = pd.read_excel(unit_source_path, sheet_name=sheet_name, header=None, nrows=20)
+                    # FDD Agent 2.0 (2026-12-22): the first rows of the report's own statements (workbook/flow.py). Read from the file here, they were
+                    # another company's when its statements stood first on the sheet, and the table took that one's unit.
+                    excel_df = bs_is_results["unit_rows"]
                     blob = ' '.join(
                         excel_df.fillna('').astype(str).agg(' '.join, axis=1).tolist()
                     )

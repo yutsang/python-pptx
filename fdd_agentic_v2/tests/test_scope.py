@@ -5,10 +5,12 @@ hidden in a dozen places, everything an agent can be handed of it gathered, and 
 stands one the sheet shows, which has to be there, so that a reader that drops everything fails too. The same for the tables of other companies."""
 from __future__ import annotations
 
+import ast
 import json
 import unittest
 import zipfile
 from datetime import datetime
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict, List, Sequence, Tuple
 from unittest import mock
@@ -16,11 +18,13 @@ from unittest import mock
 from fdd_agentic import product
 from fdd_agentic.demo.databook import ENTITY, OTHER_ENTITY, UNIT, _inject
 from fdd_agentic.runtime.brief import task_text
+from fdd_agentic.runtime.scripted import DemoAnalyst
 from fdd_agentic.sources import explore
 from fdd_agentic.ui.record import Record
 
 from tests import analysts as A
-from tests.support import OfflineCase, deck_tables, deck_text, hide
+from tests.left_out import left_out, sent
+from tests.support import OfflineCase, Script, call, deck_tables, deck_text, hide, say
 
 ACCOUNT_TABS = ("Cash", "AR", "OR", "IP", "AP", "OP", "Loans", "Sales", "Cost", "G&A expenses", "Financial expenses")
 
@@ -100,6 +104,8 @@ def word(kind: str, number: int) -> str:
 class Hidden(Case):
     """The second review of 2026-12-22: hidden text came back as a sheet's title, as the label beside a visible figure, as an account's note."""
 
+    entity = ENTITY
+
     def book_of_places(self) -> str:
         from openpyxl import load_workbook
         plain = load_workbook(self.book("plain.xlsx", other_entity=True))
@@ -139,6 +145,18 @@ class Hidden(Case):
         self.assertEqual((said["HIDDEN_ROWS"]["account"], "row 7" in said["HIDDEN_ROWS"]["message"]), ("OP", True))
         self.assertEqual({said[c]["severity"] for c in ("STATEMENTS_HIDE_CELLS", "BRIDGE_HIDDEN_ROWS", "LEFT_OUT_OF_THE_READING", "HIDDEN_ROWS")}, {"info"})
 
+    def test_a_company_named_only_on_hidden_rows_is_told_to_nobody(self):
+        """The titles say whose the tables are, hidden or not. With no name typed the agent was told the one it read there (the third review)."""
+        path = self.book(bridges=False, extras=False, edits=titled("HIDDENNAME Storage", *ACCOUNT_TABS))
+        self.assertIn("HIDDENNAME", task_text(self.session(path, entity="", include_bridges=False)))
+        for tab in ACCOUNT_TABS:
+            hide(path, tab, rows=[2])
+        s = self.session(path, entity="", include_bridges=False)
+        self.assertEqual((set(s.source.contracts), s.source.read_as), (set(ACCOUNT_TABS), ""))
+        self.assertEqual([where for where, text in self.handed(s, words=["HIDDENNAME"]).items() if "HIDDENNAME" in text], [])
+        names = product.names_in(path)
+        self.assertEqual(([c["shown"] for c in names["names"]], names["company"], names["suggested"]), ([False], "", ""))      # listed for the person, offered as nothing
+
     # -- a row of an account's own schedule --------------------------------------------------------------------------------------------
 
     def two(self, *rows: int, sheet: str = "AR", **more: Any) -> Tuple[Any, Any]:
@@ -168,6 +186,14 @@ class Hidden(Case):
             s = self.session(hide(self.book(name, bridges=False, edits=edits), "OP", rows=rows), include_bridges=False)
             tables.append(next(r.get("breakdown_table", "none")[:6] for r in self.tool(s, "list_accounts")["accounts"] if r["account"] == "OP"))
         self.assertEqual(tables, ["5 rows", "none", "4 rows"])
+
+    def test_a_table_beside_the_schedule_keeps_the_rows_shown(self):
+        """The third review: two rows hidden through it, and the whole table was no evidence any more. Where a table is, the whole sheet says; what it says
+        is read from what the sheet shows."""
+        regions = {("AR", at): value for at, value in {"S3": "Receivables by region", "S4": UNIT, "T4": "30 September 2024", "S5": "North", "T5": 1500.5, "S6": "East", "T6": 1199.5,
+                                                       "S7": "South", "T7": 900.2, "S8": "West", "T8": 699.8, "S9": "Centre", "T9": 420.4, "S10": "Total", "T10": 4720.4}.items()}
+        lines = [{(f["line"], f["value"]) for f in s.source.contracts["AR"].facts if f.get("table_title") == "Receivables by region"} for s in self.two(6, 7, edits=regions)]
+        self.assertEqual(({name for name, _v in lines[0]}, lines[0] - lines[1]), ({"North", "East", "South", "West", "Centre", "Total"}, {x for x in lines[0] if x[0] in ("East", "South")}))
 
     def test_a_hidden_line_of_no_amount_is_no_matter(self):
         nothing = {("OR", f"{c}7"): 0 for c in "CDEFGHIJK"}
@@ -349,6 +375,24 @@ class Formulas(Case):
         self.assertIn("formulas: true", plain["error"]["message"])
         self.assertIn("outside the sheet", self.tool(s, "read_cells", sheet="AR", cells="C60:D70", formulas=True)["error"]["message"])
 
+    def test_one_in_another_companys_table_is_not_read(self):
+        """It holds no value, so it was no cell of anybody's, and its words were handed over from the middle of a sister company's table."""
+        from openpyxl import load_workbook
+        path = self.book(bridges=False, other_entity=True)
+        book = load_workbook(path)
+        book["Group deposits"]["D9"], book["Group deposits"]["E4"] = '="SISTERFORMULA one"', '="OWNFORMULA one"'
+        only, plain = book.create_sheet("Debts"), book.create_sheet("Plain")
+        for row in ([f"Debts - {OTHER_ENTITY}"], ["Item", "2024-09-30"], ["Amount", 1000.0], [None, None, '="SISTERFORMULA two"']):
+            only.append(row)
+        plain.append(["Item", 5.0])
+        plain["H40"] = '="OWNFORMULA two"'                                     # far from anything, on a sheet that is titled for nobody
+        book.save(path)
+        book.close()
+        s = self.session(path, entity=ENTITY, include_bridges=False)
+        read = json.dumps([self.tool(s, "read_cells", sheet=sheet, cells=cells, formulas=True) for sheet, cells in
+                           (("Group deposits", "A1:H12"), ("Debts", "A1:H12"), ("Debts", "C4"), ("Plain", "A1:H40"))])
+        self.assertEqual([w in read for w in ("SISTERFORMULA", "OWNFORMULA one", "OWNFORMULA two")], [False, True, True])
+
 
 # -- whose the tables are --------------------------------------------------------------------------------------------------------------------
 
@@ -367,33 +411,51 @@ def statements(name: str) -> Dict[Tuple[str, str], str]:
 
 
 class WhichCompany(Case):
-    """The company the report is on is settled once, for the whole workbook, before anything is read; when nothing settles it, the person is asked.
-    One report had been made of three companies' accounts."""
+    """Whose the tables are is settled once, for the whole workbook, before anything is read, and by a person wherever the workbook leaves it open.
+    One report had been made of three companies' accounts. Python then chose among several by the number of tables, by the totals, by a word of the name
+    typed, and the third review the same day had a workbook for each on which it read another company's: that is a suggestion now."""
 
-    def read(self, entity: str, edits: Dict[Tuple[str, str], Any], **more: Any) -> Any:
-        return self.session(self.book(bridges=False, edits=edits, **more), entity=entity, include_bridges=False)
+    def read(self, entity: str, edits: Dict[Tuple[str, str], Any], own: Any = None, **more: Any) -> Any:
+        return self.session(self.book(bridges=False, edits=edits, **more), entity=entity, include_bridges=False, **({} if own is None else {"own": own}))
+
+    def asked(self, entity: str, edits: Dict[Tuple[str, str], Any], **more: Any) -> str:
+        """What the person is told when the reading stops to ask."""
+        with self.assertRaises(product.ProductError) as stopped:
+            self.read(entity, edits, **more)
+        said = str(stopped.exception)
+        self.assertIn("--own NAME", said)
+        self.assertNotIn("EntityError", said)
+        return said
 
     def left(self, s: Any) -> Dict[str, str]:
         return {r["sheet"]: r["left_out"] for r in self.tool(s, "book_map")["sheets"] if r.get("left_out")}
 
-    def test_nobody_named_is_settled_by_the_tables(self):
-        s = self.read("", {}, other_entity=True)
-        self.assertEqual((s.source.entity_name, s.source.read_as), ("", ENTITY))
-        self.assertIn(f"Entity: {ENTITY}", task_text(s))
-        self.assertEqual(self.left(s), {"Group deposits": f"rows 7-9 of {OTHER_ENTITY}"})
-        self.refused(self.tool(s, "pin_evidence", sheet="Group deposits", cells="C9"), "OTHER_ENTITY")
+    def test_a_workbook_of_two_companies_is_asked_about_and_read_as_the_person_says(self):
+        """Twelve of its tables are the one company's and one is the other's. It is still for the person to say."""
+        said = self.asked("", {}, other_entity=True)
+        self.assertTrue(f"{OTHER_ENTITY} (Group deposits)" in said and f"point to {ENTITY}" in said, said)
+        for answer in ({"entity": ENTITY}, {"entity": "", "own": [ENTITY]}):
+            s = self.read(edits={}, other_entity=True, **answer)
+            self.assertEqual((s.source.entity_name, s.source.read_as), (answer["entity"], ENTITY))
+            self.assertIn(f"Entity: {ENTITY} (only this entity's figures are evidence)", task_text(s))
+            self.assertEqual(self.left(s), {"Group deposits": f"rows 7-9 of {OTHER_ENTITY}"})
+            self.refused(self.tool(s, "pin_evidence", sheet="Group deposits", cells="C9"), "OTHER_ENTITY")
+        # a name no table has is no answer, and one that says something else than the name of the report is asked about again
+        for entity, own, why in ((ENTITY, ["Alder Logistics"], "no table of the workbook is titled for Alder Logistics"), (ENTITY, [OTHER_ENTITY], "is not among the names said to be its own"),
+                                 ("", [], "write the name of the company")):
+            with self.assertRaises(product.ProductError) as stopped:
+                self.read(entity, {}, own=own, other_entity=True)
+            self.assertIn(why, str(stopped.exception))
 
     def test_companies_with_as_many_tables_each_are_asked_about(self):
         half = titled(OTHER_ENTITY, *ACCOUNT_TABS[:5]) | titled("", ACCOUNT_TABS[-1])
-        with self.assertRaises(product.ProductError) as stopped:
-            self.read("", half)
-        self.assertTrue(ENTITY in str(stopped.exception) and OTHER_ENTITY in str(stopped.exception), str(stopped.exception))
-        self.assertNotIn("EntityError", str(stopped.exception))
+        said = self.asked("", half)
+        self.assertTrue(ENTITY in said and OTHER_ENTITY in said and "point to" not in said, said)      # nothing is ahead: no suggestion
         self.assertEqual(set(self.read(ENTITY, half).source.contracts), {*ACCOUNT_TABS[5:]})
         self.assertEqual(set(self.read(OTHER_ENTITY, half).source.contracts), {*ACCOUNT_TABS[:5], ACCOUNT_TABS[-1]})
-        # the Financials sheet the report follows says whose it is: that settles it, and a report on the other company is told to take its own
-        s = self.read("", half | statements(OTHER_ENTITY))
-        self.assertEqual(s.source.read_as, OTHER_ENTITY)
+        # the Financials sheet the report follows says whose it is: that is what is suggested, and a report on the other company is told to take its own
+        self.assertIn(f"point to {OTHER_ENTITY}", self.asked("", half | statements(OTHER_ENTITY)))
+        self.assertEqual(self.read(OTHER_ENTITY, half | statements(OTHER_ENTITY)).source.read_as, OTHER_ENTITY)
         with self.assertRaises(product.ProductError) as stopped:
             self.read(ENTITY, half | statements(OTHER_ENTITY))
         self.assertIn(f"is {OTHER_ENTITY}'s", str(stopped.exception))
@@ -403,22 +465,48 @@ class WhichCompany(Case):
             s = self.read(typed, statements("Project Alder"))
             self.assertEqual((s.source.read_as, self.left(s), set(s.source.contracts)), (ENTITY, {}, set(ACCOUNT_TABS)), typed)
 
-    def test_a_loan_titled_with_its_bank_leaves_nothing_out(self):
-        """A workbook that titles nothing else tells no companies apart by title. Nothing is left out, and the person is told that nothing was."""
+    def test_a_loan_titled_with_its_bank_is_asked_about(self):
+        """ "Loans - Bank of Birch" is written as a sister company's table is. It is read once the person says that it is the report's, or left out."""
         banks = titled("", *ACCOUNT_TABS) | titled("Bank of Birch", "Loans")
-        for more in ({}, titled("Bank of Cedar", "OP")):
+        for more, own in (({}, ["Bank of Birch"]), (titled("Bank of Cedar", "OP"), ["Bank of Birch", "Bank of Cedar"])):
             for typed in (ENTITY, "", "Project Birch"):                       # one word shared with the bank's name
-                s = self.read(typed, banks | more)
-                self.assertEqual((s.source.read_as, self.left(s), set(s.source.contracts)), ("", {}, set(ACCOUNT_TABS)), typed)
-        found = [f for f in self.findings(s) if f["code"] == "COMPANY_NOT_SETTLED"]
-        self.assertEqual([f["severity"] for f in found], ["review"])
-        self.assertTrue("Bank of Birch" in found[0]["message"] and "Bank of Cedar" in found[0]["message"], found)
+                self.assertIn("Bank of Birch (Loans)", self.asked(typed, banks | more), typed)
+            s = self.read(ENTITY, banks | more, own=own)
+            self.assertEqual((self.left(s), set(s.source.contracts)), ({}, set(ACCOUNT_TABS)))
+            self.assertIn(f"Entity: {ENTITY} (only this entity's figures are evidence; tables titled for Bank of Birch are its own)", task_text(s))
+            found = [f for f in self.findings(s) if f["code"] == "ENTITY_NAMED_OTHERWISE"]
+            self.assertEqual([(f["severity"], "as a person said" in f["message"]) for f in found], [("info", True)])
+            self.assertTrue(all(name in found[0]["message"] for name in own), found)
+        s = self.read(ENTITY, banks, own=[])                                  # said to be none of the report's: left out, and its total is a figure of the report's Financials
+        self.assertEqual((set(ACCOUNT_TABS) - set(s.source.contracts), list(self.left(s))), ({"Loans"}, ["Loans"]))
+        self.assertIn("titled for Bank of Birch", next(f for f in self.findings(s) if f["code"] == "LEFT_OUT_HOLDS_ITS_FIGURES")["message"])
 
-    def test_a_shared_word_settles_only_what_nothing_else_does(self):
+    def test_a_shared_word_settles_nothing(self):
+        """ "Project Northgate" and Northgate Cold Chain share a word: until the third review that was enough to read the workbook as that company's."""
         half = titled(OTHER_ENTITY, *ACCOUNT_TABS[:5]) | titled("", ACCOUNT_TABS[-1])
-        self.assertEqual(self.read("Project Northgate", half).source.read_as, OTHER_ENTITY)
-        with self.assertRaises(product.ProductError):                         # the statements say one company and the name typed leans to the other
-            self.read("Project Northgate", half | statements(ENTITY))
+        for more in ({}, statements(ENTITY), statements(OTHER_ENTITY)):
+            self.asked("Project Northgate", half | more)
+        s = self.read("Project Northgate", half, own=[OTHER_ENTITY])
+        self.assertEqual((s.source.entity_name, s.source.read_as, set(s.source.contracts)), ("Project Northgate", OTHER_ENTITY, {*ACCOUNT_TABS[:5], ACCOUNT_TABS[-1]}))
+
+    def test_the_command_line_asks_and_takes_the_answer(self):
+        import contextlib
+        import io
+        from fdd_agentic import cli
+        path = self.book(bridges=False, extras=False, other_entity=True)
+
+        def ran(*args: str) -> Tuple[int, str]:
+            with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(out):
+                code = cli.main([*args])
+            return code, out.getvalue()
+        code, said = ran("inspect", path)
+        self.assertEqual((code, json.loads(said)["titled"]["ask"], json.loads(said)["titled"]["suggested"]), (0, True, ENTITY))
+        run = ["run", path, "--entity", "Project Alder", "--model", product.OFFLINE_DEMO, "--no-bridges", "--max-calls", "4"]
+        code, said = ran(*run)
+        self.assertTrue(code and "--own NAME" in said, said)
+        code, said = ran(*run, "--own", ENTITY)
+        self.assertIn("read databook.xlsx: 10 accounts", said)
+        self.assertIn("no schedule is left to read", ran(*run, "--own", "none")[1])
 
     def test_a_title_can_name_the_company_first(self):
         """ "<company> - Accounts receivable" is as usual as the other order. Read in that one, each account was taken for a company of its own."""
@@ -432,18 +520,18 @@ class WhichCompany(Case):
         self.assertIn(f"of {OTHER_ENTITY}", self.left(s)["OP"])
 
     def test_what_stands_after_the_dash_can_be_no_company(self):
-        """ "- Ageing", "- Breakdown": written like companies, and the reading stopped to ask which of them the report was on. The tables come to the
-        Financials whatever they are titled, so with a name given that is none of these the workbook is read whole, and the person is told."""
+        """ "- Ageing", "- Breakdown": written like companies, so the reading stops to ask. The person chooses the three, and the workbook is read whole."""
         cuts = titled("Ageing", *ACCOUNT_TABS[:4]) | titled("Breakdown", *ACCOUNT_TABS[4:8]) | titled("Detail", *ACCOUNT_TABS[8:])
+        for typed in (ENTITY, "Project Alder", ""):
+            self.asked(typed, cuts)
         for typed in (ENTITY, "Project Alder"):
-            s = self.read(typed, cuts)
-            self.assertEqual((s.source.read_as, self.left(s), set(s.source.contracts)), ("", {}, set(ACCOUNT_TABS)), typed)
-        self.assertEqual([f["severity"] for f in self.findings(s) if f["code"] == "COMPANY_NOT_SETTLED"], ["review"])
-        with self.assertRaises(product.ProductError):
-            self.read("", cuts)
+            s = self.read(typed, cuts, own=["Ageing", "Breakdown", "Detail"])
+            self.assertEqual((self.left(s), set(s.source.contracts)), ({}, set(ACCOUNT_TABS)), typed)
+        self.assertEqual([f["severity"] for f in self.findings(s) if f["code"] == "ENTITY_NAMED_OTHERWISE"], ["info"])
 
-    def test_the_figures_of_the_financials_say_whose_it_is(self):
-        """As many tables for each company, no name on the statements, a project's name given: the report's own tables come to its Financials."""
+    def test_the_figures_of_the_financials_suggest_whose_it_is(self):
+        """As many tables for each company, no name on the statements, a project's name given: the report's own tables come to its Financials. An equal
+        total is no proof of whose a table is, so that is suggested and the person says it."""
         from openpyxl import load_workbook
 
         def made(name: str, times: Dict[str, float]) -> str:
@@ -457,11 +545,13 @@ class WhichCompany(Case):
             return path
         path = made("hers.xlsx", {tab: 3.7 for tab in ACCOUNT_TABS[:5]})
         for typed in ("", "Project Alder"):
-            s = self.session(path, entity=typed, include_bridges=False)
+            with self.assertRaises(product.ProductError) as stopped:
+                self.session(path, entity=typed, include_bridges=False)
+            self.assertIn(f"point to {ENTITY}", str(stopped.exception))
+            s = self.session(path, entity=typed, own=[ENTITY], include_bridges=False)
             self.assertEqual((s.source.read_as, set(s.source.contracts)), (ENTITY, set(ACCOUNT_TABS[5:])), typed)
-        with self.assertRaises(product.ProductError) as stopped:                 # and where nobody's tables do, the person is asked
-            self.session(made("nobodys.xlsx", {tab: 3.7 for tab in ACCOUNT_TABS}), entity="Project Alder", include_bridges=False)
-        self.assertTrue(ENTITY in str(stopped.exception) and OTHER_ENTITY in str(stopped.exception), str(stopped.exception))
+        nobodys = made("nobodys.xlsx", {tab: 3.7 for tab in ACCOUNT_TABS})       # and where nobody's tables do, nothing is suggested
+        self.assertEqual([product.names_in(p, "Project Alder")[k] for p in (path, nobodys) for k in ("ask", "suggested")], [True, ENTITY, True, ""])
 
     def test_what_was_left_out_and_holds_the_reports_own_figures_is_for_a_person_to_look_at(self):
         """An equal total is no proof of whose a table is, so it stays out. That it may be no company at all, only a person can tell."""
@@ -472,12 +562,40 @@ class WhichCompany(Case):
         self.assertIn("titled for Breakdown", found["LEFT_OUT_HOLDS_ITS_FIGURES"]["message"])
         self.assertIn("titled for Breakdown", [step.why for step in Record(s.folder).follow().steps if step.state == "note"][0])      # on the page before the run
         self.assertNotIn("LEFT_OUT_HOLDS_ITS_FIGURES", [f["code"] for f in self.findings(self.read(ENTITY, {}, other_entity=True))])
+        # an account of a few thousand is told of too: its figures are three and four digits, which one by one say little (the third review)
+        s = self.read(ENTITY, titled("Bank of Cedar", "AR"))
+        self.assertIn("titled for Bank of Cedar", {f["code"]: f["message"] for f in self.findings(s)}["LEFT_OUT_HOLDS_ITS_FIGURES"])
+
+    def test_a_part_of_a_name_settles_only_the_workbooks_own_company(self):
+        """ "Alder" was enough to read the one table titled for Alder East Storage into a report on Alder West, whose own tables have no title."""
+        one = titled("", *ACCOUNT_TABS) | titled("Alder East Storage", "Loans")
+        self.assertIn("'Alder' is none of them as written", self.asked("Alder", one))
+        self.assertNotIn("Loans", self.read("Alder", one, own=[]).source.contracts)
+        self.assertEqual(self.read("Alder East Storage", one).source.read_as, "Alder East Storage")            # written in full, it is an answer
+        self.assertEqual(self.read("Alder", titled("Alder East Storage", *ACCOUNT_TABS)).source.read_as, "Alder East Storage")      # and so is a part, of the name on every tab
+
+    def test_a_second_name_in_the_headings_is_asked_about(self):
+        """A group's name over its company's tables, or a word that is no company ("Alder Group - Databook", beside the link back to the index). One such
+        name closed every table, and nothing said why."""
+        for heading, name in (("Databook - Alder Group", "Alder Group"), ("Alder Group - Databook", "Databook")):
+            over = {(tab, "B1"): heading for tab in ACCOUNT_TABS}
+            self.assertIn(f'--own "{name}" too when it is', self.asked_beside(over))
+            self.assertEqual(product.names_in(self.book(bridges=False, edits=over), ENTITY)["beside"], [name])
+            self.assertEqual(self.left(self.read(ENTITY, over, own=[ENTITY, name])), {})
+            with self.assertRaises(product.ProductError) as stopped:
+                self.read(ENTITY, over, own=[ENTITY])
+            self.assertIn(f"no schedule is left to read: the tables of the workbook stand under the name {name}", str(stopped.exception))
+
+    def asked_beside(self, edits: Dict[Tuple[str, str], Any]) -> str:
+        with self.assertRaises(product.ProductError) as stopped:
+            self.read(ENTITY, edits)
+        return str(stopped.exception)
 
     def test_two_companies_statements_on_one_sheet(self):
         """The sister company's statements stand first and this company's under them: hers were what the accounts were held to."""
         from openpyxl import load_workbook
         path = self.book(bridges=False, other_entity=True)
-        plain = self.figures(self.session(path, include_bridges=False))
+        plain = self.figures(self.session(path, entity=ENTITY, include_bridges=False))
         book = load_workbook(path)
         sheet = book["Financials"]
         rows = [[c.value for c in row] for row in sheet.iter_rows()]
@@ -490,14 +608,80 @@ class WhichCompany(Case):
                 sheet.cell(r, 2).value += f" - {OTHER_ENTITY if r <= len(rows) else ENTITY}"
         book.save(path)
         book.close()
-        for typed in (ENTITY, ""):
-            s = self.session(path, entity=typed, include_bridges=False)
+        for typed, own in ((ENTITY, None), ("", [ENTITY])):
+            s = self.session(path, entity=typed, own=own, include_bridges=False)
             self.assertEqual(self.figures(s), plain, typed)
             self.assertIn(f"of {OTHER_ENTITY}", self.left(s)["Financials"])
 
 
+class Rollup(Case):
+    """The Financials of another workbook were read by a door of their own until the third review: with two companies' statements on the sheet the first
+    was what the accounts were held to, and a line it hides was named to the agent."""
+
+    entity = ENTITY
+
+    def on(self, rollup: str, **more: Any) -> Any:
+        return self.session(self.book(bridges=False), financials_from=rollup, financials_sheet="Financials", include_bridges=False, **more)
+
+    def of_two(self, sister_first: bool, line: str = "") -> str:
+        """A workbook of one Financials sheet: this company's statements, and the sister's (three times its figures) over them or under. `line`: a name for
+        one of their lines, which the sheet then hides."""
+        from openpyxl import Workbook, load_workbook
+        source = load_workbook(self.book("statements.xlsx", bridges=False, edits={("Financials", "B23"): line} if line else {}))
+        rows = [[c.value for c in row] for row in source["Financials"].iter_rows()]
+        source.close()
+        out = Workbook()
+        out.active.title = "Financials"
+        for company, times in ((OTHER_ENTITY, 3), (ENTITY, 1)) if sister_first else ((ENTITY, 1), (OTHER_ENTITY, 3)):
+            out.active.append([None, f"Financials - {company}"])
+            for row in [[v * times if isinstance(v, (int, float)) else v for v in row] for row in rows]:
+                out.active.append(row)
+            out.active.append([])
+            out.active.append([])
+        path, rows = str(self.tmp / "rollup.xlsx"), [c.row for c in out.active["B"] if line and c.value == line]
+        out.save(path)
+        out.close()
+        return hide(path, "Financials", rows=rows)
+
+    def test_two_companies_statements_on_its_sheet(self):
+        plain = self.session(self.book(bridges=False), include_bridges=False)
+        for sister_first in (True, False):
+            s = self.on(self.of_two(sister_first))
+            self.assertEqual((self.figures(s), s.source.financials_by_key), (self.figures(plain), plain.source.financials_by_key), sister_first)
+            left = next(f["message"] for f in self.findings(s) if f["code"] == "LEFT_OUT_OF_THE_READING")
+            self.assertTrue("Financials: rows" in left and f"of {OTHER_ENTITY}" in left, left)
+        with self.assertRaises(product.ProductError) as stopped:               # and read for the sister company, whose schedules this workbook has not
+            self.on(self.of_two(True), entity=OTHER_ENTITY)
+        self.assertIn("no schedule is left to read", str(stopped.exception))
+
+    def test_the_statements_of_another_company_stop_the_reading(self):
+        """They name nobody; that they are another's shows in the figures: not one account comes to them."""
+        from openpyxl import load_workbook
+        path = self.book("sister.xlsx", bridges=False)
+        book = load_workbook(path)
+        for cell in (c for row in book["Financials"].iter_rows() for c in row if isinstance(c.value, (int, float))):
+            cell.value = cell.value * 3
+        book.save(path)
+        book.close()
+        with self.assertRaises(product.ProductError) as stopped:
+            self.on(path)
+        self.assertIn("comes to a figure of the Financials sheet 'Financials' in any period", str(stopped.exception))
+
+    def test_a_line_it_hides_is_not_named_and_the_delivery_says_so(self):
+        path = hide(self.book("rollup.xlsx", bridges=False, edits={("Financials", "B23"): "HIDDENLINE of the statements", ("Financials", "B24"): "SHOWNLINE of the statements"}),
+                    "Financials", rows=[23])
+        s = self.on(path)
+        said = self.handed(s, words=["HIDDENLINE", "SHOWNLINE"])
+        self.assertEqual([where for where, text in said.items() if "HIDDENLINE" in text], [])
+        self.assertIn("SHOWNLINE", said["list_accounts []"])
+        found = {f["code"]: f["message"] for f in self.findings(s)}
+        self.assertIn("'Financials' hides row 23", found["STATEMENTS_HIDE_CELLS"])
+
+
 class SeveralCompanies(Case):
     """The real databook that showed it: three companies on every tab, one table under the other, and a Financials sheet for each."""
+
+    entity = ENTITY
 
     def stacked(self) -> str:
         """Every account's tab with the sister company's table over this company's, whose headers begin on row 23; and two Financials sheets, the sister's
@@ -554,6 +738,35 @@ class SeveralCompanies(Case):
             s = self.session(self.book(bridges=False, edits=beside), entity=typed, include_bridges=False)
             self.assertEqual(self.figures(s)["AR"], plain, typed)
 
+    def test_a_remark_in_another_companys_table_does_not_open_it(self):
+        """ "Comment - <this company>" under the sister company's figures read as a title: what stood below it came back as this company's."""
+        s = self.session(self.book(bridges=False, other_entity=True, edits={("Group deposits", "D9"): "SISTERREMARK one", ("Group deposits", "D10"): f"Comment - {ENTITY}",
+                                                                            ("Group deposits", "C11"): 4321.0, ("Group deposits", "D11"): "SISTERREMARK two"}), include_bridges=False)
+        for cells in ("D9", "D10", "D11", "C11"):
+            self.refused(self.tool(s, "pin_evidence", sheet="Group deposits", cells=cells, **({"what": "text"} if cells[0] == "D" else {"unit": "thousand"})), "OTHER_ENTITY")
+        self.assertEqual([where for where, text in self.handed(s, words=["SISTERREMARK"]).items() if "SISTERREMARK" in text or "4321" in text], [])
+        self.assertTrue(self.tool(s, "pin_evidence", sheet="Group deposits", cells="C4")["ok"])
+
+    def test_a_list_of_companies_with_no_title_is_read_for_the_one(self):
+        """A sheet of balances with a column headed Company, titled for nobody: the sister company alone on it, or both. And the report's company known by
+        its Financials only, or by one tab of many."""
+        from openpyxl import load_workbook
+        for name, edits, options in (("titles", {}, {"other_entity": True}), ("statements", titled("", *ACCOUNT_TABS) | {("Financials", "B1"): f"Balance sheet - {ENTITY}"}, {}),
+                                     ("one tab", titled("", *ACCOUNT_TABS[1:]), {})):
+            path = self.book(f"{name}.xlsx", bridges=False, edits=edits, **options)
+            book = load_workbook(path)
+            for title, rows in (("Both", [[ENTITY, 501.0, "OWNREMARK"], [OTHER_ENTITY, 702.0, "SISTERREMARK"], ["Total", 1203.0, None]]), ("Hers", [[OTHER_ENTITY, 802.0, "SISTERREMARK"]])):
+                sheet = book.create_sheet(title)
+                for row in [["Company", "Balance", "Remark"], *rows]:
+                    sheet.append(row)
+            book.save(path)
+            book.close()
+            s = self.session(path, include_bridges=False)
+            both, hers = (json.dumps(self.tool(s, "read_cells", sheet=sheet, cells="A1:C6")) for sheet in ("Both", "Hers"))
+            self.assertEqual([w in both for w in ("501", "OWNREMARK", "702", "1203", "SISTERREMARK")], [True, True, False, False, False], name)
+            if options:                                                        # a company no title and no person names is not known for one: LIMITS.md
+                self.assertEqual([w in hers for w in ("802", "SISTERREMARK")], [False, False], name)
+
     def test_a_table_of_several_companies_is_read_for_the_one(self):
         """One table, a column that names the company of each row, or a header that names the company of each column."""
         by_row = {"B2": "Deposits by company", "B4": "Company", "C4": UNIT, "D4": "Remark", "B5": ENTITY, "C5": 501.0, "D5": "OWNREMARK", "B6": OTHER_ENTITY, "C6": 702.0,
@@ -569,6 +782,87 @@ class SeveralCompanies(Case):
         self.assertTrue(self.tool(s, "pin_evidence", sheet="Capex plan", cells="C5", unit="thousand")["ok"])
         for cells in ("C6", "C7", "J5", "K5", "I5:K5"):
             self.refused(self.tool(s, "pin_evidence", sheet="Capex plan", cells=cells, unit="thousand", total=":" in cells), "OTHER_ENTITY")
+
+
+#: Every function outside workbook/scope.py that opens a workbook's file or takes what is in it whole, and what for. A reader that is not here works
+#: from the frames scope.py hands out. Each of three reviews found one that had gone to the file by itself.
+OPENS_THE_FILE = {
+    "workbook/inspector.py::load_workbook_frames": "the one reading of the cells, which scope.py divides",
+    "workbook/inspector.py::profile_workbook": "what kind of tab each one is, for scope.py",
+    "workbook/inspector.py::_preflight_sheet_metadata": "the size of each tab, and whether it is hidden",
+    "workbook/preflight.py::_build_workbook_preflight_cached": "the tabs, their sizes and the names on them",
+    "workbook/preflight.py::build_workbook_preflight": "the same",
+    "workbook/visibility.py::sheet_states": "which tabs are hidden",
+    "workbook/visibility.py::hidden_cells": "which rows and columns are hidden",
+    "workbook/databook.py::_extract_normalized_data_from_excel": "the time the reading takes; what it works on are own_frames'",
+    "workbook/databook.py::detect_databook_language": "answers 'Eng' or 'Chi'",
+    "workbook/digest.py::_shown_sheet": "whether the frame it was given is the whole sheet: then the index of it is made already",
+    "workbook/schedules.py::_build_workbook_style_index": "how far each label is indented, by its row",
+    "workbook/bridges.py::block": "the formulas and the number formats of a tab; read_bridge takes out what the frame leaves out",
+    "workbook/bridges.py::_read_styles": "bold, filled, indented: no text",
+    "workbook/reconcile.py::find_reconciliation_example": "the example of the module when it is run by itself",
+    "sources/explore.py::formulas": "the formulas of a sheet; read_range gives those of the cells the report is shown",
+    "product.py::open_workbook": "what a person is offered before a report is started",
+    "demo/databook.py::_inject": "writes the synthetic databook",
+    "usage_ledger.py::build_logs_zip": "a zip of the logs",
+}
+
+
+class WhoOpensTheFile(unittest.TestCase):
+    def test_a_workbook_is_read_whole_only_where_it_is_said_what_for(self):
+        import fdd_agentic
+        package, found = Path(fdd_agentic.__file__).parent, set()
+        whole = {"read_excel", "ExcelFile", "load_workbook", "ZipFile", "load_workbook_frames", "profile_workbook", "build_workbook_preflight", "_build_workbook_preflight_cached"}
+
+        def look(node: ast.AST, where: str, name: str) -> None:
+            for child in ast.iter_child_nodes(node):
+                if isinstance(child, ast.Call):
+                    called = getattr(child.func, "attr", "") or getattr(child.func, "id", "")
+                    if called in whole or (called == "index" and isinstance(child.func, ast.Name)):
+                        found.add(f"{name}::{where}")
+                look(child, child.name if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) else where, name)
+        for path in sorted(package.rglob("*.py")):
+            name = path.relative_to(package).as_posix()
+            if name != "workbook/scope.py":
+                look(ast.parse(path.read_text(encoding="utf-8")), "", name)
+        self.assertEqual(sorted(found), sorted(OPENS_THE_FILE))
+
+
+class Sent(Case):
+    """The last defence, and the one that asks no reader: everything a model is sent over a whole run, looked through for what the workbook holds only
+    in cells left out of the report (tests/left_out.py). Three reviews each found a way round the judgement, by a place nobody had written down."""
+
+    entity = ENTITY
+
+    def looked_through(self, book: str, texts: int, figures: int, **how: Any) -> None:
+        """A run that asks every tool that reads for every sheet and every account, then writes, previews and submits. `texts`, `figures`: how many the
+        workbook leaves out at least, so that this cannot pass by looking at nothing."""
+        s, views = self.session(book, **how), []
+
+        def play(_view: Any) -> Any:
+            yield say("The book.", call("book_map"), call("list_accounts"), call("check_report"), call("read_report"))
+            for sheet in explore.visible(s.source):
+                yield say("A sheet.", call("read_cells", sheet=sheet, cells="A1:Z80", max_cells=2000, formulas=True), *(call("search_workbook", query=q, sheet=sheet, max_hits=60) for q in "ae"))
+            for account in s.source.contracts:
+                yield say("An account.", call("get_account_evidence", account=account, lines=60), call("read_playbook", name=f"account:{account}"))
+        script = Script(play, DemoAnalyst())
+
+        def policy(view: Any, tools: Any) -> Any:
+            views.append(json.dumps(view, ensure_ascii=False))
+            return script(view, tools)
+        self.assertEqual(self.run_agent(s, policy)["status"], "submitted")
+        what = left_out(s.source, digits=5)
+        found = sent(what, views)
+        self.assertEqual((found.texts, found.figures), ([], []))
+        self.assertGreaterEqual((len(what.texts) >= texts, len(what.figures) >= figures), (True, True), (len(what.texts), len(what.figures)))
+        self.assertGreater(len(found.shown), 0.9 * len(what.shown))            # and nearly all of what the sheets show is
+
+    def test_a_run_on_hidden_cells_and_the_financials_of_another_file(self):
+        rollup = Rollup.of_two(self, True, line="HIDDENLINE of the statements")      # type: ignore[arg-type]
+        self.looked_through(Hidden.book_of_places(self), 20, 40, financials_from=rollup, financials_sheet="Financials")      # type: ignore[arg-type]
+
+    def test_a_run_on_two_companies_tables_one_under_the_other(self):
+        self.looked_through(SeveralCompanies.stacked(self), 12, 40, include_bridges=False)      # type: ignore[arg-type]
 
 
 class Layouts(Case):
@@ -610,6 +904,13 @@ class Layouts(Case):
             self.assertEqual(self.others([[own], *table, [], [f"OR - {same}"], *table]), [], same)
         self.assertEqual(self.others([[own], *table, [], ["AR - Alder Logistics - Breakdown"], *table, [], ["AR - Birch Storage - Breakdown"], *table],
                                      also=["Alder Logistics", "Alder Logistics", "Birch Storage", "Birch Storage"]), [11, 12, 13, 14])
+        # a link back to the index beside the title: it stands in a column of its own
+        self.assertEqual(self.others([["Back", own], *[[x, *row] for row in table], [], ["Back", sister], *[[x, *row] for row in table]]), [6, 7, 8, 9])
+        # and a Chinese company goes by two characters in a column headed for companies, where by themselves they can be a place
+        short = [["余额"], ["公司", "2024-09-30"], ["港湾", 5.0], ["北门", 6.0], ["合计", 11.0]]
+        chinese = dict(chosen="港湾物流有限公司", also=["港湾物流有限公司", "北门冷链有限公司"])
+        self.assertEqual(self.others(short, **chinese), [4, 5])
+        self.assertEqual(self.others([short[0], ["城市", "2024-09-30"], *short[2:]], **chinese), [])
         # a list of customers is no table of several companies, though the report's own company is on it
         customers = [["Receivables by customer"], ["Customer", "2024-09-30"], ["Alder Logistics", 5.0], ["Cedar Trading", 6.0], ["Total", 11.0]]
         self.assertEqual(self.others(customers), [])
@@ -619,6 +920,8 @@ class Layouts(Case):
 
 class PinsHeld(Case):
     """A pin is held against the workbook as it reads now: whose the cells are and whether the sheet shows them, not only what they hold."""
+
+    entity = ENTITY
 
     def test_a_pin_ends_when_its_table_becomes_another_companys_or_its_row_is_hidden(self):
         options = dict(bridges=False, other_entity=True)

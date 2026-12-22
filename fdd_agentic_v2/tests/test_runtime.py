@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import os
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests.support import OfflineCase, call, say
+from tests import analysts as A
+from tests.support import OfflineCase, Script, call, hide, say
 
 from fdd_agentic import offline, product
+from fdd_agentic.demo.databook import ENTITY
 from fdd_agentic.report import handles as H
 from fdd_agentic.runtime import context as C
 from fdd_agentic.runtime.budget import Budget
@@ -155,6 +158,130 @@ class ALongSession(OfflineCase):
         self.assertTrue(self.events(small, "context_compacted"))
         self.assertTrue(all(sec.dealt_with() for sec in small.report.sections.values()))
         self.assertEqual(product.export_report(small, str(self.tmp / "small.pptx"))["status"], "review_required")
+
+
+class AnotherReading(OfflineCase):
+    """The review of e862eaa, 2026-12-22: a run that was continued sent the model once more what the run before had read, a row a person had hidden since
+    among it. A conversation belongs to one reading of the workbook, and so does what the agent wrote that nothing vouches for. Everything the model
+    is sent goes through ScriptedBackend here, so what is looked at is the whole of it."""
+
+    entity = ENTITY
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.path = self.book(bridges=False, other_entity=True, edits={("Group deposits", "D4"): "LATERHIDDEN held in escrow until the spring", ("Group deposits", "D5"): "STILLSHOWN"})
+        self.s = self.session(self.path, include_bridges=False)
+
+    def sent(self, session, play, then=None, **more) -> list:
+        """What the model was sent before each turn of a run in which it plays this script."""
+        views, script = [], Script(play, then)
+
+        def policy(view, tools):
+            views.append(json.dumps(view, ensure_ascii=False))
+            return script(view, tools)
+        self.run_agent(session, policy, **more)
+        return views
+
+    def reads(self, *more):
+        """A script that reads the sheet a row of is hidden later, then makes the calls given."""
+        def play(_view):
+            yield say("I look at the deposits.", call("read_cells", sheet="Group deposits", cells="B2:D5"))
+            for calls in more:
+                yield say("On.", *calls)
+        return play
+
+    @staticmethod
+    def nothing(_view):
+        return
+        yield
+
+    def test_a_continued_run_is_not_sent_what_the_sheet_hides_since(self):
+        self.assertIn("LATERHIDDEN", self.sent(self.s, self.reads())[-1])
+        again = product.open_report(self.s.folder)                             # the file is the same: the conversation goes on
+        self.assertIn("LATERHIDDEN", self.sent(again, self.nothing)[0])
+        hide(self.path, "Group deposits", rows=[4])
+        later = product.open_report(self.s.folder)
+        views = self.sent(later, self.reads())
+        self.assertEqual([i for i, view in enumerate(views) if "LATERHIDDEN" in view], [])
+        self.assertIn("this conversation begins again", views[0])
+        self.assertIn("STILLSHOWN", views[-1])                                 # what the sheet shows is read as before
+        self.assertEqual(len(self.events(later, "conversation_closed")), 1)
+        self.assertIn("LATERHIDDEN", (Path(later.folder) / "events.jsonl").read_text(encoding="utf-8"))                # the log keeps the whole, for a person
+
+    def written(self) -> None:
+        """What the agent leaves in a report that is not held by a figure: a paragraph on the row, an open item, a reason to leave a section, a pin's label."""
+        def play(_view):
+            results = yield say("Read.", call("get_account_evidence", account="OP"), call("get_account_evidence", account="Cash"))
+            op, cash = results
+            deposits = "OP:" + A.line_at(op, "Tenant deposits")["ref"]
+            pins = yield say("Pin.", call("pin_evidence", sheet="Group deposits", cells="C4", ties_to=deposits, account="OP", label="LABELONE deposits"),
+                             call("pin_evidence", sheet="AR", cells="O14", label="LABELTWO as the row says"))
+            yield say("Write.",
+                      call("write_section", section="OP", paragraphs=[{"text": "HELDWORD deposits stood at {{%s}} at {{%s|period}}." % ((pins[0]["ref"],) * 2)}], open_items=["OPENONE why it is held"]),
+                      call("write_section", section="Cash", paragraphs=[{"text": A.balance_sentence(cash)}], open_items=["OPENTWO the escrow account"]),
+                      call("leave_section", section="AR", why="LEFTWORD the escrow note says all"))
+        self.assertEqual(self.run_agent(self.s, Script(play))["status"], "idle")
+        self.assertEqual([bool(self.s.report.sections[k].dealt_with()) for k in ("OP", "Cash", "AR")], [True] * 3)
+
+    WORDS = ("HELDWORD", "OPENONE", "OPENTWO", "LEFTWORD", "LABELONE", "LABELTWO")
+
+    def looks(self, _view):
+        yield say("The report as it stands.", call("read_report"), *(call("read_report", section=k) for k in ("OP", "Cash", "AR")), call("check_report"), call("preview_report"), call("list_accounts"))
+
+    def test_what_the_agent_wrote_on_another_reading_and_nothing_vouches_for_is_not_shown_to_it_again(self):
+        self.written()
+        views = self.sent(product.open_report(self.s.folder), self.looks)      # the same file: it is shown all of it
+        self.assertEqual([w for w in self.WORDS if w not in views[-1]], [])
+        hide(self.path, "Group deposits", rows=[4])
+        for _run in range(2):                                                  # and once more: what was put back after the first is taken out again for the second
+            s = product.open_report(self.s.folder)
+            views = self.sent(s, self.looks)
+            self.assertEqual({w for w in self.WORDS for view in views if w in view}, set())
+            self.assertIn("set aside, written before the workbook was read as it is now: 1 paragraph(s), 1 open item(s)", views[-1])
+            self.assertIn("The balance stood at", views[-1])                   # the paragraph on cash cites what still holds, and stays
+            # the run is over: the report holds what it held, and the check says what no longer stands
+            self.assertIn("HELDWORD", self.text(s, "OP"))
+            self.assertEqual((s.report.sections["OP"].open_items, s.report.sections["Cash"].open_items, s.report.sections["AR"].skipped),
+                             (["OPENONE why it is held"], ["OPENTWO the escrow account"], "LEFTWORD the escrow note says all"))
+            self.assertIn(("SOURCE_CHANGED", "OP"), [(f["code"], f.get("section")) for f in self.tool(s, "check_report")["findings"]])
+
+    def test_what_the_agent_writes_again_takes_the_place_of_what_was_set_aside(self):
+        self.written()
+        hide(self.path, "Group deposits", rows=[4])
+        s = product.open_report(self.s.folder)
+
+        def play(_view):
+            op, = yield say("Read.", call("get_account_evidence", account="OP"))
+            yield say("Write.", call("write_section", section="OP", paragraphs=[{"text": A.balance_sentence(op)}]))
+        self.sent(s, play)
+        self.assertNotIn("HELDWORD", self.text(s, "OP"))
+        self.assertEqual((s.report.sections["OP"].open_items, len(s.report.sections["OP"].paragraphs)), ([], 1))
+        self.assertEqual(s.report.sections["AR"].skipped, "LEFTWORD the escrow note says all")          # and where it wrote nothing, what stood there stands
+
+    def test_a_file_that_changes_under_a_run_begins_the_conversation_again(self):
+        """A tool can read the workbook again while a run goes on (a mapping tried). What the model has in view is then of the file as it was."""
+        def play(_view):
+            yield say("I look at the deposits.", call("read_cells", sheet="Group deposits", cells="B2:D5"))
+            hide(self.path, "Group deposits", rows=[4])
+            yield say("A mapping.", call("propose_mapping", sheet="Loans", financials_line="Paid-in capital"))
+            yield say("On.", call("read_cells", sheet="Group deposits", cells="B2:D5"))
+        views = self.sent(self.s, play)
+        self.assertEqual([i for i, view in enumerate(views) if "LATERHIDDEN" in view], [1])
+        self.assertIn("The workbook file changed while this run went on.", views[2])
+        self.assertIn("STILLSHOWN", views[3])
+        self.assertTrue(self.s.workbook_changed)
+
+    def test_another_answer_to_whose_the_tables_are_is_another_reading_and_a_changed_rollup_is_a_changed_workbook(self):
+        said = self.session(self.path, entity="Project Alder", own=[ENTITY], include_bridges=False)
+        self.assertNotEqual(said.reading(), self.s.reading())
+        rollup = self.book("rollup.xlsx", bridges=False)
+        s = self.session(self.path, financials_from=rollup, financials_sheet="Financials", include_bridges=False)
+        self.sent(s, self.reads())
+        self.assertFalse(product.open_report(s.folder).workbook_changed)
+        self.book("rollup.xlsx", bridges=False, edits={("Financials", "J5"): "a note beside the statements"})
+        again = product.open_report(s.folder)
+        self.assertTrue(again.workbook_changed)
+        self.assertIn("this conversation begins again", self.sent(again, self.nothing)[0])
 
 
 class ACutReply(OfflineCase):

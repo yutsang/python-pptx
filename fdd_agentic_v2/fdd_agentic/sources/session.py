@@ -15,7 +15,7 @@ import hashlib
 import json
 import os
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import pandas as pd
 
@@ -137,21 +137,21 @@ def attach_supporting_tables(frames: Dict[str, Any], dfs: Dict[str, Any], contra
     """The other tables on each account's own tab (beside or below its schedule) filed as citable facts. Visible tabs only:
     a hidden sheet is never read. Every schedule on the tab is excluded, not only the account's own.
 
-    `frames` are the report's own (workbook/scope.py), read as the sheet shows them: a table titled for a sister company, or a row the sheet hides, is
-    not on them (2026-12-22)."""
+    `frames` are the report's own (workbook/scope.py): a table titled for a sister company is not on them, and what a sheet hides is not read off them
+    (workbook/supporting.py, 2026-12-22)."""
     from ..workbook import supporting as sp
-    from ..workbook.visibility import shown
     sheets: Dict[str, List[str]] = {}
     for key, df in dfs.items():
         sheet, hidden = ec._sheet_hidden(df, digest)
         if sheet and not hidden and sheet in frames:
             sheets.setdefault(sheet, []).append(key)
     for sheet, keys in sheets.items():
-        raw = shown(frames[sheet])
+        raw = frames[sheet]
 
         def last_row(key: str) -> Optional[int]:
             rows = [int(f["row"]) for f in contracts[key].facts
                     if f.get("row") is not None and f.get("role") in (ec.ROLE_TOTAL, ec.ROLE_COMPONENT)]
+            rows += dfs[key].attrs.get("unseen_rows") or []             # a hidden row gives no fact, and the schedule goes down to it all the same
             return max(rows) if rows else None
         regions = [r for r in (sp.main_region(dfs[k].attrs, raw.shape[1], last_row(k)) for k in keys if k in contracts) if r]
         for key in keys:
@@ -186,6 +186,22 @@ def attach_supporting_tables(frames: Dict[str, Any], dfs: Dict[str, Any], contra
             ec.add_supporting_tables(contracts[key], blocks, max_tables=8)
 
 
+#: with fewer accounts than these, none of them tying says little of the Financials
+FEWEST_ACCOUNTS = 3
+
+
+def refuse_statements_nothing_comes_to(contracts: Dict[str, Any], sheet: str) -> None:
+    """Raises when no account comes to a figure of the Financials in any period: they are another company's, or another date's, and every total of the
+    report would be theirs. A sheet that names no company says nothing of whose it is, so this is asked of the figures. With the right Financials every
+    account of the local databooks tied (15 to 24 each), with another company's none did (2026-12-22)."""
+    from ..workbook.scope import EntityError
+    ties = {key: any(c.get("kind") == ec.CHECK_TOTAL_VS_FINANCIALS and c.get("status") == ec.PASS and abs(float(c.get("left") or 0)) >= 1 for c in contract.checks)
+            for key, contract in contracts.items() if contract.facts}
+    if len(ties) >= FEWEST_ACCOUNTS and not any(ties.values()):
+        raise EntityError(f"none of the {len(ties)} accounts read from the workbook comes to a figure of the Financials sheet '{sheet}' in any period: it is another company's, or of other "
+                          "dates. Choose the Financials these accounts belong to")
+
+
 class SourceSession:
     def __init__(
         self, *, binding: ec.SourceBinding, dfs: Dict[str, pd.DataFrame], contracts: Dict[str, ec.EvidenceContract],
@@ -211,7 +227,9 @@ class SourceSession:
         self.financials_from = financials_from
         self.financials_sheet = financials_sheet
         self.entity_name = entity_name
-        #: the workbook's own name for the company the report is on, which it was read under ('' when it names no company)
+        #: every name the report's company goes by, which the workbook was read under (workbook/scope.py::settle), and the one of them the workbook uses
+        #: ('' when it names no company, or only where a sheet hides it)
+        self.ours: Tuple[str, ...] = (entity_name,) if entity_name else ()
         self.read_as: str = entity_name
         #: the person ticked "inc NAV&QoE" for this book; the bridge tables found in the workbook for it (read off the file, never saved)
         self.include_bridges: bool = False
@@ -238,8 +256,12 @@ class SourceSession:
         cls, workbook: str, *, entity: str = "", sheet: Optional[str] = None, financials_from: Optional[str] = None,
         financials_sheet: Optional[str] = None, mapping_overrides: Optional[Dict[str, str]] = None,
         layout_overrides: Optional[Dict[str, Dict[str, str]]] = None, extraction: Optional[Dict[str, Any]] = None,
+        own: Optional[Sequence[str]] = None,
     ) -> "SourceSession":
         """Read the workbook (and Financials), settle which accounts are in scope, and build every account's contract. Deterministic; no model call.
+
+        own: the names whose tables a person said are the report's ([] for none of the workbook's); None when nobody was asked. Raises
+        workbook.scope.EntityError where the workbook leaves open whose its tables, or its Financials, are.
 
         extraction: {"key", "state"}, a reading of this same workbook the caller made and hands over (workbook.entity.extraction_key says what a
         reading depends on; the page takes it when it processes a file). The state is used as it is, so the caller owns nothing of it afterwards.
@@ -247,14 +269,16 @@ class SourceSession:
         from ..ai.facts import build_financials_by_key
         from ..workbook.entity import batch_extract_entity_data, extraction_key
 
-        from ..workbook.scope import financials_of, own_frames, report_entity
-        fin_sheet = financials_sheet if financials_from else (sheet or financials_of(workbook, entity) or find_financials_sheet(workbook))
-        refuse_hidden(financials_from or workbook, fin_sheet)   # raises HiddenSheetError
+        from ..workbook.scope import financials_of, own_frames, refuse_another_companys, refuse_nothing_left, settle
+        named = financials_sheet if financials_from else sheet
+        refuse_hidden(financials_from or workbook, named)       # raises HiddenSheetError
+        ours, read_as = settle(workbook, entity, own, named, financials_from)
+        fin_sheet = named if financials_from else (named or financials_of(workbook, ours) or find_financials_sheet(workbook))
+        refuse_another_companys(workbook, ours, fin_sheet, financials_from)
         overrides = {str(k): str(v) for k, v in (mapping_overrides or {}).items() if k and v}
         from .layout import clean_overrides
         layouts = clean_overrides(layout_overrides)             # {sheet: {"item_col": "C", "category_col": "B"}}: a person's reading of a tab's columns
-        read_as = report_entity(workbook, entity, fin_sheet, financials_from)         # raises EntityError
-        read_with = dict(temp_path=workbook, entity_name=read_as, selected_sheet=(None if financials_from else fin_sheet),
+        read_with = dict(temp_path=workbook, entity_name=ours, selected_sheet=(None if financials_from else fin_sheet),
                          financials_from=financials_from, financials_sheet=(financials_sheet if financials_from else None),
                          mapping_overrides=overrides or None, layout_overrides=layouts or None)
         handed = None
@@ -262,6 +286,7 @@ class SourceSession:
             handed = extraction["state"] if extraction_key(**read_with) == extraction["key"] else None
         extracted = batch_extract_entity_data(**read_with, state=handed)
         if extracted.get("status") != "ok":
+            refuse_nothing_left(workbook, ours)
             raise RuntimeError(extracted.get("error") or "the workbook could not be read")
         internal = extracted["_internal"]
         state, dfs, mappings = internal["raw_state"], internal["dfs"], internal["mappings"]
@@ -283,7 +308,9 @@ class SourceSession:
             stype = str((df.attrs.get("integrity") or {}).get("statement_type") or "")
             contracts[key] = ec.build_contract(key, df, statement_type=stype, financials=fin.get(key),
                                                binding=binding, digest=digest)
-        attach_supporting_tables(own_frames(workbook, read_as)[0], dfs, contracts, digest)
+        if fin_sheet:
+            refuse_statements_nothing_comes_to(contracts, fin_sheet)
+        attach_supporting_tables(own_frames(workbook, ours)[0], dfs, contracts, digest)
         from .tab_context import file_source_notes
         for key, contract in contracts.items():
             file_source_notes(contract, dfs[key].attrs.get('source_inputs') or {})
@@ -294,9 +321,10 @@ class SourceSession:
             entity_name=entity or "", financials_by_key=fin,
             reconciliation=internal.get("reconciliation"), resolution=internal.get("resolution"))
         session.extraction_reused = handed is not None
-        session.read_as = read_as
+        session.ours, session.read_as = ours, read_as
         session.load_params = {"workbook": workbook, "entity": entity, "sheet": sheet, "financials_from": financials_from,
-                               "financials_sheet": financials_sheet, "mapping_overrides": overrides, "layout_overrides": layouts}
+                               "financials_sheet": financials_sheet, "mapping_overrides": overrides, "layout_overrides": layouts,
+                               "own": None if own is None else list(own)}
         return session
 
     def snapshot(self) -> Dict[str, Dict[str, Any]]:
@@ -315,7 +343,7 @@ class SourceSession:
             raise RuntimeError("this session was not loaded from a workbook; there is nothing to read again")
         before = self.snapshot()
         fresh = SourceSession.load(**self.load_params)
-        for name in ("binding", "dfs", "contracts", "selection", "bs_is_results", "mappings", "language", "digest", "read_as",
+        for name in ("binding", "dfs", "contracts", "selection", "bs_is_results", "mappings", "language", "digest", "ours", "read_as",
                      "reconciliation", "resolution", "financials_by_key", "load_params", "extraction_reused"):
             setattr(self, name, getattr(fresh, name))
         self.bridges, self.bridge_located = {}, None                  # read off the file again when they are next needed

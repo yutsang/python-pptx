@@ -95,13 +95,13 @@ def search_workbook(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
 # -- evidence ---------------------------------------------------------------------------------------------------------------------
 
 def _lines_with_no_tab(source: Any) -> List[Dict[str, str]]:
-    """The Financials' lines that have a balance and no schedule. One that stands on a row the sheet hides is not named: the statement counts it, and
-    the delivery tells the person that the sheet hides it."""
+    """The Financials' lines that have a balance and no schedule. One that stands on a row the sheet hides, in this workbook or in the file the Financials
+    come from, is not named: the statement counts it, and the delivery tells the person that the sheet hides it."""
     from ..sources import explore
     from ..workbook.titles import key_of
     lines = [{"statement": str(x.get("statement") or ""), "line": str(x.get("financials_account") or "")} if isinstance(x, dict) else {"line": str(x)}
              for x in getattr(getattr(source, "selection", None), "unmatched_financials", None) or []]
-    unseen = explore.hidden_words(source, str(getattr(source, "financials_sheet", "") or "")) if not getattr(source, "financials_from", None) else set()
+    unseen = explore.hidden_words(explore.statements(source))
     return [x for x in lines if key_of(x["line"]) not in unseen][:30]
 
 

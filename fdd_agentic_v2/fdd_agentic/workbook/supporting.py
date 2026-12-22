@@ -18,6 +18,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 import pandas as pd
 
 from ..financial_common import cell_text, coerce_numeric
+from .visibility import hidden_of, shown
 
 Region = Tuple[int, int, int, int]          # first row, last row, first column, last column (0-based, inclusive)
 
@@ -271,7 +272,6 @@ def read_block(raw: pd.DataFrame, region: Region, *, periods: Sequence[str], mul
     unit = _unit(unit_texts, multiplier)
     unit_marked = _unit(unit_texts, 0.0) != 0.0
     from .inspector import canonical_stage_label
-    from .visibility import hidden_of
     hidden_cols = hidden_of(raw)[1]
     # A second header row (the dates under a stage row) when the row under the header carries no number to the right.
     head_rows = [header]
@@ -377,9 +377,10 @@ def _is_template(block: Dict[str, Any]) -> bool:
 
 def find_supporting_blocks(raw: pd.DataFrame, exclude: Sequence[Region], *, periods: Sequence[str], multiplier: float = 1.0,
                            max_blocks: int = 4, scale: float = 0.0) -> List[Dict[str, Any]]:
-    """The tables on a tab outside `exclude` (the main schedules), largest first, at most `max_blocks`. `raw` is the tab as the report is shown it
-    (visibility.shown of a frame of workbook/scope.py): another company's table is not on it. Until 2026-12-22 this module asked by itself whose a
-    table was, by a word its title shared with the company's name: a sister's passed, and a table "by project" did not.
+    """The tables on a tab outside `exclude` (the main schedules), largest first, at most `max_blocks`. `raw` is a frame of workbook/scope.py: another
+    company's table is not on it. Until 2026-12-22 this module asked by itself whose a table was, by a word its title shared with the company's name: a
+    sister's passed, and a table "by project" did not. Where a table is, is asked of the whole frame, and what it says is read as the sheet shows it: taken
+    from the shown cells alone, two hidden rows cut a table in two and the half without the header was lost.
 
     `scale` is the account's largest balance in yuan. A table that names no unit is read in the schedule's unit; when that
     makes its largest figure more than ten times the account, the table was kept in yuan (a working block under a 千元
@@ -387,7 +388,7 @@ def find_supporting_blocks(raw: pd.DataFrame, exclude: Sequence[Region], *, peri
     too large."""
     if raw is None or raw.empty:
         return []
-    grid = _filled(raw)
+    grid, raw = _filled(raw), shown(raw)
     out = []
     read: List[Tuple[Region, Optional[Dict[str, Any]]]] = []
     for whole in _components(grid, exclude):
@@ -503,7 +504,7 @@ def find_same_tab_candidates(raw: pd.DataFrame, exclude: Sequence[Region], *, sh
     """
     if raw is None or raw.empty:
         return []
-    grid = _filled(raw)
+    grid, raw = _filled(raw), shown(raw)
     for r0, r1, c0, c1 in exclude:
         for r in range(max(0, r0), min(len(grid), r1 + 1)):
             for c in range(max(0, c0), min(len(grid[r]), c1 + 1)):
@@ -557,7 +558,7 @@ def collect_source_inputs(raw: pd.DataFrame, attrs: Dict[str, Any], *, sheet_nam
             "adjacent_range": _provenance(sheet, rhs, "rhs_columns") if rhs else None,
             "adjacent_columns": [{**c, "provenance": _provenance(sheet, (r0, r1, int(c["col_idx"]), int(c["col_idx"])),
                                                                   "rhs_columns")} for c in columns],
-            "adjacent_cells": _source_cells(raw, rhs, sheet) if rhs else [],
+            "adjacent_cells": _source_cells(shown(raw), rhs, sheet) if rhs else [],
             "supporting_candidates": find_same_tab_candidates(
                 raw, exclusions, sheet_name=sheet, periods=periods,
                 multiplier=float(attrs.get("source_multiplier") or 1)),

@@ -293,7 +293,6 @@ fdd_agentic_v2/fdd_agentic/workbook/databook.py
 fdd_agentic_v2/fdd_agentic/workbook/digest.py
 fdd_agentic_v2/fdd_agentic/workbook/entity.py
 fdd_agentic_v2/fdd_agentic/workbook/flow.py
-fdd_agentic_v2/fdd_agentic/workbook/image_support.py
 fdd_agentic_v2/fdd_agentic/workbook/inspector.py
 fdd_agentic_v2/fdd_agentic/workbook/mapping.py
 fdd_agentic_v2/fdd_agentic/workbook/preflight.py
@@ -316,6 +315,7 @@ fdd_agentic_v2/start_app.command
 fdd_agentic_v2/templates/README.md
 fdd_agentic_v2/tests/__init__.py
 fdd_agentic_v2/tests/analysts.py
+fdd_agentic_v2/tests/left_out.py
 fdd_agentic_v2/tests/show_trace.py
 fdd_agentic_v2/tests/support.py
 fdd_agentic_v2/tests/test_agent_behaviour.py

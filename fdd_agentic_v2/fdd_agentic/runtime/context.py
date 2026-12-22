@@ -36,7 +36,7 @@ def digest(session: Any, budget: Any = None) -> str:
     states = []
     for key, section in report.sections.items():
         state = "written" if section.paragraphs else ("left: " + section.skipped[:60]) if section.skipped else "NOT WRITTEN"
-        states.append(f"{key}: {state}" + (f" ({len(section.open_items)} open item(s))" if section.open_items else ""))
+        states.append(f"{key}: {state}" + (f" ({len(section.open_items)} open item(s))" if section.open_items else "") + (f" ({section.aside_words()})" if section.aside_words() else ""))
     lines.append("Sections: " + "; ".join(states))
     read = sorted({key.split("|", 1)[0] for key in evidence.seen if key.split("|", 1)[0]})
     if read:
@@ -44,7 +44,8 @@ def digest(session: Any, budget: Any = None) -> str:
     if evidence.computed:
         lines.append("Computed: " + "; ".join(f"{ref} = {c.get('formula')}" + ("" if c.get("valid", True) else " (cannot be stated)") for ref, c in list(evidence.computed.items())[-30:]))
     if evidence.pins:
-        lines.append("Pinned: " + "; ".join(f"{ref} = {p.get('where')} ({str(p.get('label') or '')[:40]})" for ref, p in list(evidence.pins.items())[-30:]))
+        lines.append("Pinned: " + "; ".join(f"{ref} = {p.get('where')} ({'no longer holds' if p.get('stale') else 'pinned before the workbook was read again' if p.get('earlier') else str(p.get('label') or '')[:40]})"
+                                            for ref, p in list(evidence.pins.items())[-30:]))
     if session.edit_scope is not None:
         lines.append("This run may change only: " + ", ".join(session.edit_scope))
     if budget is not None:

@@ -1073,6 +1073,10 @@ def extract_balance_sheet_and_income_statement(
     # Outside the try below on purpose: a refusal must reach the caller, not become an empty result.
     from .visibility import refuse_hidden
     refuse_hidden(workbook_path, sheet_name)
+    # FDD Agent 2.0 (2026-12-22): it opened the file itself when it was given no frame, and so read whatever stood on the sheet: another company's
+    # statements over this one's. Which cells of the sheet are the report's is said in one place.
+    if frame is None:
+        raise ValueError(f"'{sheet_name}' has to come through workbook/scope.py::statements: this function opens no file")
 
     results = {
         'balance_sheet': None,
@@ -1088,8 +1092,7 @@ def extract_balance_sheet_and_income_statement(
         print(f"Sheet: {sheet_name}")
     
     try:
-        # Load Excel file
-        df = pd.read_excel(workbook_path, sheet_name=sheet_name, header=None, engine='openpyxl') if frame is None else frame.copy()
+        df = frame.copy()
         
         if debug:
             print(f"\n[DEBUG] ✅ Sheet loaded: {df.shape}")

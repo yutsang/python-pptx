@@ -127,6 +127,7 @@ def write_section(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
             table_note = "this account has no breakdown table the renderer can draw, so the choice changes nothing on the page"
     if args.get("open_items") is not None:
         section.open_items = [str(x).strip()[:400] for x in args["open_items"] if str(x).strip()]
+    section.written_on = session.reading()
     report.touch(section)
     out: Dict[str, Any] = {"section": section.key, "paragraphs": [_show(p) for p in section.paragraphs],
                            "characters": sum(len(p.rendered) for p in section.paragraphs)}
@@ -151,6 +152,7 @@ def edit_paragraph(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
         raise ToolError("TYPED_BY_PERSON", f"{section.key} {paragraph.id} was typed by a person and stays as typed")
     if args.get("delete"):
         section.paragraphs = [p for p in section.paragraphs if p.id != paragraph.id]
+        section.written_on = session.reading()
         session.report.touch(section)
         return {"section": section.key, "deleted": paragraph.id, "paragraphs": [_show(p) for p in section.paragraphs]}
     if not str(args.get("text") or "").strip():
@@ -162,6 +164,7 @@ def edit_paragraph(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
                         {"refused": [f"{r['code']}: {r['message']}" for r in checked.refusals]})
     paragraph.text, paragraph.rendered, paragraph.reason = str(args["text"]).strip(), checked.rendered, dict(reason or {})
     paragraph.cites, paragraph.marks, paragraph.revision = checked.cites, checked.marks, paragraph.revision + 1
+    section.written_on = session.reading()
     session.report.touch(section)
     return {"section": section.key, "paragraph": _show(paragraph)}
 
@@ -175,6 +178,7 @@ def leave_section(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
         raise ToolError("TYPED_BY_PERSON", f"{section.key} holds a paragraph a person typed: it is not left out by the agent")
     section.paragraphs = []
     section.skipped = str(args["why"]).strip()[:400]
+    section.written_on = session.reading()
     session.report.touch(section)
     return {"section": section.key, "left_without_commentary": section.skipped,
             "note": "the statement's table on the page still shows its balance; the delivery lists it as left by the agent, with this reason"}
@@ -192,6 +196,8 @@ def read_report(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
             out["left_without_commentary"] = section.skipped
         if section.open_items:
             out["open_items"] = section.open_items
+        if section.aside_words():
+            out["set_aside"] = section.aside_words()
         if section.remarks:
             out["person_remarks"] = [r.get("text") for r in section.remarks]
         return out
@@ -206,6 +212,8 @@ def read_report(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
                 row["marks_for_review"] = marks
         if section.open_items:
             row["open_items"] = len(section.open_items)
+        if section.aside_words():
+            row["set_aside"] = section.aside_words()
         if section.remarks:
             row["person_remarks"] = [r.get("text") for r in section.remarks]
         rows.append(row)

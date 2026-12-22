@@ -33,12 +33,11 @@ WORKING
 
 
 def _entity(source: Any) -> str:
-    """The company the report is on, and the workbook's own name for it when the person wrote another: a project's name, half of a name, or none."""
-    from ..sources.entities import own_name
-    named, read_as = str(getattr(source, "entity_name", "") or "").strip(), own_name(source)
+    """The company the report is on, and the name its tables have when the person wrote another: a project's name, half of a name, or none."""
+    named, read_as = str(getattr(source, "entity_name", "") or "").strip(), str(getattr(source, "read_as", "") or "").strip()
     if not (named or read_as):
         return ""
-    return f"Entity: {named or read_as} (only this entity's figures are evidence" + (f"; its tables are titled for {read_as}" if named and read_as and named != read_as else "") + ")"
+    return f"Entity: {named or read_as} (only this entity's figures are evidence" + (f"; tables titled for {read_as} are its own" if named and read_as and named != read_as else "") + ")"
 
 
 def task_text(session: Any, budget: Any = None, *, resumed: str = "") -> str:

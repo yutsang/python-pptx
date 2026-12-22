@@ -7,18 +7,20 @@ A session can be stopped at any point and opened again: the workbook is read aga
 back, and every paragraph is checked against the workbook as it reads now. Opening a session and exporting it calls no model."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import threading
 import time
 import uuid
+from dataclasses import asdict
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 from .. import paths
 from ..version import code_fingerprint
 from .evidence import Evidence
-from .state import Report, build_sections
+from .state import Paragraph, Report, build_sections
 
 SESSION_VERSION = 1
 MAX_LOGGED_RESULT = 20_000
@@ -45,6 +47,7 @@ class ReportSession:
         self.bridge_notes: List[Dict[str, str]] = []
         self.trace: List[Dict[str, Any]] = []
         self.conversation: List[Dict[str, Any]] = []
+        self.conversation_on = ""                       # the reading of the workbook the conversation is about (reading())
         self.budget: Dict[str, Any] = {}
         self.outcome: Dict[str, Any] = {}
         self.runs: List[Dict[str, Any]] = []            # one line per agent run over this session (model, protocol, outcome)
@@ -66,12 +69,12 @@ class ReportSession:
     def start(cls, workbook: str, *, entity: str = "", sheet: Optional[str] = None, financials_from: Optional[str] = None,
               financials_sheet: Optional[str] = None, language: Optional[str] = None, project: str = "", include_bridges: bool = False,
               mapping_overrides: Optional[Dict[str, str]] = None, layout_overrides: Optional[Dict[str, Dict[str, str]]] = None,
-              folder: Optional[Path] = None) -> "ReportSession":
+              folder: Optional[Path] = None, own: Optional[Sequence[str]] = None) -> "ReportSession":
         from ..sources.session import SourceSession
         from .render import of_the_reading
         began = time.time()
         source = SourceSession.load(str(workbook), entity=entity, sheet=sheet, financials_from=financials_from, financials_sheet=financials_sheet,
-                                    mapping_overrides=mapping_overrides, layout_overrides=layout_overrides)
+                                    mapping_overrides=mapping_overrides, layout_overrides=layout_overrides, own=own)
         session = cls(source, language=language or str(source.language or "Eng"), project=project, include_bridges=include_bridges, folder=folder)
         session.log("session_started", workbook=os.path.basename(str(workbook)), entity=entity, language=session.language,
                     accounts=len([k for k in source.contracts if not str(k).startswith("__")]), include_bridges=include_bridges, seconds=round(time.time() - began, 1),
@@ -103,6 +106,7 @@ class ReportSession:
         session.evidence.recheck()                                           # the workbook has just been read again
         session.trace = list(data.get("trace") or [])
         session.conversation = list(data.get("conversation") or [])
+        session.conversation_on = str(data.get("conversation_on") or "")
         session.budget = dict(data.get("budget") or {})
         session.outcome = dict(data.get("outcome") or {})
         session.runs = list(data.get("runs") or [])
@@ -113,10 +117,9 @@ class ReportSession:
         session.template_path = str(data.get("template_path") or "")
         session.created = str(data.get("created") or session.created)
         session.read_only = bool(read_only)
-        was = str(data.get("workbook_sha256") or "")
-        now = str(getattr(source.binding, "workbook_sha256", "") or "")
+        session.put_back()                                                    # a run that died with what it had set aside
         session.workbook_changed = str(data.get("workbook_changed") or "")       # kept until the agent has been through the whole report again
-        if was and now and was != now:
+        if any(data.get(name) and data[name] != str(getattr(source.binding, name, "") or "") for name in ("workbook_sha256", "financials_sha256")):
             session.workbook_changed = WORKBOOK_CHANGED
         session.log("session_opened", read_only=read_only, workbook_changed=bool(session.workbook_changed))
         return session
@@ -211,7 +214,6 @@ class ReportSession:
         if not why:
             return False
         self.reload()
-        self.workbook_changed = WORKBOOK_CHANGED
         self.log("workbook_changed", why=why)
         return True
 
@@ -224,9 +226,11 @@ class ReportSession:
             params["mapping_overrides"] = {**(params.get("mapping_overrides") or {}), **mapping_overrides}
         if layout_overrides is not None:
             params["layout_overrides"] = {**(params.get("layout_overrides") or {}), **layout_overrides}
-        before = set(source.contracts)
+        before, files = set(source.contracts), (source.binding.workbook_sha256, source.binding.financials_sha256)
         source.load_params = params
         source.refresh()
+        if files != (source.binding.workbook_sha256, source.binding.financials_sha256):
+            self.workbook_changed = WORKBOOK_CHANGED
         self._prepare_bridges()
         fresh = build_sections(source, include_bridges=self.include_bridges)
         added = [k for k in fresh if k not in self.report.sections]
@@ -240,6 +244,43 @@ class ReportSession:
         self.touch()
         return {"accounts_added": sorted(set(source.contracts) - before), "accounts_gone": sorted(before - set(source.contracts)), "sections_added": added}
 
+    # -- a run on another reading than the one the agent wrote on -----------------------------------------------------------------------
+
+    def reading(self) -> str:
+        """Which reading of the workbook this is: its files, the company it is read for, the code that reads it."""
+        binding = self.source.binding
+        what = (binding.workbook_sha256, binding.financials_sha256, binding.financials_sheet, list(self.source.ours), code_fingerprint())
+        return hashlib.sha256(json.dumps(what, ensure_ascii=False, default=str).encode("utf-8")).hexdigest()[:16]
+
+    def set_aside(self) -> None:
+        """Take out of the report, for the length of a run, what the agent wrote on another reading of the workbook and this one does not vouch for: a section
+        with a paragraph that no longer holds, whole, and what cites nothing (open items, the reason a section was left). It may speak of a row the sheet hides
+        since, or of a table found to be another company's, and what stands in the report the tools show to the agent."""
+        from . import checks as K
+        reading = self.reading()
+        for section in [s for s in self.report.sections.values() if s.written_on != reading]:
+            mine = [p for p in section.paragraphs if p.by == "agent"]
+            gone = any(mark["severity"] == "blocked" for p in mine for mark in K.recheck_paragraph(self, section, p))
+            if gone or section.skipped or section.open_items:
+                section.aside = {"paragraphs": [asdict(p) for p in mine] if gone else [], "skipped": section.skipped, "open_items": section.open_items,
+                                 "revision": section.revision}
+                section.paragraphs = [p for p in section.paragraphs if not gone or p.by != "agent"]
+                section.skipped, section.open_items = "", []
+                self._report_moved()
+
+    def put_back(self) -> None:
+        """The run is over: a section the agent has not written in since holds what it held, and the check says that it no longer stands."""
+        for section in self.report.sections.values():
+            aside, section.aside = section.aside, {}
+            if aside and aside["revision"] == section.revision:
+                section.paragraphs = [Paragraph(**p) for p in aside["paragraphs"]] + section.paragraphs
+                section.skipped, section.open_items = aside["skipped"], aside["open_items"]
+                self._report_moved()
+
+    def _report_moved(self) -> None:
+        self.report.revision += 1
+        self.report.layout = {}                                              # measured on another text, and its problems quote the sentences they are about
+
     # -- saving -------------------------------------------------------------------------------------------------------------------
 
     def to_dict(self) -> Dict[str, Any]:
@@ -247,12 +288,14 @@ class ReportSession:
         return {
             "version": SESSION_VERSION, "id": self.id, "created": self.created, "saved": _now(), "code": code_fingerprint(),
             "load": dict(source.load_params), "workbook_sha256": str(getattr(source.binding, "workbook_sha256", "") or ""),
+            "financials_sha256": str(getattr(source.binding, "financials_sha256", "") or ""),
             "source_version": str(source.source_version),
             "options": {"language": self.language, "project": self.report.project, "include_bridges": self.include_bridges,
                         "entity": str(getattr(source, "entity_name", "") or "")},
             "model": self.model, "template_path": self.template_path, "instructions": self.instructions, "state_version": self.state_version,
             "workbook_changed": self.workbook_changed,
             "report": self.report.to_dict(), "evidence": self.evidence.to_dict(), "trace": self.trace, "conversation": self.conversation,
+            "conversation_on": self.conversation_on,
             "budget": self.budget, "outcome": self.outcome, "runs": self.runs, "exports": self.exports,
         }
 

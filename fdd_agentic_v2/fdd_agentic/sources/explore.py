@@ -22,7 +22,7 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from .entities import other_entity, own_name
+from .entities import other_entity, own_names
 
 MAX_READ_CELLS = 600
 MAX_GREP_HITS = 20
@@ -44,9 +44,18 @@ def frames(source: Any) -> Dict[str, Any]:
     """The frames of the report's own company (workbook/scope.py), the ones its accounts were read from; {} when the file cannot be read."""
     from ..workbook.scope import own_frames
     try:
-        return own_frames(str(getattr(source, "workbook_path", "") or ""), own_name(source))[0]
+        return own_frames(str(getattr(source, "workbook_path", "") or ""), own_names(source))[0]
     except Exception:                                                        # noqa: BLE001 -- no file: the tools say there is nothing to read
         return {}
+
+
+def statements(source: Any) -> Any:
+    """The frame of the Financials sheet the report follows, of this workbook or of another file; None when there is none or it cannot be read."""
+    from ..workbook.scope import statements as read
+    try:
+        return read(str(getattr(source, "workbook_path", "") or ""), own_names(source), getattr(source, "financials_sheet", None), getattr(source, "financials_from", None))
+    except Exception:                                                        # noqa: BLE001
+        return None
 
 
 def visible(source: Any) -> Dict[str, Any]:
@@ -125,22 +134,18 @@ def out_of_scope(source: Any, sheet: str, region: Tuple[int, int, int, int]) -> 
     other, rows = other_entity(source, sheet, r0, r1, c0, c1)
     if other:
         return "OTHER_ENTITY", f"row{'s' if len(rows) > 1 else ''} {_spans(rows)} {'are' if len(rows) > 1 else 'is'} {_of(other)}, not of the company this report is on"
-    left_out = hidden_in(source, sheet, region)
+    left_out = hidden_in(frames(source).get(sheet), region)
     if left_out:
         return "HIDDEN_CELLS", f"{left_out} of it {'are' if ' and ' in left_out or 's ' in left_out else 'is'} hidden on the sheet: what a reader of the workbook is not shown is not evidence"
     return None
 
 
 def _left_out_at(source: Any, sheet: str, row: int, col: int) -> bool:
-    """Whether a cell is left out by where it is, for one that holds a formula and may have no value: on a hidden row or column, or beside
-    another company's cells (the filled cell nearest at its left is theirs)."""
-    from ..workbook.visibility import left_out
-    frame = frames(source).get(sheet)
-    marks = left_out(frame)
-    if row in marks.rows or col in marks.cols:
-        return True
-    ends = [min(b, col) for r, a, b, _whose in marks.theirs if r == row and a <= col]
-    return bool(ends) and all(_cell(frame.iat[row, c]) is None for c in range(max(ends) + 1, min(col, frame.shape[1])))
+    """Whether a cell is left out by where it is, for one that holds a formula and may have no value: on a hidden row or column, or another
+    company's. The second was told by the filled cells at its left until the third review: a formula alone under a sister's table has none."""
+    from ..workbook.scope import is_another_companys
+    rows, cols = hidden(source, sheet)
+    return row in rows or col in cols or is_another_companys(str(source.workbook_path), own_names(source), sheet, row, col)
 
 
 def _of(other: str) -> str:
@@ -148,13 +153,13 @@ def _of(other: str) -> str:
     return f"of {other}" if other == SEVERAL else f"of '{other}'"
 
 
-def hidden_in(source: Any, sheet: str, region: Tuple[int, int, int, int], written: Any = ()) -> str:
-    """Which hidden rows and columns of the sheet a range takes in that hold something (a value, or a formula of `written`), in words ('row 25',
+def hidden_in(frame: Any, region: Tuple[int, int, int, int], written: Any = ()) -> str:
+    """Which hidden rows and columns of a sheet's frame a range takes in that hold something (a value, or a formula of `written`), in words ('row 25',
     'column Q'); '' when none does."""
-    rows, cols = hidden(source, sheet)
+    from ..workbook.visibility import hidden_of
+    rows, cols = hidden_of(frame)
     if not rows and not cols:
         return ""
-    frame = frames(source).get(sheet)
     r0, r1, c0, c1 = region
     r1, c1 = min(r1, max([frame.shape[0] - 1] + [r for r, _c in written])), min(c1, max([frame.shape[1] - 1] + [c for _r, c in written]))
 
@@ -198,33 +203,32 @@ def book_map(source: Any) -> Dict[str, Any]:
     return {"sheets": out, "hidden_sheets_not_read": len(hidden), "financials": sorted(financial_sheets(source))}
 
 
-def left_out_of(source: Any, sheet: str) -> Tuple[str, str]:
-    """What of a sheet no tool reads, in words: (the tables of other companies, the rows and columns the sheet hides), '' for none."""
+def left_out_of(frame: Any) -> Tuple[str, str]:
+    """What of a sheet's frame no tool reads, in words: (the tables of other companies, the rows and columns the sheet hides), '' for none."""
     from ..workbook.visibility import left_out
-    marks = left_out(frames(source).get(sheet))
+    marks = left_out(frame)
     rows_of: Dict[str, set] = {}
     for row, _a, _b, whose in marks.theirs:
         rows_of.setdefault(whose, set()).add(row)
     from .entities import SEVERAL
     hides = ""
     if marks.rows or marks.cols:
-        height, width = frames(source)[sheet].shape
-        hides = hidden_in(source, sheet, (0, height - 1, 0, width - 1))
+        height, width = frame.shape
+        hides = hidden_in(frame, (0, height - 1, 0, width - 1))
     return "; ".join(f"rows {_spans(rows)} of {whose or SEVERAL}" for whose, rows in sorted(rows_of.items())), hides
 
 
 def left_out_text(source: Any, sheet: str) -> str:
     """The same in one text; '' when all of the sheet is read."""
-    theirs, hides = left_out_of(source, sheet)
+    theirs, hides = left_out_of(frames(source).get(sheet))
     return "; ".join(part for part in (theirs, f"{hides} hidden on the sheet" if hides else "") if part)
 
 
-def hidden_words(source: Any, sheet: str) -> set:
+def hidden_words(frame: Any) -> set:
     """The texts, as titles.key_of writes them, that stand only where a sheet hides them."""
     from ..workbook.titles import key_of
-    from ..workbook.visibility import shown
-    frame = frames(source).get(sheet)
-    if not any(hidden(source, sheet)):
+    from ..workbook.visibility import hidden_of, shown
+    if not any(hidden_of(frame)):
         return set()
 
     def texts(of: Any) -> set:
@@ -474,7 +478,7 @@ def read_range(source: Any, sheet: str, cells: str = "", row: int = 0, around: i
     def value(r: int, c: int) -> Any:
         return _cell(frame.iat[r, c]) if r < height and c < width else None
     # trim to the columns that hold something, then cut by cells
-    left_out = hidden_in(source, sheet, (r0, r1, c0, c1), written)
+    left_out = hidden_in(frames(source).get(sheet), (r0, r1, c0, c1), written)
     entity, theirs = other_entity(source, sheet, r0, r1, c0, c1)
     says = {**({"hidden": f"{left_out} of this range: hidden on the sheet, so not read and not evidence"} if left_out else {}),
             **({"other_entity": f"rows {_spans(theirs)} of this range hold cells {_of(entity)}: not read, and no evidence for this report"} if entity else {})}

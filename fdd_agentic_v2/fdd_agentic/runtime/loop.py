@@ -45,6 +45,31 @@ def _close_open_calls(conversation: List[Dict[str, Any]]) -> None:
                                  "result": {"ok": False, "error": {"code": "NOT_RUN", "message": "the session stopped before this call ran"}}})
 
 
+def _converse(session: Any, budget: Any, why: str = "") -> None:
+    """The conversation the model is sent: opened, gone on with, or opened again when the workbook is not read as it was when the last one was held.
+
+    2026-12-22, the review of e862eaa: a run that was continued after a person had hidden a row sent the row once more, in the answers of the run before.
+    What was read then may be another company's now, or not to be read, and no search of the text would tell; so nothing that was said on another
+    reading is said again. The refs stay in the ledger, which knows whether each still holds, and the log keeps the whole."""
+    conversation, reading = session.conversation, session.reading()
+    another = session.conversation_on != reading
+    session.set_aside()
+    if another:
+        if conversation:
+            session.log("conversation_closed", entries=len(conversation))
+        conversation.clear()
+        session.conversation_on = reading
+        for pin in session.evidence.pins.values():
+            pin["earlier"] = True                                             # what it is called are the agent's own words, from before (context.py::digest)
+    conversation[:] = [e for e in conversation if not e.get("digest")]
+    _close_open_calls(conversation)
+    if not conversation:
+        conversation.append({"role": "system", "text": BRIEF})
+    conversation.append({"role": "user", "text": task_text(session, budget, resumed=why and "\n".join((
+        why + (" The workbook, or the way it is read, is not what it was: this conversation begins again, and what you read before has to be read again." if another
+               else " The workbook has been read again from the same file."), C.digest(session, budget))))})
+
+
 def _nothing_new(session: Any, lately: List[Tuple[str, str]], turns: int) -> str:
     """Said to the model when no turn has brought anything for a while: what it has been calling and how that ended, and what is still to be
     written. It is told as a state; what to do about it stays the model's to decide."""
@@ -70,16 +95,8 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
     emit = on_event or (lambda event: None)
     conversation = session.conversation
     session.clear_cancel()
-    if not conversation:
-        conversation.append({"role": "system", "text": BRIEF})
-        conversation.append({"role": "user", "text": task_text(session, budget)})
-    else:
-        conversation[:] = [e for e in conversation if not e.get("digest")]
-        _close_open_calls(conversation)
-        before = session.outcome or {}
-        conversation.append({"role": "user", "text": task_text(
-            session, budget, resumed=f"The earlier run ended ({before.get('status') or 'stopped'}: {before.get('why') or 'no reason recorded'}). The workbook has been "
-                                     "read again from the same file.\n" + C.digest(session, budget))})
+    before = session.outcome or {}
+    _converse(session, budget, f"The earlier run ended ({before.get('status') or 'stopped'}: {before.get('why') or 'no reason recorded'})." if session.runs else "")
     run = {"model": provider.name, "scripted": provider.scripted, "started": _now(), "protocol": provider.protocol}
     session.runs.append(run)
     session.model = provider.name
@@ -99,6 +116,8 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
             if out:
                 status, why = BUDGET, out
                 break
+            if session.conversation_on != session.reading():                 # a tool read the workbook again, and the file had changed meanwhile
+                _converse(session, budget, "The workbook file changed while this run went on.")
             dropped = C.compact(conversation, session, context_limit, budget)
             if dropped:
                 session.log("context_compacted", dropped=dropped, tokens_now=C.size(conversation))
@@ -192,6 +211,7 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
             if notes:
                 conversation.append({"role": "user", "text": "\n".join(notes)})
     finally:
+        session.put_back()
         run.update(ended=_now(), status=status or "error", why=why, turns=turn_no, tool_calls=tool_calls, format_errors=format_errors, protocol=provider.protocol,
                    provider_events=list(provider.events), **({"cut_replies": cut_replies} if cut_replies else {}))
         session.outcome = {"status": status or "error", "why": why or "the run ended on an error; see the log", "at": _now()}

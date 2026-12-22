@@ -43,12 +43,21 @@ class Section:
     accepted: List[Dict[str, Any]] = field(default_factory=list)  # review marks a person read and accepted: {paragraph, code, text, by, at, note}
     revision: int = 0
     written_at: float = 0.0
+    written_on: str = ""                        # the reading of the workbook (session.reading) the agent last wrote in the section on
+    aside: Dict[str, Any] = field(default_factory=dict)           # while a run goes on: what the agent wrote on another reading (session.set_aside)
 
     def text(self) -> str:
         return "\n".join(p.rendered for p in self.paragraphs if p.role == BODY and p.rendered)
 
     def dealt_with(self) -> bool:
         return bool(self.paragraphs) or bool(self.skipped)
+
+    def aside_words(self) -> str:
+        """What the agent is told of what was set aside, until it writes in the section again: that there was something, not what it said."""
+        if not self.aside or self.aside["revision"] != self.revision:
+            return ""
+        counted = [(len(self.aside["paragraphs"]), "paragraph(s)"), (len(self.aside["open_items"]), "open item(s)"), (int(bool(self.aside["skipped"])), "decision to leave it")]
+        return "set aside, written before the workbook was read as it is now: " + ", ".join(f"{n} {what}" for n, what in counted if n) + "; write again what still stands"
 
 
 @dataclass

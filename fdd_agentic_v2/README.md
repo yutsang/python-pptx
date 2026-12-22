@@ -38,11 +38,16 @@ python -m streamlit run fdd_app.py
 
 Windows: double-click `start_app.bat`. macOS: double-click `start_app.command`. Both run the line above in this folder.
 
-Upload a databook, check the entity and the Financials sheet, choose the model, the language and "inc NAV&QoE", press Process Data. The
-work then goes on behind the page, which shows its record as it grows: what the LLM says and every step taken for it, each tagged `LLM` or
-`CODE`, with the time it took and how it came out. A step opens to what was asked and what was answered, and the record scrolls, so an
-earlier step can be read while the run goes on. The left column lists the sections and ticks them off. Stop ends the run after the step it
-is in, and what is written stays.
+Upload a databook, check the entity and the Financials sheet, choose the model, the language and "inc NAV&QoE", press Process Data.
+
+When the workbook's tables are titled with more than one name, or with a name that is not the entity's, the page asks "Whose tables are
+this report's?" and reads nothing before it is answered. Choose the company, and every heading that is no company but stands over its
+tables (a bank, a phase, an ageing). The tables of a name you do not choose are not read.
+
+The work then goes on behind the page, which shows its record as it grows: what the LLM says and every step taken for it, each tagged
+`LLM` or `CODE`, with the time it took and how it came out. A step opens to what was asked and what was answered, and the record scrolls,
+so an earlier step can be read while the run goes on. The left column lists the sections and ticks them off. Stop ends the run after the
+step it is in, and what is written stays.
 
 Afterwards the left column chooses a section, and the page has the Financials, the supporting tabs, the commentary with its marks, the NAV
 and QoE pages, the review list, the run's record, remarks, a rewrite of chosen sections, and Download.
@@ -103,7 +108,7 @@ python fdd_agent.py check
 |---|---|---|
 | `python fdd_agent.py check` | the folder, the packages, the models, the template | free |
 | `python fdd_agent.py models` | the models `config.yml` offers | free |
-| `python fdd_agent.py inspect BOOK.xlsx` | entities, Financials sheets and language of a workbook | free |
+| `python fdd_agent.py inspect BOOK.xlsx` | entities, Financials sheets and language of a workbook, and the names its tables are titled with | free |
 | `python fdd_agent.py run BOOK.xlsx --entity "NAME"` | the agent writes the report, the deck is exported | a paid run on the chosen model |
 | `python fdd_agent.py continue SESSION` | goes on with a stopped session | paid |
 | `python fdd_agent.py continue SESSION --sections AR,OP --instructions "..."` | rewrites only those sections | paid, smaller |
@@ -118,10 +123,11 @@ python fdd_agent.py check
 | `python fdd_agent.py demo-databook OUT.xlsx` | the made-up databook alone, to upload on the page | free |
 | `python -m fdd_agentic.inspect_pptx DECK.pptx` | a deck's slots, tables and fill, by font metrics | free |
 
-`run` takes `--model`, `--language Eng|Chn`, `--sheet`, `--financials-from` and `--financials-sheet` (a roll-up workbook that holds the
-Financials), `--no-bridges`, `--instructions`, `--template`, `--out` and `--max-calls`. One model writes a whole report. A model that is not
-configured is refused; the run is never sent to another one. `models` also lists a filled-in `deepseek` or `openai` block, which the page
-does not offer: `--model deepseek` reaches it.
+`run` takes `--model`, `--language Eng|Chn`, `--own NAME` (once for each name whose tables are this report's, or `--own none`; the run says
+when it needs it), `--sheet`, `--financials-from` and `--financials-sheet` (a roll-up workbook that holds the Financials), `--no-bridges`,
+`--instructions`, `--template`, `--out` and `--max-calls`. One model writes a whole report. A model that is not configured is refused; the
+run is never sent to another one. `models` also lists a filled-in `deepseek` or `openai` block, which the page does not offer:
+`--model deepseek` reaches it.
 
 `FDD_AGENTIC_OFFLINE=1` in the environment makes it impossible to reach a provider: an attempt is counted and refused before anything is sent.
 

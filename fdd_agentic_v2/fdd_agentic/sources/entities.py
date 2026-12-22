@@ -10,10 +10,11 @@ from typing import Any, List, Optional, Tuple
 SEVERAL = "another company, or several together"
 
 
-def own_name(source: Any) -> str:
-    """The name the workbook was read under: its own name for the company the report is on, else what the person wrote."""
-    read_as = getattr(source, "read_as", None)
-    return str(read_as if read_as is not None else getattr(source, "entity_name", "") or "").strip()
+def own_names(source: Any) -> Tuple[str, ...]:
+    """Every name the report's company goes by, as the workbook was read under them (workbook/scope.py::settle)."""
+    from ..workbook.titles import names_as_one
+    ours = getattr(source, "ours", None)
+    return names_as_one(ours if ours is not None else str(getattr(source, "entity_name", "") or "").strip())
 
 
 def other_entity(source: Any, sheet: str, first: int, last: Optional[int] = None, left: int = 0, right: Optional[int] = None) -> Tuple[str, List[int]]:

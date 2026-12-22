@@ -1,12 +1,10 @@
-"""Non-authoritative same-tab context for the writer, questions and findings.
+"""What of the text and the tables beside an account's schedule is filed: which table's columns may give facts, which cells are notes.
 
-Only a separately filed F/D/N ref may support a report sentence. Keeping raw
-cell/OCR previews in this sibling field, never in contract.notes, is deliberate.
+Only a separately filed F/D/N ref may support a report sentence.
 """
 from __future__ import annotations
 
 import re
-from typing import Any
 
 from ..ai.evidence_contract import BASIS_ADJUSTED, tie_tolerance
 
@@ -137,88 +135,3 @@ def file_source_notes(contract, inputs):
         seen.add(text); count += 1
         if count >= 20:
             break
-
-
-def _cells(items, count, width=120):
-    # Show both ends of tall schedules (a material note may be on the last row).
-    if len(items) > count:
-        half = count // 2
-        items = items[:count-half] + items[-half:]
-    return [[str(x.get('cell') or ''), str(x.get('text') or '')[:width]] for x in items]
-
-
-def _images(source, sheet):
-    from ..workbook.image_support import get_sheet_image_support
-    from ..workbook.visibility import sheet_states
-    path = getattr(source, 'workbook_path', '')
-    if not path or not sheet or (sheet_states(path) or {}).get(sheet) != 'visible':
-        return {}
-    cfg = (getattr(getattr(source, 'workspace', None), 'config', None) or {}).get('agent') or {}
-    # Cached by workbook identity inside image_support; OCR is local, no provider.
-    result = get_sheet_image_support(path, sheet, ocr=bool(cfg.get('image_ocr', True)), config=cfg)
-    images = result.get('images') or []
-    rows = []
-    for image in images:
-        ocr = image['ocr']; text = ocr.get('text') or ''
-        rows.append({'id': image['image_id'], 'anchor': image['anchor'].get('cell_range'), 'format': image['format'],
-                     'status': image['status'], 'ocr_status': ocr['status'], 'text': text[:900],
-                     'text_truncated': len(text) > 900 or ocr.get('truncated', False)})
-    if not rows and result['status'] == 'ok' and not result.get('warnings'):
-        return {}
-    return {'pictures': rows, 'image_scan': {'status': result['status'], 'truncated': result['truncated'], 'warnings': result['warnings'][:6]}}
-
-
-def source_context(source: Any, key: str) -> dict:
-    df = (getattr(source, 'dfs', None) or {}).get(key)
-    attrs = getattr(df, 'attrs', {})
-    inputs = attrs.get('source_inputs') or {}
-    sheet = str(inputs.get('sheet') or attrs.get('source_sheet_name') or (attrs.get('integrity') or {}).get('sheet_name') or '')
-    if not sheet:
-        return {}
-    contract = source.contracts[key]
-    blocks = [b for b in inputs.get('supporting_candidates') or [] if candidate_ok(b)]
-    filed = {f.get('where') for f in contract.facts if f.get('role') == 'supporting'}
-    # Amount tables before unlabeled cells; stable sheet order within each rank.
-    blocks.sort(key=lambda b: (b.get('where') not in filed, not b.get('table'), -min(len(b.get('cells') or []), 20)))
-    entries = []
-    for b in blocks[:12]:
-        cells = b.get('cells') or []; table = b.get('table') or {}
-        entries.append({'range': b.get('where'), 'title': str(b.get('title') or '')[:120],
-                        'status': 'has_filed_facts' if b.get('where') in filed else 'candidate_only',
-                        'column_checks': [{'head': str(c['header'])[:64], 'period': c['period'], 'result': t} for c, t in
-                                          zip(table.get('columns') or [], column_checks(contract, table).values())][:10],
-                        'cells': _cells(cells, 20), 'cells_not_shown': max(0, len(cells) - 20)})
-    adjacent = inputs.get('adjacent_cells') or []
-    result = {'sheet': sheet, 'main_range': (inputs.get('main_table') or {}).get('range'),
-              'requires_main_range_binding': bool(inputs.get('requires_main_range_binding')), 'shared_sheet': bool(inputs.get('shared_sheet')),
-              'rhs_range': (inputs.get('adjacent_range') or {}).get('range'), 'rhs_cells': _cells(adjacent, 80),
-              'rhs_cells_not_shown': max(0, len(adjacent) - 80), 'blocks': entries, 'blocks_not_shown': max(0, len(blocks)-12),
-              'excluded_templates_or_uninformative': len(inputs.get('supporting_candidates') or []) - len(blocks)}
-    result.update(_images(source, sheet))
-    return result
-
-
-def review_signals(view):
-    """Attention cues, never causes or additional figures. Only reference a valid comparable movement."""
-    out = []
-    for d in view.get('derived') or []:
-        if d.get('kind') != 'movement' or not d.get('valid') or not d.get('value'):
-            continue
-        totals = {t['period']: t['yuan'] for t in view.get('totals') or [] if t.get('basis') == BASIS_ADJUSTED}
-        vals = [totals.get(p) for p in d.get('periods') or []]
-        if len(vals) != 2 or None in vals:
-            continue
-        a, b = vals
-        if a*b < 0 or not a or not b or abs(d.get('pct') or 0) >= .25:
-            out.append({'signal': 'sign_change' if a*b < 0 else 'from_or_to_nil' if not a or not b else 'large_relative_change', 'ref': d['ref']})
-    return out[-8:]
-
-
-def findings_leads(context):
-    """A bounded digest per opened sheet: raw context never enters the numeric ledger."""
-    return {'sheet': context['sheet'], 'adjacent': context.get('rhs_range'), 'rhs_cells': context.get('rhs_cells', [])[:12],
-            'blocks': [{k: b[k] for k in ('range', 'title', 'status', 'column_checks')} | {'preview': b['cells'][:6]}
-                       for b in context.get('blocks', [])[:5]],
-            'images': [{k: im[k] for k in ('id', 'anchor', 'ocr_status')} | {'unverified_text': im['text'][:320]}
-                       for im in context.get('pictures', [])[:4]],
-            'additional_blocks': context.get('blocks_not_shown', 0) + max(0, len(context.get('blocks', [])) - 5)}

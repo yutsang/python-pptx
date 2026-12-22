@@ -615,7 +615,7 @@ def _extract_normalized_data_from_excel(databook_path, mode="All", entity_name=N
         theirs = left_out(frame).theirs
         if theirs and entry and not entry["texts"] and not entry["cells"]["r"]:
             whose = next((name for *_at, name in theirs if name), "another company")
-            why = f"its tables are {whose}'s, and none of them {entity_name}'s"
+            why = f"its tables are {whose}'s, and none of them the report's own company's"
             resolution["normalization_errors"][sheet_name] = why
             entry.update(status="unmapped", accounts=[], reason=why, other_entity=whose)
 

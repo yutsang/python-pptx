@@ -45,6 +45,9 @@ read into the same `Turn` and go through the same registry, permissions, session
 
 Python does not choose the next tool, force a lookup, require a sentence about a given line, or rewrite a paragraph.
 
+One question is neither's: which of the names in a workbook are the report's own company. Where the workbook leaves it open a person
+answers before anything is read, and neither the agent nor Python can change the answer.
+
 ## The loop
 
 `run_agent` starts a conversation with a short brief (`runtime/brief.py`) and the task (workbook, entity, language, the sections, the
@@ -140,18 +143,30 @@ frames. A cell keeps its Excel address in them.
 | shown cells (`visibility.shown` of those) | what the sheet hides, too | whatever becomes words or a ref for the agent or the deck: the sheet map, a read, a search, a label, a note, a supporting table, a pin |
 
 `workbook/titles.py` reads whose a table is: from its title, known by where it stands, or from the column or header row of a table that
-names several companies. `report_entity` settles which company the report is on, from the name the person gave, the name on the Financials
-sheet, the Financials' figures and the tables, in that order. When none of them says, the reading stops and the page asks
-(`EntityError`). Each frame says what it leaves out, so a tool can say that something is there and why it is not read. `LIMITS.md` has
-the rules one by one.
+names several companies. `scope.settle` says which of those names the report's company goes by. It does so alone only where nothing is
+open: the tables name nobody, the name the person typed is written on them, or there is one name and it is the workbook's own. Everywhere
+else it raises `EntityError` with a suggestion (from the name on the Financials, the totals that come to it, or the number of tables), and
+the page or the command line asks. The answer, `own`, is kept with the session. The Financials sheet comes through the same door
+(`scope.statements`), whichever workbook it is in. Each frame says what it leaves out, so a tool can say that something is there and why it
+is not read. `LIMITS.md` has the rules one by one.
+
+Two tests hold this for code that is not written yet. `test_scope.WhoOpensTheFile` has the list of the functions that open a workbook, each
+with what for, and fails on one that is not in it. `test_scope.Sent` runs a scripted agent over workbooks with hidden cells, with two
+companies and with the Financials of another file, and looks through everything the model was sent for a text or a figure that stands only
+in what was left out. `dev/sweep_books.py` looks through the tools' answers on a folder of databooks in the same way.
+
+**A conversation belongs to one reading.** `session.reading()` stands for the files, the names of the company and the code. When a run
+starts on another reading than its conversation was held on, or a tool finds the file changed while a run goes on, the conversation begins
+again. What the agent wrote before and this reading does not vouch for is taken out of the report for the length of the run
+(`session.set_aside`): the agent is told that there was something, and the person finds it again when the run is over.
 
 ## The delivery decision
 
 `report/render.py decide()` reads the report and gives `ready`, `review_required` or `blocked`. The agent's `submit_report` does not set the
-status. The findings come from the selection and the Financials tie-out, the reading of the workbook (`COMPANY_NOT_SETTLED`,
-`LEFT_OUT_HOLDS_ITS_FIGURES` for a person to look at; `LEFT_OUT_OF_THE_READING`, `STATEMENTS_HIDE_CELLS`, `HIDDEN_ROWS`, `HIDDEN_COLUMNS`,
-`BRIDGE_HIDDEN_ROWS` to know), the report check (a section not dealt with, an open item, a person's flag, stale evidence, marks nobody
-accepted), the layout (`LAYOUT_OVERFLOW`, `LAYOUT_OVERLAP`, `LAYOUT_TEXT_NOT_FOUND`,
+status. The findings come from the selection and the Financials tie-out, the reading of the workbook (`LEFT_OUT_HOLDS_ITS_FIGURES` for a
+person to look at, and `ENTITY_NAMED_OTHERWISE` when nobody was asked; `LEFT_OUT_OF_THE_READING`, `STATEMENTS_HIDE_CELLS`, `HIDDEN_ROWS`,
+`HIDDEN_COLUMNS`, `BRIDGE_HIDDEN_ROWS` to know), the report check (a section not dealt with, an open item, a person's flag, stale evidence,
+marks nobody accepted), the layout (`LAYOUT_OVERFLOW`, `LAYOUT_OVERLAP`, `LAYOUT_TEXT_NOT_FOUND`,
 `LAYOUT_TEXT_NOT_AS_CHECKED`, `LAYOUT_TABLE_NOT_DRAWN`, `LAYOUT_NOT_PREVIEWED`,
 `MARK_NOT_SHOWN`, `BRIDGE_ITEM_WITHOUT_REASON`, `BRIDGE_COMMENTARY_TRIMMED`) and the run itself (`RUN_INCOMPLETE`, `WORKBOOK_CHANGED`,
 `OFFLINE_DEMO_MODEL`, `STAND_IN_TEMPLATE`, `WRITTEN_BY_HAND`, `NO_COMMENTARY`).
@@ -226,7 +241,7 @@ Not brought along, because what they decided is now the agent's to decide throug
   sentence here names its figures.
 - `flag.py` and about forty `agent.*` keys. This product has three settings under `agent`: `budget`, `context_tokens`, `model_settings`.
 
-`docs/PROVENANCE.json` lists every file: 60 copied (28 untouched, 32 changed, each with its reason), 2 derived, 46 written here.
+`docs/PROVENANCE.json` lists every file: 59 copied (26 untouched, 33 changed, each with its reason), 2 derived, 46 written here.
 
 ## When a databook defeats the agent
 

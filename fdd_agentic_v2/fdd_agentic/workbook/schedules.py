@@ -2,7 +2,6 @@ from __future__ import annotations
 
 # re-added: bound by an import in another section of the pre-split module
 from typing import Dict, List, Tuple, Optional, Any, Sequence, Union
-from functools import lru_cache
 
 """
 Normalize FDD financial schedules into integrity-aware payloads.
@@ -2180,11 +2179,11 @@ def _periods_hidden(whole: pd.DataFrame, hidden_cols: Any, stage_map: Dict[int, 
 def normalize_financial_schedule(
     workbook_path: str,
     sheet_name: str,
+    sheet_df: pd.DataFrame,
     profile: Optional[Dict[str, Any]] = None,
-    sheet_df: Optional[pd.DataFrame] = None,
     statement_type: Optional[str] = None,
 ) -> Dict[str, Any]:
-    df = sheet_df if sheet_df is not None else pd.read_excel(workbook_path, sheet_name=sheet_name, header=None, engine="openpyxl")
+    df = sheet_df                                                            # the report's own frame of the tab: with none given the file was read again here, other companies' cells with it
     profile = profile or profile_sheet(df, sheet_name)
 
     # FDD Agent 2.0 (2026-12-22): what the sheet hides. A hidden column is not read: no total adds across to it. A hidden row's figures are, because
@@ -2611,7 +2610,7 @@ def normalize_financial_schedule(
     common_attrs["main_source_region"] = (
         source_start_row, data_end_row - 1, 0, source_right_col,
     )
-    common_attrs["source_inputs"] = collect_source_inputs(seen, common_attrs, sheet_name=sheet_name)
+    common_attrs["source_inputs"] = collect_source_inputs(df, common_attrs, sheet_name=sheet_name)
     projection_df.attrs.update(common_attrs)
     projection_df_original.attrs.update(common_attrs)
     projection_df_annualized.attrs.update(common_attrs)
