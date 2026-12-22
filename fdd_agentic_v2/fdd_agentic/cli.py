@@ -48,6 +48,10 @@ class _Progress:
     def __call__(self, event: Dict[str, Any]) -> None:
         if self.quiet:
             return
+        if event.get("type") == "wait" and self.bar is not None:
+            self.bar.set_description(f"the model's service: again in {event['seconds']:.0f} s")
+        elif event.get("type") == "wait":
+            _say(f"  the model's service did not take the request, again in {event['seconds']:.0f} s: {event['why']}")
         if event.get("type") == "tool":
             done = sum(1 for s in self.session.report.sections.values() if s.dealt_with())
             label = f"turn {event['turn']} {event['tool']}" + (f" {event['section']}" if event.get("section") else "") + ("" if event.get("ok") else f" (refused: {event.get('code')})")
@@ -130,7 +134,13 @@ def cmd_check(args: argparse.Namespace) -> int:
             needed = name in ("pandas", "openpyxl", "pptx", "yaml")
             problems += 1 if needed else 0
             _say(f"  {name:<10} MISSING ({type(exc).__name__}){'' if needed else '  (needed for: ' + {'streamlit': 'the page', 'openai': 'a real model', 'httpx': 'a real model', 'tqdm': 'the progress bar'}[name] + ')'}")
+    left_over = version.left_over()
+    if left_over:                                                            # a copy laid over an older one keeps the files the newer one no longer has
+        _say(f"left over      {len(left_over)} file(s) of an earlier version, which nothing here uses. Without them the code is {version.code_fingerprint(left_over)}. Delete them:")
+        for name in left_over:
+            _say(f"  {paths.home() / 'fdd_agentic' / name}")
     imported, failed = _import_everything()
+    failed = [(name, why) for name, why in failed if name.split(".", 1)[1].replace(".", "/") + ".py" not in left_over]
     _say(f"imports        {imported} modules of fdd_agentic imported" + (f", {len(failed)} FAILED" if failed else ""))
     for name, why in failed:
         _say(f"  PROBLEM: {name}: {why}")

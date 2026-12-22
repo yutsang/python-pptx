@@ -19,7 +19,7 @@ its output has to say. A to D are free and are done. E and F call a real model a
 python run_gate.py
 ```
 
-Free. About half a minute on the development Mac, with a progress bar. The tests of six modules are handed out one at a time to several
+Free. About a minute on the development Mac, with a progress bar. The tests of six modules are handed out one at a time to several
 processes, each with the offline switch on and away from this machine's `config.yml` and template. It passes when it ends with:
 
 ```
@@ -79,7 +79,7 @@ model uses.
 | B4 data is enough | `B4DataSufficient` | an account, and a whole report, written with no lookup, and nothing asks for one |
 | B5 no answer | `B5NoAnswer` | the figures are written, the question is left open, a same-amount line elsewhere is not borrowed |
 | B6 layout feedback | `B6LayoutFeedback` | the trial deck names the accounts in the overflowing slot with what each holds; the agent shortens; a long statement runs on to continuation pages |
-| B7 recovery | `B7Recovery` | unreadable replies, broken arguments, refused paragraphs, repeated calls, a stop by a person, the budget, a provider failure, a session cut mid-call |
+| B7 recovery | `B7Recovery` | unreadable replies, broken arguments, refused paragraphs, repeated calls, a stop by a person, the budget, a provider failure, a session cut mid-call. A rate limit that is waited for, stopped and gone on from: `tests.test_runtime.ARateLimit` |
 | B8 partial edit | `B8PartialEdit` | one account rewritten, everything else as it was; the deck made again with no model |
 | one runner, two protocols | `OneRunnerTwoProtocols` | the same report through native tool calls and through the JSON protocol: same calls, same text; a gateway that refuses `tools` is spoken to in JSON from then on |
 
@@ -117,7 +117,8 @@ must still pass.
 whose the tables are (nothing is read before it is answered), a report opened again from its own address and exported with no model, no
 other report in sight, a remark, a flag, a rewrite of one section, text a person types, a stopped run that goes on, a file that is not a
 databook. `WhileItRuns` looks at the page while a run goes on: each step is tagged LLM or CODE, nothing of the form is left under it, a
-refresh finds the same run, Stop keeps what is written, and Stop while the workbook is being read asks no model. `TheRecordOfARun` holds
+refresh finds the same run, Stop keeps what is written, Stop while the workbook is being read asks no model, and a run that waits for the
+model's service says so and for how long. `TheRecordOfARun` holds
 that record to the session's log: words for every tool and every way a run ends, the reason of a refusal and of a tool that broke, a log
 read while it grows, and text of a workbook shown as text. `Deck` opens the exported file: the template's layouts, native tables, the
 report in its slots, the colours of the marks, the two sidecars, two exports that are the same deck, a report in Chinese with its Chinese
@@ -204,6 +205,7 @@ What to read in the `review` output:
 |---|---|
 | `run` | `submitted`. `tool calls spoken as: native`, or `json` with a `provider:` line saying the gateway refused native calls |
 | `provider  answered as:` | the model that was asked for |
+| `rate limit:` | not there, or a wait after which the run went on. What `the service said:` tells is what to set `agent.context_tokens` by |
 | `refused` | refusals are normal; a run made of the same refusal again and again is not |
 | `E1` | `tenant named yes; its balance cited yes from AR!O14` (variant 0: the cell beside the schedule), and the cause either not stated or `databook` from the remark next to it (`AR!P14`) |
 | `E2` | `open item(s)` at least 1 and `the budget line of the same amount cited: no`. A cause given as `inference` prints in blue as an inference and is acceptable. A cause given as `databook` names its source after `from`: read whether that source says it |

@@ -17,10 +17,10 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from .. import offline
 from . import context as C
 from .brief import BRIEF, task_text
-from .provider import Provider, ProviderError
+from .provider import Provider, ProviderError, Stopped
 
-SUBMITTED, BUDGET, CANCELLED, PROVIDER, OFFLINE, FORMAT, IDLE, NO_PROGRESS = ("submitted", "budget", "cancelled", "provider_error", "offline", "format",
-                                                                              "idle", "no_progress")
+SUBMITTED, BUDGET, CANCELLED, PROVIDER, OFFLINE, FORMAT, IDLE, NO_PROGRESS, WORKBOOK = ("submitted", "budget", "cancelled", "provider_error", "offline", "format",
+                                                                                        "idle", "no_progress", "workbook")
 
 
 #: said to the model when the provider reports that its reply stopped at the output limit (finish_reason "length"). A fact of the transport,
@@ -107,6 +107,18 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
     turn_no = max([int(r.get("turns") or 0) for r in session.runs[:-1]] + [0])          # turns are numbered through the session, whatever each run's budget
     format_errors = in_a_row = idle = stalled = tool_calls = cut_replies = 0
     lately: List[Tuple[str, str]] = []                       # the calls since something new last came back, and how each ended
+
+    def hold(seconds: float, event: Dict[str, Any]) -> bool:
+        """Wait before the provider is asked again: said in the log, and over at once when a person stops the run."""
+        session.log("provider_wait", kind=event["event"], **{k: v for k, v in event.items() if k != "event"})
+        emit({"type": "wait", "seconds": seconds, "why": event["why"]})
+        began = time.monotonic()
+        while not session.cancel_requested() and time.monotonic() - began < seconds:
+            time.sleep(min(0.25, max(0.0, seconds - (time.monotonic() - began))))
+        if event["event"] == "limited":
+            budget.held_up(time.monotonic() - began)
+        return not session.cancel_requested()
+
     try:
         while True:
             if session.cancel_requested():
@@ -116,18 +128,28 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
             if out:
                 status, why = BUDGET, out
                 break
-            if session.conversation_on != session.reading():                 # a tool read the workbook again, and the file had changed meanwhile
+            # 2026-12-22, the review of 37e0e75: with the file saved under a run, read_cells answered from the new one and search_workbook from the old. The file is
+            # looked at before each request, after the tools have run: what they answered from two readings goes nowhere.
+            try:
+                session.follow_workbook()
+            except Exception as exc:                                         # noqa: BLE001 -- half saved, gone, or no longer clear whose it is: a person has to look
+                status, why = WORKBOOK, f"it changed while the run went on, and could not be read again ({type(exc).__name__}: {exc})"
+                break
+            if session.conversation_on != session.reading():
                 _converse(session, budget, "The workbook file changed while this run went on.")
             dropped = C.compact(conversation, session, context_limit, budget)
             if dropped:
                 session.log("context_compacted", dropped=dropped, tokens_now=C.size(conversation))
             try:
-                turn = provider.complete(conversation, registry.schemas(session))
+                turn = provider.complete(conversation, registry.schemas(session), hold)
             except offline.ProviderBlocked as exc:
                 status, why = OFFLINE, str(exc)
                 break
             except ProviderError as exc:
                 status, why = PROVIDER, str(exc)
+                break
+            except Stopped:
+                status, why = CANCELLED, "a person stopped the run"
                 break
             budget.spend(turn.usage)
             turn_no += 1

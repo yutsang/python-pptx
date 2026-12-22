@@ -53,6 +53,7 @@ ENDINGS = {
     L.IDLE: "The run stopped: the LLM stopped calling tools before the report was finished.",
     L.FORMAT: "The run stopped: the LLM's replies could not be read.",
     L.PROVIDER: "The run stopped: the model's service did not answer, or answered with an error.",
+    L.WORKBOOK: "The run stopped: the workbook is not the file it was.",
     L.OFFLINE: "The run stopped: no model may be called while the offline switch is on.",
     L.CANCELLED: "You stopped the run.",
     "error": "The run stopped on an error of the program.",
@@ -165,6 +166,7 @@ class Record:
         self.llm_seconds = self.code_seconds = 0.0
         self.section = ""                       # the section the last turn was about
         self.doing = ""                         # the tool code is in, '' while the LLM has the turn
+        self.again_at = 0.0                     # while the model's service refuses: when the request is sent again
         self.model = ""                         # as the provider names the model that answered
         self.heard = 0.0                        # when the log last gained a step
         self._at = 0
@@ -205,11 +207,17 @@ class Record:
             scope = [self._name(k) for k in e.get("edit_scope") or []]
             what = "Rewrite " + ", ".join(scope) if scope else "Go on with the report" if self.replies else "Write the report"
             self._add(YOU, what, e, text=str(e.get("asked") or ""))
-            self._queue, self.doing = [], ""
+            self._queue, self.doing, self.again_at = [], "", 0.0
         elif kind == "model":
+            self.again_at = 0.0
             self._reply(e)
         elif kind == "tool":
             self._call(e)
+        elif kind == "provider_wait":
+            seconds = float(e.get("seconds") or 0)
+            self.again_at = time.mktime(time.strptime(str(e["t"]), "%Y-%m-%dT%H:%M:%S")) + seconds
+            self._add(CODE, "The model's service is limiting requests" if e.get("kind") == "limited" else "The model's service did not answer", e, state="note",
+                      result=f"asked again after {seconds_text(seconds)}", why=" · ".join([str(e.get("why") or ""), *(f"{k}: {v}" for k, v in (e.get("said") or {}).items())]))
         elif kind == "context_compacted":
             self._add(CODE, "Took the oldest answers out of the LLM's view", e, state="note", result=f"{e.get('dropped')} dropped, their figures stay citable")
         elif kind == "run_ended":
@@ -321,4 +329,7 @@ def step_html(s: Step) -> str:
 
 def who_now(record: Record) -> Tuple[str, str]:
     """(who has the turn, what it is doing) while a run goes on."""
+    left = record.again_at - time.time()
+    if left > 0:
+        return CODE, f"waiting for the model's service, asking again in {left:.0f} s"
     return (CODE, WORDS.get(record.doing, ("", record.doing))[1]) if record.doing else (LLM, "deciding what to do next")

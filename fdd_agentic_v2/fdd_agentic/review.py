@@ -242,8 +242,16 @@ def lines(seen: Dict[str, Any]) -> List[str]:
         out.append(f"run       {run.get('model')}: {run.get('status')} ({run.get('why')}); {run.get('turns')} turns, {run.get('tool_calls')} tool calls, "
                    f"{run.get('format_errors')} unreadable replies" + (f", {run['cut_replies']} cut at the output limit" if run.get("cut_replies") else "")
                    + f"; tool calls spoken as: {run.get('protocol')}")
-        for event in run.get("provider_events") or []:
-            out.append(f"          provider: {event.get('event')}: {event.get('why') or event.get('to') or ''}")
+        events = run.get("provider_events") or []
+        limited = [e for e in events if e.get("event") == "limited"]
+        if limited:
+            last = limited[-1]
+            out.append(f"          rate limit: refused {len(limited)} time(s), at most {max(e['attempt'] for e in limited)} in a row, {sum(e['seconds'] for e in limited):.0f} s waited; "
+                       f"requests of about {min(e['request_tokens'] for e in limited):,} to {max(e['request_tokens'] for e in limited):,} tokens: {last.get('why')}")
+            out.append("          the service said: " + (", ".join(f"{k}={v}" for k, v in (last.get("said") or {}).items()) or "nothing more"))
+        for event in events:
+            if event.get("event") != "limited":
+                out.append(f"          provider: {event.get('event')}: {event.get('why') or event.get('to') or ''}")
     b = seen["budget"]
     if b:
         out.append(f"budget    {b.get('calls')} of {b.get('max_calls')} model calls; {int(b.get('prompt_tokens') or 0) + int(b.get('completion_tokens') or 0):,} of "

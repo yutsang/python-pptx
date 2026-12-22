@@ -373,6 +373,51 @@ finding reads as it should, with no request to a provider.
 - **A table beside a schedule in whole thousands** loses the rows of four digits, all of them when the first is one: they are taken for years.
   Counted on the databooks here with that rule narrowed to the years there can be: not one fact more. Left as copied.
 
+## The third run on the company's machine, and the fourth review, 2026-12-22
+
+### The run: refused, and given up after ten seconds
+
+A real databook, from the page: "The run stopped", 0 of 22 sections, `RateLimitError: Error code: 429`. The configuration was right. A request
+of 11 tokens to the same model went through minutes later, and this product's own requests had gone through on that gateway the same day.
+
+Seen again here with the real SDK against a gateway of our own that refuses: the SDK sends a refused request twice more by itself, within two
+seconds, and the provider tried three times, 2 and 4 seconds apart. Nine requests in ten seconds, each counted against the same limit, and
+then the report was given up. A limit is counted over a minute or longer.
+
+Now a refusal for a limit is waited for (`docs/ARCHITECTURE.md`, "A service that does not take the request"), the page counts down to the next
+try, Stop ends it at once, and Continue goes on from there. Against the same gateway a run refused three times waits 35 seconds and is handed
+over; when the service says how long, it waits that long. Which limit that gateway has, of requests or of tokens in a minute, is not known.
+`review` prints the size of the refused requests and what the answer's headers say.
+
+`check` on that machine had one problem to report: three files that an earlier version had and this one has not. The new copy was laid over the
+old one. Nothing imported them, and they changed the code's fingerprint, so the run could not be told from one on changed code. `check` holds
+the folder against `docs/PROVENANCE.json` now, names such files, and says what the fingerprint is without them. The fingerprint of that
+machine came out exactly as `37e0e75` with those three files.
+
+### The page: one column
+
+The owner: nobody uses the left column. It is gone. The model is chosen in the form, and over the report once there is one; a section is chosen in
+a row over its text, with a dot only where a person has to look. Looked at in Chrome on Streamlit 1.68, dark at 1536x864 and light at 1366x768:
+the form, a run that waits, a run at work, every step of the review. That showed two things no test did: the note of a wait had the dashed
+frame of an empty box, and the line under the model's name pushed the row apart.
+
+### The fourth review
+
+The same reviewer on `37e0e75`: 233 of 233, ten of the eleven findings closed, and F06 open again in two ways. Both were reproduced first.
+
+| | Reported | What it was | Now | Tests |
+|---|---|---|---|---|
+| R01 | the workbook is read anew, and `read_report` gives the model a paragraph from before that cites nothing | only a paragraph with a source that no longer holds was set aside, and one without sources has none to fail | a paragraph that cites nothing is set aside too, with its section, and kept for the person | `test_runtime.AnotherReading.test_a_paragraph_that_cites_nothing_...` |
+| R02 | the file is saved under a run: `read_cells` answers from the new one, `search_workbook` from the old, and the model gets both | the file was looked at by the tools that read it again, each for itself | the loop looks at it before every request, after the tools have run. Two readings in one conversation do not happen; a file that cannot be read again ends the run and says so | `AnotherReading.test_a_file_saved_under_a_run_...`, `..._that_cannot_be_read_again_...` |
+
+Neither happens on a databook freshly uploaded and left alone while the run goes on.
+
+Two remarks on the tests that hold the one door were left as they are: `WhoOpensTheFile` sees direct calls only, and `Sent` passes over short
+words, small figures and text that only a formula has. The reviewer called neither a fault, and the code is meant to be held by the frame it is
+handed, with the tests behind it.
+
+The gate: 244 tests, 233 before. On `37e0e75` the new ones fail.
+
 ## Decisions
 
 **One loop, one model, seventeen tools.** `runtime/loop.py` is the only place the model is asked, and `ai/client.py::_send` the only
@@ -496,8 +541,8 @@ Tool schemas (about 3,500 tokens per request) are not in these estimates.
 
 ## Next
 
-1. The reviewer runs their two scripts again and reads what was changed for the third review.
-2. The owner runs the databook of the second run again on the company's machine, from the page, and sends back `review`'s text.
-3. From what the run measures: `agent.budget` and `agent.context_tokens` for a real databook.
+1. The owner runs the same databook again on the company's machine, from the page, and sends back `review`'s text.
+2. The reviewer runs the script of the fourth review again: R01 and R02, and what was changed for them.
+3. From what the run measures: `agent.budget` and `agent.context_tokens` for a real databook, and the gateway's limit.
 4. A deck of a whole report opened in real PowerPoint.
 5. Acceptance E and F, as `docs/ACCEPTANCE.md` has them.

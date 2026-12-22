@@ -26,17 +26,9 @@ secondaryBackgroundColor = "#f1efe7"
 textColor = "#1f1e1d"
 borderColor = "#dedbd0"
 
-[theme.light.sidebar]
-backgroundColor = "#f3f1ea"
-secondaryBackgroundColor = "#e9e6dc"
-
 [theme.dark]
 primaryColor = "#d97757"
 backgroundColor = "#262624"
 secondaryBackgroundColor = "#30302e"
 textColor = "#f0eee6"
 borderColor = "#45443f"
-
-[theme.dark.sidebar]
-backgroundColor = "#1f1e1d"
-secondaryBackgroundColor = "#2a2928"

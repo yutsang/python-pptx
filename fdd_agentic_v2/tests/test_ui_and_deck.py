@@ -11,8 +11,10 @@ import html
 import json
 import os
 import re
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tests import analysts as A
 from tests.support import BLUE, ORANGE, RED, ROOT, OfflineCase, Script, call, deck_tables, deck_text, run_colours, say
@@ -44,13 +46,22 @@ class PageCase(OfflineCase):
         self.assertFalse(at.exception, [str(e.value)[:600] for e in at.exception])
         return at
 
+    @staticmethod
+    def model_box(at):
+        return next(s for s in at.selectbox if s.label == "LLM")
+
+    def choose(self, at, section: str):
+        """A section of the step in front, chosen as a person does."""
+        at.radio(key="ws_pick").set_value(section)
+        return self.draw(at)
+
     def press(self, at, key: str):
         at.button(key=key).click()
         return self.draw(at)
 
     @staticmethod
     def said(at, kind: str) -> str:
-        """Everything the page says in one kind of box (error, warning, caption, markdown), sidebar included. Markdown is read without its tags
+        """Everything the page says in one kind of box (error, warning, caption, markdown). Markdown is read without its tags
         and without the page's style sheet."""
         texts = [str(e.value) for e in getattr(at, kind)]
         return " | ".join(html.unescape(re.sub(r"<[^>]+>", " ", t)) for t in texts if not t.startswith("<style>"))
@@ -99,7 +110,8 @@ class Page(PageCase):
     def test_an_uploaded_databook_becomes_a_report_and_a_deck(self):
         at = self.page()
         self.assertIn("Upload a databook.", self.said(at, "markdown"))
-        models = at.selectbox[0]
+        self.assertEqual(len(at.selectbox), 0)                                                 # nothing else is asked before there is a file
+        models = self.model_box(self.uploaded(self.page(), self.book()))
         self.assertIn(product.OFFLINE_DEMO_LABEL, list(models.options))
         self.assertEqual(models.value, product.OFFLINE_DEMO)                                   # no provider is configured here: a new report starts on the offline analyst
         self.assertTrue(all("not configured" in label for label in models.options if label != product.OFFLINE_DEMO_LABEL))
@@ -129,7 +141,7 @@ class Page(PageCase):
         seen = {step: self.said(self.step(at, step), "markdown") for step in ("1", "2", "3", "5", "6", "7")}
         self.assertIn("4,490,000", seen["1"])                                                  # the figures of the Financials, with separators
         self.assertIn("(18,777,000)", seen["1"])                                               # and a negative in brackets, as the deck prints it
-        self.assertIn("4,490,000", self.said(self.press(self.step(at, "2"), "go_Cash"), "markdown"))
+        self.assertIn("4,490,000", self.said(self.choose(self.step(at, "2"), "Cash"), "markdown"))
         self.assertIn("Cash at bank", self.said(at, "markdown"))
         self.assertIn("Illustratively adjusted EBITDA", seen["5"])
         self.assertIn(str(session.report.submitted["note"]), seen["6"])                         # the LLM's own words at hand-over, before the points for a person
@@ -151,6 +163,23 @@ class Page(PageCase):
         import io
         self.assertEqual(len(Presentation(io.BytesIO(at.session_state["deck"]["data"])).slides), 2)
 
+    def test_there_is_one_column_and_a_section_is_chosen_over_the_text(self):
+        """2026-12-22, the owner after the third run: the left column was of no use. It held the LLM, New report and the sections."""
+        session = self.written_report()
+        at = self.opened(session)
+        self.assertEqual(len(at.sidebar), 0)
+        names = list(at.radio(key="ws_pick").options)
+        self.assertEqual(len(names), sum(1 for s in session.report.sections.values() if s.kind != "bridge"))
+        self.assertIn("Cash at bank", names[1])
+        self.choose(at, "Cost")
+        self.assertIn(self.text(session, "Cost").split(".")[0], self.said(at, "markdown"))
+        self.step(at, "2")
+        self.assertEqual(at.radio(key="ws_pick").value, "Cost")                                 # the same account in another step
+        self.assertNotIn("summary:BS", [str(o) for o in at.radio(key="ws_pick").options])
+        marks = {f["section"] for f in self.tool(session, "check_report")["findings"] if f["severity"] == "review" and f.get("section")}
+        dots = {name for name in names if name.startswith(":orange[●]")}
+        self.assertEqual(len(dots), len([k for k in marks if session.report.sections[k].kind != "bridge"]))
+
     def test_a_report_is_opened_again_from_its_address_and_exported_with_no_model(self):
         session = self.written_report()
         runs, trace = len(session.runs), len(session.trace)
@@ -165,7 +194,7 @@ class Page(PageCase):
         again = self.opened(session)                                                           # a day later, or the server started again: the deck is there to download
         kept = again.session_state["deck"]
         self.assertEqual((kept["data"], kept["name"], kept["status"], kept["revision"]), (made["data"], made["name"], made["status"], made["revision"]))
-        self.press(self.press(again, "go_Cash"), "typed_Cash")                                 # an empty box replaces nothing
+        self.press(self.choose(again, "Cash"), "typed_Cash")                                 # an empty box replaces nothing
         self.assertIn("Type the text in the box first.", self.said(again, "warning"))
         product.type_paragraph(again.session_state["report"], "Cash", "Cash was held in two accounts.", by="reviewer")
         self.assertIsNone(self.state(self.opened(session), "deck"))                            # the report moved on since that deck: it is not shown as the report's
@@ -195,7 +224,7 @@ class Page(PageCase):
         at = self.opened(session)
         opened = at.session_state["report"]
         before = self.snapshot(opened)
-        self.press(at, "go_AR")
+        self.choose(at, "AR")
         at.text_area(key="remark_AR").set_value("Management says the provision covers the two tenants in dispute.")
         at.checkbox(key="flag_AR").check()
         self.draw(at)
@@ -219,7 +248,7 @@ class Page(PageCase):
         session = self.written_report()
         at = self.opened(session)
         opened = at.session_state["report"]
-        self.press(at, "go_Cash")
+        self.choose(at, "Cash")
         at.text_area(key="remark_Cash").set_value("Cash included CNY2.00 million held in escrow for the retention.")
         self.draw(at)
         self.press(at, "typed_Cash")
@@ -374,8 +403,8 @@ class WhileItRuns(PageCase):
     them, how far the work is, and whether each step is the LLM's or the code's. What it showed was the last ten calls as fixed-width text, with
     the Process Data button still under it."""
 
-    def held(self, turns: int, policy=None, choose: str = ""):
-        """The page of a run whose model is made to wait before its turn number `turns` until `self.go` is set."""
+    def held(self, turns: int, policy=None, choose: str = "", wait_for=None):
+        """The page of a run whose model is made to wait before its turn number `turns` until `self.go` is set; or, with `wait_for`, of one that has got there."""
         import threading
         from fdd_agentic.ui import runner
         os.environ.pop("FDD_AGENTIC_SYNC", None)
@@ -399,7 +428,10 @@ class WhileItRuns(PageCase):
         self.press(at, "process_data_main")
         run = at.session_state["run"]
         self.assertIs(runner.find(run.key), run)
-        self.assertTrue(self.waiting.wait(60), run.error)
+        until = time.time() + 60
+        while wait_for and not wait_for(run) and time.time() < until:
+            time.sleep(0.05)
+        self.assertTrue(wait_for or self.waiting.wait(60), run.error)
         return self.seen(at), run
 
     def seen(self, at):
@@ -415,8 +447,7 @@ class WhileItRuns(PageCase):
 
     def test_the_page_of_a_run_shows_each_step_and_who_did_it_and_nothing_of_the_form(self):
         at, run = self.held(8)
-        self.assertEqual(sorted(self.keys(at)), ["new_report", "stop_run"])                      # no Process Data, no Download, no other way in
-        self.assertTrue(at.button(key="new_report").disabled)
+        self.assertEqual(self.keys(at), ["stop_run"])                                            # no Process Data, no Download, no other way in
         text, drawn = self.said(at, "markdown"), self.drawn(at)
         for said in ("Read the workbook", "Write the report", "Make the deck", "Cash: writing what the evidence supports.", "Read the evidence of  Cash at bank",
                      "deciding what to do next", "7  replies"):
@@ -454,14 +485,8 @@ class WhileItRuns(PageCase):
         self.assertIn("English · Model b", self.said(at, "markdown"))
         refreshed = self.page(self.address(at))
         self.assertIn("English · Model b", self.said(refreshed, "markdown"))
-        self.assertEqual(self.model_box(refreshed).value, "b")
-        self.model_box(refreshed).set_value("a")
-        self.assertIn("English · Model b", self.said(self.draw(refreshed), "markdown"))
         self.let_go(at, run)
-
-    @staticmethod
-    def model_box(at):
-        return next(s for s in at.selectbox if s.label == "LLM")
+        self.assertEqual(self.model_box(self.draw(refreshed)).value, "b")                        # and once it is over, the one that Continue and a rewrite go to
 
     def test_a_run_is_stopped_from_the_page_and_what_is_written_stays(self):
         at, run = self.held(8)
@@ -475,6 +500,29 @@ class WhileItRuns(PageCase):
         self.assertEqual(session.outcome["status"], "cancelled")
         self.assertIn(f"You stopped the run. {done} of 14 sections are done.", self.said(at, "warning"))
         self.assertIn("continue_run", self.keys(at))
+
+    def test_a_run_that_waits_for_the_models_service_says_so(self):
+        """The third run on the company's machine: the gateway answered 429, and what the page showed was a run that had stopped, with the number."""
+        analyst, refused = DemoAnalyst(), []
+
+        class Limit(Exception):
+            status_code = 429
+
+        def policy(view, tools):
+            if not refused:
+                refused.append(1)
+                raise Limit("Error code: 429")
+            return analyst(view, tools)
+        from fdd_agentic.runtime import provider
+        with mock.patch.object(provider, "LIMIT_PAUSES", (30,)):
+            at, run = self.held(10 ** 6, policy, wait_for=lambda run: run.session is not None and self.events(run.session, "provider_wait"))
+        text = self.said(at, "markdown")
+        self.assertIn("The model's service is limiting requests", text)
+        self.assertRegex(text, r"CODE\s+waiting for the model's service, asking again in \d+ s")
+        self.press(at, "stop_run")
+        run.thread.join(10)
+        self.assertFalse(run.running)
+        self.assertIn("You stopped the run. 0 of 14 sections are done.", self.said(self.draw(at), "warning"))
 
     def test_a_stop_while_the_workbook_is_read_asks_no_model(self):
         import threading
@@ -516,7 +564,7 @@ class TheRecordOfARun(OfflineCase):
         from fdd_agentic.tools import build_registry
         from fdd_agentic.ui import record
         self.assertEqual(set(record.WORDS), set(build_registry().names()))
-        ends = {getattr(loop, name) for name in ("SUBMITTED", "BUDGET", "CANCELLED", "PROVIDER", "OFFLINE", "FORMAT", "IDLE", "NO_PROGRESS")}
+        ends = {getattr(loop, name) for name in ("SUBMITTED", "BUDGET", "CANCELLED", "PROVIDER", "OFFLINE", "FORMAT", "IDLE", "NO_PROGRESS", "WORKBOOK")}
         self.assertEqual(set(record.ENDINGS), ends | {"error"})
 
     def test_a_refusal_and_a_broken_tool_say_what_was_wrong(self):

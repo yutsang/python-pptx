@@ -16,6 +16,7 @@ either."""
 from __future__ import annotations
 
 import json
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
@@ -56,6 +57,10 @@ class Turn:
 
 class ProviderError(RuntimeError):
     """The provider did not answer (after the retries). The loop saves what it has and stops."""
+
+
+class Stopped(Exception):
+    """A person stopped the run while it waited to ask the provider again."""
 
 
 # -- reading a JSON action object -------------------------------------------------------------------------------------
@@ -325,12 +330,54 @@ class ScriptedBackend:
 
 # -- the provider: one backend, one protocol for the report -------------------------------------------------------------
 
-_TRANSIENT = ("timeout", "timed out", "temporarily", "rate limit", "429", "500", "502", "503", "504", "connection", "overloaded")
+_TRANSIENT = ("timeout", "timed out", "temporarily", "500", "502", "503", "504", "connection", "overloaded")
 _NO_TOOLS = ("tools", "tool_choice", "tool calls", "function call", "functions")
+
+# 2026-12-22, a real databook on the company's gateway: `RateLimitError: Error code: 429`, and the report ended at 0 of 22 sections. A limit is counted
+# over a minute or more, and the run gave it six seconds (2 + 4) before it threw the report away. A small request to the same model went through right after.
+#: the pauses before a request refused for a rate limit is sent again, when the provider does not say how long (seconds; the last one repeats)
+LIMIT_PAUSES = (5, 10, 20, 40, 60)
+#: how long one request is tried again for, all its pauses together (seconds)
+LIMIT_PATIENCE = 600
+
+
+def _limited(exc: Exception) -> bool:
+    """Whether the provider refused the request for a rate limit. A gateway can hand on the limit of the service behind it inside an answer of its own
+    ("Error code: 500 - ... HTTP 429 - ... Throttling.RateQuota", seen on 2026-12-17)."""
+    status = getattr(exc, "status_code", None)
+    return status == 429 or ((status is None or status >= 500) and bool(re.search(r"\b429\b|rate.?limit|throttl|too many requests", str(exc), re.I)))
+
+
+def _asked_to_wait(exc: Exception) -> float:
+    """The seconds the provider asks for (Retry-After), 0 when it does not say."""
+    headers = getattr(getattr(exc, "response", None), "headers", None) or {}
+    for name, unit in (("retry-after-ms", 0.001), ("retry-after", 1.0)):
+        try:
+            return max(0.0, float(headers.get(name)) * unit)
+        except (TypeError, ValueError):                                      # not there, or a date
+            continue
+    return 0.0
+
+
+def _said(exc: Exception) -> Dict[str, str]:
+    """What the refusal carries besides its number: the headers that speak of a limit, and its own words. Kept for the person who has to find out
+    which limit it was."""
+    response = getattr(exc, "response", None)
+    said = {str(k).lower(): str(v)[:120] for k, v in dict(getattr(response, "headers", None) or {}).items() if re.search(r"retry|limit|quota|throttl", str(k), re.I)}
+    try:
+        words = " ".join(str(response.text).split())[:300]
+    except Exception:                                                        # noqa: BLE001 -- no answer to read, or one that was never read off the wire
+        words = ""
+    return {**said, **({"body": words} if words else {})}
+
+
+def _sleep(seconds: float, _event: Dict[str, Any]) -> bool:
+    time.sleep(seconds)
+    return True
 
 
 class Provider:
-    def __init__(self, backend: Any, protocol: str = "auto", retries: int = 2, pause: float = 2.0):
+    def __init__(self, backend: Any, protocol: str = "auto", retries: int = 4, pause: float = 2.0):
         self.backend = backend
         self.requested = protocol if protocol in (NATIVE, JSON) else "auto"
         native = getattr(backend, "native_tools", None)
@@ -356,9 +403,11 @@ class Provider:
             return self.backend.send(wire_native(conversation), list(schemas))
         return self.backend.send(wire_json(conversation, schemas), None)
 
-    def complete(self, conversation: Sequence[Dict[str, Any]], schemas: Sequence[Dict[str, Any]]) -> Turn:
-        """The model's next turn. Raises ProviderError when the provider does not answer, offline.ProviderBlocked when offline."""
-        attempt = 0
+    def complete(self, conversation: Sequence[Dict[str, Any]], schemas: Sequence[Dict[str, Any]], hold: Callable[[float, Dict[str, Any]], bool] = _sleep) -> Turn:
+        """The model's next turn. Raises ProviderError when the provider does not answer, offline.ProviderBlocked when offline. `hold(seconds, event)` waits
+        before the request is sent again, and answers False when a person stopped the run meanwhile (Stopped)."""
+        attempt = refused = 0
+        waited = 0.0
         while True:
             try:
                 reply = self._send(conversation, schemas)
@@ -373,14 +422,40 @@ class Provider:
                     self.protocol, self.may_switch = JSON, False
                     self.events.append({"event": "protocol", "to": JSON, "why": f"the provider refused native tool calling: {message[:240]}"})
                     continue
-                attempt += 1
-                if attempt > self.retries or not any(w in low for w in _TRANSIENT):
-                    raise ProviderError(message[:500]) from exc
-                self.events.append({"event": "retry", "attempt": attempt, "why": message[:200]})
-                time.sleep(self.pause * attempt)
+                if _limited(exc):
+                    refused += 1
+                    wait = _asked_to_wait(exc) or LIMIT_PAUSES[min(refused, len(LIMIT_PAUSES)) - 1]
+                    event = {"event": "limited", "attempt": refused, "seconds": round(wait, 1), "why": message[:200], "said": _said(exc), "request_tokens": self._size(conversation, schemas)}
+                    if waited + wait > LIMIT_PATIENCE:
+                        self.events.append(dict(event, seconds=0))
+                        raise ProviderError(self._gave_up(event, waited, wait)) from exc
+                    waited += wait
+                else:
+                    attempt += 1
+                    status = getattr(exc, "status_code", None)
+                    passing = status in (408, 409) or status >= 500 if isinstance(status, int) else any(w in low for w in _TRANSIENT)
+                    if attempt > self.retries or not passing:
+                        raise ProviderError(message[:500]) from exc
+                    wait = self.pause * 2 ** (attempt - 1)
+                    event = {"event": "retry", "attempt": attempt, "seconds": round(wait, 1), "why": message[:200]}
+                self.events.append(event)
+                if not hold(wait, event):
+                    raise Stopped() from exc
         self.calls += 1
         self.may_switch = False
         return self._read(reply)
+
+    @staticmethod
+    def _size(conversation: Sequence[Dict[str, Any]], schemas: Sequence[Dict[str, Any]]) -> int:
+        return _estimate_tokens(_dump([{k: v for k, v in e.items() if k in ("text", "calls", "result")} for e in conversation]) + _dump(list(schemas)))
+
+    @staticmethod
+    def _gave_up(event: Dict[str, Any], waited: float, wait: float) -> str:
+        """Why no more is waited, for the person who has to decide what to do."""
+        tries = f" {event['attempt']} times over {waited / 60:.0f} minutes" if event["attempt"] > 1 else ""
+        return (f"The service limits how much may be asked of it, and refused the request{tries} ({event['why']}; the request was about {event['request_tokens']:,} tokens). "
+                "The settings are not what is wrong. " + (f"It asks to wait {wait / 60:.0f} minutes. " if wait > LIMIT_PAUSES[-1] else "")
+                + "Continue goes on from here once the limit has passed; another model may have a limit of its own")
 
     def _read(self, reply: Dict[str, Any]) -> Turn:
         usage = {k: reply.get(k) for k in ("prompt_tokens", "completion_tokens", "total_tokens", "cached_prompt_tokens", "reasoning_tokens",
@@ -424,6 +499,8 @@ def provider_for(config: Dict[str, Any], provider: str, model: Optional[str], la
     from ..ai import AIClient
     settings = settings or {}
     client = AIClient(model_type=provider, agent_name="fdd_agent", language=language, config_path=config_path, model_name=model)
+    if hasattr(client.client, "with_options"):
+        client.client = client.client.with_options(max_retries=0)             # the SDK sends a refused request twice more by itself within two seconds: here each is seen, and waited for
     backend = ClientBackend(client, max_tokens=settings.get("max_tokens"), temperature=settings.get("temperature"),
                             allow_thinking=settings.get("allow_thinking"), reasoning_effort=settings.get("reasoning_effort"))
-    return Provider(backend, protocol=str(settings.get("tool_protocol") or "auto"), retries=int(settings.get("retries", 2)))
+    return Provider(backend, protocol=str(settings.get("tool_protocol") or "auto"), retries=int(settings.get("retries", 4)))

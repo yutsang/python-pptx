@@ -13,6 +13,9 @@ every other run a scripted stand-in had the model's place. Unknown until a run i
 
 - whether the chosen model, through the company's gateway, takes native tool calls. If the gateway refuses the `tools` parameter the
   adapter changes to the JSON protocol once and says so in the run record; that path is tested against a fake gateway only;
+- what the gateway limits. It refused a run with 429 on 2026-12-22 and did not say whether the limit is of requests or of tokens in a
+  minute. The run waits now (`docs/ARCHITECTURE.md`), which mends either, unless one request is larger than the tokens a minute allows: then it
+  waits ten minutes and stops, and `agent.context_tokens` has to be lower. `review` prints both numbers;
 - whether the gateway accepts `temperature: 0.1` and `max_tokens: 8000` (`agent.model_settings`), and whether a model that returns
   `reasoning_content` needs it sent back, which the adapter does;
 - how well a model decides: what it looks into, when it stops, how it writes. The scripted analysts show what the runtime does with
@@ -59,7 +62,8 @@ The product holds no price list. `python fdd_agent.py review SESSION --price IN 
   1280x720, 1536x864 and 1920x1040, with the scripted analyst at work. The question whose the tables are was looked at on 1.68, in both
   themes. Not looked at in the company's browser. Streamlit before 1.51 does not know the two palettes of `.streamlit/config.toml` and
   uses its own around this product's.
-- **Stop waits for the call in flight.** With a model that takes a minute to answer, the run ends when that answer has come.
+- **Stop waits for the call in flight.** With a model that takes a minute to answer, the run ends when that answer has come. While the run
+  waits for a rate limit, Stop is at once.
 
 ### Real databooks
 
@@ -143,8 +147,11 @@ sheet map, the search, the label beside a figure, the notes, the supporting tabl
 
 - **The conversation belongs to one reading.** A file saved again, a row hidden since, another answer to whose the tables are, or an update
   of the product makes it another reading: the agent begins a new conversation, and what it wrote that nothing vouches for (an open item,
-  a reason to leave a section, a label, a paragraph whose refs no longer hold) is kept out of its sight and stays in the report for a
-  person.
+  a reason to leave a section, a label, a paragraph whose refs no longer hold or that has none) is kept out of its sight and stays in the
+  report for a person.
+- **A file saved while a run goes on is read again before the next request.** The run begins a new conversation on it. When it cannot be
+  read (half saved, moved, or its tables now carry another name) the run stops and says so. Better is to leave the file alone meanwhile;
+  the page works on its own copy of what was uploaded.
 - **A sentence that repeats a text hidden since in the agent's own words, and cites figures that still hold, stays.** Python does not know
   where the words came from. After hiding a remark, read the paragraphs of its account.
 

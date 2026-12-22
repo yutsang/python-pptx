@@ -254,13 +254,13 @@ class ReportSession:
 
     def set_aside(self) -> None:
         """Take out of the report, for the length of a run, what the agent wrote on another reading of the workbook and this one does not vouch for: a section
-        with a paragraph that no longer holds, whole, and what cites nothing (open items, the reason a section was left). It may speak of a row the sheet hides
-        since, or of a table found to be another company's, and what stands in the report the tools show to the agent."""
+        with a paragraph that no longer holds or that cites nothing, whole, and its open items and the reason it was left, which never cite. It may speak of a
+        row the sheet hides since, or of a table found to be another company's, and what stands in the report the tools show to the agent."""
         from . import checks as K
         reading = self.reading()
         for section in [s for s in self.report.sections.values() if s.written_on != reading]:
             mine = [p for p in section.paragraphs if p.by == "agent"]
-            gone = any(mark["severity"] == "blocked" for p in mine for mark in K.recheck_paragraph(self, section, p))
+            gone = any(not p.cites or any(mark["severity"] == "blocked" for mark in K.recheck_paragraph(self, section, p)) for p in mine)
             if gone or section.skipped or section.open_items:
                 section.aside = {"paragraphs": [asdict(p) for p in mine] if gone else [], "skipped": section.skipped, "open_items": section.open_items,
                                  "revision": section.revision}

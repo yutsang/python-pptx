@@ -76,7 +76,7 @@ agent:
     # allow_thinking:       # true / false for a gateway with a thinking switch; unset sends nothing
     # reasoning_effort:     # for a model that takes one
     # tool_protocol: auto   # auto | native | json, for every provider (a provider block's tool_calls says it per provider)
-    # retries: 2            # of a request that failed on a timeout, a rate limit or a 5xx
+    # retries: 4            # of a request that failed on a timeout, a dropped connection or a 5xx. A rate limit (429) is waited for apart, up to 10 minutes
 
 # --- reading the workbook and drawing the deck ---------------------------------------------------------------------------------------
 

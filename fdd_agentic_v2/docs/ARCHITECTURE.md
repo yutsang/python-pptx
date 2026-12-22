@@ -62,7 +62,8 @@ session is saved. The run ends with one of these statuses.
 | `submitted` | the agent handed the report over (`submit_report` accepted) |
 | `budget` | model calls, tokens or minutes ran out; the report is saved as it stands |
 | `cancelled` | a person pressed Stop; the call in flight finishes, later calls of the turn are answered `NOT_RUN` |
-| `provider_error` | the provider failed after its retries |
+| `provider_error` | the provider failed after its retries, or refused a request for its rate limit for ten minutes |
+| `workbook` | the file was changed while the run went on and could not be read again, or it is no longer clear whose its tables are |
 | `offline` | a provider was attempted while the offline switch was on; nothing was sent |
 | `format` | more than three replies in a row could not be read |
 | `idle` | the model stopped calling tools without handing over |
@@ -70,6 +71,13 @@ session is saved. The run ends with one of these statuses.
 
 Every status leaves a session that can be opened, exported or continued. A run that did not end `submitted` gives a deck marked
 `RUN_INCOMPLETE`.
+
+**A service that does not take the request.** `runtime/provider.py` alone sends a request again; the SDK's own retries are off, so each refusal
+is in the log. A rate limit (429, or a gateway's 5xx that hands one on) is waited for as long as the service asks, else 5, 10, 20, 40 and then
+60 seconds, at most ten minutes for one request, and that time is not taken from the run's minutes. A timeout, a dropped connection or a 5xx
+is tried four times more (`agent.model_settings.retries`), 2, 4, 8 and 16 seconds apart. Anything else ends the run at once. Stop is
+looked for while it waits. `review` prints how often it was refused, how long was waited, how large the requests were and what the answer's
+headers say of the limit.
 
 **Protocol.** `auto` asks for native tool calling. If the gateway refuses the `tools` parameter on the report's first request, the provider
 goes on with the JSON action protocol (`{"say": ..., "calls": [{"tool": ..., "args": {...}}]}`) and records that it did. A reply that
@@ -156,9 +164,11 @@ companies and with the Financials of another file, and looks through everything 
 in what was left out. `dev/sweep_books.py` looks through the tools' answers on a folder of databooks in the same way.
 
 **A conversation belongs to one reading.** `session.reading()` stands for the files, the names of the company and the code. When a run
-starts on another reading than its conversation was held on, or a tool finds the file changed while a run goes on, the conversation begins
-again. What the agent wrote before and this reading does not vouch for is taken out of the report for the length of the run
-(`session.set_aside`): the agent is told that there was something, and the person finds it again when the run is over.
+starts on another reading than its conversation was held on, or the file has changed while a run goes on, the conversation begins again. The
+file is looked at before every request, after the tools have run, so what two tools answered from two readings goes to no model. What the
+agent wrote before and this reading does not vouch for is taken out of the report for the length of the run (`session.set_aside`): a
+paragraph whose sources no longer hold, and one that cites none, with their section. The agent is told that there was something, and the
+person finds it again when the run is over.
 
 ## The delivery decision
 

@@ -37,6 +37,10 @@ class Budget:
     def elapsed(self) -> float:
         return self.seconds + (time.time() - self._started)
 
+    def held_up(self, seconds: float) -> None:
+        """Time a run spent waiting for the provider's rate limit is not the report's."""
+        self._started += seconds
+
     def exhausted(self) -> str:
         """Why no further model call is allowed, or ""."""
         if self.calls >= self.max_calls:

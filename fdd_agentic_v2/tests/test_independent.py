@@ -364,6 +364,21 @@ class InACleanFolder(unittest.TestCase):
         self.assertTrue(seen["package"].startswith(os.path.realpath(self.home)), seen["package"])
         self.assertFalse([p for p in seen["path"] if p and os.path.realpath(p) == os.path.realpath(ROOT.parent)])
 
+    def test_2b_files_left_over_from_an_older_copy_are_named_and_are_no_problem(self):
+        """2026-12-22, the company's machine: the new files laid over the old folder left three there that the version no longer has. One of them did not
+        import any more, `check` called it a problem, and the code it printed was nobody's."""
+        clean = self.run_in_home("fdd_agent.py", "check")
+        code = re.search(r"code (\w{12})", clean.stdout).group(1)
+        old = self.home / "fdd_agentic" / "sources" / "investigate.py"
+        old.write_text("from ..workbook.visibility import filter_visible\n", encoding="utf-8")
+        try:
+            done = self.run_in_home("fdd_agent.py", "check")
+        finally:
+            old.unlink()
+        self.assertEqual(done.returncode, clean.returncode, self.said(done))
+        self.assertIn(f"left over      1 file(s) of an earlier version, which nothing here uses. Without them the code is {code}. Delete them:\n  {old}", done.stdout)
+        self.assertNotIn("PROBLEM", done.stdout)
+
     def test_3_the_demo_report_is_made_from_the_command_line_then_exported_again_with_no_model(self):
         out = self.base / "cli-out"
         done = self.run_in_home("fdd_agent.py", "demo", "--out", str(out), "--quiet")

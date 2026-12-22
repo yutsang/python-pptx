@@ -46,10 +46,13 @@ tables (a bank, a phase, an ageing). The tables of a name you do not choose are 
 
 The work then goes on behind the page, which shows its record as it grows: what the LLM says and every step taken for it, each tagged
 `LLM` or `CODE`, with the time it took and how it came out. A step opens to what was asked and what was answered, and the record scrolls,
-so an earlier step can be read while the run goes on. The left column lists the sections and ticks them off. Stop ends the run after the
-step it is in, and what is written stays.
+so an earlier step can be read while the run goes on. The bar over it says how many sections are done. Stop ends the run after the step it is
+in, and what is written stays.
 
-Afterwards the left column chooses a section, and the page has the Financials, the supporting tabs, the commentary with its marks, the NAV
+A service that limits requests (error 429) is waited for: the record says so, and counts down to the next try. After ten minutes of refusals
+the run stops with what it has, and Continue goes on from there.
+
+Afterwards a section is chosen in the row over its text, and the page has the Financials, the supporting tabs, the commentary with its marks, the NAV
 and QoE pages, the review list, the run's record, remarks, a rewrite of chosen sections, and Download.
 
 The page shows the report it is working on and lists no other. Its address holds a key of that report: a refresh, or the same address
@@ -163,7 +166,7 @@ data/sessions  output  uploads  logs    made on first use     (not in git, not i
 python run_gate.py
 ```
 
-Free, about half a minute on a machine with twelve processors, with a progress bar (`--jobs N` sets how many tests run at once). Every test
+Free, about a minute on a machine with twelve processors, with a progress bar (`--jobs N` sets how many tests run at once). Every test
 runs with the offline switch on, away from this machine's `config.yml` and template.
 It ends with `GATE PASSED` and `provider requests sent: 0`. What it covers, and what only a real model, the company's template and real
 PowerPoint can show, is in `docs/ACCEPTANCE.md` and `docs/LIMITS.md`.
@@ -179,7 +182,8 @@ Writes `dist/fdd-agent-<version>-<code>.zip` and prints its sha256. What goes in
 chosen files stops the build. On the other machine: unpack it, install, add the two private files, `python fdd_agent.py check`.
 
 To update a machine, replace the code, keep `config.yml`, `templates/template.pptx` and `data/`, and start the page again: it does not
-notice by itself that its code has changed.
+notice by itself that its code has changed. A new copy laid over the old one leaves the files the new one no longer has. Nothing uses them,
+but the code's fingerprint is another with them there: `python fdd_agent.py check` names them, to be deleted.
 
 ## Verified on
 

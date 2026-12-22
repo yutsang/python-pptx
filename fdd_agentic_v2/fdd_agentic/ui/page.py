@@ -1,9 +1,9 @@
 """The page of FDD Agent 2.0.
 
 A new report is one form: the databook, the entity, the Financials sheet, the language, then Process Data. The work is then done behind the page
-(ui/runner.py) and shown as it goes on: the record of every step, scrolled back through at will, each marked as the LLM's or the code's
-(ui/record.py), with the sections in the left column as the list of what is done. When it is over the same column is how a section is chosen,
-and the steps are those the team knows: Financials, Supporting, Comments, NAV & QoE, Review, and the run's record.
+(ui/runner.py) and shown as it goes on: how far it is, and the record of every step, scrolled back through at will, each marked as the LLM's or
+the code's (ui/record.py). When it is over the steps are those the team knows: Financials, Supporting, Comments, NAV & QoE, Review, and the run's
+record. There is one column: the owner found the left one, which listed the sections, of no use (2026-12-22, the third run).
 
 The page shows the report it is working on and no other. It lists no saved reports (the owner, 2026-12-22: nobody may come upon another
 person's report); its address carries a key of its own, so that a refresh finds the report again.
@@ -17,7 +17,7 @@ import os
 import re
 import time
 import traceback
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List
 
 import pandas as pd
 import streamlit as st
@@ -33,7 +33,6 @@ STEPS = {"1": "Financials", "2": "Supporting", "3": "Comments", "5": "NAV & QoE"
 #: which sections a step shows, for the steps that show one at a time
 KINDS = {"2": (ACCOUNT,), "3": (SUMMARY, ACCOUNT), "5": (BRIDGE,)}
 NAV_QOE_KEY = "include_nav_qoe"
-GROUPS = {"BS": "Balance sheet", "IS": "Income statement", "QoE": "NAV & QoE", "NAV": "NAV & QoE"}
 BRIDGE_NAMES = {"QoE": "Quality of earnings", "NAV": "Net assets"}
 #: what the page itself last put in the entity box and in the list of sheets: a value that still equals it was not chosen by a person
 ENTITY_AUTO, SHEET_AUTO = "_entity_auto", "_sheet_auto"
@@ -83,13 +82,6 @@ def _names(session: Any) -> Dict[str, str]:
 def _full_names(session: Any) -> Dict[str, str]:
     """The same for a place where the statement is not said beside it."""
     return {**_names(session), **{k: s.title for k, s in session.report.sections.items() if s.kind == SUMMARY}}
-
-
-def _groups(session: Any, keys: List[str]) -> List[Tuple[str, List[str]]]:
-    groups: Dict[str, List[str]] = {}
-    for key in keys:
-        groups.setdefault(GROUPS.get(session.report.sections[key].statement, ""), []).append(key)
-    return list(groups.items())
 
 
 def _record(session: Any) -> Record:
@@ -155,9 +147,9 @@ def _new_workbook(path: str, name: str) -> None:
         state.pop(key, None)
 
 
-# -- the left column ----------------------------------------------------------------------------------------------------------------
+# -- the LLM -------------------------------------------------------------------------------------------------------------------------
 
-def _model() -> None:
+def _model(bare: bool = False) -> None:
     state = st.session_state
     try:
         choices, default = product.page_model_choices(), product.default_model()
@@ -168,57 +160,15 @@ def _model() -> None:
     if state.get("model_choice_key") not in by_key:
         state["model_choice_key"] = default
     keys = list(by_key)
-    chosen = st.selectbox("LLM", options=keys, index=keys.index(state["model_choice_key"]),
+    chosen = st.selectbox("LLM", options=keys, index=keys.index(state["model_choice_key"]), label_visibility="collapsed" if bare else "visible",
                           format_func=lambda k: by_key[k]["label"] + ("" if by_key[k]["ready"] else " (not configured)"))
     state["model_choice_key"], state["model_label"] = chosen, by_key[chosen]["label"]
+    if bare:
+        return
     if not by_key[chosen]["ready"]:
         st.caption("Not configured: set its api_key in config.yml. A run on it stops at once; it is never sent to another model.")
     elif chosen == product.OFFLINE_DEMO:
         st.caption("A scripted analyst. No model is called, and the deck says so.")
-
-
-@st.fragment(run_every=1.5)
-def _checklist(run: Any) -> None:
-    """The sections of the report while they are being written."""
-    session = run.session
-    if session is None:
-        return
-    names, now = _names(session), _record(session).section
-    rows = []
-    for group, keys in _groups(session, run.scope()):
-        states = {k: ("left" if session.report.sections[k].skipped else "done") if run.dealt_with(k) else "now" if k == now and run.running else "" for k in keys}
-        rows.append((group, [(names[k], states[k]) for k in keys]))
-    _html(look.checklist(rows))
-
-
-def _worst(findings: List[Dict[str, Any]], key: str) -> str:
-    severities = {f["severity"] for f in findings if _about(f, key)}
-    return next((s for s in ("blocked", "review") if s in severities), "")
-
-
-def _about(finding: Dict[str, Any], key: str) -> bool:
-    """Whether a finding is about this section: its own, or one of the several a page problem names (a slot that overflows holds more than one)."""
-    return finding.get("section") == key or key in (finding.get("sections") or [])
-
-
-def _go(key: str, kind: str) -> None:
-    """Show a section, in the step that shows its kind: Supporting stays Supporting for an account, any other step gives way."""
-    state = st.session_state
-    state["ws_section"] = key
-    if kind not in KINDS.get(state.get("ws_step", "3"), ()):
-        state["ws_step"] = "5" if kind == BRIDGE else "3"
-
-
-def _section_list(session: Any, findings: List[Dict[str, Any]]) -> None:
-    names, shown = _names(session), _shown(session)
-    for group, keys in _groups(session, list(session.report.sections)):
-        _html(f'<div class="fa-label">{html.escape(group)}</div>')
-        for key in keys:
-            section = session.report.sections[key]
-            worst = _worst(findings, key)
-            dot = ":red[●]" if worst == "blocked" else ":gray[○]" if not section.dealt_with() else ":orange[●]" if worst else ":gray[●]" if section.skipped else ":green[●]"
-            name = re.sub(r"([\\`*_\[\]$:~<>])", r"\\\1", names[key])
-            st.button(f"{dot} {name}", key=f"go_{key}", type="primary" if key == shown else "secondary", on_click=_go, args=(key, section.kind), **_wide(st.button))
 
 
 # -- a new report ---------------------------------------------------------------------------------------------------------------------
@@ -235,11 +185,14 @@ def _setup() -> None:
         names: Dict[str, Any] = {}
         if path:
             entity = st.container()
-            sheet, language = st.columns(2)
+            sheet, model = st.columns(2)
+            with model:
+                _model()
+            language, pages = st.columns(2, vertical_alignment="bottom")
             with language:
                 _language(info)
-            st.checkbox("inc NAV&QoE", value=True, key=NAV_QOE_KEY,
-                        help="Also add the quality-of-earnings (QoE) and net-asset (NAV) tables of the databook as two pages at the end of the deck, when the workbook has them.")
+            pages.checkbox("inc NAV&QoE", value=True, key=NAV_QOE_KEY,
+                           help="Also add the quality-of-earnings (QoE) and net-asset (NAV) tables of the databook as two pages at the end of the deck, when the workbook has them.")
             with st.expander("Financials in another workbook"):
                 _rollup()
             with entity:                                                     # drawn above, asked after: whose the tables are can stand on the other workbook's Financials
@@ -446,9 +399,12 @@ def _head(session: Any) -> None:
     state = st.session_state
     deck = state.get("deck") or {}
     stale = bool(deck.get("data")) and deck.get("revision") != session.report.revision
-    title, make, download = st.columns([6, 1.25, 1.25])
+    title, model, new, make, download = st.columns([4.6, 2.1, 1.1, 1.25, 1.1])
     with title:
         _html(look.header(product.file_name(session.source.workbook_path), _facts(session), _STATUS.get(deck.get("status")) if deck.get("data") and not stale else None))
+    with model:                                                              # what Continue and a rewrite go to
+        _model(bare=True)
+    new.button("New report", key="new_report", on_click=_new_report, **_wide(st.button))
     with make:
         if st.button("Make the deck" if not deck.get("data") or stale else "Make it again", key="make_deck", **_wide(st.button),
                      help="Checks every paragraph against the workbook, draws the deck on the template and measures it. No model is called."):
@@ -479,6 +435,32 @@ def _ended(session: Any) -> None:
     say.warning(f"{ENDINGS.get(status, 'The run stopped.')} {done} of {len(session.report.sections)} sections are done." + (f"  \n{why}" if why else ""))
     go_on.button("Continue", key="continue_run", type="primary", on_click=_start, kwargs={"session": session}, **_wide(st.button),
                  help="The LLM goes on from where the run stopped, with a new budget. What is written stays.")
+
+
+def _about(finding: Dict[str, Any], key: str) -> bool:
+    """Whether a finding is about this section: its own, or one of the several a page problem names (a slot that overflows holds more than one)."""
+    return finding.get("section") == key or key in (finding.get("sections") or [])
+
+
+def _pick(session: Any, findings: List[Dict[str, Any]]) -> str:
+    """The sections of the step in front, one of them chosen. A dot marks the ones a person has to look at: blocked, to review, nothing written yet."""
+    state, names = st.session_state, _full_names(session)
+    shown = _shown(session)
+    if not shown:
+        return ""
+    keys = [k for k, s in session.report.sections.items() if s.kind in KINDS[state["ws_step"]]]
+
+    def said(key: str) -> str:
+        severities = {f["severity"] for f in findings if _about(f, key)}
+        dot = ":red[●] " if "blocked" in severities else ":gray[○] " if not session.report.sections[key].dealt_with() else ":orange[●] " if "review" in severities else ""
+        return dot + re.sub(r"([\\`*_\[\]$:~<>])", r"\\\1", names[key])
+
+    def chosen() -> None:
+        state["ws_section"] = state["ws_pick"]
+    if len(keys) > 1:
+        state["ws_pick"] = shown
+        st.radio("Section", keys, horizontal=True, key="ws_pick", label_visibility="collapsed", format_func=said, on_change=chosen)
+    return shown
 
 
 def _shown(session: Any) -> str:
@@ -529,7 +511,7 @@ def _bridge_table(session: Any, section: Any, name: str) -> None:
 
 
 def _comments(session: Any, findings: List[Dict[str, Any]]) -> None:
-    key = _shown(session)
+    key = _pick(session, findings)
     if not key:
         _html(look.note("The workbook gave no section of this kind."))
         return
@@ -632,9 +614,9 @@ def _financials(session: Any) -> None:
         st.caption("Lines with a balance and no tab of their own: " + ", ".join(str(u.get("financials_account") if isinstance(u, dict) else u) for u in unmatched))
 
 
-def _supporting(session: Any) -> None:
+def _supporting(session: Any, findings: List[Dict[str, Any]]) -> None:
     from ..tools.workbook import book_map
-    key = _shown(session)
+    key = _pick(session, findings)
     if key:
         _account_table(session, key, _names(session)[key])
         notes = [str(n.get("text") or "") for n in (getattr((session.source.contracts or {}).get(key), "notes", None) or [])][:30]
@@ -686,7 +668,7 @@ def _workspace(session: Any, check: Dict[str, Any]) -> None:
     if step == "1":
         _financials(session)
     elif step == "2":
-        _supporting(session)
+        _supporting(session, check["findings"])
     elif step == "6":
         _review(session, check)
     elif step == "7":
@@ -698,7 +680,7 @@ def _workspace(session: Any, check: Dict[str, Any]) -> None:
 
 
 def main() -> None:
-    st.set_page_config(page_title="FDD Agent", layout="wide", initial_sidebar_state="expanded")
+    st.set_page_config(page_title="FDD Agent", layout="wide", initial_sidebar_state="collapsed")
     _html(look.CSS)
     try:
         from ..console_guard import keep_console_running
@@ -718,16 +700,7 @@ def main() -> None:
             check = K.check_report(session)
             if state.get("ws_step") not in STEPS:
                 state["ws_step"] = "3"
-        with st.sidebar:
-            _html('<div class="fa-brand">FDD <span>Agent</span></div>')
-            if busy or session is not None:
-                st.button("New report", key="new_report", on_click=_new_report, disabled=busy, **_wide(st.button))
-            _model()
-            if busy:
-                _checklist(run)
-            elif session is not None:
-                with st.container(key="fa_sections"):
-                    _section_list(session, check["findings"])
+        _html('<div class="fa-brand">FDD <span>Agent</span></div>')
         if busy:
             _working(run)
         elif session is not None:

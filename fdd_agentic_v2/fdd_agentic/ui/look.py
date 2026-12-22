@@ -29,7 +29,7 @@ CSS = """<style>
 footer, [data-testid="stDecoration"], [data-testid="stStatusWidget"] {display: none;}
 [data-testid="stHeader"] {background: transparent;}
 [data-testid="stMain"] {overflow-anchor: none;}
-.stMain .block-container, [data-testid="stMainBlockContainer"] {max-width: 1560px; padding: 2.6rem 2.4rem 1.5rem;}
+.stMain .block-container, [data-testid="stMainBlockContainer"] {max-width: 1560px; padding: 1.5rem 2.4rem 1.2rem;}
 .fa-made {color: var(--fa-faint); font-size: .75rem; text-align: center; padding: 1rem 0 0;}
 
 /* Streamlit draws a markdown element 1rem shorter than it is, for the space a <p> leaves under itself; these pieces end without one */
@@ -37,9 +37,8 @@ footer, [data-testid="stDecoration"], [data-testid="stStatusWidget"] {display: n
 :where([data-testid="stMarkdownContainer"] > [class^="fa-"]) {font-family: var(--fa-sans);}
 
 /* names */
-.fa-brand {font-family: var(--fa-serif); font-size: 1.35rem; font-weight: 600; line-height: 1.3; color: var(--fa-ink); letter-spacing: -.01em; padding: 0 0 .35rem;}
+.fa-brand {font-family: var(--fa-serif); font-size: 1.35rem; font-weight: 600; line-height: 1.3; color: var(--fa-ink); letter-spacing: -.01em;}
 .fa-brand span {color: var(--fa-llm);}
-.fa-label {font-size: .75rem; font-weight: 600; line-height: 1.2rem; color: var(--fa-faint); padding: .7rem .55rem 0;}
 .fa-h1 {font-family: var(--fa-serif); font-size: 2rem; font-weight: 600; line-height: 1.2; color: var(--fa-ink);}
 .fa-lead {color: var(--fa-soft); font-size: 1rem; line-height: 1.55; padding-top: .4rem;}
 .fa-title {font-family: var(--fa-serif); font-size: 1.45rem; font-weight: 600; line-height: 1.25; color: var(--fa-ink); overflow-wrap: anywhere;}
@@ -57,7 +56,7 @@ footer, [data-testid="stDecoration"], [data-testid="stStatusWidget"] {display: n
 
 /* the progress of a run */
 .fa-card {background: var(--fa-card); border: 1px solid var(--fa-line); border-radius: .8rem; padding: .95rem 1.15rem;}
-.fa-note {border: 1px dashed var(--fa-line); border-radius: .8rem; padding: .9rem 1.15rem; color: var(--fa-soft); font-size: .92rem;}
+.fa-empty {border: 1px dashed var(--fa-line); border-radius: .8rem; padding: .9rem 1.15rem; color: var(--fa-soft); font-size: .92rem;}
 .fa-phases {display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.2rem;}
 .fa-phase {border-top: 3px solid var(--fa-line); padding-top: .55rem; color: var(--fa-faint);}
 .fa-phase.done {border-color: var(--fa-code); color: var(--fa-soft);} .fa-phase.now {border-color: var(--fa-llm); color: var(--fa-ink);}
@@ -68,22 +67,15 @@ footer, [data-testid="stDecoration"], [data-testid="stStatusWidget"] {display: n
 .fa-sums {display: flex; flex-wrap: wrap; gap: .3rem 1.4rem; font-size: .84rem; color: var(--fa-soft); font-variant-numeric: tabular-nums;}
 .fa-sums b {color: var(--fa-ink); font-weight: 600;}
 
-/* the sections, while they are being written */
-.fa-list {font-size: .9rem;}
-.fa-list div:not(.fa-label) {display: flex; gap: .45rem; line-height: 1.35rem; padding: .27rem .55rem; color: var(--fa-faint);}
-.fa-list span {overflow: hidden; text-overflow: ellipsis; white-space: nowrap;}
-.fa-list i {font-style: normal; width: 1rem; text-align: center; flex: none;}
-.fa-list .done {color: var(--fa-soft);} .fa-list .done i {color: var(--fa-good);}
-.fa-list .now {color: var(--fa-ink); font-weight: 600;} .fa-list .now i {color: var(--fa-llm); animation: fa-pulse 1.4s ease-in-out infinite;}
 @keyframes fa-pulse {50% {opacity: .25;}}
-@media (prefers-reduced-motion: reduce) {.fa-list .now i, .fa-now .fa-dot {animation: none !important;} .fa-bar i {transition: none;}}
+@media (prefers-reduced-motion: reduce) {.fa-now .fa-dot {animation: none !important;} .fa-bar i {transition: none;}}
 
 /* the record */
 .st-key-fa_follow, .st-key-fa_record {border: 1px solid var(--fa-line); border-radius: .8rem; background: var(--fa-card); padding: .6rem .3rem .6rem 1rem; scrollbar-width: auto;
                                     scrollbar-color: var(--fa-faint) transparent;}
 /* as tall as the window leaves room for. Streamlit gives the height it is told to the box around this one, which would stretch it back */
 [data-testid="stLayoutWrapper"]:has(> .st-key-fa_follow, > .st-key-fa_record) {flex: none !important; height: auto !important;}
-.st-key-fa_follow.st-key-fa_follow, .st-key-fa_record.st-key-fa_record {flex: none; height: calc(100vh - 23.2rem) !important; min-height: 18rem;}
+.st-key-fa_follow.st-key-fa_follow, .st-key-fa_record.st-key-fa_record {flex: none; height: calc(100vh - 24.6rem) !important; min-height: 18rem;}
 .st-key-fa_follow.st-key-fa_follow {flex-direction: column-reverse; justify-content: flex-start;}
 .st-key-fa_follow > *, .st-key-fa_record > * {flex: none; margin-bottom: auto;}
 .st-key-fa_follow_flow.st-key-fa_follow_flow, .st-key-fa_record_flow.st-key-fa_record_flow {gap: 0;}
@@ -133,16 +125,6 @@ footer, [data-testid="stDecoration"], [data-testid="stStatusWidget"] {display: n
 .fa-table .h span {position: sticky; top: 0; border-top: 0; background: var(--fa-card); box-shadow: inset 0 -1px var(--fa-line); color: var(--fa-soft); font-weight: 600; font-size: .8rem;}
 
 /* Streamlit's own pieces */
-[data-testid="stSidebar"] {border-right: 1px solid var(--fa-line);}
-[data-testid="stSidebarHeader"] {height: 2.6rem; margin-bottom: 0;}
-[data-testid="stSidebarUserContent"] {padding-bottom: 2rem;}
-[data-testid="stSidebar"] [data-testid="stVerticalBlock"] {gap: .5rem;}
-.st-key-fa_sections.st-key-fa_sections {gap: .1rem;}
-[class*="st-key-go_"] button {border: 0; background: transparent; box-shadow: none; padding: .1rem .55rem; min-height: 1.9rem; color: var(--fa-soft); font-weight: 400;}
-[class*="st-key-go_"] button:hover {background: var(--fa-hover); color: var(--fa-ink);}
-[class*="st-key-go_"] button[data-testid="stBaseButton-primary"] {background: var(--fa-llm-bg); color: var(--fa-ink); font-weight: 600;}
-[class*="st-key-go_"] button, [class*="st-key-go_"] button div, [class*="st-key-go_"] button span {justify-content: flex-start; text-align: left; min-width: 0;}
-[class*="st-key-go_"] button p {overflow: hidden; text-overflow: ellipsis; white-space: nowrap;}
 /* the steps: a radio drawn as tabs. What is hidden is the circle, whichever of Streamlit's two markups the version has: every box of the label that is not its text. */
 .st-key-ws_step, .st-key-ws_step > div, .st-key-ws_step [role="radiogroup"] {width: 100% !important; max-width: none;}
 .st-key-ws_step [role="radiogroup"] {gap: 0; flex-wrap: wrap; border-bottom: 1px solid var(--fa-line);}
@@ -151,6 +133,14 @@ footer, [data-testid="stDecoration"], [data-testid="stStatusWidget"] {display: n
 .st-key-ws_step [role="radiogroup"] label p {font-size: .95rem; color: var(--fa-soft); white-space: nowrap;}
 .st-key-ws_step [role="radiogroup"] label:hover p {color: var(--fa-ink);}
 .st-key-ws_step [role="radiogroup"] label:has(input:checked) {border-color: var(--fa-llm);} .st-key-ws_step [role="radiogroup"] label:has(input:checked) p {color: var(--fa-ink); font-weight: 600;}
+/* the sections of a step: a radio drawn as small keys that wrap */
+.st-key-ws_pick, .st-key-ws_pick > div, .st-key-ws_pick [role="radiogroup"] {width: 100% !important; max-width: none;}
+.st-key-ws_pick [role="radiogroup"] {gap: .35rem; flex-wrap: wrap;}
+.st-key-ws_pick [role="radiogroup"] label {margin: 0; padding: .2rem .7rem; border: 1px solid var(--fa-line); border-radius: 1rem; background: var(--fa-card); cursor: pointer;}
+.st-key-ws_pick [role="radiogroup"] label div:not(:has([data-testid="stMarkdownContainer"]), [data-testid="stMarkdownContainer"], [data-testid="stMarkdownContainer"] *) {display: none;}
+.st-key-ws_pick [role="radiogroup"] label p {font-size: .86rem; line-height: 1.35rem; color: var(--fa-soft); white-space: nowrap;}
+.st-key-ws_pick [role="radiogroup"] label:hover {background: var(--fa-hover);}
+.st-key-ws_pick [role="radiogroup"] label:has(input:checked) {background: var(--fa-llm-bg); border-color: transparent;} .st-key-ws_pick [role="radiogroup"] label:has(input:checked) p {color: var(--fa-ink); font-weight: 600;}
 .st-key-fa_setup.st-key-fa_setup {max-width: 46rem; margin: 0 auto; padding-top: 1rem;}
 </style>"""
 
@@ -169,7 +159,7 @@ PHASES = {"read": ("Read the workbook", (CODE,)), "write": ("Write the report", 
 
 def note(text: str) -> str:
     """Something the page has to say that is neither a warning nor an error: a section with nothing in it, a list with nothing on it."""
-    return f'<div class="fa-note">{esc(text)}</div>'
+    return f'<div class="fa-empty">{esc(text)}</div>'
 
 
 def progress(run: Any, record: Record, now: float) -> str:
@@ -213,16 +203,6 @@ def now_line(run: Any, record: Record) -> str:
         who, doing = who_now(record)
     waited = time.time() - record.heard if record.heard and not run.stopping else 0
     return f'<div class="fa-now">{tag(who)}<span class="fa-dot"></span><span>{esc(doing)}{f" · {waited:.0f} s" if waited >= 3 else ""}</span></div>'
-
-
-def checklist(rows: List[Tuple[str, List[Tuple[str, str]]]]) -> str:
-    """`rows`: (group, [(name, state)]), state: done | left | now | ''."""
-    icon = {"done": "✓", "left": "–", "now": "●", "": "○"}
-    out = []
-    for group, items in rows:
-        out.append(f'<div class="fa-label">{esc(group)}</div>')
-        out += [f'<div class="{"done" if state == "left" else state}"><i>{icon[state]}</i><span>{esc(name)}</span></div>' for name, state in items]
-    return f'<div class="fa-list">{"".join(out)}</div>'
 
 
 def findings_html(findings: List[Dict[str, Any]], names: Dict[str, str]) -> str:

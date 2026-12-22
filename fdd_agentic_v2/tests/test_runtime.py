@@ -6,6 +6,9 @@ import contextlib
 import io
 import json
 import os
+import threading
+import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -18,6 +21,7 @@ from fdd_agentic.demo.databook import ENTITY
 from fdd_agentic.report import handles as H
 from fdd_agentic.runtime import context as C
 from fdd_agentic.runtime.budget import Budget
+from fdd_agentic.runtime import provider as P
 from fdd_agentic.runtime.provider import parse_json_reply
 from fdd_agentic.runtime.registry import obj, validate
 from fdd_agentic.runtime.scripted import DemoAnalyst
@@ -271,6 +275,47 @@ class AnotherReading(OfflineCase):
         self.assertIn("STILLSHOWN", views[3])
         self.assertTrue(self.s.workbook_changed)
 
+    def test_a_paragraph_that_cites_nothing_is_not_shown_again_on_another_reading(self):
+        """The review of 37e0e75: words with no figure in them passed as still standing, whatever row they had been taken from."""
+        def play(_view):
+            yield say("Write.", call("write_section", section="AR", paragraphs=[{"text": "The arrangement is COPIEDWORD, as the escrow note says."}]))
+        self.run_agent(self.s, Script(play))
+        self.assertEqual([p.cites for p in self.s.report.sections["AR"].paragraphs], [[]])
+        self.assertIn("COPIEDWORD", self.sent(product.open_report(self.s.folder), self.looks)[-1])        # the same file: it is shown
+        hide(self.path, "Group deposits", rows=[4])
+        s = product.open_report(self.s.folder)
+        views = self.sent(s, self.looks)
+        self.assertEqual([i for i, view in enumerate(views) if "COPIEDWORD" in view], [])
+        self.assertIn("set aside, written before the workbook was read as it is now: 1 paragraph(s)", views[-1])
+        self.assertIn("COPIEDWORD", self.text(s, "AR"))                        # and a person finds it where it was
+
+    def test_a_file_saved_under_a_run_is_followed_before_the_model_is_asked_again(self):
+        """The review of 37e0e75: with nothing that reads the workbook again (above, a mapping), read_cells answered from the file as it is and
+        search_workbook from the reading of before, and the model was sent both."""
+        def play(_view):
+            yield say("I look at the deposits.", call("read_cells", sheet="Group deposits", cells="B2:D5"))
+            hide(self.path, "Group deposits", rows=[4])
+            yield say("Both ways.", call("read_cells", sheet="Group deposits", cells="D4"), call("search_workbook", query="LATERHIDDEN"))
+            yield say("On.", call("search_workbook", query="LATERHIDDEN"), call("read_cells", sheet="Group deposits", cells="B2:D5"))
+        views = self.sent(self.s, play)
+        self.assertEqual([i for i, view in enumerate(views) if "LATERHIDDEN held" in view], [1])
+        self.assertIn("The workbook file changed while this run went on.", views[2])
+        self.assertIn("STILLSHOWN", views[3])
+        self.assertEqual((self.s.source.stale_reason(), bool(self.s.workbook_changed)), (None, True))
+
+    def test_a_file_that_cannot_be_read_again_stops_the_run_and_says_so(self):
+        whole = Path(self.path).read_bytes()
+
+        def play(_view):
+            yield say("I look at the deposits.", call("read_cells", sheet="Group deposits", cells="B2:D5"))
+            Path(self.path).write_bytes(whole[:2000])                          # the program that saves it is not done
+            yield say("On.", call("list_accounts"))
+        views = self.sent(self.s, play)
+        self.assertEqual((len(views), self.s.outcome["status"]), (2, "workbook"))
+        self.assertIn("could not be read again", self.s.outcome["why"])
+        Path(self.path).write_bytes(whole)
+        self.assertEqual(self.run_agent(product.open_report(self.s.folder), DemoAnalyst())["status"], "submitted")
+
     def test_another_answer_to_whose_the_tables_are_is_another_reading_and_a_changed_rollup_is_a_changed_workbook(self):
         said = self.session(self.path, entity="Project Alder", own=[ENTITY], include_bridges=False)
         self.assertNotEqual(said.reading(), self.s.reading())
@@ -282,6 +327,106 @@ class AnotherReading(OfflineCase):
         again = product.open_report(s.folder)
         self.assertTrue(again.workbook_changed)
         self.assertIn("this conversation begins again", self.sent(again, self.nothing)[0])
+
+
+class Refused(Exception):
+    """An answer of a provider, as its SDK raises it."""
+
+    def __init__(self, status, said="", **headers):
+        super().__init__(said or f"Error code: {status}")
+        self.status_code = status
+        self.response = types.SimpleNamespace(headers={k.replace("_", "-"): v for k, v in headers.items()}, text=said)
+
+
+class ARateLimit(OfflineCase):
+    """2026-12-22, a real databook on the company's gateway: `RateLimitError: Error code: 429` and the report ended at 0 of 22 sections, six seconds
+    after the first refusal. The key, the address and the model were right."""
+
+    def refusing(self, *errors):
+        """The demo analyst behind a gateway that answers its first requests with these."""
+        left, inner = list(errors), DemoAnalyst()
+
+        def policy(view, tools):
+            if left:
+                raise left.pop(0)
+            return inner(view, tools)
+        return self.provider(policy)
+
+    def waits(self, *errors, patience=None):
+        """(the pauses before each further request, how it ended) of one request to a provider that answers with these errors."""
+        paused = []
+
+        def hold(seconds, event):
+            paused.append((event["event"], seconds))
+            return True
+        with mock.patch.object(P, "LIMIT_PATIENCE", patience or P.LIMIT_PATIENCE):
+            try:
+                self.refusing(*errors).complete([{"role": "user", "text": "Go on."}], build_registry().schemas(None), hold)
+                return paused, ""
+            except P.ProviderError as exc:
+                return paused, str(exc)
+
+    def test_a_run_waits_the_limit_out_and_says_so_as_it_waits(self):
+        s, events = self.session(), []
+        limit = Refused(429, retry_after="0.2", x_ratelimit_remaining_tokens="0", server="gateway")
+        budget = Budget()
+        outcome = product.run_report(s, provider=self.refusing(limit, limit, limit), on_event=events.append, budget=budget)
+        self.assertEqual(outcome["status"], "submitted")
+        self.assertEqual([round(e["seconds"], 1) for e in self.events(s, "provider_wait")], [0.2] * 3)
+        self.assertEqual(sum(1 for e in events if e["type"] == "wait"), 3)
+        kept = [e for e in s.runs[-1]["provider_events"] if e["event"] == "limited"]
+        self.assertEqual(kept[0]["said"], {"retry-after": "0.2", "x-ratelimit-remaining-tokens": "0"})         # which limit it was, for whoever has to find out
+        self.assertGreater(kept[0]["request_tokens"], 1000)
+        self.assertLess(budget.elapsed(), time.time() - budget._started + 0.01)                                # the wait is not the report's time
+        from fdd_agentic import review
+        said = "\n".join(review.lines(review.facts(s)))
+        self.assertIn("rate limit: refused 3 time(s), at most 3 in a row", said)
+        self.assertIn("the service said: retry-after=0.2, x-ratelimit-remaining-tokens=0", said)
+
+    def test_how_long_is_the_providers_to_say_and_grows_when_it_does_not(self):
+        self.assertEqual(self.waits(Refused(429, retry_after="17"))[0], [("limited", 17.0)])
+        self.assertEqual(self.waits(*[Refused(429)] * 7)[0], [("limited", s) for s in (5, 10, 20, 40, 60, 60, 60)])
+        wrapped = Refused(500, "Error code: 500 - {'flag': False, 'code': 400, 'msg': 'HTTP 429 - {\"code\":\"Throttling.RateQuota\"}'}")          # another service's limit, handed on
+        self.assertEqual(self.waits(wrapped)[0], [("limited", 5)])
+        self.assertEqual(self.waits(Refused(503), Refused(502), TimeoutError("timed out"))[0], [("retry", 2.0), ("retry", 4.0), ("retry", 8.0)])
+
+    def test_what_waiting_does_not_mend_is_not_waited_for(self):
+        for error in (Refused(401, "Error code: 401 - invalid key, request 429-500"), Refused(400, "Error code: 400 - Range of input length should be [1, 429500]"), ValueError("no such model")):
+            waited, why = self.waits(error)
+            self.assertEqual(waited, [], error)
+            self.assertIn(str(error)[:40], why)
+        waited, why = self.waits(*[Refused(429)] * 9, patience=100)
+        self.assertEqual(len(waited), 4)
+        self.assertIn("refused the request 5 times over 1 minutes", why)
+        self.assertIn("The settings are not what is wrong.", why)
+        waited, why = self.waits(Refused(429, retry_after="3600"))                                            # a limit of the day: said at once
+        self.assertEqual(waited, [])
+        self.assertIn("It asks to wait 60 minutes.", why)
+
+    def test_a_person_stops_a_run_that_waits_and_goes_on_with_it_later(self):
+        s = self.session()
+        run = threading.Thread(target=lambda: product.run_report(s, provider=self.refusing(Refused(429, retry_after="60"))))
+        run.start()
+        until = time.time() + 20
+        while not self.events(s, "provider_wait") and time.time() < until:
+            time.sleep(0.02)
+        product.cancel(s)
+        run.join(5)
+        self.assertFalse(run.is_alive())
+        self.assertEqual(s.outcome["status"], "cancelled")
+        self.assertEqual(self.run_agent(s, DemoAnalyst())["status"], "submitted")
+
+    def test_the_sdk_sends_nothing_again_by_itself(self):
+        config = self.tmp / "config.yml"
+        config.write_text('dashscope:\n  api_base: "http://127.0.0.1:9/v1"\n  api_key: "none"\n  chat_model: "test-model"\n  available_models:\n    - {id: test-model, kind: chat, label: Test, listed: true}\n', encoding="utf-8")
+        os.environ["FDD_AGENTIC_CONFIG"] = str(config)
+        try:
+            provider = product.make_provider("dashscope::test-model")
+        except product.ProductError as exc:
+            if "is not installed" not in str(exc):
+                raise
+            self.skipTest(str(exc)[:120])
+        self.assertEqual(provider.backend.client.client.max_retries, 0)
 
 
 class ACutReply(OfflineCase):
