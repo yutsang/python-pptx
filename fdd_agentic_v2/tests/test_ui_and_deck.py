@@ -424,6 +424,103 @@ class Deck(OfflineCase):
         self.assertEqual([p["code"] for p in out["layout"]["problems"] if p["code"].startswith("LAYOUT_")], [])
 
 
+class BreakdownTables(OfflineCase):
+    """An account's own breakdown table on its page. Neither synthetic databook has one, so until acceptance D (2026-12-22) no deck of the gate
+    had drawn one. Two tabs are given a second table, written as an English databook writes it (its last row is "Total"): operating costs by
+    property, and other payables by counterparty, each with the tab's own periods and components that sum to the account."""
+
+    TITLES = ("Operating costs by property", "Other payables by counterparty")
+    COST = [("North warehouse", 2900, 2950, 2540), ("South warehouse", 2100, 2140, 1830), ("Cold store", 1320, 1345, 1160), ("Head office", 600, 610, 525)]
+    OP = [("Shareholder", 30000, 31800, 33150), ("Tenants", 2840, 3010, 3185), ("Contractors", 0, 0, 1450), ("Sundry creditors", 220, 195, 240)]
+
+    def tabled(self, total: str = "Total") -> str:
+        edits = {}
+        for tab, title, heads, rows, totals in (("Cost", self.TITLES[0], ("FY22", "FY23", "9M24"), self.COST, (6920, 7045, 6055)),
+                                                ("OP", self.TITLES[1], ("2022-12-31", "2023-12-31", "2024-09-30"), self.OP, (33060, 35005, 38025))):
+            edits[(tab, "O14")] = title
+            for col, text in zip("OPQR", ("CNY'000",) + heads):
+                edits[(tab, f"{col}15")] = text
+            for n, (label, *values) in enumerate(rows + [(total,) + totals], start=16):
+                edits[(tab, f"O{n}")] = label
+                for col, value in zip("PQR", values):
+                    edits[(tab, f"{col}{n}")] = value
+        return self.book("tables.xlsx", edits=edits)
+
+    def report(self, language: str = "Eng"):
+        s = self.session(self.tabled(), language=language, entity="Harbour Ridge Logistics")
+        self.assertEqual(self.run_agent(s, DemoAnalyst())["status"], "submitted")
+        return s
+
+    def cost_of(self, s, times: int, **more):
+        """The cost account's own paragraph, `times` over: a commentary as long as the case needs, every sentence of it checked."""
+        usual = getattr(self, "_usual", None) or s.report.sections["Cost"].paragraphs[0].text
+        self._usual = usual
+        written = self.tool(s, "write_section", section="Cost", paragraphs=[{"text": ("" if s.evidence.chinese else " ").join([usual] * times)}], **more)
+        self.assertTrue(written["ok"], written)
+
+    def page(self, s):
+        """(the preview, the delivery, the breakdown tables in the deck, {account: its commentary in the deck's commentary boxes}). The boxes are
+        read here with python-pptx, not with the product's own reading of them."""
+        from pptx import Presentation
+        preview = self.tool(s, "preview_report")
+        out = product.export_report(s, str(self.tmp / "tables.pptx"))
+        drawn = [table for slide in deck_tables(out["deck"]) for table in slide if table[0][0] in self.TITLES]
+        told = deck_names(s)
+        groups = {names["group"] for names in told.values()}
+        held = {}
+        for slide in Presentation(out["deck"]).slides:
+            boxes = [shape for shape in slide.shapes if shape.has_text_frame and shape.name.startswith("textMainBullets")]
+            for box in sorted(boxes, key=lambda shape: shape.name.endswith("_R")):
+                key = None
+                for paragraph in box.text_frame.paragraphs:
+                    line = "".join(run.text for run in paragraph.runs).strip()
+                    heads = [k for k in ("Cost", "OP") if line.startswith(tuple(f"■ {told[k]['heading']}{mark} - " for mark in ("", " (cont'd)", " (续)")))]
+                    alone = [k for k in ("Cost", "OP") if line in (f"{told[k]['heading']} (cont'd)", f"{told[k]['heading']}（续）")]
+                    if heads:
+                        key = heads[0]
+                        held[key] = held.get(key, "") + line.split(" - ", 1)[1]
+                    elif alone:                                                # the text under a table, run on to the next slot under the name alone
+                        key = alone[0]
+                    elif line.startswith("■"):
+                        key = None
+                    elif key and line and line not in groups:
+                        held[key] += line.lstrip("-➢").strip()              # the renderer's own mark before the text it sets under a table
+        return preview, out, drawn, {key: self.squash(text) for key, text in held.items()}
+
+    @staticmethod
+    def squash(text: str) -> str:
+        return "".join(text.split())
+
+    def test_a_second_table_whose_last_row_is_called_total_is_the_accounts_breakdown(self):
+        """The reader of the second table matched "total" against the label as written, so the row "Total" was a fifth component, the block came
+        to twice the account, tied to no period and was turned away: an English-labelled tab had no breakdown table, and nothing said so."""
+        for label in ("Total", "total", "合计"):
+            s = self.session(self.tabled(label))
+            self.assertEqual({key: names["table_rows"] for key, names in deck_names(s).items() if names["table_rows"]}, {"OP": 4, "Cost": 4}, label)
+        told = {row["account"]: row.get("breakdown_table", "") for row in self.tool(s, "list_accounts")["accounts"]}
+        self.assertEqual(sorted(key for key, said in told.items() if said), ["Cost", "OP"])
+
+    def test_a_table_is_drawn_by_the_renderers_ranking_hidden_by_the_agent_and_drawn_when_asked_for(self):
+        s = self.report()
+        preview, out, drawn, held = self.page(s)
+        self.assertEqual(preview["tables"], {"OP": "not drawn", "Cost": "drawn"})                 # the renderer's ranking, the choice left to it
+        self.assertEqual(drawn, [[[self.TITLES[0], "", "", ""], ["CNY'000", "FY22", "FY23", "9M24"], ["North warehouse", "2,900", "2,950", "2,540"],
+                                  ["South warehouse", "2,100", "2,140", "1,830"], ["Cold store", "1,320", "1,345", "1,160"],
+                                  ["Head office", "600", "610", "525"], ["Total", "6,920", "7,045", "6,055"]]])
+        self.assertEqual(len(deck_tables(out["deck"])), 4)                                         # the statements, the QoE and the NAV pages are all there
+        self.assertTrue(self.tool(s, "write_section", section="Cost", table="hide")["ok"])
+        preview, out, drawn, held = self.page(s)
+        self.assertEqual((preview["tables"], drawn), ({"OP": "not drawn", "Cost": "not drawn"}, []))
+        self.assertTrue(self.tool(s, "write_section", section="OP", table="show")["ok"])
+        preview, out, drawn, held = self.page(s)
+        self.assertEqual(preview["tables"], {"OP": "drawn", "Cost": "not drawn"})
+        self.assertEqual([row[0] for row in drawn[0]], [self.TITLES[1], "CNY'000", "Shareholder", "Tenants", "Contractors", "Sundry creditors", "Total"])
+        self.assertEqual(drawn[0][-1][1:], ["33,060", "35,005", "38,025"])
+        self.assertEqual([p["code"] for p in preview["problems"] if p["code"].startswith("LAYOUT_")], [])
+        for key in ("Cost", "OP"):                                                                 # with a table or without, the commentary is the checked text
+            self.assertEqual(held[key], self.squash(s.report.sections[key].text()), key)
+
+
 def product_template(session) -> str:
     from fdd_agentic.report.render import resolve_template
     return resolve_template(session)[0]

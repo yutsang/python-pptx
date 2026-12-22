@@ -102,7 +102,9 @@ CHANGED = {
     "fdd_agentic/workbook/reconcile.py":
         "the default mappings file is the package's own, not a path relative to the launch folder",
     "fdd_agentic/workbook/schedules.py":
-        "the style and indent indexes use the same file-keyed cache as inspector.py",
+        "the style and indent indexes use the same file-keyed cache as inspector.py; the total row of an account's second table is known by its "
+        "label lowered, as the main schedule's rows are (matched as written, a row 'Total' was counted as a component, the block tied to no "
+        "period, and an English-labelled tab had no breakdown table)",
 }
 
 #: cut out of a first-product file rather than copied whole: which file, and what was left behind
