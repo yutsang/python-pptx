@@ -24,7 +24,7 @@ Measured as estimates only, with the stand-in:
 | Run | Requests | Tokens (estimate) |
 |---|---|---|
 | the synthetic databook, plain writing | 31 | about 0.20 million |
-| the synthetic databook, with lookups, a mapping, a second pass on two accounts and three trial decks | 54 | about 0.62 million |
+| the synthetic databook, with lookups, a mapping, a second pass on two accounts and three trial decks | 54 | about 0.65 million |
 | four real databooks of 9 to 24 accounts, plain writing with no lookup | 24 to 54 | 0.16 to 1.02 million each |
 
 These leave out the tool schemas, about 3,500 tokens on every request, and a stand-in's replies are shorter than a model's.
@@ -71,21 +71,31 @@ product misreads, and the agent sees the misreading as its evidence.
 Python holds every figure: a number in a paragraph is a fact, a computed figure or a pinned cell, printed by Python, in the period and
 the direction the evidence has. It also holds where things stand: a date, a typed amount and a change belong to the figures of their own
 sentence, and in a sentence with figures of more than one date each date stands next to its own figure
-(`tests.test_financial_safety.BesideItsFigure`). It never reads the words between them. What that leaves:
+(`tests.test_financial_safety.BesideItsFigure`). A line of a schedule, and any account other than the section's own, is called by the
+name the databook gives it, printed by Python next to its figure (`{{F5|name}}`), and a change is printed with the date it is measured
+from (`tests.test_financial_safety.NamedByTheDatabook`). It never reads the words between them. What that leaves:
 
 - **That a cited text supports the cause stated.** A paragraph that gives a cause says where it is from (`databook`, with the note or
   the pinned text; `inference`, printed as one). Python checks that the source exists and is words from the workbook. Whether those
   words mean what the sentence says is read by a person.
-- **That the words around a figure describe it.** `{{AR:F15}}` prints the right amount for that ref. A sentence can still call it by
-  the wrong name. The lineage beside the deck gives the line and the cell of every figure so that a reader can check.
+- **What the section's own total is called.** The page's heading names the account, so its total and the change of its total are
+  printed without a name handle. A sentence can still type another name beside them ("Third-party receivables were" before the
+  account's total). The same holds for a figure Python has no name for: a share, a sum, a difference, a pinned cell are described in
+  the agent's words. The lineage beside the deck gives the line and the cell of every figure so that a reader can check.
+- **Names read as the databook writes them.** `{{F5|name}}` prints the row's label as it is in the workbook, in the workbook's
+  language and capitals ("其中472.0万元为Third-party receivables" in a Chinese report on an English databook). The agent may add its
+  own wording beside it; it may not replace it.
+- **A sentence that goes on about a line without naming it** ("It was CNY3.48 million a year earlier.") is refused although it may be
+  right: Python cannot know what "it" is. The line is named again, or both figures stand in one sentence under one name.
 - **What a pinned cell is.** Python reads a pinned cell's amount, its unit and its period, and whether it equals the figure it is tied
   to. An equal amount of the same period is not the same item. A figure pinned from a sheet Python mapped to no account is therefore
   always marked for a person (`FROM_ANOTHER_SHEET`, with the first label of its row as the workbook writes it), whether or not it ties,
   and a report that cites one is for review until a person has accepted the sentence. A cell pinned on the account's own tab is not
   marked: it is on the sheet Python mapped to that account, and what the sentence calls it is words, as in the point above.
-- **Which end of a change a date is.** A date in the sentence of a change must be one of the two dates the change runs between. Whether
-  the sentence names the right one as the starting point is words: a rise since 31 December 2023 written as "higher than at 30 September
-  2024" (its own end date) is not caught. Stating the change beside both of its figures, each with its date, leaves nothing to misread.
+- **Which of a change's two dates is which.** A sentence that prints a change shows the date it is measured from (`{{D2|base}}`, or
+  the figure of that date); one that shows only the later date is refused. With both dates in the sentence, which one the words call
+  the starting point is words: "from 30 September 2024 to 31 December 2023" for a change that runs the other way is not caught. A
+  change stated without its starting point ("rose by 1.8% in FY23") is refused although it may be right.
 - **A sentence that prints one date for two figures of different dates** is refused although it may be right ("X as at D, against Y a
   year earlier"): Python cannot tell it from the same sentence with X and Y exchanged. The refusal says how to write it (each figure with
   its own date, or no date).

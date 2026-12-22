@@ -211,7 +211,7 @@ class Deck(OfflineCase):
         budget = self.tool(s, "pin_evidence", sheet="Capex plan", cells="C5", ties_to=jump["ref"])
         written = self.tool(s, "write_section", section="Cost", paragraphs=[
             {"text": A.balance_sentence(cost)},
-            {"text": "Repairs and maintenance of {{%s}} against {{%s}} a year earlier suggest work that does not recur every year." % (now["ref"], then["ref"]),
+            {"text": "{{%s|name}} of {{%s}} against {{%s}} a year earlier suggest work that does not recur every year." % (now["ref"], now["ref"], then["ref"]),
              "reason": {"status": "inference", "sources": [now["ref"], then["ref"]]}},
             {"text": "A fire system upgrade of {{%s}} is in the capital budget." % budget["ref"]}])
         self.assertTrue(written["ok"], written)

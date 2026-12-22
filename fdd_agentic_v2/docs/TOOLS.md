@@ -32,7 +32,6 @@ The refusals of the evidence ledger (`NOT_READ`, `STALE_REF`, `UNIT_UNKNOWN`, `P
 and of the paragraph check are listed in `ARCHITECTURE.md`.
 
 <!-- tools:begin -->
-
 ### `book_map`
 
 *read*
@@ -132,7 +131,7 @@ The report as it stands: every section and its state, or one section in full (wh
 
 *write*
 
-Write a section (it replaces what the agent wrote there before; mode append adds). Figures are handles: {{F3}} the amount, {{F3|period}} its period, {{AR:F3}} another account's, {{C1|up}} / {{C1|down}} a movement whose direction you state, {{C1|pct,up}} its percentage, {{C2}} a share. Python prints them, checks every paragraph and answers with the printed text and its marks; if any paragraph is refused nothing is written and the answer says why. A paragraph that gives a cause carries `reason`. `table`: show or hide the account's breakdown table (list_accounts says which accounts have one). `open_items`: what the databook leaves unanswered, for the person who reviews.
+Write a section (it replaces what the agent wrote there before; mode append adds). Figures are handles: {{F3}} the amount, {{F3|period}} its period, {{AR:F3}} another account's, {{C1|up}} / {{C1|down}} a movement whose direction you state, {{C1|pct,up}} its percentage, {{C1|base}} the date it is measured from, {{C2}} a share, {{F3|name}} the name the databook gives the line (a line, and another account, is named this way next to its figure). Python prints them, checks every paragraph and answers with the printed text and its marks; if any paragraph is refused nothing is written and the answer says why. A paragraph that gives a cause carries `reason`. `table`: show or hide the account's breakdown table (list_accounts says which accounts have one). `open_items`: what the databook leaves unanswered, for the person who reviews.
 
 - `section` (string, required): an account, summary:BS, summary:IS, QoE or NAV
 - `paragraphs` (array)
@@ -198,5 +197,4 @@ Hand the report over. If something is still in your hands (a section not dealt w
 Guidance to read when you want it: the house style, how the team writes an account, the summary, the QoE and NAV pages, the layout, tracing a figure across tabs. No name lists them; `account:<account>` gives the team's reference sentences for one account.
 
 - `name` (string)
-
 <!-- tools:end -->

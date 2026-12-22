@@ -95,8 +95,8 @@ def receivables(account: str = "AR"):
                                                    label=f"remark on {row['name']}", account=account))
                     if figure.get("ok") and words.get("ok"):
                         paragraphs.append({
-                            "text": "%s of {{%s}} included {{%s}} due from %s, on which the databook remarks: \"%s\"." % (
-                                whole["line"], whole["values"][latest]["ref"], figure["ref"], row["name"], str(row["remark"]).rstrip(".")),
+                            "text": "{{%s|name}} of {{%s}} included {{%s}} due from %s, on which the databook remarks: \"%s\"." % (
+                                whole["values"][latest]["ref"], whole["values"][latest]["ref"], figure["ref"], row["name"], str(row["remark"]).rstrip(".")),
                             "reason": {"status": "databook", "sources": [words["ref"]]}})
         yield say(f"Writing {account}.", call("write_section", section=account, paragraphs=paragraphs))
     return play
@@ -142,7 +142,7 @@ def unmatched_tabs(view: List[Dict[str, Any]]) -> Iterator[Turn]:
                                 label=f"{hit['row_label']} per the {tab['sheet'].lower()}", account=evidence["account"]))
         text = balance_sentence(evidence)
         if pin.get("ok") and (pin.get("tie") or {}).get("status") == "pass":
-            text += " %s of {{%s}} agreed to the %s ({{%s}})." % (hit["row_label"], line["ref"], tab["sheet"].lower(), pin["ref"])
+            text += " {{%s|name}} of {{%s}} agreed to the %s ({{%s}})." % (line["ref"], line["ref"], tab["sheet"].lower(), pin["ref"])
         yield say("Writing the account with what the schedule confirms.", call("write_section", section=evidence["account"], paragraphs=[{"text": text}]))
 
 
@@ -153,7 +153,7 @@ def cross_account(first: str = "OP", later: str = "Financial expenses"):
         accounts, evidence = yield say("Listing the accounts and reading the first.", call("list_accounts"), call("get_account_evidence", account=first))
         names = {row["deck_name"].casefold(): row["account"] for row in accounts["accounts"] if row.get("deck_name")}
         yield say(f"Writing {first}.", call("write_section", section=first, paragraphs=[{"text": balance_sentence(evidence)}]))
-        band = "As at {{%s:%s|period}}, %s stood at {{%s:%s}}." % (first, total_ref(evidence), accounts_name(accounts, first), first, total_ref(evidence))
+        band = "As at {{%s:%s|period}}, {{%s:%s|name}} stood at {{%s:%s}}." % ((first, total_ref(evidence)) * 3)
         yield say("Writing the summary of the balance sheet.", call("write_section", section="summary:BS", paragraphs=[{"text": band}]))
         (other,) = yield say(f"Reading {later}.", call("get_account_evidence", account=later))
         paragraphs = [{"text": balance_sentence(other)}]
@@ -170,14 +170,14 @@ def cross_account(first: str = "OP", later: str = "Financial expenses"):
             if loan is None or interest is None or not again.get("ok"):
                 continue
             source = f"{other['account']}:{note['ref']}"
-            sentence = ("The %s of {{%s}} carries interest that is accrued and not paid: %s stood at {{%s}} as at {{%s|period}}. The databook's note reads: \"%s\"."
-                        % (loan["line"].lower(), loan["values"][latest]["ref"], interest["line"].lower(), interest["values"][latest]["ref"],
-                           interest["values"][latest]["ref"], said))
+            owed, accrued = loan["values"][latest]["ref"], interest["values"][latest]["ref"]
+            sentence = ("{{%s|name}} of {{%s}} carries interest that is accrued and not paid: {{%s|name}} stood at {{%s}} as at {{%s|period}}. The databook's note "
+                        "reads: \"%s\"." % (owed, owed, accrued, accrued, accrued, said))
             yield say(f"Adding what the note says to {target}.",
                       call("write_section", section=target, mode="append", paragraphs=[{"text": sentence, "reason": {"status": "databook", "sources": [source]}}]))
-            band = ("As at {{%s:%s|period}}, %s stood at {{%s:%s}}, of which {{%s:%s}} was a %s and {{%s:%s}} interest accrued on it."
-                    % (target, total_ref(theirs), accounts_name(accounts, target), target, total_ref(theirs), target, loan["values"][latest]["ref"],
-                       loan["line"].lower(), target, interest["values"][latest]["ref"]))
+            whole = (target, total_ref(theirs))
+            band = ("As at {{%s:%s|period}}, {{%s:%s|name}} stood at {{%s:%s}}, of which {{%s:%s|name}} was {{%s:%s}} and {{%s:%s|name}} {{%s:%s}}."
+                    % (whole * 3 + (target, owed) * 2 + (target, accrued) * 2))
             yield say("The summary quoted that account: writing it again.", call("write_section", section="summary:BS", paragraphs=[{"text": band}]))
             paragraphs.append({"text": "The interest on the %s is charged here and accrued in %s." % (loan["line"].lower(), accounts_name(accounts, target)),
                                "reason": {"status": "databook", "sources": [note["ref"]]}})
@@ -205,8 +205,8 @@ def unexplained(account: str = "Cost"):
 
         jumper = max(evidence["lines"], key=lambda row: share(row, latest) / max(share(row, before), 1e-9))
         now, then = jumper["values"][latest], jumper["values"][before]
-        text = balance_sentence(evidence) + " %s amounted to {{%s}} for {{%s|period}}, against {{%s}} for {{%s|period}}." % (
-            jumper["line"], now["ref"], now["ref"], then["ref"], then["ref"])
+        text = balance_sentence(evidence) + " {{%s|name}} amounted to {{%s}} for {{%s|period}}, against {{%s}} for {{%s|period}}." % (
+            now["ref"], now["ref"], now["ref"], then["ref"], then["ref"])
         note = next((n for n in evidence.get("notes") or [] if jumper["line"].casefold() in n["text"].casefold()), None)
         if note is not None:
             said = note["text"].split("|", 1)[-1].strip()

@@ -1,6 +1,6 @@
 """Tools that write the report.
 
-A section is written as paragraphs whose figures are handles ({{F3}}, {{AR:F3|period}}, {{C1|up}}): Python prints them, checks the
+A section is written as paragraphs whose figures are handles ({{F3}}, {{AR:F3|period}}, {{F3|name}}, {{C1|up}}): Python prints them, checks the
 paragraph, and answers with the text the deck will carry and whatever it marked. A paragraph that cannot be held to the evidence is not
 written, and the answer says why, so the next call can put it right. A section can be edited one paragraph at a time, and left without
 commentary with a reason. Nothing here touches what a person wrote about a section."""
@@ -222,7 +222,8 @@ TOOLS: List[Tool] = [
                         "the person's remarks, open items).", obj({"section": {"type": "string", "description": "one section: an account, summary:BS, summary:IS, QoE or NAV"}}),
          read_report, READ),
     Tool("write_section", "Write a section (it replaces what the agent wrote there before; mode append adds). Figures are handles: {{F3}} the amount, {{F3|period}} its period, "
-                          "{{AR:F3}} another account's, {{C1|up}} / {{C1|down}} a movement whose direction you state, {{C1|pct,up}} its percentage, {{C2}} a share. Python "
+                          "{{AR:F3}} another account's, {{C1|up}} / {{C1|down}} a movement whose direction you state, {{C1|pct,up}} its percentage, {{C1|base}} the date it is "
+                          "measured from, {{C2}} a share, {{F3|name}} the name the databook gives the line (a line, and another account, is named this way next to its figure). Python "
                           "prints them, checks every paragraph and answers with the printed text and its marks; if any paragraph is refused nothing is written and "
                           "the answer says why. A paragraph that gives a cause carries `reason`. `table`: show or hide the account's breakdown table (list_accounts says which accounts have one). "
                           "`open_items`: what the databook leaves unanswered, for the person who reviews.",

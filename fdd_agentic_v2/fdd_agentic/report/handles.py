@@ -6,15 +6,17 @@ A paragraph is written with handles in place of its figures:
     {{AR:F3}}         fact F3 of another account (an account name with the ref after the last colon)
     {{F3|period}}     the period of F3 as the report writes it (31 December 2024, FY2024, 2024年12月31日, 2024年度 ...)
     {{F3|abs}}        the amount without its sign (a balance below zero otherwise reads "negative CNY..." / "负...")
+    {{F3|name}}       the name the databook gives F3: a line's label as its schedule writes it, an account's total by the heading the deck prints
     {{D1|up}}         a movement the agent says is an increase: the amount alone, and Python refuses it when the figure went down
     {{D1|down}}       the same for a decrease
     {{D1|pct,up}}     the movement as a percentage of the earlier figure, with the direction the agent states (held the same way)
+    {{D1|base}}       the period the movement is measured from, as the report writes it (its later period is {{D1|period}})
     {{D1}}            a movement with no stated direction: Python writes the direction itself ("an increase of CNY1.2 million", "增加120.0万元")
     {{C2}}            a figure `compute` made: a share or a ratio prints as a percentage, a sum, difference or annualised figure as an amount
     {{C2|times}}      a ratio as a multiple (1.8x)
     {{X1}}            a figure pinned from the grid, in the measure it was pinned with
 
-The amount, its unit, its sign and its period are therefore never typed by the model next to the figure they belong to. What the model does
+The amount, its unit, its sign, its period and the name of its line are therefore never typed by the model next to the figure they belong to. What the model does
 type (a date, a count, a percentage quoted from a note) is held to the evidence by report/checks.py."""
 from __future__ import annotations
 
@@ -25,7 +27,8 @@ from typing import Any, Dict, List, Optional, Tuple
 HANDLE = re.compile(r"\{\{\s*([^{}|]+?)\s*(?:\|\s*([^{}]*?)\s*)?\}\}")
 REF = re.compile(r"^[FDNXC]\d+$")
 EN_MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
-FORMS = {"period", "abs", "up", "down", "pct", "times"}
+FORMS = {"period", "abs", "up", "down", "pct", "times", "name", "base"}
+WORDS = ("period", "name", "base")       # the forms that print words about a figure (its date, its name) and not the figure
 
 
 @dataclass
@@ -160,6 +163,21 @@ def render_one(record: Dict[str, Any], forms: List[str], chinese: bool) -> str:
     figure does not have, a text used as a figure, a derived figure that could not be computed."""
     forms = list(forms or [])
     kind, measure = record.get("kind"), record.get("measure")
+    if "name" in forms:
+        if len(forms) > 1:
+            raise RenderError("BAD_FORM", f"{record.get('raw') or record['cite']}: name prints the name alone; the figure is a handle of its own next to it")
+        label = str(record.get("name") or "").strip()
+        if not label:
+            raise RenderError("NO_NAME", f"{record['cite']} has no name of its own in the databook (a line of a schedule and an account's total have one; "
+                                         "a computed figure and a pinned cell do not): say what it is in words")
+        return label
+    if "base" in forms:
+        if len(forms) > 1:
+            raise RenderError("BAD_FORM", f"{record.get('raw') or record['cite']}: base prints the period alone; the movement is a handle of its own next to it")
+        label = str(record.get("base_label") or "").strip()
+        if not label:
+            raise RenderError("NO_PERIOD", f"{record['cite']} is not a movement between two periods: base prints the period a movement is measured from")
+        return label
     if "period" in forms:
         label = record.get("period_label") or ""
         if not label:
