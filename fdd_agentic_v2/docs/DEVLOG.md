@@ -72,6 +72,34 @@ white space in its offsets, so the pass also says "nothing moved" when only that
 same reports at seven lengths in both languages were exported with the packing as it was and as it is: the same pages, the same lines,
 the same delivery, and the only differences are the spaces that had been lost (English, at four of the lengths).
 
+### Breakdown tables
+
+Neither synthetic databook has an account with a breakdown table, so no deck of the gate, and none of the acceptance until then, had
+drawn one. Two tabs were given a second table (operating costs by property, other payables by counterparty) and the decks were read
+with python-pptx at growing lengths of commentary, in both languages. The path works: the agent is told which accounts have a table,
+`hide` and `show` do what they say, the table is native, inside its slot and equal to the sheet. What did not hold:
+
+| Change | What a deck showed before | Tests |
+|---|---|---|
+| the total row of a second table is known by its label lowered (`workbook/schedules.py`) | a table whose last row is called "Total" was turned away as tying to no period (the row was added as a fifth component): an English-labelled tab had no breakdown table and nothing said so | `BreakdownTables`, the first |
+| the slides are read back against the checked text (`report/render.py`, `LAYOUT_TEXT_NOT_AS_CHECKED`) | beside a table it draws, the renderer keeps a capped text above and below it: an English commentary of 1,565 characters came out as 945, the rest on no slide and in no finding; a "set out below" taken out of an account whose table is not drawn left "million. ." | `BreakdownTables`, the third, fourth and sixth |
+| what is said about a table is what the page does (`tools/workbook.py`, `report/render.py`, and the packer's refusal handed back through `pptx/exporters.py`) | `list_accounts` said of every table "drawn under its commentary unless you hide it" while the renderer's ranking left one out; the trial deck said `drawn` of a table the packer had refused for want of room | `BreakdownTables`, the first, second, fifth and sixth |
+
+The renderer's caps and its packing are as they were. The read-back is this product's own: it takes each account's text from the
+commentary boxes and counts the letters and digits of the checked text that are not there. Its first version read a continued account
+only under a bulleted heading. A Chinese report showed the other form the renderer writes, the account's name and the continuation mark
+alone above the text that runs on from under a table (营业成本（续）): a commentary that was whole was reported as cut. It is read now,
+with the renderer's own list of marks, and a test holds it. The same report showed why the packer's refusal could not be left on the
+account: the accounts it works on are copies there (the tables are put into the report's language first), so the refusal is kept on
+the generator and handed over in the delivery's extras.
+
+What it costs: a commentary longer than the renderer keeps beside a table is refused at `submit_report` until the agent shortens it,
+hides the table or says it leaves it open. Before, that deck was accepted with sentences missing.
+
+Left alone and written into `docs/LIMITS.md`: the caps themselves; the ranking that decides which tables are drawn when the agent says
+nothing (tiers of accounts by name, the one preference by account in the code); the renderer's guess of a paragraph's language from
+its text; and a breakdown table's date columns in real PowerPoint.
+
 ## Decisions
 
 **One loop, one model, seventeen tools.** `runtime/loop.py` is the only place the model is asked, and `ai/client.py::_send` the only
@@ -149,6 +177,11 @@ Found in code that was copied. The first product was not touched.
 3. A marked English sentence loses its colour when the renderer drops the full stop at the end of the commentary (`pptx/helpers.py`).
 4. `dp_packing_report.txt` is written to whichever folder the app was started from.
 5. `_has_significant_balance` can drop an account that has figures (the case above).
+6. `workbook/schedules.py`, the reader of an account's second table, matches "total" against the label as written: a row "Total" is
+   counted as a component and the table is turned away (`extract_presentation_detail_table`).
+7. Beside a breakdown table the commentary over the caps of `_split_table_commentary` is dropped with nothing said, and the packer's
+   refusal of a table that fits no slot is in the log only.
+8. `_extend_continuation_in_place` joins a paragraph across a cut without the space the cut took.
 
 ## Measurements, with the stand-in
 

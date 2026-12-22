@@ -50,7 +50,9 @@ The product holds no price list. `python fdd_agent.py review SESSION --price IN 
 - **The company's template.** The four real databooks and the synthetic one were drawn on this machine's copy of the template with no
   layout problem by the product's own measure. The copy on the company's machine may differ.
 - **Real PowerPoint.** The trial deck and the inspector measure with font metrics. Where the lines break is known only to PowerPoint. A
-  clean measure here is not a clean page there.
+  clean measure here is not a clean page there. One place to look first: the date columns of a breakdown table are exactly as wide as
+  the measured header (`2022-12-31`, `2022年12月31日`). Drawn with LibreOffice in the acceptance of 2026-12-22, the header broke in two,
+  the table grew by a line and its source line touched the table. LibreOffice is not PowerPoint, so this is a question and not a finding.
 - **The page beside the first product's.** The page was driven through Streamlit's test harness, which reads elements and draws
   nothing. It was not compared with the first product's page at the same window size, and no screenshot was taken.
 - **The Stop button.** The harness cannot press a button while a run is in progress. The button calls `product.cancel`, and that call
@@ -118,8 +120,23 @@ from (`tests.test_financial_safety.NamedByTheDatabook`). It never reads the word
 - **One model writes a report.** There are no roles and no second model. The page offers the models of the `workbench`, `dashscope`
   and `local` blocks of `config.yml`, as the first product's page does. A filled-in `deepseek` or `openai` block is reached by name
   from the command line only (`--model deepseek`); it is never the default.
-- **The synthetic databook has no account with a breakdown table**, so the choice to show or hide one is tested on small cases. The
-  real databooks have them (1 to 10 accounts each) and their decks drew them.
+- **The synthetic databook has no account with a breakdown table.** The tests of one (`BreakdownTables`) give two of its tabs a second
+  table and open the deck. The real databooks have them (1 to 10 accounts each) and their decks drew them.
+- **Beside a breakdown table it draws, the renderer keeps a capped commentary**: one text above the table and one below, about 340 and
+  700 characters in English and 220 and 450 in Chinese (less above when the text ends with "set out below"). What is over is on no
+  slide. The caps are the first product's and were left alone. The trial deck says how much is missing and where it starts
+  (`LAYOUT_TEXT_NOT_AS_CHECKED`), and the agent shortens or hides the table; `submit_report` is refused until then, as for an overflow.
+- **A table that fits no slot with its commentary is left out by the packer**, and the commentary is printed whole. The trial deck says
+  `not drawn` with the reason; it is a finding only when the agent had asked for the table.
+- **Which tables are drawn when the agent says nothing is the first product's ranking**: tiers of accounts by name and a cap of three
+  per deck (`pptx/helpers.py`). It is the one place where the code holds a preference by account. `table: show` and `hide` override it.
+- **What the read-back compares** is the letters and digits of the checked text against the commentary boxes. It does not look for
+  text the slides hold and the report does not, and it does not count punctuation or spaces (the renderer drops a full stop that would
+  stand alone, and moves spaces where it cuts).
+- **Whether an account's paragraph is Chinese is guessed from its text** by the renderer (three characters in ten). A Chinese
+  paragraph full of English line names is taken for English: it gets the English caps beside a table, and a closing "明细如下：" is
+  not taken out when no table is drawn, so the phrase can point at nothing. Seen on the synthetic databook in Chinese; no slot was
+  mis-measured by it in the decks looked at. Left alone.
 - **The offline demo analyst is a stand-in.** It writes the plainest paragraph the evidence supports and looks nowhere. Its deck is
   marked `OFFLINE_DEMO_MODEL` and is never `ready`.
 
