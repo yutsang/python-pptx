@@ -68,6 +68,25 @@ the renderer's own test of "no period carries a balance". That test no longer de
 (`pptx/payloads.py`, `keep_without_balance`). The reading of that tab is still the first product's: what its reader misreads, this
 product misreads, and the agent sees the misreading as its evidence.
 
+## What is read of a workbook, and what is not
+
+- **A hidden sheet, a hidden row, a hidden column** are not read, found or pinned by the agent. A read says that something was left
+  out and where.
+- **A hidden row inside an account's own schedule is still one of its lines.** Python's extraction of a schedule is unchanged, so its
+  total is the workbook's (Excel's total counts a hidden row) and the row is offered with its figure. Only the free text of a hidden
+  row or column (a remark, a detail column) is kept back.
+- **A column narrowed to nothing, or text in a white font, is not hidden** as far as this goes: what is read is the row's and the
+  column's `hidden` mark in the file.
+- **The old binary format (`.xls`) says nothing about hidden rows and columns here**, and neither does a file this cannot open as a
+  zip: such a workbook is read as if it hid none.
+- **A cell's comment (the yellow note of Excel) is not read.** A remark that is to count is written in an ordinary visible cell: right
+  of the figures on the account's tab it becomes a note of the account, elsewhere it is found by search and can be pinned.
+- **Formulas are shown, not followed.** `read_cells` with `formulas: true` prints a cell's formula; the agent reads where it points.
+  Search does not look inside formulas. A workbook saved by a program that does not calculate has formulas with no stored value: those
+  cells are named, and they hold no amount.
+- **Whose block a cell is in is read from the titles on the sheet**: a title line that names another entity starts a block that runs to
+  the next title. A sheet with no such titles has no blocks, and a figure of another entity on it is not known as one.
+
 ## What Python does not check
 
 Python holds every figure: a number in a paragraph is a fact, a computed figure or a pinned cell, printed by Python, in the period and

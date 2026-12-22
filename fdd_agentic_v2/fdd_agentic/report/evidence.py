@@ -469,43 +469,14 @@ class Evidence:
         return (keys, title[:80], "the sheet's title") if keys else ([], "", "")
 
     def _own_entities(self) -> set:
-        """The entity this report is about, as the workbook names it: the one the person chose, or, when none was chosen, the entity each
-        account tab is titled for (the block Python read the account from). Empty when the workbook names none."""
         from ..sources import explore
-        from ..workbook.schedules import _extract_entity_name_from_block_title
-        chosen = str(getattr(self.source, "entity_name", "") or "").strip().casefold()
-        if chosen:
-            return {chosen}
-        stamp = str(getattr(self.source, "source_version", ""))
-        cached = getattr(self, "_own_cache", None)
-        if cached and cached[0] == stamp:
-            return cached[1]
-        names = set()
-        sheets = explore.visible(self.source)
-        for key, df in (getattr(self.source, "dfs", None) or {}).items():
-            texts = (sheets.get(str(df.attrs.get("source_sheet_name") or key)) or {}).get("texts") or []
-            for t in sorted(texts, key=lambda item: int(item[0])):
-                name = _extract_entity_name_from_block_title(str(t[2]))
-                if name:
-                    names.add(name.strip().casefold())
-                    break
-        self._own_cache = (stamp, names)
-        return names
+        return explore.own_entities(self.source)
 
-    def _other_entity(self, sheet: str, row: int) -> str:
-        """The name of another entity the cell belongs to, when the nearest titled block above it names one that is not this report's."""
+    def _other_entity(self, sheet: str, row: int, last: Optional[int] = None) -> str:
+        """The name of another entity a cell or a range runs into: the rule is the source's (sources/explore.py::other_entity), so reading,
+        searching and pinning ask the same one."""
         from ..sources import explore
-        from ..workbook.schedules import _extract_entity_name_from_block_title
-        own = self._own_entities()
-        if not own:
-            return ""
-        texts = (explore.visible(self.source).get(sheet) or {}).get("texts") or []
-        titled = [(int(t[0]), _extract_entity_name_from_block_title(str(t[2]))) for t in texts if int(t[0]) <= row]
-        titled = [(r, name) for r, name in titled if name]
-        if not titled:
-            return ""
-        _r, name = max(titled, key=lambda item: item[0])
-        return "" if name.strip().casefold() in own else name
+        return explore.other_entity(self.source, sheet, row, last)[0]
 
     def pin(self, *, sheet: str, cells: str, what: str = "figure", label: str = "", period: str = "", unit: str = "", measure: str = "money",
             total: bool = False, ties_to: str = "", home: str = "") -> Dict[str, Any]:
@@ -521,9 +492,16 @@ class Evidence:
         r1, c1 = min(r1, frame.shape[0] - 1), min(c1, frame.shape[1] - 1)
         if r0 > r1 or c0 > c1:
             raise ToolError("EMPTY_RANGE", f"{cells} is outside the sheet")
-        other = self._other_entity(sheet, r0)
+        # 2026-12-22, the review of 054aca1: only the first row of a range was asked, so "Group deposits!B4:D9", which begins in this entity's
+        # block and ends in the sister company's, was pinned and its text written as a cause. Every row of the range is asked now.
+        other = self._other_entity(sheet, r0, r1)
         if other:
-            raise ToolError("OTHER_ENTITY", f"{sheet}!{cells} sits under a block titled for '{other}', not for the entity of this report: it is not evidence here")
+            raise ToolError("OTHER_ENTITY", f"{sheet}!{cells} " + ("sits under" if (r0, c0) == (r1, c1) else "runs into") + f" a block titled for '{other}', not for the "
+                                            "entity of this report: it is not evidence here" + ("" if (r0, c0) == (r1, c1) else ". Pin the cells of this entity's own block"))
+        left_out = explore.hidden_in(self.source, sheet, (r0, r1, c0, c1))
+        if left_out:
+            raise ToolError("HIDDEN_CELLS", f"{sheet}!{cells} takes in {left_out}, hidden on the sheet: what a reader of the workbook is not shown is not evidence. "
+                                            "Pin the cells the sheet shows")
         where = f"{sheet}!{explore.a1(r0, c0) if (r0, c0) == (r1, c1) else explore.range_text((r0, r1, c0, c1))}"       # one cell reads C5, not C5:C5
         row_label = str(((explore.visible(self.source).get(sheet) or {}).get("row_labels") or {}).get(str(r0)) or "")
         out: Dict[str, Any] = {"kind": "pin", "account": "", "sheet": sheet, "cells": explore.range_text((r0, r1, c0, c1)), "where": where,

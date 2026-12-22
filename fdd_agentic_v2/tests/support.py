@@ -133,7 +133,7 @@ class OfflineCase(unittest.TestCase):
         """One run of the agent over the session, through the product's entry, with `policy` in the model's place."""
         return product.run_report(session, provider=self.provider(policy, protocol), budget=budget, sections=sections, instructions=instructions)
 
-    def tool(self, session: Any, name: str, **args: Any) -> Dict[str, Any]:
+    def tool(self, session: Any, name: str, /, **args: Any) -> Dict[str, Any]:   # positional: a tool may take an argument called `name`
         """One tool call through the registry, as the loop makes it: what the model would be shown."""
         self._calls = getattr(self, "_calls", 0) + 1
         registry = getattr(self, "_registry", None) or build_registry()

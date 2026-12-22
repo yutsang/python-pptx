@@ -52,7 +52,7 @@ def read_cells(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     if not (args.get("cells") or args.get("row")):
         raise ToolError("BAD_ARGS", "give cells (an A1 range such as A1:H40) or a row to read around")
     out = explore.read_range(session.source, args["sheet"], cells=str(args.get("cells") or ""), row=int(args.get("row") or 0),
-                             around=int(args.get("around") or 8), max_cells=int(args.get("max_cells") or 400))
+                             around=int(args.get("around") or 8), max_cells=int(args.get("max_cells") or 400), with_formulas=bool(args.get("formulas")))
     try:
         stages = explore.stage_columns(session.source, args["sheet"])
         columns = {c["letter"]: f"{c['period']} ({c['stage']})" for b in stages.get("blocks") or [] for c in b.get("columns") or []}
@@ -74,7 +74,7 @@ def search_workbook(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     hits = []
     for h in out.get("hits") or []:
         entry = {k: h[k] for k in ("sheet", "cell") if k in h}
-        for k in ("text", "value", "row_label", "scale", "period", "stage"):
+        for k in ("text", "value", "row_label", "scale", "period", "stage", "other_entity"):
             if h.get(k) not in (None, ""):
                 entry[k] = h[k]
         hits.append(entry)
@@ -253,9 +253,12 @@ TOOLS: List[Tool] = [
     Tool("book_map", "The workbook's sheets: size, title, unit marks, and whether Python reads each as the Financials, as an account, or not at all.",
          obj({}), book_map, READ),
     Tool("read_cells", "Read cells of a visible sheet as they are: numbers and text, with the row numbers and cell addresses. Give `cells` (A1 range) or `row` "
-                       "(reads `around` rows each side). Use it for a schedule, a table or a note that the account evidence does not hold.",
+                       "(reads `around` rows each side). Use it for a schedule, a table or a note that the account evidence does not hold. `formulas: true` also gives the formula "
+                       "of each cell that has one (=Financials!C39, =SUM(D4:D6)): what a figure is made of and where it comes from. A row or a column the sheet "
+                       "hides is not read.",
          obj({"sheet": _str("sheet name, as book_map gives it"), "cells": _str("A1 range, e.g. A1:H40"), "row": {"type": "integer", "description": "1-based row to read around"},
-              "around": {"type": "integer", "description": "rows each side of `row` (default 8)"}, "max_cells": {"type": "integer", "description": "cell limit, default 400"}},
+              "around": {"type": "integer", "description": "rows each side of `row` (default 8)"}, "max_cells": {"type": "integer", "description": "cell limit, default 400"},
+              "formulas": {"type": "boolean", "description": "also return the cells' formulas"}},
              ["sheet"]), read_cells, READ),
     Tool("search_workbook", "Find cells of the visible workbook by words (every word must be in the cell) or by a number (matched at the cell's own scale). "
                             "For a note, a counterparty, an amount seen elsewhere.",

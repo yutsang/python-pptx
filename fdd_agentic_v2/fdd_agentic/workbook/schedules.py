@@ -11,6 +11,7 @@ Normalize FDD financial schedules into integrity-aware payloads.
 from .analysis import build_significant_movements, build_trend_summary
 from .inspector import _cell_text, _coerce_numeric, cached_by_file, canonical_stage_label, contains_unit_marker, date_row_index, load_workbook_frames, profile_sheet, stage_row_indices
 from .statements import _find_description_column, parse_date
+from .visibility import hidden_of
 
 
 from collections import Counter
@@ -1491,8 +1492,13 @@ def _extract_supporting_notes(
     notes: List[str] = []
     seen: set[str] = set()
     max_numeric_col_idx = max(column["col_idx"] for column in columns)
+    # FDD Agent 2.0 (2026-12-22): a remark on a row or in a column the sheet hides is not handed to the writer (workbook/visibility.py). The
+    # figures of the rows are read as before: this is about the free text beside them.
+    hidden_rows, hidden_cols = hidden_of(df)
 
     for row_idx in range(data_start_row, data_end_row):
+        if row_idx in hidden_rows:
+            continue
         description = _cell_text(df.iloc[row_idx, desc_col_idx])
         numeric_hits = [
             _coerce_numeric(df.iloc[row_idx, column["col_idx"]]) is not None
@@ -1500,8 +1506,8 @@ def _extract_supporting_notes(
         ]
         extra_text_cells = [
             _cell_text(value)
-            for value in df.iloc[row_idx, max_numeric_col_idx + 1 :].tolist()
-            if _looks_like_supporting_note(_cell_text(value))
+            for offset, value in enumerate(df.iloc[row_idx, max_numeric_col_idx + 1 :].tolist())
+            if (max_numeric_col_idx + 1 + offset) not in hidden_cols and _looks_like_supporting_note(_cell_text(value))
         ]
 
         if extra_text_cells:
@@ -1640,11 +1646,16 @@ def _extract_adjacent_detail_columns(
                           if table_start_row is None else table_start_row)
     table_end_row = min(len(df), data_end_row)
     candidates: List[Dict[str, Any]] = []
+    # FDD Agent 2.0 (2026-12-22): a column the sheet hides is no detail column, and it does not end the run of them either (a hidden column
+    # between two shown ones is not the empty column that bounds the table); a hidden row's text is not read.
+    hidden_rows, hidden_cols = hidden_of(df)
     for col_idx in range(max_numeric_col_idx + 1, min(len(df.columns), max_numeric_col_idx + min(max_columns, 10) + 1)):
-        if col_idx in numeric_col_indices:
+        if col_idx in numeric_col_indices or col_idx in hidden_cols:
             continue
         text_values = []
         for row_idx in range(table_start_row, table_end_row):
+            if row_idx in hidden_rows:
+                continue
             value = df.iloc[row_idx, col_idx]
             text = _cell_text(value)
             if text:
@@ -2477,7 +2488,7 @@ def normalize_financial_schedule(
         }
         has_adjacent_text = False
         for detail_column in adjacent_detail_columns:
-            detail_value = _cell_text(df.iloc[row["row_idx"], detail_column["col_idx"]])
+            detail_value = "" if row["row_idx"] in hidden_of(df)[0] else _cell_text(df.iloc[row["row_idx"], detail_column["col_idx"]])
             adjacent_row[f"{detail_column['header']} | table_header"] = detail_column.get("table_header", "")
             adjacent_row[f"{detail_column['header']} | indicative_adjusted_row"] = detail_column.get("stage_header", "")
             adjacent_row[f"{detail_column['header']} | date_row"] = detail_column.get("date_header", "")

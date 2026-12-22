@@ -196,7 +196,7 @@ Not brought along, because what they decided is now the agent's to decide throug
   sentence here names its figures.
 - `flag.py` and about forty `agent.*` keys. This product has three settings under `agent`: `budget`, `context_tokens`, `model_settings`.
 
-`docs/PROVENANCE.json` lists every file: 62 copied (40 untouched, 22 changed, each with its reason), 2 derived, 41 written here.
+`docs/PROVENANCE.json` lists every file: 62 copied (39 untouched, 23 changed, each with its reason), 2 derived, 41 written here.
 
 ## When a databook defeats the agent
 

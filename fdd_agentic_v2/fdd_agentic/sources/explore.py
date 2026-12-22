@@ -101,7 +101,115 @@ def _sheet_or_fail(source: Any, sheet: str) -> Any:
     frame = frames(source).get(sheet)
     if frame is None:
         raise _err("UNREADABLE", f"the sheet '{sheet}' could not be read from the file")
-    return frame
+    return shown(frame)
+
+
+# -- what a reader of the workbook is shown (FDD Agent 2.0, 2026-12-22) ------------------------------------------------------------
+# The review of 054aca1: a hidden row and a hidden column of a visible sheet were read, found and pinned. Every reader the agent's tools use
+# comes through _sheet_or_fail, so the cells a sheet hides are emptied there, in a copy: the shape and so every address stay as they are.
+# Python's own reading of the accounts (frames() above) is not changed.
+_SHOWN: Dict[int, Any] = {}
+
+
+def hidden(source: Any, sheet: str) -> Tuple[frozenset, frozenset]:
+    """(rows, columns), 0-based, that a visible sheet hides."""
+    from ..workbook.visibility import hidden_of
+    return hidden_of(frames(source).get(sheet))
+
+
+def shown(frame: Any) -> Any:
+    """`frame` with the cells of its hidden rows and columns emptied; the frame itself when it hides nothing."""
+    from ..workbook.visibility import hidden_of
+    rows, cols = hidden_of(frame)
+    if not rows and not cols:
+        return frame
+    kept = _SHOWN.get(id(frame))
+    if kept is not None and kept[0] is frame:
+        return kept[1]
+    copy = frame.astype(object)
+    if rows:
+        copy.iloc[sorted(rows), :] = None
+    if cols:
+        copy.iloc[:, sorted(cols)] = None
+    if len(_SHOWN) > 64:
+        _SHOWN.clear()
+    _SHOWN[id(frame)] = (frame, copy)                                        # the frame is held, so its id is not given to another one
+    return copy
+
+
+def hidden_in(source: Any, sheet: str, region: Tuple[int, int, int, int]) -> str:
+    """Which hidden rows and columns of the sheet a range takes in that hold something, in words ('row 25', 'column Q'); '' when none does."""
+    rows, cols = hidden(source, sheet)
+    if not rows and not cols:
+        return ""
+    frame = frames(source).get(sheet)
+    r0, r1, c0, c1 = region
+    r1, c1 = min(r1, frame.shape[0] - 1), min(c1, frame.shape[1] - 1)
+
+    def filled(r: int, c: int) -> bool:
+        from ..financial_common import cell_text
+        return bool(cell_text(frame.iat[r, c]))
+    in_rows = [r for r in sorted(rows) if r0 <= r <= r1 and any(filled(r, c) for c in range(c0, c1 + 1))]
+    in_cols = [c for c in sorted(cols) if c0 <= c <= c1 and any(filled(r, c) for r in range(r0, r1 + 1))]
+    parts = ([("rows " if len(in_rows) > 1 else "row ") + ", ".join(str(r + 1) for r in in_rows[:12]) + (" ..." if len(in_rows) > 12 else "")] if in_rows else []) \
+        + ([("columns " if len(in_cols) > 1 else "column ") + ", ".join(letter(c) for c in in_cols[:12]) + (" ..." if len(in_cols) > 12 else "")] if in_cols else [])
+    return " and ".join(parts)
+
+
+def own_entities(source: Any) -> set:
+    """The entity the report is about, as the workbook names it: the one the person chose, or, when none was chosen, the entity each account
+    tab is titled for (the block Python read the account from). Empty when the workbook names none. (Moved here from the evidence ledger,
+    2026-12-22, so that reading, searching and pinning ask one rule.)"""
+    from ..workbook.schedules import _extract_entity_name_from_block_title
+    chosen = str(getattr(source, "entity_name", "") or "").strip().casefold()
+    if chosen:
+        return {chosen}
+    stamp = str(getattr(source, "source_version", ""))
+    cached = getattr(source, "_own_entities_cache", None)
+    if cached and cached[0] == stamp:
+        return cached[1]
+    names = set()
+    sheets = visible(source)
+    for key, df in (getattr(source, "dfs", None) or {}).items():
+        texts = (sheets.get(str(df.attrs.get("source_sheet_name") or key)) or {}).get("texts") or []
+        for t in sorted(texts, key=lambda item: int(item[0])):
+            name = _extract_entity_name_from_block_title(str(t[2]))
+            if name:
+                names.add(name.strip().casefold())
+                break
+    try:
+        source._own_entities_cache = (stamp, names)
+    except Exception:                                                        # noqa: BLE001
+        pass
+    return names
+
+
+def entity_blocks(source: Any, sheet: str) -> List[Tuple[int, str]]:
+    """[(row of the title, entity or '' for the report's own)] for every block of the sheet that is titled for an entity, top to bottom."""
+    from ..workbook.schedules import _extract_entity_name_from_block_title
+    own = own_entities(source)
+    if not own:
+        return []
+    texts = (visible(source).get(sheet) or {}).get("texts") or []
+    titled = sorted({(int(t[0]), _extract_entity_name_from_block_title(str(t[2]))) for t in texts})
+    return [(r, "" if name.strip().casefold() in own else name) for r, name in titled if name]
+
+
+def other_entity(source: Any, sheet: str, first: int, last: Optional[int] = None) -> Tuple[str, List[int]]:
+    """The other entity whose block the rows `first`..`last` (0-based) run into, and those rows; ('', []) when every row is the report's own.
+    A row belongs to the nearest titled block above it. A range is asked row by row: one that begins in this entity's block and ends in a
+    sister company's read as this entity's when only its first row was asked (the review of 054aca1)."""
+    blocks = entity_blocks(source, sheet)
+    if not blocks:
+        return "", []
+    last = first if last is None else last
+    name, rows = "", []
+    for row in range(first, last + 1):
+        above = [entity for r, entity in blocks if r <= row]
+        if above and above[-1]:
+            name = name or above[-1]
+            rows.append(row)
+    return name, rows
 
 
 def _cell(value: Any) -> Any:
@@ -217,6 +325,7 @@ def grep(source: Any, query: str = "", number: Any = None, unit: str = "yuan", s
     stages: Dict[str, Any] = {}
     hits: List[Dict[str, Any]] = []
     searched = 0
+    hid = {name: hidden(source, name) for name in sheets}                    # a cell the sheet hides is not found (2026-12-22)
     if number not in (None, ""):
         target, precision = _target(number, unit)
         if abs(target) < MIN_NUMBER:
@@ -228,7 +337,7 @@ def grep(source: Any, query: str = "", number: Any = None, unit: str = "yuan", s
             cells = s.get("cells") or {}
             at = None
             for r, c, v, b in zip(cells.get("r") or [], cells.get("c") or [], cells.get("v") or [], cells.get("block") or []):
-                if not v:
+                if not v or r in hid[name][0] or c in hid[name][1]:
                     continue
                 for scale in NUMBER_SCALES:
                     tol = max(1.0, abs(target) * 0.0005) if exact else max(precision, 0.5 * scale if scale > 1 else 0.51, abs(target) * 0.0005)
@@ -250,10 +359,16 @@ def grep(source: Any, query: str = "", number: Any = None, unit: str = "yuan", s
             for t in s.get("texts") or []:
                 text = str(t[2])
                 low = text.casefold()
+                if t[0] in hid[name][0] or t[1] in hid[name][1]:
+                    continue
                 if all(w in low for w in words):
                     hits.append({"kind": "text", "sheet": name, "cell": a1(t[0], t[1]), "row": t[0], "col": t[1], "text": text[:160], "block": t[3],
                                  "role": t[4] if len(t) > 4 else "", "row_label": str((s.get("row_labels") or {}).get(str(t[0])) or "")[:50]})
     total = len(hits)
+    for h in hits[:max_hits]:
+        entity, _rows = other_entity(source, h["sheet"], h["row"])
+        if entity:
+            h["other_entity"] = f"under a block titled for '{entity}': not evidence for this report"
     return {"hits": hits[:max_hits], "total": total, "sheets_searched": searched, "left_out": sorted(skip & set(sheets)),
             "truncated": max(0, total - max_hits)}
 
@@ -284,8 +399,54 @@ def row_figures(source: Any, sheet: str, row: int, scale: float = 1.0, stage: Op
 
 # -- read --------------------------------------------------------------------------------------------------------------
 
+def _spans(numbers: Sequence[int]) -> str:
+    """[6, 7, 8, 11] -> '7-9, 12' (1-based)."""
+    out: List[str] = []
+    start = prev = None
+    for n in sorted(numbers):
+        if prev is not None and n == prev + 1:
+            prev = n
+            continue
+        if start is not None:
+            out.append(f"{start + 1}-{prev + 1}" if prev != start else f"{start + 1}")
+        start = prev = n
+    if start is not None:
+        out.append(f"{start + 1}-{prev + 1}" if prev != start else f"{start + 1}")
+    return ", ".join(out)
+
+
+_FORMULAS: Dict[Tuple[str, Any, str], Dict[Tuple[int, int], str]] = {}
+
+
+def formulas(source: Any, sheet: str) -> Dict[Tuple[int, int], str]:
+    """{(row, column): '=...'} for every cell of a sheet that holds a formula, 0-based, read once per file and sheet; {} when the file gives none.
+    The values the agent reads are the ones the workbook stored (what Excel last calculated); this is the other half, what the cell is made of."""
+    from ..workbook.inspector import file_stamp
+    path = str(getattr(source, "workbook_path", "") or "")
+    key = (path, file_stamp(path), sheet)
+    if key in _FORMULAS:
+        return _FORMULAS[key]
+    found: Dict[Tuple[int, int], str] = {}
+    try:
+        from openpyxl import load_workbook
+        book = load_workbook(path, read_only=True, data_only=False)
+        try:
+            for r, cells in enumerate(book[sheet].iter_rows(values_only=True)):
+                for c, value in enumerate(cells):
+                    if isinstance(value, str) and value.startswith("=") and len(value) > 1:
+                        found[(r, c)] = value
+        finally:
+            book.close()
+    except Exception:                                                        # noqa: BLE001 -- no file, or not a format with formulas: nothing to show
+        found = {}
+    if len(_FORMULAS) > 64:
+        _FORMULAS.clear()
+    _FORMULAS[key] = found
+    return found
+
+
 def read_range(source: Any, sheet: str, cells: str = "", row: int = 0, around: int = 8, block: Optional[int] = None,
-               max_cells: int = MAX_READ_CELLS) -> Dict[str, Any]:
+               max_cells: int = MAX_READ_CELLS, with_formulas: bool = False) -> Dict[str, Any]:
     """The cells of a range (A1), of a block of the digest, or round a row (1-based, `around` rows each side, every filled column). No column limit;
     a limit in cells, and the read says what it cut."""
     frame = _sheet_or_fail(source, sheet)
@@ -310,9 +471,15 @@ def read_range(source: Any, sheet: str, cells: str = "", row: int = 0, around: i
     if r0 > r1 or c0 > c1:
         raise _err("EMPTY_RANGE", f"{cells or region} is outside the sheet ({height} rows, {width} columns)")
     # trim to the columns that hold something, then cut by cells
-    filled = [c for c in range(c0, c1 + 1) if any(_cell(frame.iat[r, c]) is not None for r in range(r0, r1 + 1))]
+    left_out = hidden_in(source, sheet, (r0, r1, c0, c1))
+    says_hidden = f"{left_out} of this range: hidden on the sheet, so not read and not evidence" if left_out else ""
+    made_of = {at: f for at, f in formulas(source, sheet).items() if r0 <= at[0] <= r1 and c0 <= at[1] <= c1} if with_formulas else {}
+    rows_hidden, cols_hidden = hidden(source, sheet)
+    made_of = {at: f for at, f in made_of.items() if at[0] not in rows_hidden and at[1] not in cols_hidden}
+    filled = [c for c in range(c0, c1 + 1) if any(_cell(frame.iat[r, c]) is not None or (r, c) in made_of for r in range(r0, r1 + 1))]
     if not filled:
-        return {"sheet": sheet, "range": range_text((r0, r1, c0, c1)), "rows": [], "note": "every cell of the range is empty"}
+        return {"sheet": sheet, "range": range_text((r0, r1, c0, c1)), "rows": [], "note": "every cell of the range is empty",
+                **({"hidden": says_hidden} if says_hidden else {})}
     c0, c1 = filled[0], filled[-1]
     max_cells = max(20, min(int(max_cells or MAX_READ_CELLS), 2000))
     per_row = c1 - c0 + 1
@@ -323,8 +490,22 @@ def read_range(source: Any, sheet: str, cells: str = "", row: int = 0, around: i
         if got:
             rows.append({"row": r + 1, "cells": got})
     cut = f"rows {last + 2}-{r1 + 1} not read (cell limit {max_cells})" if last < r1 else ""
-    return {"sheet": sheet, "range": range_text((r0, last, c0, c1)), "asked": range_text((r0, r1, region[2], region[3])), "rows": rows,
-            "columns": f"{letter(c0)}-{letter(c1)} ({per_row})", "cut": cut}
+    out = {"sheet": sheet, "range": range_text((r0, last, c0, c1)), "asked": range_text((r0, r1, region[2], region[3])), "rows": rows,
+           "columns": f"{letter(c0)}-{letter(c1)} ({per_row})", "cut": cut}
+    if says_hidden:
+        out["hidden"] = says_hidden
+    entity, theirs = other_entity(source, sheet, r0, last)
+    if entity:
+        out["other_entity"] = f"rows {_spans(theirs)} sit under a block titled for '{entity}': not evidence for this report, and a range that takes them in is not pinned"
+    if with_formulas:
+        here = {at: f for at, f in made_of.items() if at[0] <= last and c0 <= at[1] <= c1}
+        out["formulas"] = {a1(r, c): f[:300] for (r, c), f in sorted(here.items())}
+        empty = [a1(r, c) for (r, c) in sorted(here) if _cell(frame.iat[r, c]) is None]
+        if empty:
+            out["no_stored_value"] = empty
+        out["formulas_note"] = ("a formula says what a cell is made of: follow it by reading the cells it names. It is not an amount: the amount is the value shown for "
+                                "the cell" + ("; the cells under no_stored_value have a formula and no value in this file (it was saved without being calculated)" if empty else ""))
+    return out
 
 
 
@@ -528,9 +709,11 @@ def _fingerprint(table: Dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(rows, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:16]
 
 
-def _read_table(source: Any, sheet: str, region: Tuple[int, int, int, int], periods: Sequence[str]) -> Optional[Dict[str, Any]]:
+def _read_table(source: Any, sheet: str, region: Tuple[int, int, int, int], periods: Sequence[str], as_shown: bool = False) -> Optional[Dict[str, Any]]:
     from ..workbook.supporting import read_block
     frame = frames(source).get(sheet)
+    if frame is not None and as_shown:
+        frame = shown(frame)                                                 # a range the agent names is read as the sheet shows it (2026-12-22)
     if frame is None:
         return None
     r0, r1, c0, c1 = region
@@ -695,7 +878,7 @@ def bind(source: Any, state: Any, line: str, sheet: str, cells: str, role: str =
             raise _err("OVERLAP", f"{sheet}!{range_text(region)} overlaps {b.id} ({b.role}, {b.sheet}!{b.range}) already bound to '{target.name}'")
     contract = (getattr(source, "contracts", None) or {}).get(target.tab) if target.tab else None
     periods = list(getattr(contract, "periods", None) or ([target.period] if target.period else []))
-    table = _read_table(source, sheet, region, periods)
+    table = _read_table(source, sheet, region, periods, as_shown=(by != "python"))
     if table is None:
         raise _err("NO_TABLE", f"Python could not read a table of amounts from {sheet}!{range_text(region)}: {_why_no_table(source, sheet, region)}")
     stages = sorted({str(c.get("stage")) for c in table["columns"] if c.get("stage")})
@@ -772,7 +955,7 @@ def refile_bindings(source: Any, state: Any) -> List[str]:
             continue
         line = state.line(b.line)
         contract = (getattr(source, "contracts", None) or {}).get(b.account) if b.account else None
-        table = _read_table(source, b.sheet, tuple(b.region), list(getattr(contract, "periods", None) or []))
+        table = _read_table(source, b.sheet, tuple(b.region), list(getattr(contract, "periods", None) or []), as_shown=True)   # the agent's own bindings
         if table is None or _fingerprint(table) != b.fingerprint or line is None:
             b.status, b.note = S.STALE, "the range reads differently since it was bound: bind it again"
             stale.append(b.id)

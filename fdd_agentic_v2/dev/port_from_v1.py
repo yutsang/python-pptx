@@ -85,7 +85,9 @@ CHANGED = {
         "from a folder inside another repository git answers with that repository's commit",
     "fdd_agentic/sources/explore.py":
         "a tool's refusal is errors.ToolError; a text cell is shown to 240 characters (60 cut a remark mid-sentence); a numeric cell is shown "
-        "as a number whatever its digits",
+        "as a number whatever its digits; a row or a column the sheet hides is not read, found or bound by the agent (the cells are emptied "
+        "where the agent reads, the addresses kept), a read and a search hit say which cells sit under a block titled for another entity, and "
+        "a read can give the cells' formulas beside the values the workbook stored",
     "fdd_agentic/sources/investigate.py":
         "imports ai/figures.py and errors.py; the ranking by an account's own sheets is always on (it sat behind agent.harness)",
     "fdd_agentic/sources/session.py":
@@ -101,13 +103,17 @@ CHANGED = {
         "a header cell Excel holds as a date is read as the label it is (the page drew the date row twice and headed the column with a timestamp)",
     "fdd_agentic/workbook/inspector.py":
         "the caches of a workbook's frames and profile are keyed by the file's modification time and size as well as its path: a databook saved "
-        "again at the same path was read as a mix of the old and the new",
+        "again at the same path was read as a mix of the old and the new; each frame carries the rows and columns its sheet hides "
+        "(workbook/visibility.py::mark_hidden)",
     "fdd_agentic/workbook/reconcile.py":
         "the default mappings file is the package's own, not a path relative to the launch folder",
     "fdd_agentic/workbook/schedules.py":
         "the style and indent indexes use the same file-keyed cache as inspector.py; the total row of an account's second table is known by its "
         "label lowered, as the main schedule's rows are (matched as written, a row 'Total' was counted as a component, the block tied to no "
-        "period, and an English-labelled tab had no breakdown table)",
+        "period, and an English-labelled tab had no breakdown table); a remark on a hidden row or in a hidden column is not a note of the "
+        "account (the figures of the rows are read as before)",
+    "fdd_agentic/workbook/visibility.py":
+        "besides the hidden sheets it already listed, it reads which rows and columns each sheet hides (hidden_cells, mark_hidden, hidden_of)",
 }
 
 #: cut out of a first-product file rather than copied whole: which file, and what was left behind

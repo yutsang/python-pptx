@@ -656,5 +656,127 @@ class Completeness(OfflineCase):
         self.assertEqual(sum("to be added" in line for slide in deck_text(delivery["deck"]) for line in slide), 2)
 
 
+class Scope(OfflineCase):
+    """What the agent may be shown and may cite, whichever tool it comes through (the review of 054aca1, 2026-12-22): not a row or a column the
+    sheet hides, not a range that runs into another entity's block, not a file outside the playbooks. And what it may see that it could not: the
+    formula of a cell."""
+
+    def hidden_book(self) -> str:
+        from openpyxl import load_workbook
+        path = self.book(bridges=False, other_entity=True)
+        book = load_workbook(path)
+        ar = book["AR"]
+        ar["L5"] = "VISIBLEREMARK a confirmed rent arrangement with the tenant"
+        ar["B25"], ar["C25"] = "HIDDENROW a line the sheet does not show", 55555
+        ar.row_dimensions[25].hidden = True
+        ar["Q5"] = "HIDDENCOLUMN a remark the sheet does not show"
+        ar.column_dimensions["Q"].hidden = True
+        book["Group deposits"]["D9"] = "SISTERREMARK the sister company's deposits mature in December"
+        book.save(path)
+        book.close()
+        return path
+
+    def test_a_row_the_sheet_hides_is_not_read_found_pinned_or_handed_over(self):
+        s = self.session(self.hidden_book(), include_bridges=False)
+        self.assertNotIn("HIDDENROW", json.dumps(self.tool(s, "get_account_evidence", account="AR")))
+        self.assertEqual(self.tool(s, "search_workbook", query="HIDDENROW")["hits"], [])
+        self.assertEqual(self.tool(s, "search_workbook", number=55555, unit="thousand", sheet="AR")["hits"], [])
+        read = self.tool(s, "read_cells", sheet="AR", cells="B23:C26")
+        self.assertNotIn("HIDDENROW", json.dumps(read))
+        self.assertNotIn(25, [row["row"] for row in read.get("rows", [])])
+        self.assertIn("row 25", read["hidden"])                                  # the agent is told that something is there and is not read
+        self.refused(self.tool(s, "pin_evidence", sheet="AR", cells="B25", what="text"), "HIDDEN_CELLS")
+        self.refused(self.tool(s, "pin_evidence", sheet="AR", cells="C25"), "HIDDEN_CELLS")
+        self.refused(self.tool(s, "pin_evidence", sheet="AR", cells="B5:B25", what="text"), "HIDDEN_CELLS")      # a range that takes the hidden cell in
+
+    def test_a_column_the_sheet_hides_is_not_read_found_pinned_or_handed_over(self):
+        s = self.session(self.hidden_book(), include_bridges=False)
+        evidence = self.tool(s, "get_account_evidence", account="AR")
+        self.assertNotIn("HIDDENCOLUMN", json.dumps(evidence))
+        self.assertEqual(self.tool(s, "search_workbook", query="HIDDENCOLUMN")["hits"], [])
+        read = self.tool(s, "read_cells", sheet="AR", cells="L5:Q5")
+        self.assertNotIn("HIDDENCOLUMN", json.dumps(read))
+        self.assertIn("column Q", read["hidden"])
+        self.refused(self.tool(s, "pin_evidence", sheet="AR", cells="Q5", what="text"), "HIDDEN_CELLS")
+        # what the sheet shows beside it is read as before: the remark right of the figures is a note of the account, found and citable
+        self.assertTrue(any("VISIBLEREMARK" in n["text"] for n in evidence["notes"]))
+        self.assertEqual([h["cell"] for h in self.tool(s, "search_workbook", query="VISIBLEREMARK")["hits"]], ["L5"])
+        self.assertTrue(self.tool(s, "pin_evidence", sheet="AR", cells="L5", what="text")["ok"])
+        self.assertNotIn("hidden", self.tool(s, "read_cells", sheet="AR", cells="B5:L5"))
+
+    def test_the_figures_python_read_for_an_account_are_the_same_with_a_row_and_a_column_hidden(self):
+        plain = self.session(self.book(bridges=False, other_entity=True), include_bridges=False)
+        hidden = self.session(self.hidden_book(), include_bridges=False)
+        for account in ("AR", "Cash", "OP"):
+            a, b = (self.tool(s, "get_account_evidence", account=account) for s in (plain, hidden))
+            self.assertEqual((a["totals"], a["lines"]), (b["totals"], b["lines"]), account)
+
+    def test_a_range_that_runs_into_another_entitys_block_is_not_evidence(self):
+        s = self.session(self.hidden_book(), include_bridges=False)
+        self.refused(self.tool(s, "pin_evidence", sheet="Group deposits", cells="D9", what="text"), "OTHER_ENTITY")
+        self.assertTrue(self.tool(s, "pin_evidence", sheet="Group deposits", cells="C4")["ok"])
+        self.refused(self.tool(s, "pin_evidence", sheet="Group deposits", cells="B4:D9", what="text"), "OTHER_ENTITY")    # begins in this entity's block
+        self.refused(self.tool(s, "pin_evidence", sheet="Group deposits", cells="C4:C9", total=True), "OTHER_ENTITY")
+        self.assertTrue(self.tool(s, "pin_evidence", sheet="Group deposits", cells="B4:C4", what="text")["ok"])           # a range inside its own block
+
+    def test_reading_and_searching_say_which_cells_are_another_entitys(self):
+        s = self.session(self.hidden_book(), include_bridges=False)
+        read = self.tool(s, "read_cells", sheet="Group deposits", cells="B2:D9")
+        self.assertIn("rows 7-9", read["other_entity"])
+        self.assertIn("not evidence", read["other_entity"])
+        hit = self.tool(s, "search_workbook", query="SISTERREMARK")["hits"][0]
+        self.assertIn("not evidence", hit["other_entity"])
+        self.assertNotIn("other_entity", self.tool(s, "read_cells", sheet="Group deposits", cells="B2:D4"))
+        self.assertNotIn("other_entity", self.tool(s, "read_cells", sheet="AR", cells="B5:L5"))
+
+    def test_a_playbook_is_one_of_the_listed_ones_and_nothing_else_on_the_machine(self):
+        s = self.session(self.book(bridges=False), include_bridges=False)
+        listed = self.tool(s, "read_playbook")
+        self.assertTrue(listed["ok"])
+        outside = self.tmp / "private-notes.md"
+        outside.write_text("OUTSIDE-THE-PLAYBOOKS", encoding="utf-8")
+        from fdd_agentic.tools import finish
+        for name in (str(outside.with_suffix("")), str(outside), os.path.relpath(outside.with_suffix(""), finish.PLAYBOOKS), "../../README", "house_style/../../../README"):
+            result = self.tool(s, "read_playbook", name=name)
+            self.refused(result, "UNKNOWN_PLAYBOOK")
+            self.assertNotIn("OUTSIDE-THE-PLAYBOOKS", json.dumps(result))
+        self.assertIn("handle", self.tool(s, "read_playbook", name="house_style")["text"])
+        self.assertTrue(self.tool(s, "read_playbook", name="account:AR")["ok"])
+
+    def test_a_cells_formula_is_read_when_asked_for_with_the_value_the_workbook_stored(self):
+        s = self.session(self.book())
+        plain = self.tool(s, "read_cells", sheet="QoE", cells="B4:D4")
+        self.assertNotIn("formulas", plain)
+        asked = self.tool(s, "read_cells", sheet="QoE", cells="B4:D7", formulas=True)
+        self.assertRegex(asked["formulas"]["D4"], r"^=Financials![A-Z]+\d+$")
+        self.assertEqual(asked["formulas"]["D7"], "=SUM(D4:D6)")
+        row = next(r for r in asked["rows"] if r["row"] == 4)
+        self.assertIsInstance(row["cells"]["D4"], float)                         # the amount is still the value the workbook stored
+        self.assertNotIn("B4", asked["formulas"])                                # a typed cell has no formula
+
+    def test_a_formula_the_workbook_stored_no_value_for_is_said_to_have_none(self):
+        from openpyxl import load_workbook
+        path = self.book()
+        book = load_workbook(path)                                               # saved again by a library that calculates nothing: the values are gone
+        book.save(path)
+        book.close()
+        s = self.session(path, include_bridges=False)
+        asked = self.tool(s, "read_cells", sheet="QoE", cells="D4:D7", formulas=True)
+        self.assertEqual(asked["formulas"]["D7"], "=SUM(D4:D6)")
+        self.assertIn("D7", asked["no_stored_value"])
+        self.assertIn("not an amount", asked["formulas_note"])
+
+    def test_a_formula_on_a_hidden_row_is_not_read_either(self):
+        from openpyxl import load_workbook
+        path = self.book(bridges=False)
+        book = load_workbook(path)
+        book["AR"]["C25"] = "=SUM(C5:C6)"
+        book["AR"].row_dimensions[25].hidden = True
+        book.save(path)
+        book.close()
+        s = self.session(path, include_bridges=False)
+        self.assertNotIn("C25", json.dumps(self.tool(s, "read_cells", sheet="AR", cells="B23:C26", formulas=True).get("formulas", {})))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -43,13 +43,14 @@ The workbook's sheets: size, title, unit marks, and whether Python reads each as
 
 *read*
 
-Read cells of a visible sheet as they are: numbers and text, with the row numbers and cell addresses. Give `cells` (A1 range) or `row` (reads `around` rows each side). Use it for a schedule, a table or a note that the account evidence does not hold.
+Read cells of a visible sheet as they are: numbers and text, with the row numbers and cell addresses. Give `cells` (A1 range) or `row` (reads `around` rows each side). Use it for a schedule, a table or a note that the account evidence does not hold. `formulas: true` also gives the formula of each cell that has one (=Financials!C39, =SUM(D4:D6)): what a figure is made of and where it comes from. A row or a column the sheet hides is not read.
 
 - `sheet` (string, required): sheet name, as book_map gives it
 - `cells` (string): A1 range, e.g. A1:H40
 - `row` (integer): 1-based row to read around
 - `around` (integer): rows each side of `row` (default 8)
 - `max_cells` (integer): cell limit, default 400
+- `formulas` (boolean): also return the cells' formulas
 
 ### `search_workbook`
 

@@ -241,9 +241,9 @@
    "blob": "36b7048c65af202973ed091e15d77f2387267ad9",
    "copied_sha256": "2a821e7cc70da68f2ccb32f1d1843920e50744881971b97331c540025a4d4c32",
    "from": "fdd_utils/agent/explore.py",
-   "sha256": "a7f188bd22f890ce57edda5d57086247041a21d331d33fc3bafa77a70e2e027d",
+   "sha256": "be0f65daa149e251e5a7c3388e279b3a40363d9fa9ba56c13ef22a3427b68c53",
    "state": "changed here",
-   "why": "a tool's refusal is errors.ToolError; a text cell is shown to 240 characters (60 cut a remark mid-sentence); a numeric cell is shown as a number whatever its digits"
+   "why": "a tool's refusal is errors.ToolError; a text cell is shown to 240 characters (60 cut a remark mid-sentence); a numeric cell is shown as a number whatever its digits; a row or a column the sheet hides is not read, found or bound by the agent (the cells are emptied where the agent reads, the addresses kept), a read and a search hit say which cells sit under a block titled for another entity, and a read can give the cells' formulas beside the values the workbook stored"
   },
   "fdd_agentic/sources/investigate.py": {
    "blob": "5395b4e0c53c7532ce1ac8032712533e208e8d75",
@@ -374,9 +374,9 @@
    "blob": "db798fb843dbabe93b821c2f1b541bdbc95501dd",
    "copied_sha256": "eef1a1f86d8abc8bd38b35a315a13b07acfa9b67b8969f97c083aee9fa7b195d",
    "from": "fdd_utils/workbook/inspector.py",
-   "sha256": "851c2d96272b8d710f82ff7ae6b4be3c744c4ed367b4d4b290f696187a653a31",
+   "sha256": "59cd4a92609b04b3f46e754aa68c62816815e244ef840a18409402ded7feffcb",
    "state": "changed here",
-   "why": "the caches of a workbook's frames and profile are keyed by the file's modification time and size as well as its path: a databook saved again at the same path was read as a mix of the old and the new"
+   "why": "the caches of a workbook's frames and profile are keyed by the file's modification time and size as well as its path: a databook saved again at the same path was read as a mix of the old and the new; each frame carries the rows and columns its sheet hides (workbook/visibility.py::mark_hidden)"
   },
   "fdd_agentic/workbook/mapping.py": {
    "blob": "23123a17af07df261cd0313b8ec7ec4628eb6055",
@@ -418,9 +418,9 @@
    "blob": "0ad39ce0d1dffc70709134c37f8e0a04d4fabec3",
    "copied_sha256": "c983408f2a67e05ae3f8507e1a2925d6bf74dc0e18c21aa53ee0b0e79201818c",
    "from": "fdd_utils/workbook/schedules.py",
-   "sha256": "ec9e7a6f5dd927cc73f2daf65d96c31ee2a789f68518816f74d1a1d23bb4866e",
+   "sha256": "634a550982e3e3a6607996ca84bcfc9aefaa311a8e3438ef76d862fe6c0b1e79",
    "state": "changed here",
-   "why": "the style and indent indexes use the same file-keyed cache as inspector.py; the total row of an account's second table is known by its label lowered, as the main schedule's rows are (matched as written, a row 'Total' was counted as a component, the block tied to no period, and an English-labelled tab had no breakdown table)"
+   "why": "the style and indent indexes use the same file-keyed cache as inspector.py; the total row of an account's second table is known by its label lowered, as the main schedule's rows are (matched as written, a row 'Total' was counted as a component, the block tied to no period, and an English-labelled tab had no breakdown table); a remark on a hidden row or in a hidden column is not a note of the account (the figures of the rows are read as before)"
   },
   "fdd_agentic/workbook/selection.py": {
    "blob": "9bcb598891613243a2bd6e0404f036e28e835205",
@@ -454,13 +454,14 @@
    "blob": "a4440f5df44212e16c1942def5d751f65f30f1b3",
    "copied_sha256": "ccb21a6f980d0970942f19bc10e45d82959283f45b15956789f5ca26a635d7b7",
    "from": "fdd_utils/workbook/visibility.py",
-   "sha256": "ccb21a6f980d0970942f19bc10e45d82959283f45b15956789f5ca26a635d7b7",
-   "state": "as copied"
+   "sha256": "b6386b3fd32b4645db9c5700e3562929c4309827925dfa09e623a5a37a291194",
+   "state": "changed here",
+   "why": "besides the hidden sheets it already listed, it reads which rows and columns each sheet hides (hidden_cells, mark_hidden, hidden_of)"
   }
  },
  "counts": {
-  "as_copied": 40,
-  "changed_here": 22,
+  "as_copied": 39,
+  "changed_here": 23,
   "copied": 62,
   "derived": 2,
   "dropped": 5,

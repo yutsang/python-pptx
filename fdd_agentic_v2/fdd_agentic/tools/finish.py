@@ -92,9 +92,13 @@ def read_playbook(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
             pass
         out["note"] = "reference sentences show the kind of paragraph the team writes for this account: its shape, not its figures or its wording"
         return out
-    path = PLAYBOOKS / f"{name}.md"
-    if not path.exists():
-        raise ToolError("UNKNOWN_PLAYBOOK", f"there is no playbook '{name}'", {"playbooks": names})
+    # 2026-12-22, the review of 054aca1: the name was joined to the folder and read, so an absolute path (or one with ..) read any Markdown
+    # file on the machine into the next request. A playbook is one of the names listed above, and nothing else.
+    if name not in names:
+        raise ToolError("UNKNOWN_PLAYBOOK", f"there is no playbook '{name[:80]}'", {"playbooks": names})
+    path = (PLAYBOOKS / f"{name}.md").resolve()
+    if path.parent != PLAYBOOKS.resolve():
+        raise ToolError("UNKNOWN_PLAYBOOK", f"there is no playbook '{name[:80]}'", {"playbooks": names})
     return {"name": name, "text": path.read_text(encoding="utf-8")}
 
 

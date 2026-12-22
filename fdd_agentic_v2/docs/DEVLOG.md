@@ -116,6 +116,30 @@ overflow flag only. Nothing of the renderer was changed: the tolerance, the shri
 costs: a report with a slot in that narrow band is now refused at `submit_report` until the agent shortens it or says it leaves it,
 and its deck is `review_required`.
 
+## The scope review of 2026-12-22
+
+An independent review of the tree of `31ce1d1` (fingerprint `0af9388b9f76`) brought a script of five cases, four of them failing, and
+no request to a provider. Each finding was confirmed here before anything was changed, and the tests below were written first: seven of
+the nine failed on that code, the other two hold what had to stay as it was.
+
+| Finding | What the code did | What it does now | Test (`tests/test_financial_safety.py::Scope`) |
+|---|---|---|---|
+| a row or a column the sheet hides | read, found by search, pinned, and a text cell in a hidden column right of the figures was handed over as a note of the account | the loader marks each frame with what its sheet hides (`workbook/visibility.py`); the one gate the agent reads a sheet through empties those cells and keeps the addresses (`sources/explore.py::shown`); a read says what it left out; a pin that takes a hidden cell in is refused `HIDDEN_CELLS`; a hidden remark is no note (`workbook/schedules.py`) | `test_a_row_the_sheet_hides_...`, `test_a_column_the_sheet_hides_...`, `test_a_formula_on_a_hidden_row_is_not_read_either` |
+| a range that runs into another entity's block | only the first row of a range was asked, so a range that began in this entity's block and ended in the sister company's was pinned and printed | one rule in the source layer (`explore.other_entity`), asked for every row of the range; a read and a search hit say which cells are another entity's | `test_a_range_that_runs_into_another_entitys_block_is_not_evidence`, `test_reading_and_searching_say_which_cells_are_another_entitys` |
+| `read_playbook` | the name was joined to the folder and read: an absolute path, or one with `..`, read any Markdown file on the machine into the next request | a name is one of the listed playbooks, and the resolved file is inside the folder (`tools/finish.py`); `account:KEY` as before | `test_a_playbook_is_one_of_the_listed_ones_and_nothing_else_on_the_machine` |
+| formulas | the agent saw stored values only | `read_cells` with `formulas: true` gives the formula of each cell that has one beside the stored value, and names the cells whose formula has no stored value; a formula is text, never an amount | `test_a_cells_formula_is_read_when_asked_for_...`, `test_a_formula_the_workbook_stored_no_value_for_is_said_to_have_none` |
+
+What was kept on purpose. Python's own reading of an account's figures is unchanged: a schedule's total and lines are the same with a row
+and a column hidden (`test_the_figures_python_read_for_an_account_are_the_same_...`), because the Financials decide those and a total
+Excel computed counts its hidden rows. Another entity's cells are labelled, not emptied, in a read and in a search: looking across tabs
+of the same entity works as before, and the agent can see that the other block exists. No rule here names an account or a wording.
+
+What it cost. The hidden rows and columns are read from the opening tags of each sheet's XML: 1.2 s on a synthetic workbook of four
+million cells that pandas reads in 15 s (parsing every cell for the two attributes took 4.5 s and was replaced). Formulas are read only
+when asked for, once per sheet per file.
+
+The reviewer's script: 5 of 5, provider sent 0. The gate: 150 tests.
+
 ## Decisions
 
 **One loop, one model, seventeen tools.** `runtime/loop.py` is the only place the model is asked, and `ai/client.py::_send` the only

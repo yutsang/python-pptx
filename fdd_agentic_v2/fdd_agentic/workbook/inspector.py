@@ -98,7 +98,12 @@ def file_stamp(path: Any) -> Optional[tuple]:
 @cached_by_file(maxsize=8)
 def load_workbook_frames(workbook_path: str) -> Dict[str, pd.DataFrame]:
     """Load all workbook sheets once for profiling/normalization reuse."""
-    return pd.read_excel(workbook_path, sheet_name=None, header=None, engine="openpyxl")
+    frames = pd.read_excel(workbook_path, sheet_name=None, header=None, engine="openpyxl")
+    # FDD Agent 2.0 (2026-12-22): which rows and columns each sheet hides goes with the frame (workbook/visibility.py says why). Nothing is
+    # removed, so a cell keeps its Excel address; the readers that show cells to the agent leave the hidden ones out.
+    from .visibility import mark_hidden
+    mark_hidden(frames, workbook_path)
+    return frames
 
 
 def _cell_text(value: Any) -> str:
