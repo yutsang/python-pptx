@@ -12,6 +12,7 @@ from __future__ import annotations
 import html
 import inspect
 import os
+import re
 import time
 import traceback
 from typing import Any, Dict, List, Optional
@@ -26,6 +27,16 @@ from . import runner
 
 STEPS = {"1": "Financials", "2": "Supporting", "3": "Comments", "5": "NAV & QoE", "6": "Review"}
 NAV_QOE_KEY = "include_nav_qoe"
+#: what the page itself last put in the entity box and in its dropdown: a value that still equals it was not chosen by a person
+ENTITY_AUTO, ENTITY_DROPDOWN_AUTO = "_entity_auto", "_entity_dropdown_auto"
+#: words of a file name that say what the file is, not whose it is (the first product's list, in its fdd_app.py)
+_FILENAME_STRIP_WORDS = {"project", "databook", "data", "book", "workbook", "fdd", "template", "final", "draft", "copy", "v1", "v2", "v3", "xlsx", "xls", "confidential"}
+
+
+def entity_from_filename(filename: str) -> str:
+    """The name a file's own name gives, as the first product read it: "Project Alder_databook_final.xlsx" -> "Alder"."""
+    stem = os.path.splitext(os.path.basename(str(filename or "")))[0]
+    return " ".join(t for t in re.sub(r"[._-]+", " ", stem).split() if t.lower() not in _FILENAME_STRIP_WORDS).strip()
 _MARK = {"blocked": "🔴", "review": "🟠"}
 _CLASS = {K.RED: "fdd-hallucination-clause", K.ORANGE: "fdd-reasoning-clause", K.BLUE: "fdd-inference-clause"}
 _PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
@@ -94,7 +105,7 @@ def _sidebar() -> None:
     state = st.session_state
     with st.sidebar:
         try:
-            choices = product.model_choices()
+            choices = product.page_model_choices()
             default = product.default_model()
         except product.ProductError as exc:
             st.error(str(exc))
@@ -127,14 +138,6 @@ def _sidebar() -> None:
                 st.success(f"✅ File loaded: {name}")
         elif not state.get("temp_path"):
             st.warning("⚠️ Please upload a databook file to begin")
-        if st.button("Use the synthetic demo databook", key="use_demo", help="A made-up databook that ships with the product, to try the page with no client file.",
-                     **_wide(st.button)):
-            from ..demo.databook import build_demo_databook
-            from .. import paths
-            path = str(paths.uploads_dir() / "demo-databook.xlsx")
-            build_demo_databook(path)
-            _new_workbook(path, "demo-databook.xlsx")
-            st.rerun()
         st.checkbox("inc NAV&QoE", value=True, key=NAV_QOE_KEY,
                     help="Also add the quality-of-earnings (QoE) and net-asset (NAV) tables of the databook as two pages at the end of the deck, when the workbook has them.")
         with st.expander("📂 Saved reports"):
@@ -158,7 +161,8 @@ def _sidebar() -> None:
 def _new_workbook(path: str, name: str) -> None:
     state = st.session_state
     state["temp_path"], state["uploaded_filename"] = path, name
-    for key in ("report", "deck", "workbook_info", "entity_name", "entity_text_input", "entity_dropdown", "selected_sheet", "language_user_set"):
+    for key in ("report", "deck", "workbook_info", "entity_name", "entity_text_input", "entity_dropdown", "selected_sheet", "language_user_set",
+                "prev_entity_dropdown", ENTITY_AUTO, ENTITY_DROPDOWN_AUTO):
         state.pop(key, None)
 
 
@@ -187,18 +191,33 @@ def _controls() -> None:
         if not have_file:
             st.info("👈 Please upload a databook file first")
         else:
+            # 2026-12-22, the owner on the first run: the entity was no longer found by itself. Three things were short of the first
+            # product's page. The name read off the file was not offered, so a workbook that names no entity left the box empty. The
+            # language was set further down the page, after this, so the half of a two-language name was never chosen. And the box was
+            # filled once and never again. Now: the workbook's names and the file's; the box holds the suggestion until a person picks or
+            # types something else (the first product's batch page does the same); with several names the first is filled in and the
+            # page says to check it.
             from .views import build_entity_selector_model
-            model = build_entity_selector_model(list(info.get("entities") or []), current_entity_name=state.get("entity_name") or "",
-                                                preferred_language=state.get("language"))
-            if "entity_text_input" not in state:
-                state["entity_text_input"] = model["text_value"]
+            if not state.get("language_user_set"):
+                state["language"] = info.get("language") or "Eng"
+            found = list(info.get("entities") or [])
+            from_file = entity_from_filename(state.get("uploaded_filename") or "")
+            stored = str(state.get("entity_text_input") or "")
+            still_auto = not stored or stored == state.get(ENTITY_AUTO, "")
+            model = build_entity_selector_model(found + ([from_file] if from_file and from_file not in found else []),
+                                                current_entity_name="" if still_auto else stored, preferred_language=state.get("language"))
+            suggested = model["text_value"] or (model["dropdown_options"][0] if model["dropdown_options"] else "")
+            if still_auto:
+                state["entity_text_input"], state[ENTITY_AUTO] = suggested, suggested
             if model["show_dropdown"]:
                 options = [""] + model["dropdown_options"]
-                if state.get("entity_dropdown") not in options:
-                    state["entity_dropdown"] = ""
+                if state.get("entity_dropdown") not in options or state.get("entity_dropdown") == state.get(ENTITY_DROPDOWN_AUTO):
+                    state["entity_dropdown"] = state[ENTITY_DROPDOWN_AUTO] = suggested if (still_auto and suggested in options) else ""
                 picked = st.selectbox("Select entity", options=options, help="Auto-detected entities from the databook", label_visibility="collapsed", key="entity_dropdown")
                 if picked and picked != state.get("prev_entity_dropdown", ""):
                     state["entity_text_input"], state["prev_entity_dropdown"] = picked, picked
+                if len(found) > 1 and still_auto:
+                    st.caption(f"{len(found)} entities were found in the workbook. Check that the one below is the one this report is about.")
             else:
                 st.caption("No entity names were detected from the workbook. Enter one manually below.")
     with pick_sheet:

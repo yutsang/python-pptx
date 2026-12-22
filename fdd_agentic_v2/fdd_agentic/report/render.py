@@ -126,7 +126,7 @@ def decide(session: Any, check: Dict[str, Any], *, demo_template: bool = False, 
     if not session.runs and written and all(p.by == "person" for s in written for p in s.paragraphs):
         decision.add("WRITTEN_BY_HAND", "info", "every paragraph was typed by a person")
     if any(r.get("scripted") for r in session.runs):
-        decision.add("OFFLINE_DEMO_MODEL", "review", "this report was written by the offline scripted analyst that ships for testing, not by a model: "
+        decision.add("OFFLINE_DEMO_MODEL", "review", "this report was written by the offline scripted analyst, not by a model: "
                                                      "it shows that the product runs, and it is not a report")
     if demo_template:
         decision.add("STAND_IN_TEMPLATE", "review", "the deck is drawn on the plain stand-in template, because templates/template.pptx (the company template) is not in "

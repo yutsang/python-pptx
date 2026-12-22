@@ -6,6 +6,8 @@ import contextlib
 import io
 import os
 import unittest
+from pathlib import Path
+from unittest import mock
 
 from tests.support import OfflineCase, call, say
 
@@ -279,6 +281,83 @@ class NoProviderOffline(OfflineCase):
         with self.assertRaises(product.ProductError):
             product.run_report(s, model="some-other-provider::x")
         self.assertEqual(s.runs, [])
+
+    def test_the_page_lists_the_offline_analyst_only_where_no_model_can_be_called(self):
+        """On a machine with a model the page offers models. The scripted analyst is what a machine with no key, or with the offline switch
+        on, still has; and nothing a person reads calls it a thing for testing."""
+        self.assertIn(product.OFFLINE_DEMO, [c["key"] for c in product.page_model_choices()])                  # no config at all
+        config = self.tmp / "config.yml"
+        config.write_text('default:\n  ai_provider: "local"\nlocal:\n  api_base: "http://127.0.0.1:9/v1"\n  api_key: "not-needed"\n  chat_model: "some-model"\n',
+                          encoding="utf-8")
+        os.environ["FDD_AGENTIC_CONFIG"] = str(config)
+        self.assertIn(product.OFFLINE_DEMO, [c["key"] for c in product.page_model_choices()])                  # the offline switch is on in a test
+        os.environ["FDD_AGENTIC_OFFLINE"] = "0"
+        try:
+            self.assertEqual([c["key"] for c in product.page_model_choices()], ["local::default"])
+        finally:
+            os.environ["FDD_AGENTIC_OFFLINE"] = "1"
+        self.assertIn(product.OFFLINE_DEMO, [c["key"] for c in product.model_choices(command_line=True)])       # by name, from the command line, as before
+        self.assertNotIn("test", product.OFFLINE_DEMO_LABEL.lower())
+
+
+class SavingASession(OfflineCase):
+    """2026-12-22, the first run on the company's machine: the run ended on `PermissionError: [WinError 5] Access is denied` renaming
+    session.json.tmp onto session.json. On Windows a file that anything else has open (the page listing the saved reports, a virus scanner
+    looking at the file just written) cannot be replaced at that moment. The save waits and tries again."""
+
+    def test_a_save_that_finds_the_file_busy_tries_again(self):
+        from fdd_agentic.report import session as RS
+        s = self.session()
+        real, calls, waits = os.replace, [], []
+        def busy_twice(src, dst):
+            calls.append(1)
+            if len(calls) <= 2:
+                raise PermissionError(13, "Access is denied")
+            return real(src, dst)
+        s.instructions = "written on the third try"
+        with mock.patch.object(RS.os, "replace", busy_twice), mock.patch.object(RS.time, "sleep", waits.append):
+            path = s.save()
+        self.assertEqual((len(calls), len(waits)), (3, 2))
+        self.assertIn("written on the third try", path.read_text(encoding="utf-8"))
+        self.assertEqual([p.name for p in Path(s.folder).iterdir() if ".tmp" in p.name], [])                    # nothing is left beside it
+
+    def test_a_file_that_stays_busy_is_said_and_the_last_good_save_is_still_there(self):
+        from fdd_agentic.report import session as RS
+        s = self.session()
+        before = (Path(s.folder) / "session.json").read_text(encoding="utf-8")
+        s.instructions = "never written"
+        def always(src, dst):
+            raise PermissionError(13, "Access is denied")
+        with mock.patch.object(RS.os, "replace", always), mock.patch.object(RS.time, "sleep", lambda seconds: None):
+            with self.assertRaises(PermissionError):
+                s.save()
+        self.assertEqual((Path(s.folder) / "session.json").read_text(encoding="utf-8"), before)
+        self.assertEqual([p.name for p in Path(s.folder).iterdir() if ".tmp" in p.name], [])
+
+    def test_two_threads_saving_while_a_third_lists_the_sessions(self):
+        """The run saves after every turn while the page lists the saved reports and may save a remark."""
+        import threading
+        s = self.session()
+        errors = []
+        def save():
+            for _ in range(40):
+                try:
+                    s.save()
+                except Exception as exc:                                     # noqa: BLE001
+                    errors.append(f"{type(exc).__name__}: {exc}")
+        def read():
+            for _ in range(40):
+                try:
+                    product.list_sessions(5)
+                except Exception as exc:                                     # noqa: BLE001
+                    errors.append(f"{type(exc).__name__}: {exc}")
+        threads = [threading.Thread(target=save), threading.Thread(target=save), threading.Thread(target=read)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(errors, [])
+        self.assertEqual(product.open_report(s.id, read_only=True).id, s.id)
 
 
 if __name__ == "__main__":

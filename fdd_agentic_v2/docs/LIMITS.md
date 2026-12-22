@@ -171,7 +171,7 @@ from (`tests.test_financial_safety.NamedByTheDatabook`). It never reads the word
   paragraph full of English line names is taken for English: it gets the English caps beside a table, and a closing "明细如下：" is
   not taken out when no table is drawn, so the phrase can point at nothing. Seen on the synthetic databook in Chinese; no slot was
   mis-measured by it in the decks looked at. Left alone.
-- **The offline demo analyst is a stand-in.** It writes the plainest paragraph the evidence supports and looks nowhere. Its deck is
+- **The offline analyst is a stand-in.** It writes the plainest paragraph the evidence supports and looks nowhere. Its deck is
   marked `OFFLINE_DEMO_MODEL` and is never `ready`.
 
 ## Private data

@@ -53,6 +53,11 @@ class PageCase(OfflineCase):
         self.assertEqual(self.run_agent(session, DemoAnalyst())["status"], "submitted")
         return session
 
+    def uploaded(self, at, path: str, name: str = ""):
+        """`path` put in place as an upload puts it (the harness of an older Streamlit cannot upload a file)."""
+        at.session_state["temp_path"], at.session_state["uploaded_filename"] = str(path), name or os.path.basename(str(path))
+        return self.draw(at)
+
     def open_saved(self, at, session):
         at.selectbox(key="saved_pick").select(session.id)
         return self.press(self.draw(at), "saved_open")
@@ -98,7 +103,8 @@ class Page(PageCase):
 
     def test_the_demo_databook_without_the_nav_and_qoe_pages(self):
         at = self.page()
-        self.press(at, "use_demo")
+        self.assertEqual([b.key for b in at.button if "demo" in str(b.key) or "demo" in str(b.label).lower()], [])   # the page offers no made-up databook
+        self.uploaded(at, self.book())
         next(c for c in at.checkbox if c.label == "inc NAV&QoE").uncheck()
         self.draw(at)
         self.press(at, "process_data_main")
@@ -183,6 +189,35 @@ class Page(PageCase):
         self.assertEqual(opened.outcome["status"], "submitted")
         self.assertEqual([r["status"] for r in opened.runs], ["budget", "submitted"])
         self.assertNotIn("did not hand the report over", self.said(at, "warning"))
+
+    def entity_box(self, at) -> str:
+        return str(next(t for t in at.text_input if t.key == "entity_text_input").value or "")
+
+    def test_the_entity_is_filled_in_from_the_workbook_or_from_the_files_name(self):
+        """2026-12-22, the owner on the first run: the entity name was no longer found by itself. With one entity in the workbook the box was
+        filled; with none, or with several, it was left empty, and the name the first product read off the file was not offered."""
+        from fdd_agentic.demo.databook import ENTITY, OTHER_ENTITY
+        at = self.uploaded(self.page(), self.book())                                            # one entity in the workbook
+        self.assertEqual(self.entity_box(at), ENTITY)
+        two = self.book("two.xlsx", edits={("AP", "B2"): f"Accounts payable - {OTHER_ENTITY}"})  # one tab titled for a second entity
+        at = self.uploaded(self.page(), two, "Project Alder_databook_final.xlsx")
+        options = list(next(s for s in at.selectbox if s.key == "entity_dropdown").options)
+        self.assertTrue({ENTITY, OTHER_ENTITY, "Alder"} <= set(options), options)               # the file's own name is offered beside the workbook's
+        self.assertEqual(self.entity_box(at), options[1])                                       # several: the first is filled in, and the page says to check it
+        self.assertIn("entities were found", " ".join(str(c.value) for c in at.caption))
+        from openpyxl import Workbook
+        plain = self.tmp / "plain.xlsx"
+        book = Workbook()
+        book.active.title = "Financials"
+        book.active["A1"], book.active["B1"] = "Cash", 100
+        book.save(plain)
+        at = self.uploaded(self.page(), str(plain), "Project Birch-databook_confidential.xlsx")
+        self.assertEqual(self.entity_box(at), "Birch")                                          # nothing in the workbook: the name read off the file
+        next(t for t in at.text_input if t.key == "entity_text_input").set_value("Typed by hand")
+        self.draw(at)
+        self.assertEqual(at.session_state["entity_name"], "Typed by hand")                      # what a person types stays
+        self.draw(at)
+        self.assertEqual(self.entity_box(at), "Typed by hand")
 
     def test_what_is_not_a_databook_is_refused_on_the_page(self):
         at = self.page()

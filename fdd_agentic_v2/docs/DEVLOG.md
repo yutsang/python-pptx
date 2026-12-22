@@ -174,6 +174,21 @@ now writes to `data/logs/page_errors.jsonl`: the page showed them once and kept 
 `data/output/review-SESSION.txt`. Tests: `ReadingARunBack.test_review_with_no_session_named_...`, `..._what_stopped_a_run_or_the_page_is_in_the_review`,
 and the page test of an unreadable workbook.
 
+## The first run on the company's machine, 2026-12-22
+
+Windows, Python 3.13.16, pandas 3.0.5, Streamlit 1.68.0, the code of `6b75a57`; `check` passed, the models of the gateway were ready,
+the company template was found. A real databook was uploaded and a run started on a real model from the page. It did not finish.
+
+| What the owner saw | What it was | What was done | Test |
+|---|---|---|---|
+| "The run stopped: PermissionError: [WinError 5] Access is denied: ...session.json.tmp -> ...session.json", every section empty, the deck a blocked draft | the save of the session renames a temporary file onto `session.json`; on Windows that fails while anything has the file open, and two saves at once shared the one temporary name. The page reads every saved session once a second while a run goes on | one save at a time, a temporary name per save, and a rename that finds the file busy tries again for about six seconds (`report/session.py`) | `tests/test_runtime.py::SavingASession` (three tests; the two-thread one failed here too, as FileNotFoundError) |
+| the entity name was not found by itself | the box was filled only when the workbook named exactly one entity; the name read off the file was not offered; the language was known too late to choose the half of a two-language name; the box was filled once and never again | the workbook's names and the file's; the suggestion holds until a person picks or types; with several names the first is filled in and the page says to check it (`ui/page.py`) | `Page.test_the_entity_is_filled_in_from_the_workbook_or_from_the_files_name` |
+| a button "Use the synthetic demo databook" and a model "Offline demo analyst (no model, for testing)" on a page meant for reports | both were there for trying the page | the button is gone (the workbook is still written by `demo-databook`); the scripted analyst is listed only where no model can be called, and is named "Offline analyst (no model)" (`product.page_model_choices`) | `NoProviderOffline.test_the_page_lists_the_offline_analyst_only_...`, `Page.test_the_demo_databook_without_...` |
+
+Not known: which of the two causes of the failed rename it was on that machine (the fix covers both, and neither can be made to
+happen on macOS as Windows does it; the tests put the refusal in by hand). Whether the entity box now does what the owner expects on
+that workbook: what its sheets name was not seen here.
+
 ## Decisions
 
 **One loop, one model, seventeen tools.** `runtime/loop.py` is the only place the model is asked, and `ai/client.py::_send` the only

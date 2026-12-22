@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -243,12 +244,44 @@ class ReportSession:
         }
 
     def save(self) -> Path:
+        """Written beside the file and renamed onto it, so a reader never sees half a session.
+
+        2026-12-22, the first run on the company's machine (Windows) ended on `PermissionError: [WinError 5] Access is denied:
+        ...session.json.tmp -> ...session.json`, and the report was lost to that run. Two things can do it there and neither is an error
+        of the report: the file being replaced is open somewhere at that moment (the page reads every saved session to list them, once a
+        second while a run goes on; a virus scanner opens a file just written), and two saves of one session at once sharing the one
+        temporary name (reproduced here by tests/test_runtime.py::SavingASession, where macOS says FileNotFoundError for the same race).
+        So: one save at a time in a process, a temporary name of its own for each, and a rename that finds the file busy waits and tries
+        again, for about six seconds in all. Which of the two it was on that machine is not known."""
         self.folder.mkdir(parents=True, exist_ok=True)
         path = self.folder / "session.json"
-        temp = self.folder / "session.json.tmp"
-        temp.write_text(json.dumps(self.to_dict(), ensure_ascii=False, default=str, indent=1), encoding="utf-8")
-        os.replace(temp, path)
+        with _SAVING:
+            text = json.dumps(self.to_dict(), ensure_ascii=False, default=str, indent=1)
+            temp = self.folder / f"session.json.{os.getpid()}.{threading.get_ident()}.tmp"
+            try:
+                temp.write_text(text, encoding="utf-8")
+                _replace(temp, path)
+            finally:
+                try:
+                    temp.unlink()
+                except OSError:                                              # renamed away (the usual case), or still held: nothing to tidy
+                    pass
         return path
+
+
+_SAVING = threading.RLock()
+#: how long a rename that finds the file busy waits before each further try (seconds)
+_BUSY_WAITS = (0.05, 0.1, 0.2, 0.4, 0.8, 1.0, 1.0, 1.0, 1.5)
+
+
+def _replace(temp: Path, path: Path) -> None:
+    for wait in _BUSY_WAITS:
+        try:
+            os.replace(temp, path)
+            return
+        except PermissionError:
+            time.sleep(wait)
+    os.replace(temp, path)                                                   # the last try: what it raises is what the run is told
 
 
 def list_sessions(limit: int = 30) -> List[Dict[str, Any]]:

@@ -26,7 +26,7 @@ OFFLINE_DEMO = "offline-demo"
 #: 2,000 tokens of reply) were set for one paragraph per request; a turn of this agent may hold several tool calls with a section each, and
 #: a report's figures should not move with the dice. Neither value has been tried on a real gateway yet (docs/LIMITS.md).
 MODEL_SETTINGS = {"temperature": 0.1, "max_tokens": 8000}
-OFFLINE_DEMO_LABEL = "Offline demo analyst (no model, for testing)"
+OFFLINE_DEMO_LABEL = "Offline analyst (no model)"
 
 
 class ProductError(Exception):
@@ -64,6 +64,17 @@ def model_choices(config: Optional[Dict[str, Any]] = None, *, command_line: bool
                 choices.append({"key": f"{provider}::{name or 'default'}", "model_type": provider, "model_name": name or None,
                                 "label": f"{name or provider} ({provider}, by name from the command line)", "ready": True, "listed": False})
     choices.append({"key": OFFLINE_DEMO, "model_type": OFFLINE_DEMO, "model_name": None, "label": OFFLINE_DEMO_LABEL, "ready": True, "listed": True})
+    return choices
+
+
+def page_model_choices(config: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+    """What the page's model list holds. The scripted analyst is offered only where no model can be called (no provider is configured, or the
+    offline switch is on): on a machine with a model it is not a choice a person writing a report needs (the owner, 2026-12-22). From the
+    command line it is still reached by name (`demo`, `--model offline-demo`)."""
+    from . import offline
+    choices = model_choices(config)
+    if not offline.offline() and any(c["ready"] for c in choices if c["key"] != OFFLINE_DEMO):
+        choices = [c for c in choices if c["key"] != OFFLINE_DEMO]
     return choices
 
 
@@ -368,5 +379,6 @@ def page_errors(session_id: str = "", last: int = 5) -> List[Dict[str, Any]]:
 
 
 __all__ = ["OFFLINE_DEMO", "ProductError", "accept_mark", "add_remark", "cancel", "clear_remarks", "default_model", "export_report", "keep_upload",
-           "list_sessions", "load_config", "make_provider", "model_choices", "note_error", "open_report", "open_workbook", "page_errors", "remove_session", "run_report", "scope_of",
+           "list_sessions", "load_config", "make_provider", "model_choices", "note_error", "open_report", "open_workbook", "page_errors", "page_model_choices", "remove_session",
+           "run_report", "scope_of",
            "start_report", "summary", "trajectory", "type_paragraph"]

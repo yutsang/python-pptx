@@ -428,7 +428,10 @@ def draw(at):
 exceptions = []
 at = draw(AppTest.from_file(APP, default_timeout=600))
 exceptions += [str(e.value)[:400] for e in at.exception]
-at.button(key="use_demo").click()
+from fdd_agentic import paths
+from fdd_agentic.demo.databook import build_demo_databook
+at.session_state["temp_path"] = build_demo_databook(str(paths.uploads_dir() / "demo-databook.xlsx"))   # in place as an upload puts it
+at.session_state["uploaded_filename"] = "demo-databook.xlsx"
 draw(at)
 at.button(key="process_data_main").click()
 draw(at)
