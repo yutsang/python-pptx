@@ -631,6 +631,22 @@ class Evidence:
         self.show(record)
         return record
 
+    def row_reads(self, pin: Dict[str, Any]) -> str:
+        """What the workbook itself writes beside a pinned figure, for the person who checks what it is: the first label of its row, or the
+        labels of the rows a total sums. Said as it reads now; nothing is concluded from it."""
+        from ..sources import explore
+        region = pin.get("region")
+        if not region or pin.get("measure") == "text":
+            return ""
+        labels = (explore.visible(self.source).get(str(pin.get("sheet"))) or {}).get("row_labels") or {}
+        found = [str(labels.get(str(r)) or "").strip() for r in range(int(region[0]), int(region[1]) + 1)]
+        found = list(dict.fromkeys(x for x in found if x))
+        if not found:
+            return "its row carries no label"
+        if int(region[0]) == int(region[1]):
+            return f"the first label of its row reads '{found[0][:80]}'"
+        return "it sums the rows labelled " + ", ".join(f"'{x[:40]}'" for x in found[:8]) + (" ..." if len(found) > 8 else "")
+
     def _inside_tied(self, sheet: str, r0: int, r1: int, c0: int, c1: int) -> Optional[Dict[str, Any]]:
         """A pin whose total ties to a known figure and whose range holds these cells: they share its unit and its period."""
         for p in self.pins.values():
