@@ -8,8 +8,10 @@ text in the shape it takes, the marks as coloured clauses, the summary bands, th
 deck it would get. `export` writes the deck, its delivery sidecar and its lineage sidecar (which paragraph rests on which cells)."""
 from __future__ import annotations
 
+import difflib
 import json
 import os
+import re
 import tempfile
 import time
 from pathlib import Path
@@ -384,6 +386,24 @@ def _measure(session: Any, deck_path: str, drawn: Dict[str, Any]) -> Dict[str, A
     for key in missing:
         problems.append({"code": "LAYOUT_TEXT_NOT_FOUND", "severity": "review", "section": key,
                          "message": f"the commentary of {key} was not found on any slide: the statement's pages may be full before it"})
+    # 2026-12-22 (acceptance D). The slides are read back against the text Python checked. Until then only an account wholly absent was noticed:
+    # the renderer keeps a capped text above and below a breakdown table it draws (an English commentary of 1,565 characters came out as 945,
+    # the rest on no slide and in no finding), and takes a "set out below" out of an account whose table it does not draw. The renderer is left
+    # as it is; what it left out is said, to the agent in the preview and to the person in the delivery.
+    held = _held_on_slides(result, headings, groups)
+    for key, section in session.report.sections.items():
+        if section.kind != ACCOUNT or key in missing or key not in held:
+            continue
+        checked = section.text()
+        gone, first = _left_out(checked, held[key])
+        if not gone:
+            continue
+        beside = (" Its breakdown table is drawn, and beside a table the renderer prints a short text above it and a capped one below: shorten the "
+                  "commentary, or hide the table (write_section, table: hide)" if tables.get(key) == "drawn"
+                  else " Reword or shorten the commentary and preview again")
+        problems.append({"code": "LAYOUT_TEXT_NOT_AS_CHECKED", "severity": "review", "section": key, "characters_left_out": gone,
+                         "message": f"{gone} of the {sum(ch.isalnum() for ch in checked)} letters and digits Python checked for {key} are on no slide, "
+                                    f"from \"{first[:110]}\"." + beside})
     for mark in drawn.get("marks_not_shown") or []:
         problems.append({"code": "MARK_NOT_SHOWN", "severity": "review", "section": mark["section"],
                          "message": f"a sentence marked {mark['code']} is on no slide as it was written, so the deck does not colour it: \"{mark['clause'][:120]}\". "
@@ -434,6 +454,66 @@ def _accounts_in(text: str, headings: Dict[str, str], firsts: Dict[str, str], gr
         if head and key not in named and head in text:
             found.append((key, sum(len(line) for line in text.split("\n") if head in line), False))
     return found
+
+
+_LINE_MARK = re.compile(r"^[-\u2013\u2014\u27a2\u2023\u2022]\s+")            # the renderer's own mark before a line it sets under a table
+
+
+def _held_on_slides(result: Dict[str, Any], headings: Dict[str, str], groups: Any = ()) -> Dict[str, str]:
+    """{account: the commentary the slides hold for it}, in reading order: the body of the line its heading starts (a continuation carries
+    the heading again, with the deck's mark) and the lines under it, up to the next heading. The left column is read before the right."""
+    from ..pptx.lineage import CONT_MARKS, parse_label
+    held: Dict[str, List[str]] = {}
+    longest_first = sorted(headings, key=len, reverse=True)
+    for slide in result.get("slide_reports") or []:
+        for shape in sorted(slide.get("shapes") or [], key=lambda sh: str(sh.get("slot") or "") == "R"):
+            current = None                                                   # a slot starts with nobody's text: the QoE and NAV boxes have no heading
+            for line in str(shape.get("text") or "").split("\n"):
+                text = line.strip()
+                label, body, _continued = parse_label(line, headings.keys())
+                # the text under a table that runs on to the next slot is headed by the account's name and the continuation mark alone
+                # ("营业成本（续）", "Operating cost (cont'd)"), with no bullet and nothing after it
+                alone = next((name for name in longest_first if text.startswith(name) and text[len(name):].strip() in CONT_MARKS), None)
+                if label in headings:
+                    current = headings[label]
+                    held.setdefault(current, []).append(body)
+                elif alone:
+                    current = headings[alone]
+                    held.setdefault(current, [])
+                elif current and text and text not in groups:
+                    held[current].append(_LINE_MARK.sub("", text))
+    return {key: "\n".join(lines) for key, lines in held.items()}
+
+
+def _left_out(checked: str, held: str) -> Tuple[int, str]:
+    """(how many letters and digits of `checked` are not in `held`, the first run of them as written). White space and punctuation are not
+    counted: the renderer moves the first where it cuts a paragraph and may drop a full stop that would stand alone on a line. Text the slides
+    hold and the report does not is not looked for here."""
+    a = [(ch, i) for i, ch in enumerate(checked) if not ch.isspace()]
+    sa, sb = "".join(ch for ch, _i in a), "".join(ch for ch in held if not ch.isspace())
+    if sa == sb:
+        return 0, ""
+    head = 0
+    while head < min(len(sa), len(sb)) and sa[head] == sb[head]:
+        head += 1
+    tail = 0
+    while tail < min(len(sa), len(sb)) - head and sa[len(sa) - 1 - tail] == sb[len(sb) - 1 - tail]:
+        tail += 1
+    mid_a, mid_b = sa[head:len(sa) - tail], sb[head:len(sb) - tail]
+    if len(mid_a) <= 6000 and len(mid_b) <= 6000:
+        spans = [(head + i1, head + i2) for tag, i1, i2, _j1, _j2 in difflib.SequenceMatcher(None, mid_a, mid_b, autojunk=False).get_opcodes() if tag != "equal"]
+    else:                                                                    # too long to line up: everything between the common ends
+        spans = [(head, len(sa) - tail)]
+    spans = [(i, j) for i, j in spans if any(ch.isalnum() for ch in sa[i:j])]
+    if not spans:
+        return 0, ""
+    start, end = a[spans[0][0]][1], a[spans[0][1] - 1][1] + 1
+    for _step in range(24):                                                  # the run is quoted from where its word or its amount begins
+        before = checked[start - 1] if start else " "
+        if not (before.isascii() and (before.isalnum() or before in ".,")):
+            break
+        start -= 1
+    return sum(sum(ch.isalnum() for ch in sa[i:j]) for i, j in spans), checked[start:end].strip(" .,")
 
 
 def preview(session: Any, template_path: Optional[str] = None) -> Dict[str, Any]:
