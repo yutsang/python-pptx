@@ -2664,6 +2664,16 @@ class _PackingMixin:
                     item, table, max_slides=max_slides, start_slide=start_slide,
                     is_chinese_databook=is_chinese_databook,
                 )
+                # FDD Agent 2.0, acceptance D (2026-12-22): the verdict is kept for the caller (exporters hands it over in the delivery's
+                # extras). It went to the log only: the deck-wide decision (_subtable_ok) still said "drawn" of a table refused here, and the
+                # agent's preview told it the table was on the page. Kept on the generator, not on `item`: the accounts this method is given
+                # are copies of the caller's (a shallow copy, and a localised one in a Chinese report).
+                _refused = self.__dict__.setdefault("_tables_refused", {})
+                _refused_name = str(item.get("account_name") or item.get("mapping_key") or "")
+                if _too_tall:
+                    _refused[_refused_name] = _why
+                else:
+                    _refused.pop(_refused_name, None)
                 if _too_tall:
                     logger.info("Subtable not drawn for %s: %s",
                                 item.get("mapping_key") or item.get("account_name"), _why)

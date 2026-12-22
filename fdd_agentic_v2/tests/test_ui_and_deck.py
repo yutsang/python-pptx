@@ -499,6 +499,9 @@ class BreakdownTables(OfflineCase):
             self.assertEqual({key: names["table_rows"] for key, names in deck_names(s).items() if names["table_rows"]}, {"OP": 4, "Cost": 4}, label)
         told = {row["account"]: row.get("breakdown_table", "") for row in self.tool(s, "list_accounts")["accounts"]}
         self.assertEqual(sorted(key for key, said in told.items() if said), ["Cost", "OP"])
+        # what the agent is told is what the page does: left alone, the renderer's own ranking draws one of the two (the test below)
+        self.assertTrue(told["OP"].startswith("4 rows. Left alone, the renderer decides"), told["OP"])
+        self.assertIn("table: show asks for it, hide leaves it out", told["OP"])
 
     def test_a_table_is_drawn_by_the_renderers_ranking_hidden_by_the_agent_and_drawn_when_asked_for(self):
         s = self.report()
@@ -555,6 +558,52 @@ class BreakdownTables(OfflineCase):
         self.assertEqual([(p["section"], p["characters_left_out"]) for p in said], [("OP", 25)])
         self.assertIn('"The breakdown is set out below"', said[0]["message"])
         self.assertNotIn("setoutbelow", held["OP"])
+
+
+    def test_a_table_that_fits_no_slot_with_its_commentary_is_said_not_drawn(self):
+        """The packer refuses a table whose account, with the commentary it has, fits no slot: the commentary is then printed whole and the
+        table is left out. That went to the log only. The deck-wide decision had kept the table, so the preview said "drawn" of a table
+        that was on no slide, and an agent that had asked for it was not told."""
+        s = self.report()
+        self.cost_of(s, 9)
+        preview, out, drawn, held = self.page(s)
+        self.assertEqual(drawn, [])                                                               # the deck: no breakdown table
+        self.assertTrue(preview["tables"]["Cost"].startswith("not drawn: with the commentary it has, the account and its table fit no slot"), preview["tables"])
+        self.assertEqual(held["Cost"], self.squash(s.report.sections["Cost"].text()))             # and every word of the commentary
+        self.assertEqual([p["code"] for p in preview["problems"] if p["code"].startswith("LAYOUT_")], [])   # left to the renderer, it is the renderer's choice
+        self.cost_of(s, 9, table="show")                                                          # asked for, it is a problem in the agent's hands
+        preview, out, drawn, held = self.page(s)
+        said = [p for p in preview["problems"] if p["code"].startswith("LAYOUT_")]
+        self.assertEqual(([(p["code"], p["section"]) for p in said], drawn), ([("LAYOUT_TABLE_NOT_DRAWN", "Cost")], []))
+        self.assertIn("largest slot allows", said[0]["message"])
+        self.assertIn("LAYOUT_TABLE_NOT_DRAWN", self.codes(out["delivery"]["findings"], "review"))
+        self.cost_of(s, 2, table="show")                                                          # shortened as the message says: the table is back
+        preview, out, drawn, held = self.page(s)
+        self.assertEqual((preview["tables"]["Cost"], len(drawn), [p["code"] for p in preview["problems"] if p["code"].startswith("LAYOUT_")]), ("drawn", 1, []))
+
+    def test_in_a_chinese_report_the_text_under_a_table_runs_on_under_the_name_alone_and_is_read_as_the_accounts(self):
+        """Two things only a Chinese report showed. The text under a table that runs on to the next slot is headed by the account's name and
+        the continuation mark alone (营业成本（续）), with no bullet: read as nobody's, it made a whole commentary look cut. And the accounts
+        the packer works on are localised copies there, so what it decides has to come back by another way than the account itself."""
+        s = self.report("Chn")
+        self.cost_of(s, 9)
+        preview, out, drawn, held = self.page(s)
+        lines = [line.strip() for slide in deck_text(out["deck"]) for line in slide]
+        self.assertIn(f"{deck_names(s)['Cost']['heading']}（续）", lines)                           # the case is in this deck
+        self.assertEqual((preview["tables"]["Cost"], len(drawn)), ("drawn", 1))
+        self.assertEqual(held["Cost"], self.squash(s.report.sections["Cost"].text()))
+        self.assertEqual([p["code"] for p in preview["problems"] if p["code"].startswith("LAYOUT_")], [])
+        self.cost_of(s, 11)                                                                       # past what the renderer keeps beside a table
+        preview, out, drawn, held = self.page(s)
+        checked = self.squash(s.report.sections["Cost"].text())
+        self.assertEqual(len(drawn), 1)
+        self.assertLess(len(held["Cost"]), len(checked))
+        said = [p for p in preview["problems"] if p["code"].startswith("LAYOUT_")]
+        self.assertEqual([(p["code"], p["section"]) for p in said], [("LAYOUT_TEXT_NOT_AS_CHECKED", "Cost")])
+        self.assertLessEqual(said[0]["characters_left_out"], len(checked) - len(held["Cost"]))    # letters and digits of what is missing, no more
+        self.cost_of(s, 12)                                                                       # and past what any slot holds with the table
+        preview, out, drawn, held = self.page(s)
+        self.assertEqual((drawn, preview["tables"]["Cost"][:10], held["Cost"]), ([], "not drawn:", self.squash(s.report.sections["Cost"].text())))
 
 
 def product_template(session) -> str:

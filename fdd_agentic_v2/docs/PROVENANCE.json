@@ -138,9 +138,9 @@
    "blob": "15fa2e5b8773f84c4d2d7aff459acfb02e8ef264",
    "copied_sha256": "bf7fe471f5ae4244a343f703845c5efe798afc1585f8d2a3faa490e120d023c6",
    "from": "fdd_utils/pptx/exporters.py",
-   "sha256": "625d2eb26fdf9a1fcf1a078c2a9ca548100dc4da50e13fb9f10315c47b80842b",
+   "sha256": "2c28bd4d93db77e881a17ccdcb4fdd6a4cb8e8183293bbcb2c3a410d0e1c92a0",
    "state": "changed here",
-   "why": "a statement with no paragraph written gives up its spare template pages, so the trial deck of a half-written report is not padded with empty pages"
+   "why": "a statement with no paragraph written gives up its spare template pages, so the trial deck of a half-written report is not padded with empty pages; the breakdown tables the packer refused for want of room are handed to the caller in the delivery's extras (tables_refused), where they were in the log only"
   },
   "fdd_agentic/pptx/gen_measurement.py": {
    "blob": "65aae06ae461e38f5f5a9f95a828d03d07bd8d2e",
@@ -153,9 +153,9 @@
    "blob": "2e7affa8bc239b0c6e6c3ebf1a5844287a75e5bd",
    "copied_sha256": "9d88dd2ca18ec9155c3986d5e33b2599fc371ce841a0360e39473ee51f959e74",
    "from": "fdd_utils/pptx/gen_packing.py",
-   "sha256": "3c9e0a4459c5e5558deb07144b6e3d0399c80664ce8683825985d91a2020a29e",
+   "sha256": "e58e37e4e06027d80e497706224384b0488be411ecb5ae94c784932c65b69df6",
    "state": "changed here",
-   "why": "the packing report is written to data/logs, not to whichever folder the product was started from; a paragraph pulled back across a cut between two slots gets back the white space the cut took (_cut_between: the bare join printed '...2023.The balance...' in English decks, text that was not the paragraph Python checked), and that pass says nothing moved when only that space was taken"
+   "why": "the packing report is written to data/logs, not to whichever folder the product was started from; a paragraph pulled back across a cut between two slots gets back the white space the cut took (_cut_between: the bare join printed '...2023.The balance...' in English decks, text that was not the paragraph Python checked), and that pass says nothing moved when only that space was taken; the verdict of the check that an account and its breakdown table fit no slot is kept on the generator (_tables_refused), because it went to the log only and the preview told the agent the table was drawn"
   },
   "fdd_agentic/pptx/gen_splitting.py": {
    "blob": "4cc5a25af0017489c15e0a6ec3b432aa9711c5ed",
