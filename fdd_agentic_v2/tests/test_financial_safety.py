@@ -121,6 +121,78 @@ class HardNumbers(Case):
         self.assertEqual(self.s.report.sections["Cash"].paragraphs, [])
 
 
+class BesideItsFigure(Case):
+    """Every printed piece of a sentence can be true and the sentence false: the latest balance under the date of the first one, two balances
+    under each other's dates, last year's change between this year's balances. Python does not read the words between the pieces, so it holds
+    what it can place: a date, a typed amount and a change belong to the figures of their own sentence, and where a sentence prints figures
+    of more than one date, each date stands next to its own figure. (The sentences of the three review rounds, written the way this product
+    writes them.)"""
+
+    def setUp(self) -> None:
+        super().setUp()
+        receivables = self.evidence("AR")
+        self.first, self.then, self.now = (row["ref"] for row in receivables["totals"])               # 31 Dec 2022, 31 Dec 2023, 30 Sep 2024
+        self.rise_before, self.rise = (row["ref"] for row in receivables["derived"])                 # 2022 to 2023 (+510), 2023 to Sep 2024 (+90)
+
+    def test_a_date_a_handle_prints_is_held_like_a_date_that_is_typed(self):
+        self.refused(self.write("AR", "The balance stood at {{%s}} as at {{%s|period}}." % (self.now, self.first)), "PERIOD_MISMATCH", inside=True)
+        self.assertIn("CNY3.46 million as at 30 September 2024", self.printed(self.write("AR", "The balance stood at {{%s}} as at {{%s|period}}." % (self.now, self.now))))
+
+    def test_a_year_written_bare_or_the_short_way_is_a_date(self):
+        self.refused(self.write("AR", "2023 receivables were {{%s}}." % self.now), "PERIOD_MISMATCH", inside=True)
+        self.assertIn("2023 receivables were CNY3.37 million", self.printed(self.write("AR", "2023 receivables were {{%s}}." % self.then)))
+        cost = self.evidence("Cost")
+        year, part = cost["totals"][1]["ref"], cost["totals"][2]["ref"]                                # FY2023, and the nine months to September 2024
+        for written in ("FY23", "FY2023"):
+            self.refused(self.write("Cost", "%s operating costs were {{%s}}." % (written, part)), "PERIOD_MISMATCH", inside=True)
+            self.printed(self.write("Cost", "%s operating costs were {{%s}}." % (written, year)))
+        chinese = self.session(self.path, language="Chi")
+        self.assertTrue(self.tool(chinese, "get_account_evidence", account="Cost")["ok"])
+        wrong = self.tool(chinese, "write_section", section="Cost", paragraphs=[{"text": "2023财年营业成本为{{%s}}。" % part}])
+        self.refused(wrong, "PERIOD_MISMATCH", inside=True)
+        self.assertTrue(self.tool(chinese, "write_section", section="Cost", paragraphs=[{"text": "2023财年营业成本为{{%s}}。" % year}])["ok"])
+
+    def test_two_figures_of_two_dates_each_carry_their_own_date(self):
+        typed = "The balance stood at {{%s}} as at 30 September 2024, against {{%s}} as at 31 December 2023."
+        handled = "The balance stood at {{%s}} as at {{%s|period}}, against {{%s}} as at {{%s|period}}."
+        self.refused(self.write("AR", typed % (self.then, self.now)), "DATE_NOT_BESIDE_ITS_FIGURE", inside=True)            # each amount under the other's date
+        self.refused(self.write("AR", handled % (self.then, self.now, self.now, self.then)), "DATE_NOT_BESIDE_ITS_FIGURE", inside=True)
+        self.assertIn("CNY3.46 million as at 30 September 2024, against CNY3.37 million as at 31 December 2023", self.printed(self.write("AR", typed % (self.now, self.then))))
+        self.printed(self.write("AR", handled % (self.now, self.now, self.then, self.then)))
+        # one date for two figures of different dates: Python cannot tell this sentence from the same one with the two amounts exchanged, so it
+        # asks for the second date, and says so
+        one_date = self.write("AR", "The balance stood at {{%s}} as at {{%s|period}}, against {{%s}} a year earlier." % (self.now, self.now, self.then))
+        self.refused(one_date, "DATE_NOT_BESIDE_ITS_FIGURE", inside=True)
+        self.assertIn("write each figure with its own date next to it", json.dumps(one_date))
+        self.printed(self.write("AR", "The balance stood at {{%s}}, against {{%s}} a year earlier." % (self.now, self.then)))   # no date at all is no claim about one
+
+    def test_dates_listed_together_are_read_in_the_order_of_the_figures(self):
+        listed = "As at {{%s|period}} and {{%s|period}}, the balance stood at {{%s}} and {{%s}} respectively."
+        self.assertIn("As at 31 December 2023 and 30 September 2024, the balance stood at CNY3.37 million and CNY3.46 million",
+                      self.printed(self.write("AR", listed % (self.then, self.now, self.then, self.now))))
+        self.refused(self.write("AR", listed % (self.then, self.now, self.now, self.then)), "DATE_NOT_BESIDE_ITS_FIGURE", inside=True)
+        chinese = self.session(self.path, language="Chi")
+        self.assertTrue(self.tool(chinese, "get_account_evidence", account="AR")["ok"])
+        right = self.tool(chinese, "write_section", section="AR", paragraphs=[{"text": "2023年末及2024年9月30日余额分别为{{%s}}和{{%s}}。" % (self.then, self.now)}])
+        self.assertTrue(right["ok"], right)
+        wrong = self.tool(chinese, "write_section", section="AR", paragraphs=[{"text": "2023年末及2024年9月30日余额分别为{{%s}}和{{%s}}。" % (self.now, self.then)}])
+        self.refused(wrong, "DATE_NOT_BESIDE_ITS_FIGURE", inside=True)
+
+    def test_a_typed_amount_restates_a_figure_of_its_own_sentence(self):
+        start = "The balance stood at {{%s}} as at {{%s|period}}." % (self.now, self.now)
+        moved = self.write("AR", start + " It was CNY3.46 million as at 31 December 2022.")            # the latest amount, typed under the date of the first
+        self.refused(moved, "UNTRACED_FIGURE", inside=True)
+        self.assertIn("cited elsewhere in the paragraph", json.dumps(moved))
+        self.printed(self.write("AR", start + " It was {{%s}} as at {{%s|period}}." % (self.first, self.first)))
+        self.assertIn("CNY3.46 million (CNY3.46 million)", self.printed(self.write("AR", "The balance stood at {{%s}} (CNY3.46 million) as at {{%s|period}}." % (self.now, self.now))))
+
+    def test_a_change_stands_between_the_figures_it_runs_between(self):
+        compared = "The balance stood at {{%s}} as at {{%s|period}}, {{%s}} from {{%s}} as at {{%s|period}}."
+        wrong = self.write("AR", compared % (self.now, self.now, self.rise_before, self.then, self.then))       # the change of the year before (+510, not +90)
+        self.refused(wrong, "NOT_ITS_ENDS", inside=True)
+        self.assertIn("an increase of CNY90k from CNY3.37 million", self.printed(self.write("AR", compared % (self.now, self.now, self.rise, self.then, self.then))))
+
+
 class FinancialsAuthority(OfflineCase):
     """Where a tab and the Financials disagree, the report states the Financials."""
 

@@ -5,15 +5,19 @@ A paragraph is checked when it is written and again whenever the report is check
   refused (it does not enter the report; the tool says why)
     a cite that names nothing, that was never shown to the model in this session, or that holds something else since the workbook was read
     again; a figure that could not be computed; a direction the figure does not have; a tab's total stated where the Financials says
-    otherwise; a typed amount, percentage or (beside a figure) period that nothing cited holds; a cause said to be the databook's with no text
-    of the databook behind it
+    otherwise; a typed amount or percentage that no figure of its own sentence holds; a date (typed, or printed by a handle) that is not
+    the date of a figure of its sentence; in a sentence that prints figures of more than one date, a date that does not stand next to its
+    own figure, or a figure left without one; a change set beside a figure of the same line at a date it does not run between; a cause
+    said to be the databook's with no text of the databook behind it
 
   marked for a person (it enters the report, the deck colours it, the delivery says so)
     a figure read from the grid whose unit or period only the agent read; a breakdown that does not add up to its total; an account the
     Financials does not tie; a typed number nothing cited holds; a cause that is the agent's own inference (shown as one)
 
 What a paragraph should say, which figures matter and how far to look are not here: they are the agent's. There is no word list and no rule
-about how a sentence is phrased: the checks read the cites, the forms and the digits."""
+about how a sentence is phrased: the checks read the cites, the forms, the digits and where each of them stands in its sentence. The words
+between two figures are never read, which is why a sentence with figures of two dates must put each date next to its own figure: Python can
+place a date, it cannot tell "X as at D, against Y" from the same sentence with X and Y exchanged."""
 from __future__ import annotations
 
 import re
@@ -22,6 +26,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from ..errors import ToolError
 from . import handles as H
+from .evidence import short_period_forms
 from .state import BAND, BODY, BRIDGE, ITEM, SUMMARY, Paragraph, Section
 
 RED, ORANGE, BLUE = "hallucination", "reasoning", "inference"
@@ -103,6 +108,80 @@ def _cite_entry(record: Dict[str, Any], how: str) -> Dict[str, Any]:
     if record.get("line"):
         out["line"] = str(record["line"])[:80]
     return out
+
+
+def _dates_beside_figures(singles: List[Tuple[int, str]], named: List[Dict[str, Any]], loose: List[str]) -> str:
+    """A sentence prints figures of more than one date (`singles`: where each stands, and its date) and names dates (`named`). Python does not
+    read the words between them, so it can tell which figure a date belongs to in one case only: the date stands next to a figure of that date,
+    with no figure of another date between them. Returns what is wrong, or "" when every run of figures of one date has that date beside it.
+
+    Held by position alone: a date before the first figure or after the last is that figure's; between two figures of different dates it is the
+    date of the one it matches, the earlier figure's dates coming before the later figure's. A date of neither neighbour is let through only as
+    an end of a change the sentence prints (`loose`). A figure left with no date of its own fails the sentence: with one date and two figures
+    Python cannot tell "X as at D, against Y a year earlier" from the same sentence with X and Y the other way round.
+
+    One other shape is read: the dates standing together on one side of all the figures, one date to each run of figures and in the same order
+    ("As at D1 and D0, the balance was X1 and X0", "D0及D1余额分别为X0和X1")."""
+    count = len(singles)
+    run = [0] * count
+    for i in range(1, count):
+        run[i] = run[i - 1] + (singles[i][1] != singles[i - 1][1])
+    if all(d["start"] < singles[0][0] for d in named) or all(d["start"] > singles[-1][0] for d in named):
+        runs = [singles[i][1] for i in range(count) if i == 0 or run[i] != run[i - 1]]
+        if len(named) == len(runs) and all(_period_matches(d["key"], [period]) for d, period in zip(named, runs)):
+            return ""
+    dated = [False] * (run[-1] + 1)
+    for i in range(count + 1):                                               # the stretch between figure i-1 and figure i
+        low = singles[i - 1][0] if i else -1
+        high = singles[i][0] if i < count else None
+        later_seen = False
+        for d in named:
+            if d["start"] <= low or (high is not None and d["start"] >= high):
+                continue
+            before = bool(i) and _period_matches(d["key"], [singles[i - 1][1]])
+            after = i < count and _period_matches(d["key"], [singles[i][1]])
+            if before and after:
+                if singles[i - 1][1] != singles[i][1]:
+                    return f"{d['text']} could be the date of the figure before it or of the one after it: print the full date with the figure's own handle"
+                dated[run[i]] = True
+            elif before:
+                if later_seen:
+                    return f"{d['text']} comes after the date of the next figure: put each date next to its own figure"
+                dated[run[i - 1]] = True
+            elif after:
+                later_seen = True
+                dated[run[i]] = True
+            elif not _period_matches(d["key"], loose):
+                return f"{d['text']} stands next to a figure of another date"
+    if not all(dated):
+        return "one of the figures has no date of its own next to it"
+    return ""
+
+
+def _series(record: Dict[str, Any]) -> Optional[Tuple[Any, ...]]:
+    """Which run of figures a fact belongs to: an account's total, or one line of it."""
+    if record.get("kind") != "fact":
+        return None
+    if record.get("role") == "total":
+        return (record.get("account"), "total", "")
+    return (record.get("account"), record.get("role"), record.get("line"))
+
+
+def _series_of_change(evidence: Any, record: Dict[str, Any]) -> Optional[Tuple[Any, ...]]:
+    """The run of figures a change runs along: the account's total for a movement Python offers (D#), the line both ends belong to for one
+    `compute` made. None when it is no movement, or its ends are not two figures of one line."""
+    if record.get("dkind") != "movement":
+        return None
+    if record.get("kind") == "derived":
+        return (record.get("account"), "total", "")
+    ends = []
+    for cite in record.get("inputs") or []:
+        account, ref = H.split_token(str(cite))
+        try:
+            ends.append(_series(evidence.resolve("", account, ref, need_seen=False)))
+        except ToolError:
+            return None
+    return ends[0] if len(ends) == 2 and ends[0] is not None and ends[0] == ends[1] else None
 
 
 def check_paragraph(session: Any, section: Section, text: str, *, reason: Optional[Dict[str, Any]] = None, role: str = BODY) -> Checked:
@@ -219,10 +298,10 @@ def check_paragraph(session: Any, section: Section, text: str, *, reason: Option
                                                      "not confirmed by a header or a tie", clause_at(a))
             for note in record.get("notes") or []:
                 out.mark("PIN_UNIT_NOTE", "review", f"{record['cite']}: {note}", clause_at(a))
-    # -- what the model typed itself: periods, amounts, percentages, other numbers ---------------------------------------------------
+    # -- what the model typed itself, and the dates a handle prints: periods, amounts, percentages, other numbers ----------------------
     cited = records + sources
     pool = " \n ".join(str(x) for r in cited for x in (r.get("text"), r.get("line"), r.get("label"), " ".join(r.get("rows_summed") or [])) if x)
-    pool_periods = [_period_key(m) for m in figures.period_mentions(pool)]
+    pool_periods = [_period_key(m) for m in figures.period_mentions(pool)] + [key for _s, _e, key in short_period_forms(pool)]
     pool_amounts = [a["value"] for a in figures.text_amounts(pool)]
     pool_numbers = {m.group(0).replace(",", "").rstrip("0").rstrip(".") if "." in m.group(0) else m.group(0).replace(",", "") for m in _NUMBER.finditer(pool)}
     account_periods: List[str] = []
@@ -230,41 +309,108 @@ def check_paragraph(session: Any, section: Section, text: str, *, reason: Option
         account_periods = list(getattr((source.contracts or {}).get(home), "periods", None) or [])
     else:
         account_periods = sorted({p for c in (source.contracts or {}).values() for p in (getattr(c, "periods", None) or [])})
-    taken: List[Tuple[int, int]] = []
+    cited_periods = [p for r in cited for p in (r.get("periods") or [])]
+    amounts, percents = figures.text_amounts(masked_text), figures.text_percents(masked_text)
+    taken: List[Tuple[int, int]] = [(x["start"], x["end"]) for x in amounts + percents]
+
+    def figures_in(a: int, b: int) -> List[Tuple[int, Dict[str, Any]]]:
+        """The figures a sentence prints, with where each stands (a handle that prints a date is not one)."""
+        return [(x, r) for x, _y, r in placed if a <= x < b and "period" not in r.get("forms", [])]
+
+    # Every date of the paragraph, however it got there: typed in a form Python reads (the report's own forms, and the short forms of a
+    # databook's headers: FY23, 9M24), a year written bare, or printed by a {{REF|period}} handle. A date is a claim about the figures of its
+    # sentence whoever printed it: "{{F11}} as at {{F1|period}}" stated the latest balance under the date of the first one, and a bare year
+    # ("2023 receivables were {{F11}}") was let through as "a year of the account's own periods".
+    dates: List[Dict[str, Any]] = []
     for mention in figures.period_mentions(masked_text):
-        taken.append((mention["start"], mention["end"]))
-        key = _period_key(mention)
-        a, b = sentence_of(mention["start"])
-        here = [r for x, _y, r in placed if a <= x < b and "period" not in r.get("forms", [])]
-        here_periods = [p for r in here for p in (r.get("periods") or [])]
-        if _period_matches(key, here_periods) or key in pool_periods:
+        dates.append({"start": mention["start"], "end": mention["end"], "key": _period_key(mention), "text": mention["text"], "typed": True})
+    for at, upto, key in short_period_forms(masked_text):
+        if not any(d["start"] < upto and at < d["end"] for d in dates):
+            dates.append({"start": at, "end": upto, "key": key, "text": masked_text[at:upto], "typed": True})
+    for m in _NUMBER.finditer(masked_text):
+        if re.fullmatch(r"(19|20)\d{2}", m.group(0)) and m.group(0) not in pool_numbers and not any(a < m.end() and m.start() < b for a, b in taken) \
+                and not any(d["start"] < m.end() and m.start() < d["end"] for d in dates):
+            dates.append({"start": m.start(), "end": m.end(), "key": (int(m.group(0)),), "text": m.group(0), "typed": True, "bare": True})
+    taken += [(d["start"], d["end"]) for d in dates]
+    dates = [d for d in dates if d["key"] not in pool_periods]              # a date quoted from the text the paragraph cites is that text's
+    for x, y, r in placed:
+        if "period" in r.get("forms", []) and r.get("period"):
+            try:
+                key = tuple(int(v) for v in str(r["period"])[:10].split("-"))
+            except ValueError:
+                continue
+            dates.append({"start": x, "end": y, "key": key, "text": r["printed"], "typed": False})
+    for a, b in spans:
+        named = sorted((d for d in dates if a <= d["start"] < b), key=lambda d: d["start"])
+        if not named:
             continue
-        if here:
-            out.refuse("PERIOD_MISMATCH", f"the sentence \"{out.rendered[a:b].strip()[:120]}\" names {mention['text']} beside figures of "
-                                          f"{', '.join(sorted(set(here_periods))) or 'no period'}: print a figure's period with its own handle ({{{{REF|period}}}})")
-        elif _period_matches(key, account_periods) or _period_matches(key, [p for r in cited for p in (r.get("periods") or [])]):
+        clause = out.rendered[a:b].strip()
+        here = figures_in(a, b)
+        if not here:                                                         # a sentence with no figure: a date of the account's own is prose
+            for d in named:
+                if d["typed"] and not _period_matches(d["key"], account_periods + cited_periods):
+                    if d.get("bare"):
+                        out.mark("UNTRACED_NUMBER", "review", f"{d['text']} is typed in the paragraph and nothing it cites holds it", clause)
+                    else:
+                        out.mark("UNTRACED_DATE", "review", f"{d['text']} is a date nothing cited holds", clause)
             continue
-        else:
-            out.mark("UNTRACED_DATE", "review", f"{mention['text']} is a date nothing cited holds", out.rendered[a:b].strip())
-    cited_values = [(r, float(r["value"])) for r in cited if r.get("value") is not None and r.get("measure") == "money"]
-    for amount in figures.text_amounts(masked_text):
-        taken.append((amount["start"], amount["end"]))
+        here_periods = [p for _x, r in here for p in (r.get("periods") or [])]
+        wrong = [d for d in named if not _period_matches(d["key"], here_periods)]
+        for d in wrong:
+            out.refuse("PERIOD_MISMATCH", f"the sentence \"{clause[:120]}\" names {d['text']} beside figures of "
+                                          f"{', '.join(sorted(set(here_periods))) or 'no period'}: print a figure's period with its own handle ({{{{REF|period}}}})"
+                                          + ("; a number that is not a year is written with its separator (2,024)" if d.get("bare") else ""))
+        if wrong:
+            continue
+        singles = [(x, r["periods"][0]) for x, r in here if len(r.get("periods") or []) == 1]
+        if len({period for _x, period in singles}) > 1:
+            problem = _dates_beside_figures(singles, named, [p for _x, r in here if len(r.get("periods") or []) != 1 for p in (r.get("periods") or [])])
+            if problem:
+                out.refuse("DATE_NOT_BESIDE_ITS_FIGURE", f"the sentence \"{clause[:120]}\" prints figures of {len({p for _x, p in singles})} dates "
+                                                         f"({', '.join(sorted({p for _x, p in singles}))}) and {problem}. Python does not read the words between "
+                                                         "them: write each figure with its own date next to it ({{REF}} as at {{REF|period}}) for every figure "
+                                                         "of the sentence, or leave the dates out, or give each date its own sentence")
+    # A change is stated between the figures it runs between. "{{F11}} ..., {{D1}} from {{F6}}" set the change of the year before (D1) between
+    # the two latest balances: each handle printed a true figure and the sentence was arithmetic that does not hold.
+    for a, b in spans:
+        here_records = [r for _x, r in figures_in(a, b)]
+        for change in here_records:
+            series = _series_of_change(evidence, change)
+            if series is None:
+                continue
+            for r in here_records:
+                if _series(r) == series and r.get("period") not in (change.get("periods") or []):
+                    out.refuse("NOT_ITS_ENDS", f"{change['cite']} is the change from {' to '.join(change.get('periods') or [])}, and the sentence sets it beside "
+                                               f"{r['cite']} ({r.get('period')}), a figure of the same line at another date: state the change between the "
+                                               "figures the sentence compares (compute, kind movement, gives it a ref), or give that figure its own sentence")
+    # A typed amount or percentage restates a figure its own sentence prints, or quotes the text the paragraph cites. One the paragraph cites
+    # somewhere else is not enough: "{{F11}} as at {{F11|period}}. It was CNY3.46 million as at 31 December 2022." typed the latest balance
+    # under the date of another.
+    for amount in amounts:
+        a, b = sentence_of(amount["start"])
+        near = [(r, float(r["value"])) for _x, r in figures_in(a, b) if r.get("value") is not None and r.get("measure") == "money"]
         value, tolerance = abs(float(amount["value"])), float(amount.get("tolerance") or 0.5)
-        hit = next((r for r, v in cited_values if abs(abs(v) - value) <= max(tolerance, H.printed_precision(v, chinese))), None)
+        hit = next((r for r, v in near if abs(abs(v) - value) <= max(tolerance, H.printed_precision(v, chinese))), None)
         if hit is None and not any(abs(abs(v) - value) <= max(tolerance, 0.5) for v in pool_amounts):
-            out.refuse("UNTRACED_FIGURE", f"{amount['written']} is typed in the paragraph and nothing it cites holds that amount: print a figure with its handle, "
-                                          "or cite the databook text that states it")
+            far = next((r for r in cited if r.get("value") is not None and r.get("measure") == "money"
+                        and abs(abs(float(r["value"])) - value) <= max(tolerance, H.printed_precision(float(r["value"]), chinese))), None)
+            if far is not None:
+                out.refuse("UNTRACED_FIGURE", f"{amount['written']} is typed in a sentence that prints no figure of that amount ({far['cite']} holds it, and is "
+                                              f"cited elsewhere in the paragraph): print it where it is stated, with its handle ({{{{{far['cite']}}}}})")
+            else:
+                out.refuse("UNTRACED_FIGURE", f"{amount['written']} is typed in the paragraph and nothing it cites holds that amount: print a figure with its handle, "
+                                              "or cite the databook text that states it")
         elif hit is not None and (float(hit["value"]) < 0) != (amount.get("sign") == "-") and abs(float(hit["value"])) > 0:
             out.mark("TYPED_SIGN", "review", f"{amount['written']} is typed {'without' if hit['value'] < 0 else 'with'} a minus and {hit['cite']} is "
                                              f"{'below' if hit['value'] < 0 else 'above'} zero: a handle prints the sign itself", clause_at(amount["start"]))
-    cited_pcts = [abs(float(r["pct"])) * 100 for r in cited if r.get("pct") is not None]
     pool_pcts = [abs(p["value"]) for p in figures.text_percents(pool)]
-    for pct in figures.text_percents(masked_text):
-        taken.append((pct["start"], pct["end"]))
+    for pct in percents:
+        a, b = sentence_of(pct["start"])
+        near_pcts = [abs(float(r["pct"])) * 100 for _x, r in figures_in(a, b) if r.get("pct") is not None]
         value, tolerance = abs(float(pct["value"])), max(float(pct.get("tolerance") or 0.05), 0.05)
-        if not any(abs(v - value) <= tolerance for v in cited_pcts + pool_pcts):
-            out.refuse("UNTRACED_FIGURE", f"{pct['written']} is typed in the paragraph and nothing it cites holds that percentage: compute it (compute gives a ref "
-                                          "to print) or cite the databook text that states it")
+        if not any(abs(v - value) <= tolerance for v in near_pcts + pool_pcts):
+            out.refuse("UNTRACED_FIGURE", f"{pct['written']} is typed in the paragraph and nothing its sentence prints holds that percentage: compute it (compute "
+                                          "gives a ref to print) or cite the databook text that states it")
     for m in _NUMBER.finditer(masked_text):
         if any(a < m.end() and m.start() < b for a, b in taken):
             continue
@@ -274,8 +420,6 @@ def check_paragraph(session: Any, section: Section, text: str, *, reason: Option
             continue                                                         # a small count ("3 tenants", "90 days"): prose, not a measured figure
         if token in pool_numbers:
             continue
-        if re.fullmatch(r"(19|20)\d{2}", token) and _period_matches((int(token),), account_periods + [p for r in cited for p in (r.get("periods") or [])]):
-            continue                                                         # a year of the account's own periods, written bare
         out.mark("UNTRACED_NUMBER", "review", f"{m.group(0)} is typed in the paragraph and nothing it cites holds it", clause_at(m.start()))
     if not out.ok:
         return out
