@@ -154,7 +154,7 @@ turn 45  __NAV__: writing the band of the page.
 turn 46  Everything in scope is dealt with: measuring the layout.
    #49  preview_report()
         -> ok  slides=4; pages: 4; bridge_pages: 2; problems: 3
-           LAYOUT_OVERFLOW: slide 1, slot single: the text is about 3 line(s) over the slot (111% full). In this slot: Cash 243 characters; AR 261 characters; OR 232 characters; IP 138 characters; AP 61 characters; OP 438 characters; Long-term loans 62 characters. No breakdown table is drawn in this slot, so only the text can give: shorten what lands there
+           LAYOUT_OVERFLOW: slide 1, slot single: the text is about 3 line(s) over the slot (111% full). Left like this the box is set to shrink its text to fit: the renderer asks PowerPoint for 87% of the font size, and PowerPoint prints the size it chooses, which can be smaller. In this slot: Cash 243 characters; AR 261 characters; OR 232 characters; IP 
            BRIDGE_ITEM_WITHOUT_REASON: the QoE page prints 'to be added' for 1 item(s) with no reason from the databook or from the report: Repairs above the normal level. Write the item's reason (role item) where the evidence supports one
            BRIDGE_ITEM_WITHOUT_REASON: the NAV page prints 'to be added' for 1 item(s) with no reason from the databook or from the report: Shareholder loan and accrued interest (debt-like). Write the item's reason (role item) where the evidence supports one
 turn 47  The preview measured an overflow: keeping the first sentence of the longest plain accounts in that slot, as far as the measurement asks.
@@ -194,6 +194,6 @@ deck: 4 slides   delivery decided by Python: review_required
    1 x review:OPEN_ITEM
    2 x review:SELECTION_UNMATCHED_FINANCIALS
    1 x review:STAND_IN_TEMPLATE
-requests the loop made of its model: 54; their size added up: about 647,333 tokens (an estimate from the text: every request sends the conversation so far)
+requests the loop made of its model: 54; their size added up: about 647,901 tokens (an estimate from the text: every request sends the conversation so far)
 provider requests: 0 attempted, 0 sent
 ```

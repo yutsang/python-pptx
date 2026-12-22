@@ -149,7 +149,9 @@ in the lineage and is no longer coloured.
 language, and how accounts flow through them. `preview_report` renders a trial deck with the same renderer the export uses and measures it
 with the product's inspector: how full each slot is, which accounts start or continue in it, which breakdown tables were drawn, and every
 overflow with the accounts in that slot and what each holds there. The agent then shortens, hides a table, or leaves less in the statement,
-and previews again.
+and previews again. A box the renderer set to shrink (a slot past its tail tolerance by the renderer's count of lines) is an overflow
+too, whatever the inspector's own count says, and the finding says what was asked of PowerPoint: the font size of a page is not changed
+without the agent and the person being told.
 
 The trial deck is also read back. Each account's commentary is taken from the commentary boxes of the slides, in reading order, and set
 against the text Python checked: letters and digits of the checked text that are on no slide are `LAYOUT_TEXT_NOT_AS_CHECKED`, with how

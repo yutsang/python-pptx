@@ -109,8 +109,10 @@ A whole run, turn by turn, is `docs/TRACE.md` (`python -m tests.show_trace`).
 opened and exported with no model, a remark, a flag, a rewrite of one section, text a person types, a stopped run that goes on, a file
 that is not a databook. `Deck` opens the exported file: the template's layouts, native tables, the report in its slots, the colours of
 the marks, the two sidecars, two exports that are the same deck, a report in Chinese with its Chinese headings, an English report of a
-databook detected as Chinese (titles, headings, group lines and the continuation mark are the report's), and a long report whose
-accounts run over slots (every account's pieces, read from the deck in order, are its paragraph as it was checked).
+databook detected as Chinese (titles, headings, group lines and the continuation mark are the report's), a long report whose
+accounts run over slots (every account's pieces, read from the deck in order, are its paragraph as it was checked), and a commentary
+grown a sentence at a time across the length at which the renderer starts to shrink a box (a box set to shrink in the deck and an
+overflow told to the agent and listed for the person go together, also where the inspector counts the box inside its tolerance).
 
 `BreakdownTables` gives two tabs of the synthetic databook a second table (as built it has none, so no deck of the gate had drawn one)
 and opens the deck: the table is the account's whatever the capitals of its total row; it is drawn by the renderer's ranking, hidden

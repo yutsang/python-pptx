@@ -108,6 +108,14 @@ from (`tests.test_financial_safety.NamedByTheDatabook`). It never reads the word
 - **A page can stay a few lines over.** The packer folds a nearly empty last slot back into the one before it, which can leave a slot at
   about 110% instead of opening a continuation page. The trial deck reports it as `LAYOUT_OVERFLOW` with the accounts in the slot and
   what each holds, and the agent shortens. The packing rules are the first product's and were left alone.
+- **A slot left over its room is set to shrink.** Up to two lines over (the renderer's tail tolerance, by its own count) a box keeps
+  its font and its last lines stand out below it. Past that the renderer writes PowerPoint's shrink-to-fit on the box, asking for no
+  less than 70% of the font size. PowerPoint then prints the size it chooses: the renderer's own notes record a real deck where 99% was
+  asked and about 87% was printed, a column of smaller text with blank space under it. That rule is the first product's and was left
+  alone. What this product holds is that it is never silent: every box set to shrink is a `LAYOUT_OVERFLOW` of the trial deck, with
+  what was asked of PowerPoint, and of the delivery list. That includes a box the inspector counts inside the tolerance (its count and
+  the renderer's differ by a fraction of a line; until the acceptance of 2026-12-22 a box 1.8 lines over by the inspector's count was
+  set to 93% and nothing said so). The agent is refused at `submit_report` until it shortens the text or says it leaves it.
 - **An account that runs over two slots is cut where the slot ends**, which can be inside a sentence ("...The balance stood at" on one
   page, "CNY38.02 million..." under the account's name and `(cont'd)` on the next). Nothing is dropped and nothing is added: a test reads
   the pieces back in order and compares them with the paragraph. Where the cut falls is the first product's packing, left alone.

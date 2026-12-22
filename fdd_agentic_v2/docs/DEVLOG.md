@@ -100,6 +100,22 @@ Left alone and written into `docs/LIMITS.md`: the caps themselves; the ranking t
 nothing (tiers of accounts by name, the one preference by account in the code); the renderer's guess of a paragraph's language from
 its text; and a breakdown table's date columns in real PowerPoint.
 
+### A box set to shrink
+
+Asked what the page does with a commentary that is too long, the code answered before the documents did: past its tail tolerance the
+renderer sets the box to shrink (PowerPoint's shrink-to-fit, 70% of the font at the least). No document of this product said so, and
+nothing told the agent. One account's commentary was grown a short sentence at a time across that length, in both languages, and each
+exported deck was read with python-pptx beside what the trial deck and the delivery list said.
+
+| Change | What a deck showed before | Test |
+|---|---|---|
+| a box set to shrink is an overflow, with what was asked of PowerPoint (`report/render.py`) | at 1.8 lines over by the inspector's count the box asked for 93% of the font, and neither the trial deck nor the delivery list spoke of the layout: the renderer counted 2.04 lines over, past its tolerance of two, and the inspector counted inside it. Above the tolerance by both counts the overflow was said, and not that the font would change | `Deck`, the last |
+
+The inspector already read the scale off the deck (`autofit_scale`, and a flag in its printed report); the trial deck passed on its
+overflow flag only. Nothing of the renderer was changed: the tolerance, the shrink and its floor are the first product's. What it
+costs: a report with a slot in that narrow band is now refused at `submit_report` until the agent shortens it or says it leaves it,
+and its deck is `review_required`.
+
 ## Decisions
 
 **One loop, one model, seventeen tools.** `runtime/loop.py` is the only place the model is asked, and `ai/client.py::_send` the only
@@ -182,13 +198,16 @@ Found in code that was copied. The first product was not touched.
 7. Beside a breakdown table the commentary over the caps of `_split_table_commentary` is dropped with nothing said, and the packer's
    refusal of a table that fits no slot is in the log only.
 8. `_extend_continuation_in_place` joins a paragraph across a cut without the space the cut took.
+9. The renderer's count of a slot's lines (`_compute_slot_used_lines`) and the inspector's (`content_units`) differ by a fraction of
+   a line, and both are held against the same tolerance: a box can be set to shrink while the inspector's overflow flag is off. The
+   inspector does flag the shrink on its own line (`AUTOFIT SHRINK`); whether the first product's delivery reads it was not looked at.
 
 ## Measurements, with the stand-in
 
 | Run | Turns | Tool calls | Tokens (estimate) |
 |---|---|---|---|
 | synthetic databook, plain | 31 | 31 | about 200,000 |
-| synthetic databook, scripted analysts (`docs/TRACE.md`) | 54 | 58 | about 647,000 |
+| synthetic databook, scripted analysts (`docs/TRACE.md`) | 54 | 58 | about 648,000 |
 | four real databooks, plain | 24 to 54 | 24 to 54 | about 163,000 to 1,022,000 |
 
 Tool schemas (about 3,500 tokens per request) are not in these estimates.
