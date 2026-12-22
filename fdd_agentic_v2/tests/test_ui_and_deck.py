@@ -423,6 +423,44 @@ class Deck(OfflineCase):
         self.assertNotRegex("\n".join(lines), r"[a-z0-9]\.[A-Z]")
         self.assertEqual([p["code"] for p in out["layout"]["problems"] if p["code"].startswith("LAYOUT_")], [])
 
+    def test_a_box_the_renderer_sets_to_shrink_is_said_whatever_the_inspector_counts(self):
+        """Acceptance D (2026-12-22). The renderer shrinks the text of a slot it filled past its tail tolerance by its own count of lines: it
+        writes PowerPoint's shrink-to-fit on the box, and the whole column then prints smaller than the pages beside it. The inspector flags
+        an overflow by its own count. The two counts differ by a fraction of a line, and between them a box was shrunk with nothing said:
+        one account's commentary 1.8 lines over by the inspector's count (inside its tolerance of two) asked PowerPoint for 93% of the font,
+        and neither the trial deck nor the delivery list of the exported deck spoke of the layout. The commentary grows a short sentence at
+        a time across that length: at every length, a box set to shrink in the deck and an overflow told to the agent and listed for the
+        person go together."""
+        from pptx import Presentation
+        s = self.session(entity="Harbour Ridge Logistics")
+        self.assertEqual(self.run_agent(s, DemoAnalyst())["status"], "submitted")
+        base = s.report.sections["OP"].paragraphs[0].text
+        seen = {}
+        for more in (0, 2, 4, 6, 10):
+            written = self.tool(s, "write_section", section="OP", paragraphs=[{"text": " ".join([base] * 12) + " This is described further in the notes." * more}])
+            self.assertTrue(written["ok"], written)
+            preview = self.tool(s, "preview_report")
+            told = [p for p in preview["problems"] if p["code"] == "LAYOUT_OVERFLOW"]
+            out = product.export_report(s, str(self.tmp / f"more{more}.pptx"))
+            shrunk = [shape.name for slide in Presentation(out["deck"]).slides for shape in slide.shapes
+                      if shape.has_text_frame and shape.name.startswith("textMainBullets") and "normAutofit" in shape.text_frame._txBody.xml]
+            listed = [f for f in out["delivery"]["findings"] if f["code"] == "LAYOUT_OVERFLOW"]
+            self.assertEqual(bool(shrunk), bool(told), (more, shrunk, [p["message"] for p in told]))
+            self.assertEqual(bool(shrunk), bool(listed), (more, shrunk, listed))
+            slots = [slot for page in preview["pages"] for slot in page["slots"]]
+            self.assertEqual(len([slot for slot in slots if "font" in slot]), len(shrunk), (more, slots))
+            if shrunk:
+                (problem,) = told
+                self.assertEqual(problem["sections"], ["OP"])
+                self.assertLess(problem["font_scale_asked"], 1.0)
+                self.assertIn("set to shrink its text to fit", problem["message"])
+                self.assertFalse(self.tool(s, "submit_report")["accepted"])   # in the agent's hands before it is in a person's
+            seen[more] = (bool(shrunk), told[0]["over_lines"] if told else None)
+        self.assertEqual(seen[0], (False, None))                               # at full size, and nothing to say
+        self.assertTrue(seen[10][0] and seen[10][1] > 2.0, seen)               # over by both counts: said before this, and still
+        between = [more for more, (shrunk, over) in seen.items() if shrunk and over <= 2.0]
+        self.assertTrue(between, f"no length here is shrunk while inside the inspector's tolerance, so the case this test is for is not reached: {seen}")
+
 
 class BreakdownTables(OfflineCase):
     """An account's own breakdown table on its page. Neither synthetic databook has one, so until acceptance D (2026-12-22) no deck of the gate

@@ -368,8 +368,17 @@ def _measure(session: Any, deck_path: str, drawn: Dict[str, Any]) -> Dict[str, A
             going_on = [key for key, _chars, continued in inside if continued]
             if going_on:
                 slot["accounts_continuing_here"] = going_on
+            # 2026-12-22 (acceptance D): a box the renderer set to shrink is said. The renderer shrinks the text of a slot it filled past its
+            # tail tolerance by its own count of lines; the inspector flags an overflow by its own count; the two differ by a fraction of a
+            # line. Between them a box was written to shrink (PowerPoint then prints the whole column smaller) and this said nothing: at 1.8
+            # lines over by the inspector's count the box asked for 93% of the font, with no layout problem here or in the delivery list.
+            # The inspector reads the scale off the deck (autofit_scale); only its overflow flag was passed on.
+            scale = float(shape.get("autofit_scale") or 1.0)
+            shrinks = scale < 0.999
+            if shrinks:
+                slot["font"] = f"set to shrink to fit ({scale * 100:.0f}% asked of PowerPoint)"
             slots.append(slot)
-            if shape.get("overflow"):
+            if shape.get("overflow") or shrinks:
                 # Every account with text in the slot is named with what it takes there (2026-12-21): the problem used to carry the last one
                 # only, and five accounts shared the slot that overflowed, so whoever read it shortened the wrong one or only one.
                 over = float(shape.get("content_units") or 0.0) - float(shape.get("capacity_lines") or 0.0)
@@ -381,11 +390,18 @@ def _measure(session: Any, deck_path: str, drawn: Dict[str, Any]) -> Dict[str, A
                 advice = (f". Shorten what lands there, hide a breakdown table drawn in this slot ({', '.join(with_table)}), or leave less in the statement"
                           if with_table else ". No breakdown table is drawn in this slot, so only the text can give: shorten what lands there, or leave less in the statement")
                 used = float(shape.get("content_units") or 0.0)
-                problems.append({"code": "LAYOUT_OVERFLOW", "severity": "review", "section": keys[0] if len(keys) == 1 else "", "sections": keys,
-                                 "over_lines": round(over, 1), "characters_per_line": round(int(shape.get("n_chars") or 0) / used) if used else 0,
-                                 "in_slot": [{"section": key, "characters": chars, "continued": continued} for key, chars, continued in inside],
-                                 "message": f"slide {slide['slide']}, slot {shape.get('slot') or shape.get('name')}: the text is about {over:.0f} line(s) over the slot "
-                                            f"({fill * 100:.0f}% full)" + (f". In this slot: {held}" if held else "") + advice})
+                size = (f"the text is about {over:.0f} line(s) over the slot ({fill * 100:.0f}% full)" if over >= 0.5
+                        else f"the slot is {fill * 100:.0f}% full by this count and over its room by the renderer's")
+                shrink = (f". Left like this the box is set to shrink its text to fit: the renderer asks PowerPoint for {scale * 100:.0f}% of the font size, "
+                          "and PowerPoint prints the size it chooses, which can be smaller" if shrinks else "")
+                problem = {"code": "LAYOUT_OVERFLOW", "severity": "review", "section": keys[0] if len(keys) == 1 else "", "sections": keys,
+                           "over_lines": round(over, 1), "characters_per_line": round(int(shape.get("n_chars") or 0) / used) if used else 0,
+                           "in_slot": [{"section": key, "characters": chars, "continued": continued} for key, chars, continued in inside],
+                           "message": f"slide {slide['slide']}, slot {shape.get('slot') or shape.get('name')}: " + size + shrink
+                                      + (f". In this slot: {held}" if held else "") + advice}
+                if shrinks:
+                    problem["font_scale_asked"] = round(scale, 2)
+                problems.append(problem)
         pages.append({"slide": slide["slide"], "has_table": bool(slide.get("table")), "slots": slots})
     for detail in result.get("warning_details") or []:
         if "overlap" in str(detail).lower():
