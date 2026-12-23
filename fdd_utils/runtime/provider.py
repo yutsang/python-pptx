@@ -339,6 +339,18 @@ _NO_TOOLS = ("tools", "tool_choice", "tool calls", "function call", "functions")
 LIMIT_PAUSES = (5, 10, 20, 40, 60)
 #: how long one request is tried again for, all its pauses together (seconds)
 LIMIT_PATIENCE = 600
+#: ... and for a refusal that says the quota is used up, from a service that has answered nothing yet in this run. "insufficient_quota" is a limit of the minute with
+#: one provider (Alibaba Cloud's error codes, read 2026-12-23: "TPS/TPM triggered throttling") and the end of the credit with another (OpenAI), in the same
+#: words, so it is given the time a minute's limit needs. One that has answered in this run has credit, and is waited for like any other limit.
+QUOTA_PATIENCE = 180
+#: what waiting does not mend although it comes as a 429: the codes of the two providers for a bill, a budget or a purchase
+_UNPAID = re.compile(r"(prepaid|postpaid)_?bill_?overdue|commodity_?not_?purchased|budget_?limit_?exceeded|billing_hard_limit_reached|billing_not_active|free allocated quota exceeded", re.I)
+_QUOTA = re.compile(r"insufficient_quota|allocation_?quota", re.I)
+
+
+def _words(exc: Exception) -> str:
+    """All a refusal says: the SDK's message, the code it read out of the answer, and the answer."""
+    return " ".join((str(exc), str(getattr(exc, "code", "") or ""), _said(exc).get("body", "")))
 
 
 def _limited(exc: Exception) -> bool:
@@ -423,12 +435,17 @@ class Provider:
                     self.events.append({"event": "protocol", "to": JSON, "why": f"the provider refused native tool calling: {message[:240]}"})
                     continue
                 if _limited(exc):
+                    if _UNPAID.search(_words(exc)):
+                        raise ProviderError("The service refuses because of the account's bill, budget or plan, and waiting does not change that. Whoever holds the account has to look at it; "
+                                            f"Continue goes on from here afterwards ({message[:300]})") from exc
                     refused += 1
+                    quota = bool(_QUOTA.search(_words(exc))) and not self.calls
                     wait = _asked_to_wait(exc) or LIMIT_PAUSES[min(refused, len(LIMIT_PAUSES)) - 1]
                     event = {"event": "limited", "attempt": refused, "seconds": round(wait, 1), "why": message[:200], "said": _said(exc), "request_tokens": self._size(conversation, schemas)}
-                    if waited + wait > LIMIT_PATIENCE:
+                    if waited + wait > (min(QUOTA_PATIENCE, LIMIT_PATIENCE) if quota else LIMIT_PATIENCE):
                         self.events.append(dict(event, seconds=0))
-                        raise ProviderError(self._gave_up(event, waited, wait)) from exc
+                        raise ProviderError(self._gave_up(event, waited, wait) + (". It says the quota is used up, and a limit of the minute would have passed by now: "
+                                                                                  "look at the credit and the plan of the account" if quota else "")) from exc
                     waited += wait
                 else:
                     attempt += 1

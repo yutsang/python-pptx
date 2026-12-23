@@ -17,7 +17,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from .. import offline
 from . import context as C
 from .brief import BRIEF, task_text
-from .budget import PER_MINUTE, asked_of, pause
+from .budget import PER_MINUTE, asked_of, reserve, settle
 from .provider import Provider, ProviderError, Stopped
 
 SUBMITTED, BUDGET, CANCELLED, PROVIDER, OFFLINE, FORMAT, IDLE, NO_PROGRESS, WORKBOOK = ("submitted", "budget", "cancelled", "provider_error", "offline", "format",
@@ -33,7 +33,11 @@ CUT = ("Your last reply was cut off at the output limit of one reply, so a call 
 #: 5 of 22 sections. A person pressed Continue, it asked for the evidence again, and the next call was right. So the reply is not sent back beyond its start.
 WENT_ON = ("Your last reply ran to the output limit of one reply and called no tool, so nothing came of it, and only its beginning is kept. What a ref or a cell "
            "holds is answered by a tool: when you are not sure, ask again (get_account_evidence, read_cells) instead of recalling it. Then go on, one short line and the call.")
-KEPT = 300                              # characters of such a reply that stay in the conversation
+KEPT = C.KEPT                           # characters of such a reply that stay in the conversation
+
+
+class _Moved(Exception):
+    """The workbook file changed while a request waited to be sent: what it holds was read from the file as it was."""
 
 
 def _now() -> str:
@@ -79,6 +83,15 @@ def _converse(session: Any, budget: Any, why: str = "") -> None:
                else " The workbook has been read again from the same file."), C.digest(session, budget))))})
 
 
+def _begin_again(session: Any, budget: Any) -> None:
+    """The conversation no longer fits in one request, whatever is cut from it (the calls of a long session are never cut). The report and the ledger hold
+    what came of it, so a new one begins from them, as after a workbook that changed; the log keeps the old."""
+    session.log("conversation_closed", entries=len(session.conversation), why="it no longer fits in one request")
+    session.conversation[:] = [{"role": "system", "text": BRIEF}, {"role": "user", "stands": True, "text": task_text(session, budget, resumed="\n".join((
+        "What was said before no longer fits in one request, so this conversation begins again. What is written stands, and what you still need of the workbook has to be read again.",
+        C.digest(session, budget))))}]
+
+
 def _drop_attempts(session: Any) -> None:
     """Take what brought nothing out of the model's view: all after the last answer that brought something, or after what was last said to it to go on from.
 
@@ -89,7 +102,7 @@ def _drop_attempts(session: Any) -> None:
     at = len(conversation)
     for i in range(at - 1, -1, -1):
         entry, result = conversation[i], conversation[i].get("result") or {}
-        if entry.get("stands") or (entry.get("role") == "tool" and result.get("ok") and "same_as_before" not in result):
+        if entry.get("stands") or (entry.get("role") == "tool" and result.get("ok") and "same_as_before" not in result and not entry.get("again")):
             at = i + 1
             while at < len(conversation) and conversation[at].get("role") == "tool":          # the other answers of that turn
                 at += 1
@@ -126,7 +139,7 @@ def _nothing_new(session: Any, lately: List[Tuple[str, str]], turns: int, refuse
         lines.append(f"Not dealt with yet, {len(left)} of {len(session.report.sections)} sections: {', '.join(left[:40])}{' ...' if len(left) > 40 else ''}. Each account can be "
                      "written from its own evidence (get_account_evidence), and what you could not look into goes in as an open item.")
     else:
-        lines.append("Every section is dealt with: hand the report over with submit_report, or change something in it.")
+        lines.append("Every section is dealt with: hand the report over with submit_report (leave_open: true when what it lists cannot be put right), or change something in it.")
     return " ".join(lines)
 
 
@@ -139,6 +152,7 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
     session.clear_cancel()
     before = session.outcome or {}
     _converse(session, budget, f"The earlier run ended ({before.get('status') or 'stopped'}: {before.get('why') or 'no reason recorded'})." if session.runs else "")
+    before_this_run = len(session.trace)
     run = {"model": provider.name, "scripted": provider.scripted, "started": _now(), "protocol": provider.protocol}
     session.runs.append(run)
     session.model = provider.name
@@ -149,12 +163,13 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
     turn_no = max([int(r.get("turns") or 0) for r in session.runs[:-1]] + [0])          # turns are numbered through the session, whatever each run's budget
     format_errors = in_a_row = idle = stalled = tool_calls = cut_replies = 0
     lately: List[Tuple[str, str]] = []                       # the calls since something new last came back, and how each ended
-    asked = asked_of(provider.name) if not provider.scripted else []             # when each request was answered, and its tokens
+    asked = asked_of(provider.name)                          # what was asked of this model in the last minute, by every run of this process
     refused: Dict[str, str] = {}                             # section -> why its last text was refused, since something new last came back
     unseen = 0                                               # what the provider counted in the last request beyond our estimate of it
 
     def hold(seconds: float, event: Dict[str, Any]) -> bool:
-        """Wait before the provider is asked again: said in the log, and over at once when a person stops the run."""
+        """Wait before the provider is asked again: said in the log, and over at once when a person stops the run. Raises _Moved when the workbook was saved
+        meanwhile (the review of 416a7f4: a row hidden during such a wait was sent once more when the request was sent again)."""
         session.log("provider_wait", kind=event["event"], **{k: v for k, v in event.items() if k != "event"})
         emit({"type": "wait", "seconds": seconds, "why": event["why"]})
         began = time.monotonic()
@@ -162,7 +177,15 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
             time.sleep(min(0.25, max(0.0, seconds - (time.monotonic() - began))))
         if event["event"] in ("limited", "paced"):
             budget.held_up(time.monotonic() - began)
-        return not session.cancel_requested()
+        if session.cancel_requested():
+            return False
+        try:
+            moved = bool(session.source.stale_reason())
+        except Exception:                                                    # noqa: BLE001 -- gone, or half saved: follow_workbook, which comes next, says which
+            moved = True
+        if moved:
+            raise _Moved()
+        return True
 
     try:
         while True:
@@ -185,13 +208,23 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
             dropped = C.compact(conversation, session, context_limit, budget, unseen)
             if dropped:
                 session.log("context_compacted", dropped=dropped, tokens_now=C.size(conversation) + unseen)
+            if C.size(conversation) + unseen > context_limit:
+                _begin_again(session, budget)
+                unseen = max(0, min(unseen, C.tokens_of(registry.schemas(session))))             # what the old one held beyond the estimate went with it
             size = C.size(conversation)
-            wait = 0.0 if provider.scripted else pause(asked, time.monotonic(), size + unseen, per_minute)
-            if wait and not hold(wait, {"event": "paced", "seconds": round(wait, 1), "why": f"to stay within {per_minute:,} tokens a minute"}):
-                status, why = CANCELLED, "a person stopped the run"
+            if size + unseen > context_limit:
+                status, why = BUDGET, (f"the brief, the task and the tools alone are about {size + unseen:,} tokens, and one request may hold {context_limit:,} "
+                                       "(agent.context_tokens in config.yml): give it more room, then Continue")
                 break
+            room = turn = None
             try:
+                while not provider.scripted and room is None:
+                    wait, room = reserve(asked, time.monotonic(), size + unseen, per_minute)
+                    if room is None and not hold(wait, {"event": "paced", "seconds": round(wait, 1), "why": f"to stay within {per_minute:,} tokens a minute"}):
+                        raise Stopped()
                 turn = provider.complete(conversation, registry.schemas(session), hold)
+            except _Moved:
+                continue                                                     # back to the top, where the file is read again and the conversation with it
             except offline.ProviderBlocked as exc:
                 status, why = OFFLINE, str(exc)
                 break
@@ -201,11 +234,14 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
             except Stopped:
                 status, why = CANCELLED, "a person stopped the run"
                 break
+            finally:
+                if room is not None and turn is None:
+                    settle(asked, room)
             budget.spend(turn.usage)
             counted = int(turn.usage.get("prompt_tokens") or 0)
             unseen = counted - size if counted else unseen
-            asked.append((time.monotonic(), size + unseen + int(turn.usage.get("completion_tokens") or 0)))
-            del asked[:-500]
+            if room is not None:
+                settle(asked, room, time.monotonic(), size + unseen + int(turn.usage.get("completion_tokens") or 0))
             turn_no += 1
             cut = turn.finish == "length"                    # the provider says the reply stopped at its output limit
             went_on = cut and not turn.calls and len(turn.text) > KEPT
@@ -241,22 +277,26 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
             unsure, idle = idle > 0, 0                       # it has just talked instead of asking: what it asks now is answered in full, also what is still in view
             progressed = submitted = cancelled = False
             for call in turn.calls:
-                if cancelled:
-                    conversation.append({"role": "tool", "id": call.id, "name": call.name, "args": call.args,
-                                         "result": {"ok": False, "error": {"code": "NOT_RUN", "message": "the run was stopped before this call"}}})
+                if cancelled or submitted:                   # 2026-12-23: a paragraph deleted right after the report was taken over was deleted, and the run said "submitted"
+                    conversation.append({"role": "tool", "id": call.id, "name": call.name, "args": call.args, "result": {"ok": False, "error": {
+                        "code": "NOT_RUN", "message": "the report was handed over before this call" if submitted else "the run was stopped before this call"}}})
                     continue
                 result = registry.run(session, call, turn=turn_no)
                 tool_calls += 1
                 wire = result.wire()
                 in_view = bool(result.repeated) and C.earlier_result_visible(conversation, result.repeated)
+                # what brings something: an answer this run has not put before the model yet, whatever kind of tool gave it. 2026-12-23, the review of 416a7f4: only a
+                # tool that reads could repeat itself, so one paragraph written again and again, or a report handed over and turned back, ran to the end of the budget.
+                # An answer of the run before is new here: a person who asks for a section again has it read again
+                again = in_view or C.in_view(conversation, call.name, call.args if registry.reads(call.name) else None, wire, since=before_this_run)
                 if in_view and not unsure:
                     wire = {"ok": True, "same_as_before": f"identical to your earlier call (tool call #{result.repeated}) and nothing has changed since: use that result"}
-                elif result.ok and not in_view:
+                elif result.ok and not again:
                     progressed = True
                 lately.append((call.name, result.code))
                 if result.code == "NOT_WRITTEN":
                     refused[str((call.args or {}).get("section") or "")] = _refusal(result)
-                conversation.append({"role": "tool", "id": call.id, "name": call.name, "args": call.args, "result": wire, "n": len(session.trace)})
+                conversation.append({"role": "tool", "id": call.id, "name": call.name, "args": call.args, "result": wire, "n": len(session.trace), **({"again": True} if again else {})})
                 emit({"type": "tool", "turn": turn_no, "tool": call.name, "ok": result.ok, "code": result.code,
                       "section": str((call.args or {}).get("section") or (call.args or {}).get("account") or "")})
                 if call.name == "submit_report" and result.ok and result.data.get("accepted"):

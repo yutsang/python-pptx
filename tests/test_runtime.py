@@ -187,6 +187,66 @@ class ALongSession(OfflineCase):
         self.assertLess(max(counted), 16_000 * 1.05)                           # what the last turn brought in is an estimate until it is counted
 
 
+    def room(self, tokens):
+        config = self.tmp / "config.yml"
+        config.write_text(f"agent:\n  context_tokens: {tokens}\n", encoding="utf-8")
+        os.environ["FDD_AGENTIC_CONFIG"] = str(config)
+
+    def sizes(self, session, policy, calls=30):
+        """What each request of a run was by the provider's count, with this policy in the model's place, and how the run ended."""
+        outcome = self.run_agent(session, policy, budget=Budget(model_calls=calls))
+        return [e["usage"]["prompt_tokens"] for e in self.events(session, "model")], outcome
+
+    def test_long_replies_that_call_nothing_do_not_fill_the_room(self):
+        """The review of 416a7f4: only old tool results were ever taken out, so five such replies went to 21,558 tokens of 12,000."""
+        self.room(12000)
+        s = self.session()
+        seen, _outcome = self.sizes(s, lambda view, tools: say("Review the workbook and underlying evidence. " * 400), calls=5)
+        self.assertEqual(len(seen), 5)
+        self.assertLessEqual(max(seen), 12000 * 1.05)                          # what the last turn brought in is an estimate until it is counted
+        self.assertIn("Review the workbook", s.conversation[2]["text"])        # its beginning stays
+        self.assertTrue(self.events(s, "context_compacted"))
+
+    def test_the_answers_of_one_turn_that_do_not_fit_together_are_asked_for_again(self):
+        self.room(4000)
+        s = self.session()
+        asked = [call("get_account_evidence", account=a) for a in ("Cash", "AR", "IP", "OP", "AP", "Cost", "Sales", "Loans") if a in s.report.sections]
+        turns = []
+
+        def policy(view, tools):
+            turns.append(view)
+            return say("All at once.", *asked) if len(turns) == 1 else say("Alone.", asked[0]) if len(turns) == 2 else say("Stop.", call("submit_report", leave_open=True))
+        seen, outcome = self.sizes(s, policy)
+        self.assertEqual(outcome["status"], "submitted")
+        self.assertLessEqual(max(seen), 4000 * 1.05)
+        told = [e["result"].get("dropped_from_view", "") for e in turns[1] if e.get("role") == "tool"]
+        self.assertTrue(any("did not fit in one request with the other answers of this turn" in line for line in told), told)
+        self.assertIn("totals", [e for e in turns[2] if e.get("role") == "tool"][-1]["result"])               # by itself it is there in full
+
+    def test_a_session_whose_own_calls_fill_the_room_begins_again_and_is_finished(self):
+        self.room(7000)
+        s, inner, long = self.session(), DemoAnalyst(), "Nothing in the databook explains the change in the deposit. " * 40
+        played = []
+
+        def policy(view, tools):
+            played.append(1)
+            return say("", call("write_section", section="AR", open_items=[f"{len(played)} {long}"[:390]] * 12)) if len(played) <= 12 else inner(view, tools)
+        seen, outcome = self.sizes(s, policy, calls=120)
+        self.assertEqual(outcome["status"], "submitted")
+        self.assertLessEqual(max(seen), 7000 * 1.05)
+        self.assertTrue([e for e in self.events(s, "conversation_closed") if "fits" in e["why"]])
+        self.assertTrue(all(section.dealt_with() for section in s.report.sections.values()))
+
+    def test_a_room_smaller_than_the_task_is_said_and_nothing_is_sent(self):
+        self.room(500)
+        s = self.session()
+        seen, outcome = self.sizes(s, DemoAnalyst())
+        self.assertEqual((seen, outcome["status"]), ([], "budget"))
+        self.assertIn("agent.context_tokens in config.yml", outcome["why"])
+        self.room(120000)
+        self.assertEqual(self.run_agent(s, DemoAnalyst())["status"], "submitted")
+
+
 class AnotherReading(OfflineCase):
     """The review of e862eaa, 2026-12-22: a run that was continued sent the model once more what the run before had read, a row a person had hidden since
     among it. A conversation belongs to one reading of the workbook, and so does what the agent wrote that nothing vouches for. Everything the model
@@ -352,6 +412,32 @@ class AnotherReading(OfflineCase):
         self.assertIn("this conversation begins again", self.sent(again, self.nothing)[0])
 
 
+    def test_a_file_saved_while_a_request_waits_is_followed_before_it_is_sent(self):
+        """The review of 416a7f4: the file was looked at before a request, and a request refused for a limit can wait ten minutes and is then sent as it was."""
+        for kind in ("limited", "paced"):
+            with self.subTest(kind):
+                path = self.book(f"{kind}.xlsx", bridges=False, other_entity=True, edits={("Group deposits", "D4"): "LATERHIDDEN held in escrow until the spring", ("Group deposits", "D5"): "STILLSHOWN"})
+                s, views = self.session(path, include_bridges=False), []
+
+                def policy(view, tools):
+                    views.append(json.dumps(view, ensure_ascii=False))
+                    if len(views) == 1:
+                        return say("I look at the deposits.", call("read_cells", sheet="Group deposits", cells="B2:D5"))
+                    if len(views) == 2 and kind == "limited":
+                        raise Refused(429, retry_after="0.05")
+                    return say("On.", call("read_cells", sheet="Group deposits", cells="B2:D5")) if "STILLSHOWN" not in views[-1] else say("", call("submit_report", leave_open=True))
+                provider = self.provider(policy)
+                waits = iter([(0.0, [None, 1]), (0.05, None), (0.0, [None, 1])] + [(0.0, [None, 1])] * 9)
+                provider.backend.scripted = kind == "limited"
+                with mock.patch.object(loop, "reserve", lambda *_: next(waits)):
+                    outcome = product.run_report(s, provider=provider, on_event=lambda e: hide(path, "Group deposits", rows=[4]) if e["type"] == "wait" else None)
+                self.assertEqual(outcome["status"], "submitted")
+                self.assertEqual([e["kind"] for e in self.events(s, "provider_wait")], [kind])
+                self.assertEqual([i for i, view in enumerate(views) if "LATERHIDDEN" in view], [1] if kind == "limited" else [])          # once, before it was hidden
+                self.assertIn("The workbook file changed while this run went on.", views[-1])
+                self.assertIn("STILLSHOWN", views[-1])
+
+
 class Refused(Exception):
     """An answer of a provider, as its SDK raises it."""
 
@@ -493,6 +579,77 @@ class ARateLimit(OfflineCase):
         waited, why = self.waits(Refused(429, retry_after="3600"))                                            # a limit of the day: said at once
         self.assertEqual(waited, [])
         self.assertIn("It asks to wait 60 minutes.", why)
+
+    def test_a_bill_is_not_waited_for_and_a_quota_is_given_the_time_of_a_minutes_limit(self):
+        """The review of 416a7f4: a quota that is used up was waited for ten minutes. It cannot be told by its code: Alibaba Cloud answers a limit of tokens a
+        minute with the "insufficient_quota" and the words that OpenAI has for credit that is gone (its list of error codes, read 2026-12-23)."""
+        for code in ("PrepaidBillOverdue", "PostpaidBillOverdue", "CommodityNotPurchased", "BudgetLimitExceeded", "billing_hard_limit_reached"):
+            waited, why = self.waits(Refused(429, f"Error code: 429 - {{'error': {{'code': '{code}'}}}}"))
+            self.assertEqual(waited, [], code)
+            self.assertIn("the account's bill, budget or plan", why)
+            self.assertIn(code, why)
+        quota = Refused(429, "Error code: 429 - {'error': {'code': 'insufficient_quota', 'message': 'You exceeded your current quota, please check your plan and billing details.'}}")
+        waited, why = self.waits(*[quota] * 20)
+        self.assertEqual([seconds for _kind, seconds in waited], [5, 10, 20, 40, 60])
+        self.assertIn("look at the credit and the plan of the account", why)
+        self.assertEqual(self.waits(quota, quota)[1], "")                      # a limit of the minute has passed by then, and the request goes through
+        provider = self.refusing(*[quota] * 9)
+        provider.calls = 1                                                     # a service that has answered in this run has credit: waited for like any limit
+        paused = []
+        self.assertTrue(provider.complete([{"role": "user", "text": "Go on."}], build_registry().schemas(None), lambda seconds, event: paused.append(seconds) or True))
+        self.assertEqual(len(paused), 9)
+
+    def test_requests_of_the_same_moment_share_the_minute(self):
+        """The review of 416a7f4: a request was counted when it was answered, so reports that asked at the same moment each saw a minute with nothing in it."""
+        asked, gate, got = [], threading.Barrier(8), []
+
+        def one():
+            gate.wait()
+            got.append(budgets.reserve(asked, 100.0, 300, 1000))
+        threads = [threading.Thread(target=one) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(5)
+        sent = [entry for wait, entry in got if entry is not None]
+        self.assertEqual((len(got), len(sent)), (8, 3))                        # three of 300 fit in 1,000
+        self.assertEqual({wait for wait, entry in got if entry is None}, {60.0})
+        budgets.settle(asked, sent[0])                                         # never answered: its room is free at once
+        self.assertEqual(budgets.reserve(asked, 101.0, 300, 1000)[0], 0.0)
+        budgets.settle(asked, sent[1], 110.0, 500)                             # answered, and larger than was thought: it counts as what it was, for a minute
+        self.assertEqual(budgets.reserve(asked, 120.0, 300, 1000)[0], 50.0)
+        budgets.settle(asked, sent[2], 111.0, 300)
+        self.assertEqual(budgets.reserve(asked, 171.5, 300, 1000)[0], 0.0)
+
+    def test_a_second_report_waits_while_the_request_of_the_first_is_out(self):
+        config = self.tmp / "config.yml"
+        config.write_text("agent:\n  tokens_per_minute: 2500\n", encoding="utf-8")
+        os.environ["FDD_AGENTIC_CONFIG"] = str(config)
+        first, second, out, answered = self.session(), self.session(), threading.Event(), threading.Event()
+
+        def slow(view, tools):
+            out.set()
+            answered.wait(20)
+            return say("", call("submit_report", leave_open=True))
+        providers = [self.provider(slow), self.provider(lambda view, tools: say("", call("submit_report", leave_open=True)))]
+        for provider in providers:
+            provider.backend.scripted = False
+        with mock.patch.dict(budgets._ASKED, clear=True):
+            runs = [threading.Thread(target=lambda s=s, p=p: product.run_report(s, provider=p)) for s, p in zip((first, second), providers)]
+            runs[0].start()
+            self.assertTrue(out.wait(20))
+            runs[1].start()
+            until = time.time() + 20
+            while not self.events(second, "provider_wait") and time.time() < until:
+                time.sleep(0.02)
+            self.assertEqual([e["kind"] for e in self.events(second, "provider_wait")], ["paced"])
+            product.cancel(second)                                             # and Stop ends that wait at once
+            runs[1].join(5)
+            self.assertEqual((runs[1].is_alive(), second.outcome["status"], providers[1].backend.sent), (False, "cancelled", 0))
+            answered.set()
+            runs[0].join(20)
+            self.assertEqual(first.outcome["status"], "submitted")
+            self.assertEqual([e for e in budgets.asked_of(providers[0].name) if e[0] is None], [])
 
     def test_a_person_stops_a_run_that_waits_and_goes_on_with_it_later(self):
         s = self.session()

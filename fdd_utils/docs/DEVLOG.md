@@ -590,6 +590,28 @@ handed, with the tests behind it.
 
 The gate: 245 tests, 233 before. On `37e0e75` the new ones fail.
 
+### The review of 416a7f4, 2026-12-23
+
+Seven faults of the runtime, each shown with a script and no model. All seven were seen again here before anything was changed.
+
+| Fault | Now |
+|---|---|
+| a section call refused for its table choice had already replaced the text; an answer over 24,000 characters was called an error with the change made | a tool that changes something decides first and changes last; a change that was made is answered as made |
+| the same paragraph written again, or a hand-over turned back with the same list, counted as progress, to the end of the budget | an answer this run has already put before the model is nothing new, whatever tool gives it. The same computation or pin is one ref |
+| calls after `submit_report` in the same reply were carried out | they are answered `NOT_RUN` |
+| two reports that asked at the same moment each saw an empty minute | a request takes its room before it is sent, and gives it back when it is not answered |
+| the room of a request was kept only while there were old tool answers to take out | long texts of the model, then the latest answers, then the conversation itself; nothing larger is sent |
+| a workbook saved while a refused request waited: the request was sent again as it was | the file is looked at after every wait |
+| a used-up quota was waited for ten minutes | an unpaid bill or a used budget ends the run at once; `insufficient_quota` gets about two minutes |
+
+**The last one is not done as it was asked.** The review wanted `insufficient_quota` to end the run. Alibaba Cloud's list of error codes gives that code, with the
+sentence "You exceeded your current quota, please check your plan and billing details", for its limit of tokens a minute, which is what refused the runs of
+2026-12-22 and 23. Ended there, a run that needs a minute's wait would be lost. OpenAI uses the same code for credit that is gone.
+
+**Tried and taken back the same day.** A write that changed nothing was to keep the section's revision and say `unchanged`, and answers of the runs before counted as
+known. A person's "Rewrite with the LLM" then stood still: the model read again what it had read in the run before, wrote the same text, and after three turns
+its work was taken out of its view. The answers of this run alone are compared, and a write is a write.
+
 ## Decisions
 
 **One loop, one model, seventeen tools.** `runtime/loop.py` is the only place the model is asked, and `ai/client.py::_send` the only

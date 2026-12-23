@@ -6,6 +6,7 @@ written, and the answer says why, so the next call can put it right. A section c
 commentary with a reason. Nothing here touches what a person wrote about a section."""
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any, Dict, List, Optional
 
 from ..errors import ToolError
@@ -86,6 +87,15 @@ def _check_all(session: Any, section: Section, items: List[Dict[str, Any]]) -> L
     return results
 
 
+def _commit(session: Any, section: Section, **decided: Any) -> None:
+    """Put what a call decided into the section, at once and last: whatever refuses the call has refused it by now. (The review of 416a7f4, 2026-12-23: a
+    call was refused for its table choice with its text already in the report.)"""
+    for name, value in decided.items():
+        setattr(section, name, value)
+    section.written_on = session.reading()
+    session.report.touch(section)
+
+
 def write_section(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     section = section_of(session, args["section"])
     refused = session.may_write(section.key)
@@ -94,6 +104,8 @@ def write_section(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     items = list(args.get("paragraphs") or [])
     if not items and args.get("table") is None and args.get("open_items") is None:
         raise ToolError("BAD_ARGS", "give paragraphs to write, a table choice, or open_items")
+    if args.get("table") is not None and section.kind != ACCOUNT:
+        raise ToolError("BAD_ARGS", "a table choice is for an account section")
     results = _check_all(session, section, items)
     if any(not c.ok for _r, _role, c in results):
         outcome = []
@@ -108,31 +120,27 @@ def write_section(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     from ..report.render import beyond_the_remark
     repeats = [r for r in results if r[1] == ITEM and not beyond_the_remark(session, section, str(r[0].get("item")), r[2].rendered)]
     results = [r for r in results if r not in repeats]
+    decided: Dict[str, Any] = {}
     if results:
         append = str(args.get("mode") or "replace") == "append"
         kept = list(section.paragraphs) if append else [p for p in section.paragraphs if p.by == "person"]
         fresh: List[Paragraph] = []
-        section.paragraphs = list(kept)
+        draft = replace(section, paragraphs=list(kept))
         for raw, role, checked in results:
-            paragraph = Paragraph(id=report.next_id(section), text=str(raw.get("text") or "").strip(), rendered=checked.rendered, role=role,
+            paragraph = Paragraph(id=report.next_id(draft), text=str(raw.get("text") or "").strip(), rendered=checked.rendered, role=role,
                                   item=str(raw.get("item") or "") if role == ITEM else "", reason=dict(raw.get("reason") or {}), cites=checked.cites,
                                   marks=checked.marks, revision=section.revision + 1)
-            section.paragraphs.append(paragraph)
+            draft.paragraphs.append(paragraph)
             fresh.append(paragraph)
-        if not append:
-            section.paragraphs = fresh + kept
-        section.skipped = ""
+        decided.update(paragraphs=draft.paragraphs if append else fresh + kept, skipped="")
     if args.get("table") is not None:
-        if section.kind != ACCOUNT:
-            raise ToolError("BAD_ARGS", "a table choice is for an account section")
-        section.table = str(args["table"])
+        decided["table"] = str(args["table"])
         from ..report.render import deck_names
         if not (deck_names(session).get(section.key) or {}).get("table_rows"):
             table_note = "this account has no breakdown table the renderer can draw, so the choice changes nothing on the page"
     if args.get("open_items") is not None:
-        section.open_items = [str(x).strip()[:400] for x in args["open_items"] if str(x).strip()]
-    section.written_on = session.reading()
-    report.touch(section)
+        decided["open_items"] = [str(x).strip()[:400] for x in args["open_items"] if str(x).strip()]
+    _commit(session, section, **decided)
     out: Dict[str, Any] = {"section": section.key, "paragraphs": [_show(p) for p in section.paragraphs],
                            "characters": sum(len(p.rendered) for p in section.paragraphs)}
     if section.kind == ACCOUNT:
@@ -158,9 +166,7 @@ def edit_paragraph(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     if paragraph.by == "person":
         raise ToolError("TYPED_BY_PERSON", f"{section.key} {paragraph.id} was typed by a person and stays as typed")
     if args.get("delete"):
-        section.paragraphs = [p for p in section.paragraphs if p.id != paragraph.id]
-        section.written_on = session.reading()
-        session.report.touch(section)
+        _commit(session, section, paragraphs=[p for p in section.paragraphs if p.id != paragraph.id])
         return {"section": section.key, "deleted": paragraph.id, "paragraphs": [_show(p) for p in section.paragraphs]}
     if not str(args.get("text") or "").strip():
         raise ToolError("BAD_ARGS", "give the paragraph's new text, or delete: true")
@@ -169,11 +175,10 @@ def edit_paragraph(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     if not checked.ok:
         raise ToolError("NOT_WRITTEN", "the paragraph was left as it was: the new text cannot be held to the evidence",
                         {"refused": [f"{r['code']}: {r['message']}" for r in checked.refusals]})
-    paragraph.text, paragraph.rendered, paragraph.reason = str(args["text"]).strip(), checked.rendered, dict(reason or {})
-    paragraph.cites, paragraph.marks, paragraph.revision = checked.cites, checked.marks, paragraph.revision + 1
-    section.written_on = session.reading()
-    session.report.touch(section)
-    return {"section": section.key, "paragraph": _show(paragraph)}
+    new = replace(paragraph, text=str(args["text"]).strip(), rendered=checked.rendered, reason=dict(reason or {}), cites=checked.cites, marks=checked.marks,
+                  revision=paragraph.revision + 1)
+    _commit(session, section, paragraphs=[new if p.id == paragraph.id else p for p in section.paragraphs])
+    return {"section": section.key, "paragraph": _show(new)}
 
 
 def leave_section(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
@@ -183,10 +188,7 @@ def leave_section(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
         raise ToolError("OUT_OF_SCOPE", refused)
     if any(p.by == "person" for p in section.paragraphs):
         raise ToolError("TYPED_BY_PERSON", f"{section.key} holds a paragraph a person typed: it is not left out by the agent")
-    section.paragraphs = []
-    section.skipped = str(args["why"]).strip()[:400]
-    section.written_on = session.reading()
-    session.report.touch(section)
+    _commit(session, section, paragraphs=[], skipped=str(args["why"]).strip()[:400])
     return {"section": section.key, "left_without_commentary": section.skipped,
             "note": "the statement's table on the page still shows its balance; the delivery lists it as left by the agent, with this reason"}
 

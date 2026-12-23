@@ -234,8 +234,12 @@ class ReportSession:
         if layout_overrides is not None:
             params["layout_overrides"] = {**(params.get("layout_overrides") or {}), **layout_overrides}
         before, files = set(source.contracts), (source.binding.workbook_sha256, source.binding.financials_sha256)
-        source.load_params = params
-        source.refresh()
+        as_it_was, source.load_params = source.load_params, params
+        try:
+            source.refresh()
+        except Exception:                                                    # a proposal that breaks the reading is not kept: the session is opened by these again
+            source.load_params = as_it_was
+            raise
         if files != (source.binding.workbook_sha256, source.binding.financials_sha256):
             self.workbook_changed = WORKBOOK_CHANGED
         self._prepare_bridges()

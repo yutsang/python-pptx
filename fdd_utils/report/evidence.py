@@ -371,7 +371,9 @@ class Evidence:
             out["months"] = 12
         if why:
             out["valid"], out["invalid_reason"] = False, why
-        ref = f"C{len(self.computed) + 1}"
+        # asked again, it is the figure it was: a new number each time made a call that brings nothing look like one that does
+        same = next((r for r, c in self.computed.items() if all(c.get(k) == out.get(k) for k in ("dkind", "inputs", "input_ids", "home", "value", "invalid_reason"))), "")
+        ref = same or f"C{len(self.computed) + 1}"
         out["ref"], out["account"], out["cite"] = ref, "", ref
         out["period_label"] = ""
         self.computed[ref] = out
@@ -600,9 +602,10 @@ class Evidence:
                 confirmed.append(f"within {inside['ref']}, whose total ties to {inside['tie']['to']}")
                 if not out.get("period") and inside.get("period"):
                     out["period"], out["periods"] = inside["period"], [inside["period"]]
-        ref = f"X{len(self.pins) + 1}"
-        out["ref"], out["cite"] = ref, ref
         out["read_id"] = self._read_id(out)
+        same = next((r for r, p in self.pins.items() if all(p.get(k) == v for k, v in out.items())), "")
+        ref = same or f"X{len(self.pins) + 1}"
+        out["ref"], out["cite"] = ref, ref
         self.pins[ref] = out
         record = self._pin_record(ref)
         self.show(record)

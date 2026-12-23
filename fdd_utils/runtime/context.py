@@ -2,8 +2,9 @@
 
 The conversation is kept whole on disk (events.jsonl has every tool result in full). What is sent to the model is bounded: when the
 conversation outgrows its room, the oldest tool results are replaced by a line saying what they were and that the tool can be called again,
-and a digest of the session's state, written by Python from the report and the evidence ledger, is put at the end. The refs the model was
-shown stay citable, because that is recorded in the ledger and not in the conversation."""
+and a digest of the session's state, written by Python from the report and the evidence ledger, is put at the end. Where that is not enough the
+model's own long texts are cut to their beginning, and then the latest results go too. What still does not fit is for the loop (_begin_again). The
+refs the model was shown stay citable, because that is recorded in the ledger and not in the conversation."""
 from __future__ import annotations
 
 import json
@@ -12,7 +13,13 @@ from typing import Any, Dict, List, Optional
 # 2026-12-23: this was 60,000 by the estimate below, on a model that takes a million. The run of the day before had read 70 things in 31 turns and written
 # nothing yet, and its last request was 68,684 tokens by the provider's count. Cut there, a report loses what it has read before it has written from it.
 DEFAULT_LIMIT = 120_000         # tokens of one request, as the provider counts them
-KEEP_RECENT = 6                 # the latest tool results are never dropped from view
+KEEP_RECENT = 6                 # the latest tool results are dropped from view only when nothing else makes the request fit
+KEPT = 300                      # characters that stay of a text of the model's that is cut
+
+
+#: what stands in the place of an answer: one the model has read, and one it has not, because the answers of its turn do not fit in one request together
+EARLIER = "answered earlier (about {about} tokens). Call it again if you need what it said."
+NO_ROOM = "answered, about {about} tokens, and did not fit in one request with the other answers of this turn. Call it again by itself, or ask for less of it."
 
 
 def tokens_of(value: Any) -> int:
@@ -56,25 +63,46 @@ def digest(session: Any, budget: Any = None) -> str:
 
 
 def compact(conversation: List[Dict[str, Any]], session: Any, limit: int = DEFAULT_LIMIT, budget: Any = None, unseen: int = 0) -> int:
-    """Bring the conversation back inside `limit`, in place. Returns how many tool results were dropped from view (0: nothing was needed). `unseen`: how many
+    """Bring the conversation back inside `limit`, in place. Returns how many of its entries were cut (0: nothing was needed). `unseen`: how many
     tokens more than the estimate the provider counted in the last request. The tools' schemas are in it, and what the estimate misses: figures and cell
     addresses are a quarter more than it says (2026-12-23, by the tokenizer of the model in use)."""
     if size(conversation) + unseen <= limit:
         return 0
     live = [e for e in conversation if e.get("role") == "tool" and not e.get("compacted")]
     dropped = 0
+
+    def drop(entry: Dict[str, Any], what_now: str) -> int:
+        entry["result"] = {"dropped_from_view": f"{entry.get('name')}({_short(entry.get('args') or {})}) " + what_now.format(about=tokens_of(entry.get("result")))}
+        entry["compacted"] = True
+        return 1
+
     for entry in live[:-KEEP_RECENT] if len(live) > KEEP_RECENT else []:
         if size(conversation) + unseen <= limit * 0.7:
             break
-        was = tokens_of(entry.get("result"))
-        entry["result"] = {"dropped_from_view": f"{entry.get('name')}({_short(entry.get('args') or {})}) answered earlier (about {was} tokens). "
-                                                "Call it again if you need what it said."}
-        entry["compacted"] = True
-        dropped += 1
+        dropped += drop(entry, EARLIER)
     if dropped:
         conversation[:] = [e for e in conversation if not e.get("digest")]
         conversation.append({"role": "user", "digest": True, "text": digest(session, budget)})
+    # 2026-12-23, the review of 416a7f4: it ended here, and the limit was one only while there were old answers to take out. Five long replies that called
+    # nothing went to 21,558 of 12,000; seven large answers of one turn would do the same.
+    for entry in [e for e in conversation if e.get("role") == "assistant" and len(e.get("text") or "") > KEPT + 4]:
+        if size(conversation) + unseen <= limit:
+            break
+        entry["text"] = entry["text"][:KEPT] + " ..."
+        dropped += 1
+    last = max((i for i, e in enumerate(conversation) if e.get("role") == "assistant"), default=-1)
+    unread = {id(e) for e in conversation[last + 1:]}
+    for entry in live[-KEEP_RECENT:]:
+        if size(conversation) + unseen <= limit:
+            break
+        dropped += drop(entry, NO_ROOM if id(entry) in unread else EARLIER)
     return dropped
+
+
+def in_view(conversation: List[Dict[str, Any]], name: str, args: Optional[Dict[str, Any]], result: Dict[str, Any], since: int = 0) -> bool:
+    """Whether the model has had this answer after tool call `since`, and it still stands before it: to the same question, or (no `args`) from the same tool
+    whatever was said with the call."""
+    return any(e.get("role") == "tool" and int(e.get("n") or 0) > since and e.get("name") == name and (args is None or e.get("args") == args) and e.get("result") == result for e in conversation)
 
 
 def earlier_result_visible(conversation: List[Dict[str, Any]], number: int) -> bool:

@@ -4,6 +4,9 @@ A call from the model (native or JSON, it makes no difference here) is looked up
 permission asked, the handler run, and the outcome written to the session's trace. A handler raises ToolError to refuse with a reason the model
 can act on; any other exception is a failed tool, recorded with its type, and the report goes on.
 
+What a call answers is what happened. A tool that changes something decides first and changes last, so a refusal leaves everything as it was, and a change
+that was made is never answered with an error, however long the answer would be.
+
 Nothing in this file knows a tool by name. What the agent may do is decided by which tools are registered and by the session they act on."""
 from __future__ import annotations
 
@@ -168,6 +171,9 @@ class Registry:
     def names(self) -> List[str]:
         return list(self.tools)
 
+    def reads(self, name: str) -> bool:
+        return name in self.tools and self.tools[name].kind == READ
+
     def schemas(self, session: Any = None) -> List[Dict[str, Any]]:
         """The tools the session may use now: a session opened read-only is shown no tool that changes it."""
         read_only = bool(getattr(session, "read_only", False))
@@ -215,7 +221,10 @@ class Registry:
         if not isinstance(data, dict):
             data = {"value": data}
         size = len(json.dumps(data, ensure_ascii=False, default=str))
-        if size > MAX_RESULT_CHARS:
+        if size > MAX_RESULT_CHARS and tool.changes:                         # it is done: said to have failed, it would be sent again (the review of 416a7f4)
+            data = {k: v for k, v in data.items() if len(json.dumps(v, ensure_ascii=False, default=str)) <= 300}
+            data["answer_not_shown"] = f"done as you sent it. The full answer is {size} characters, over the limit of {MAX_RESULT_CHARS}: read back what you need of it, or send less at a time"
+        elif size > MAX_RESULT_CHARS:
             return ToolResult(False, {"chars": size, "limit": MAX_RESULT_CHARS}, "RESULT_TOO_LARGE",
                               f"the result is {size} characters, over the limit of {MAX_RESULT_CHARS}: ask for less (a narrower range, a page, one account)")
         if tool.kind == WRITE and hasattr(session, "touch"):

@@ -5,8 +5,9 @@ lookups an account deserves: the agent spends the budget where it judges the rep
 saved as it stands and the delivery says the run did not finish."""
 from __future__ import annotations
 
+import threading
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 #: room for a whole databook in one conversation (every call sends the conversation again, so tokens grow faster than calls); config.yml's agent.budget sets its own
 DEFAULTS = {"model_calls": 200, "tokens": 12_000_000, "minutes": 60}
@@ -17,19 +18,44 @@ DEFAULTS = {"model_calls": 200, "tokens": 12_000_000, "minutes": 60}
 PER_MINUTE = 800_000
 
 
-#: what this process has asked of each model, as (when it was answered, tokens): the limit is the account's, so every run of the process counts, and a run that
-#: is continued counts what the one before it asked (2026-12-23: a Continue began at nothing, asked 1,148,353 in a minute and was refused)
-_ASKED: Dict[str, List[Tuple[float, int]]] = {}
+#: what this process has asked of each model, as [when it was answered, tokens], with None for "when" while it is not answered yet. The limit is the account's,
+#: so every run of the process counts, and a run that is continued counts what the one before it asked (2026-12-23: a Continue began at nothing, asked
+#: 1,148,353 in a minute and was refused)
+_ASKED: Dict[str, List[Any]] = {}
+_ROOM = threading.Lock()
 
 
-def asked_of(model: str) -> List[Tuple[float, int]]:
+def asked_of(model: str) -> List[Any]:
     return _ASKED.setdefault(model, [])
 
 
-def pause(asked: List[Tuple[float, int]], now: float, coming: int, per_minute: int) -> float:
+def reserve(asked: List[Any], now: float, coming: int, per_minute: int) -> Tuple[float, Optional[List[Any]]]:
+    """Room in the minute for a request of `coming` tokens: (0, its entry in `asked`) when it may be sent now, else (the seconds to wait before asking again,
+    None). Looked up and taken in one step. Until 2026-12-23 a request was counted when it was answered, so two reports of one server looked at the same
+    moment, each saw room, and both were sent (the review of 416a7f4)."""
+    with _ROOM:
+        asked[:] = [e for e in asked if e[0] is None or now - e[0] < 60]
+        wait = pause(asked, now, coming, per_minute)
+        if wait > 0.01:
+            return wait, None
+        entry: List[Any] = [None, coming]
+        asked.append(entry)
+        return 0.0, entry
+
+
+def settle(asked: List[Any], entry: List[Any], now: Optional[float] = None, tokens: int = 0) -> None:
+    """What a reserved request came to: answered now, with so many tokens, or (no `now`) never answered, and its room is free again."""
+    with _ROOM:
+        if now is None:
+            asked[:] = [e for e in asked if e is not entry]
+        else:
+            entry[:] = [now, tokens]
+
+
+def pause(asked: Sequence[Any], now: float, coming: int, per_minute: int) -> float:
     """The seconds to hold a request of `coming` tokens back so that it and those of the minute before it, `asked` as (when, tokens), stay within
-    `per_minute`. A request that is larger than that by itself is held until the minute is empty, and sent."""
-    lately = [(at, tokens) for at, tokens in asked if now - at < 60]
+    `per_minute`. A request that is larger than that by itself is held until the minute is empty, and sent. One that is not answered yet counts as now."""
+    lately = sorted((now if at is None else at, tokens) for at, tokens in asked if at is None or now - at < 60)
     held, wait = sum(tokens for _, tokens in lately), 0.0
     for at, tokens in lately:
         if held + coming <= per_minute:

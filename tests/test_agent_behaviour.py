@@ -445,6 +445,95 @@ class B7Recovery(OfflineCase):
         self.assertEqual([e["id"] for e in closed], [c["id"] for c in cut])
 
 
+class WhatACallAnswersIsWhatHappened(OfflineCase):
+    """The review of 416a7f4, 2026-12-23: a call answered with an error had changed the report, the same write or the same refused hand-over could go on to the
+    end of the budget, and what was called after the hand-over still changed the report that had been handed over."""
+
+    def held(self, s):
+        return json.dumps([s.report.to_dict(), s.evidence.to_dict(), s.source.load_params, s.reading()], sort_keys=True, default=str)
+
+    def test_a_refused_call_leaves_everything_as_it_was(self):
+        from unittest import mock
+        s = self.session()
+        evidence = self.tool(s, "get_account_evidence", account="AR")
+        good = [{"text": A.balance_sentence(evidence)}]
+        self.assertTrue(self.tool(s, "write_section", section="AR", paragraphs=good, open_items=["who pays"])["ok"])
+        self.assertTrue(self.tool(s, "write_section", section="summary:BS", paragraphs=[{"text": "Original commentary."}])["ok"])
+        before = self.held(s)
+        for code, tool, args in (("BAD_ARGS", "write_section", dict(section="summary:BS", paragraphs=[{"text": "Replacement."}], table="show")),
+                                 ("NOT_WRITTEN", "write_section", dict(section="AR", paragraphs=good + [{"text": "It was CNY 1."}], table="hide", open_items=[])),
+                                 ("NOT_WRITTEN", "edit_paragraph", dict(section="AR", paragraph="p1", text="It was CNY 1.")),
+                                 ("UNKNOWN_PARAGRAPH", "edit_paragraph", dict(section="AR", paragraph="p9", delete=True)),
+                                 ("BAD_ARGS", "pin_evidence", dict(sheet="Cost", cells="A1:D9")),
+                                 ("NOT_COMPUTABLE", "compute", dict(kind="annualized", refs=[A.total_ref(evidence)], account="AR")),
+                                 ("DOES_NOT_TIE", "propose_mapping", dict(sheet="Loans", financials_line="Paid-in capital"))):
+            self.refused(self.tool(s, tool, **args), code)
+            self.assertEqual(self.held(s), before, (tool, code))
+        with mock.patch.object(type(s.source), "refresh", side_effect=RuntimeError("two companies")):
+            self.refused(self.tool(s, "propose_mapping", sheet="Loans", financials_line="Paid-in capital"), "TOOL_FAILED")
+        self.assertEqual(self.held(s), before)                               # a mapping the workbook cannot be read with is not what the session is opened with
+
+    def test_what_was_done_is_never_answered_with_an_error(self):
+        s = self.session()
+        text = "Further commentary about operations. " * 800
+        versions = (s.report.revision, s.report.sections["summary:BS"].revision, s.state_version)
+        done = self.tool(s, "write_section", section="summary:BS", paragraphs=[{"text": text}])
+        self.assertTrue(done["ok"], str(done)[:300])
+        self.assertIn("over the limit of 24000", done["answer_not_shown"])
+        self.assertLess(len(json.dumps(done)), 1000)
+        self.assertEqual(self.text(s, "summary:BS"), text.strip())
+        self.assertEqual((s.report.revision, s.report.sections["summary:BS"].revision, s.state_version), tuple(v + 1 for v in versions))
+        self.refused(self.tool(s, "read_report", section="summary:BS"), "RESULT_TOO_LARGE")               # a question that is too large is still refused
+
+    def test_the_same_change_again_and_a_hand_over_turned_back_again_bring_nothing(self):
+        for name, turn in (("write", lambda n, ev: call("write_section", section="AR", paragraphs=[{"text": A.balance_sentence(ev)}])),
+                           ("back and forth", lambda n, ev: call("write_section", section="AR", paragraphs=[{"text": A.balance_sentence(ev) + (" It is of trade." if n % 2 else "")}])),
+                           ("compute", lambda n, ev: call("compute", kind="ratio", refs=[A.total_ref(ev)] * 2, account="AR")),
+                           ("hand over", lambda n, ev: call("submit_report", note=f"try {n}"))):
+            with self.subTest(name):
+                s = self.session(self.book(bridges=False), include_bridges=False)
+                evidence = self.tool(s, "get_account_evidence", account="AR")
+                turns = []
+
+                def policy(view, tools):
+                    turns.append(1)
+                    return say("", turn(len(turns), evidence))
+                outcome = self.run_agent(s, policy, budget=Budget(model_calls=30))
+                self.assertEqual(outcome["status"], "no_progress")
+                self.assertLessEqual(len(turns), 14)
+                self.assertTrue(self.events(s, "attempts_dropped"))
+
+    def test_work_that_goes_over_the_same_ground_is_not_taken_for_standing_still(self):
+        """Read, write, check, read again and write better, for more turns than a run that stands still is given; and a hand-over that is turned back is put right."""
+        def play(view):
+            (evidence,) = yield say("AR.", call("get_account_evidence", account="AR"))
+            for n in range(16):
+                (done,) = yield say("Better.", call("write_section", section="AR", paragraphs=[{"text": A.balance_sentence(evidence) + " Tenants pay in arrears" + ", as before" * n + "."}]))
+                assert done["ok"], done
+                yield say("Again.", call("get_account_evidence", account="AR"))
+                yield say("And how it stands.", call("check_report"))
+            (refused,) = yield say("Done?", call("submit_report"))
+            assert not refused["accepted"]
+        s = self.session(self.book(bridges=False), include_bridges=False)
+        self.assertEqual(self.run_agent(s, Script(play, then=DemoAnalyst()))["status"], "submitted")
+        self.assertEqual(self.events(s, "attempts_dropped"), [])
+
+    def test_nothing_is_changed_after_the_report_is_handed_over(self):
+        s = self.session()
+        self.run_agent(s, DemoAnalyst())
+        before = self.snapshot(s)
+        outcome = self.run_agent(s, lambda view, tools: say("", call("edit_paragraph", section="Cash", paragraph="p1", text="Cash is held in two accounts."),
+                                                            call("submit_report", leave_open=True), call("edit_paragraph", section="AR", paragraph="p1", delete=True), call("list_accounts")))
+        self.assertEqual(outcome["status"], "submitted")
+        after = self.snapshot(s)
+        self.assertEqual(self.text(s, "Cash"), "Cash is held in two accounts.")                              # what came before it was done
+        self.assertEqual(after["AR"], before["AR"])
+        self.assertEqual(s.report.submitted["revision"], s.report.revision)
+        answers_ = [e["result"] for e in s.conversation if e.get("role") == "tool"][-4:]
+        self.assertEqual([r.get("ok") for r in answers_], [True, True, False, False])                         # every call has its answer, as the protocol asks
+        self.assertEqual({r["error"]["code"] for r in answers_[2:]}, {"NOT_RUN"})
+
+
 class B8PartialEdit(OfflineCase):
     """A person's remarks and text stay; one account is rewritten; the deck is made again with no model."""
 
