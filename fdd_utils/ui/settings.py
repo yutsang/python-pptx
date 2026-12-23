@@ -5,6 +5,7 @@ copied along was missed only by its effect: other colours, and a page that stood
 machine's own config.toml, or a flag, gives stays as it is given."""
 from __future__ import annotations
 
+import re
 from typing import Any, Dict
 
 SETTINGS: Dict[str, Any] = {
@@ -16,17 +17,13 @@ SETTINGS: Dict[str, Any] = {
     "theme.baseRadius": "0.6rem",
     "theme.baseFontSize": 15,
     "theme.showWidgetBorder": True,
-    # Streamlit before 1.51 does not know the light and dark sections and uses its own two themes
-    "theme.light.primaryColor": "#b9532f",
-    "theme.light.backgroundColor": "#faf9f5",
-    "theme.light.secondaryBackgroundColor": "#f1efe7",
-    "theme.light.textColor": "#1f1e1d",
-    "theme.light.borderColor": "#dedbd0",
-    "theme.dark.primaryColor": "#d97757",
-    "theme.dark.backgroundColor": "#262624",
-    "theme.dark.secondaryBackgroundColor": "#30302e",
-    "theme.dark.textColor": "#f0eee6",
-    "theme.dark.borderColor": "#45443f",
+    # one look for everybody, the light one. Until 2026-12-23 there was a dark palette beside it and the page followed the browser; the owner, whose browser is dark,
+    # wants it white. With one palette Streamlit has no other to follow a browser with, nor to offer in its menu
+    "theme.base": "light",
+    "theme.backgroundColor": "#faf9f5",
+    "theme.secondaryBackgroundColor": "#f1efe7",
+    "theme.textColor": "#1f1e1d",
+    "theme.borderColor": "#dedbd0",
 }
 
 _applied = False
@@ -50,6 +47,13 @@ def apply() -> bool:
             continue
     _watch_no_files()
     return changed
+
+
+def one_look() -> bool:
+    """Whether everybody has the light look. In 1.68 they do; 1.50 and 1.52 go on showing the dark one to a person who once chose it in the menu, and between
+    those and 1.68 it was not tried."""
+    from streamlit import __version__
+    return tuple(int(part) for part in re.findall(r"\d+", __version__)[:2]) >= (1, 68)
 
 
 def _watch_no_files() -> None:

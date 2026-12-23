@@ -552,6 +552,11 @@ class WhileItRuns(PageCase):
         self.assertFalse(settings.apply())                                   # and only once in the life of the server
         self.assertIs(watcher.PathWatcher, watcher.NoOpPathWatcher)
         self.assertEqual((config.get_option("theme.baseFontSize"), config.get_option("client.toolbarMode")), (15, "viewer"))
+        self.assertEqual((config.get_option("theme.base"), config.get_option("theme.textColor")), ("light", "#1f1e1d"))       # white for everybody, dark browser or not
+        self.assertFalse([name for name in settings.SETTINGS if ".dark." in name])               # a second palette is what lets the page follow the browser
+        for version, one in (("1.50.0", False), ("1.52.0", False), ("1.68.0", True), ("2.0", True)):
+            with mock.patch("streamlit.__version__", version):
+                self.assertEqual(settings.one_look(), one, version)
         self.assertEqual(config.get_option("theme.primaryColor"), "#123456")                      # what the machine's own config.toml, or a flag, gave
 
     def test_the_page_names_the_model_that_is_at_work_whatever_is_chosen_since(self):

@@ -724,7 +724,7 @@ def main() -> None:
     st.set_page_config(page_title="FDD Agent", layout="wide", initial_sidebar_state="collapsed")
     if settings.apply():
         st.rerun()
-    _html(look.CSS)
+    _html(look.CSS + (look.ONLY_LIGHT if settings.one_look() else ""))
     try:
         from ..console_guard import keep_console_running
         keep_console_running()

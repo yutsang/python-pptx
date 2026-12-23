@@ -67,10 +67,9 @@ The product holds no price list. `python -m fdd_utils review SESSION --price IN 
   again the same day it had six more, of the wording and of one heading (`DEVLOG.md`). They are fixed and not yet looked at there. One place to look first: the date columns of a breakdown table are exactly as wide as
   the measured header (`2022-12-31`, `2022年12月31日`). Drawn with LibreOffice in the acceptance of 2026-12-22, the header broke in two,
   the table grew by a line and its source line touched the table. LibreOffice is not PowerPoint, so this is a question and not a finding.
-- **How the page looks.** Looked at in Chrome on the development Mac, on Streamlit 1.68 in light and dark and on 1.50 in light, at
-  1280x720, 1536x864 and 1920x1040, with the scripted analyst at work. The question whose the tables are was looked at on 1.68, in both
-  themes. Not looked at in the company's browser. Streamlit before 1.51 does not know the two palettes of `ui/settings.py` and
-  uses its own around this product's.
+- **How the page looks.** Light for everybody since 2026-12-23. Looked at in Chrome on the development Mac, on Streamlit 1.68, 1.52 and 1.50, with a browser set to dark,
+  one that darkens every page by itself, and one in which "Dark" had been chosen before; every text was measured against what is behind it. 1.68 is light in all of
+  them. 1.52 and 1.50 still show the dark look, with light text, to a person who once chose it in the menu. Not looked at in the company's browser.
 - **Stop waits for the call in flight.** With a model that takes a minute to answer, the run ends when that answer has come. While the run
   waits for a rate limit, Stop is at once.
 

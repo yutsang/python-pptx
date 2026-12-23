@@ -242,7 +242,7 @@ workbook is read, the agent runs, the deck is made. The page looks at it once a 
 `ui/record.py` turns the session's log into the steps a person reads. A step is `LLM` (what the model said, and its reasoning when the
 provider returns it), `CODE` (what a tool of this product did, what it answered, or why it refused) or `YOU` (what a person asked for or
 typed). It reads `events.jsonl` as the file grows, so the record of a run made from the command line, or of one long over, is the same
-record. It works nothing out that the log does not say. `ui/look.py` holds how things look, in light and dark.
+record. It works nothing out that the log does not say. `ui/look.py` holds how things look: light, whatever the browser is set to.
 
 `ui/settings.py` holds the colours, the font and the settings of the server, and puts them in place when the page is first drawn: there is no `.streamlit`
 folder to copy along.

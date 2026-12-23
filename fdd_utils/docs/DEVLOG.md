@@ -563,6 +563,9 @@ the old code out of a folder that was updated by laying copies over it, and move
 `admin.unlock_secret` it is made from the API keys, which the server's `config.yml` has too. The zip was unpacked over the first product's folder, and a report was made there from the
 page. 383 tests.
 
+The page is light for everybody since then. It had followed the browser, and the owner's is dark; they want it white. The dark palette went out of `ui/settings.py`: with one palette
+Streamlit has nothing to follow a browser with. Black text on a dark page, which they had also seen, did not come up on 1.68 or 1.50 here, so what caused it is not known.
+
 ### The page: one column
 
 The owner: nobody uses the left column. It is gone. The model is chosen in the form, and over the report once there is one; a section is chosen in

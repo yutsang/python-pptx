@@ -3,7 +3,8 @@
 2026-12-22, the owner: the page was ugly, and should show the work the way a coding assistant's own page does, as a conversation that can be
 scrolled back through, with the progress beside it and each step marked as the LLM's or the code's. Until then it kept the first product's
 look. The colours of the widgets are in settings.py; the ones here follow the theme the page is shown in (`light-dark()` reads the
-color-scheme Streamlit sets on the page), so nothing has to know which of the two it is.
+color-scheme Streamlit sets on the page), so nothing has to know which of the two it is. Since 2026-12-23 it is the light one (settings.py), and the
+second colour of each pair is for an older Streamlit that a person has set to dark (settings.one_look).
 
 Two voices, everywhere: what the LLM says is set in a serif, in the warm colour; what code did is set in the sans, in the green one."""
 from __future__ import annotations
@@ -143,6 +144,11 @@ footer, [data-testid="stDecoration"], [data-testid="stStatusWidget"] {display: n
 .st-key-ws_pick [role="radiogroup"] label:has(input:checked) {background: var(--fa-llm-bg); border-color: transparent;} .st-key-ws_pick [role="radiogroup"] label:has(input:checked) p {color: var(--fa-ink); font-weight: 600;}
 .st-key-fa_setup.st-key-fa_setup {max-width: 46rem; margin: 0 auto; padding-top: 1rem;}
 </style>"""
+
+
+#: Chrome and Edge can be set to darken every page by themselves; a page that says "only" is left as it is. Not where the page may be a dark one (settings.one_look):
+#: light-dark() would then give the light page's black text. Put there for every version from 1.51 at first, it did that on 1.52.
+ONLY_LIGHT = "<style>:root, .stApp {color-scheme: only light;}</style>"
 
 
 def tag(who: str) -> str:
