@@ -21,6 +21,7 @@ A refusal is an answer the model can act on: a code, a sentence, and what helps 
 | `READ_ONLY` | the session is open for reading and export only |
 | `OUT_OF_SCOPE` | a partial rewrite, and the section is not one of those named |
 | `NOT_WRITTEN` | at least one paragraph of a `write_section` cannot be held to the evidence; nothing was written, each paragraph says why |
+| `COME_BACK_LATER` | the section's text was refused in turn after turn with nothing else done; it is open again when the other sections are dealt with |
 | `TOOL_FAILED` | the tool broke; the answer says that the fault is the tool's and that the same call will fail again |
 | `RESULT_TOO_LARGE` | the answer is over 24,000 characters; ask for less |
 

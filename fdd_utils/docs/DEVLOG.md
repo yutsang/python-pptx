@@ -629,6 +629,25 @@ The seven looked at again, and five faults beside them, each seen again here fir
 an account held up for a moment are waited for as before, and each is in the test. OpenAI's `x-should-retry` header is not read: its page speaks of it for a 503 only, and
 taken for a limit of the minute it would end the runs that the wait was made for.
 
+### One sentence, and the report ended there, 2026-12-23
+
+A run on the company's machine read for 69 turns, wrote two sections, and sent one sentence about a small account until twelve turns had brought nothing. Continued,
+it began with the same sentence. Three things came together:
+
+| What happened | Now |
+|---|---|
+| "At the end of 2023 the balance was {it}, of which one line was 0": the 0 was the line's figure of the latest date. The refusal was right and said that "one of the figures has no date of its own", not which, so the model moved its commas and full stops about | a refusal over dates says of each figure which ref and date it is, and for one whose date the sentence does not name, the ref of the same line at the dates it does |
+| in one turn of the twelve the model had the right figure, with "collected in 2024" after it. The year was taken for a figure's and the sentence refused, with the advice to print a figure's period. With its attempts taken out of its view, the model lost the right ref again | the refusal says that a date on which something happened goes into a sentence of its own with no figure in it. That sentence was always let through |
+| the run ended on one sentence, with most sections not begun. The note had said that another section could go first | a section refused in three turns in which nothing else was done waits until the others are dealt with. When only such sections are left, the note says that they can go to the person with a reason |
+
+**Not loosened.** A year beside figures of another date is still refused. By position it cannot be told from "{the figure of 2023}, at the end of 2024", which would be false.
+
+**Tried and taken back the same day.** The count of refusals was first kept by the tool, three and the section was closed. That closed one that was being put right step
+by step, with evidence read in between. The loop closes it, and only when the run has stopped getting anywhere.
+
+**Seen and left.** "Of the balance at the end of 2023, the line was {the figure of September 2024}, collected in 2024" goes through: the year stands beside a figure of that
+year. And a share was printed beside a figure it is not the share of: nothing holds a share to the figure before it.
+
 ## Decisions
 
 **One loop, one model, seventeen tools.** `runtime/loop.py` is the only place the model is asked, and `ai/client.py::_send` the only

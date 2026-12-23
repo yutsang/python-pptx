@@ -117,10 +117,10 @@ def _refusal(result: Any) -> str:
     """Why a call was refused, in the tool's words."""
     data = result.data or {}
     reasons = [r for p in data.get("paragraphs") or [] if isinstance(p, dict) for r in p.get("refused") or []] or data.get("refused") or [result.message]
-    return " / ".join(str(r) for r in reasons)[:700]
+    return " / ".join(str(r) for r in reasons)[:900]
 
 
-def _nothing_new(session: Any, lately: List[Tuple[str, str]], turns: int, refused: Optional[Dict[str, str]] = None) -> str:
+def _nothing_new(session: Any, lately: List[Tuple[str, str]], turns: int, refused: Optional[Dict[str, List[str]]] = None) -> str:
     """Said to the model when no turn has brought anything for a while: what it has been calling and how that ended, why the last text of each section
     was refused, and what is still to be written. It is told as a state; what to do about it stays the model's to decide."""
     how = {"": "gave the answer it had given before", "TOOL_FAILED": "broke"}
@@ -130,14 +130,17 @@ def _nothing_new(session: Any, lately: List[Tuple[str, str]], turns: int, refuse
         counted[said] = counted.get(said, 0) + 1
     left = [key for key, section in session.report.sections.items() if not section.dealt_with() and (session.edit_scope is None or key in session.edit_scope)]
     lines = [f"Nothing new came back in the last {turns} turns: " + "; ".join(f"{said}, {n} times" if n > 1 else said for said, n in counted.items()) + "."]
-    for section, why in (refused or {}).items():
-        lines.append(f"{section}: what you sent was refused, the last time for this: {why}")
+    for section, whys in (refused or {}).items():
+        lines.append(f"{section}: what you sent was refused, the last time for this: {whys[-1]}")
+    waits = [key for key in left if session.comes_later(key)]
     if refused:
-        lines.append("Those attempts are out of your view now. Another section can go first, and this one can be written later in other words: a sentence with one figure, its name "
-                     "right before it and its date after it, meets the rules about where they stand.")
+        lines.append("Those attempts are out of your view now. " + (f"The other sections go first now, then {', '.join(waits)}: what was refused" if waits else "Another section can go first, and this one")
+                     + " can be written later in other words: a sentence with one figure, its name right before it and its date after it, meets the rules about where they stand.")
     if left:
         lines.append(f"Not dealt with yet, {len(left)} of {len(session.report.sections)} sections: {', '.join(left[:40])}{' ...' if len(left) > 40 else ''}. Each account can be "
                      "written from its own evidence (get_account_evidence), and what you could not look into goes in as an open item.")
+        if session.put_off.issuperset(left):
+            lines.append("Nothing else is left. What you cannot write so that it holds is left to the person with leave_section, saying what is in the way, and submit_report hands the rest over.")
     else:
         lines.append("Every section is dealt with: hand the report over with submit_report (leave_open: true when what it lists cannot be put right), or change something in it.")
     return " ".join(lines)
@@ -164,7 +167,7 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
     format_errors = in_a_row = idle = stalled = tool_calls = cut_replies = 0
     lately: List[Tuple[str, str]] = []                       # the calls since something new last came back, and how each ended
     asked = asked_of(provider.name)                          # what was asked of this model in the last minute, by every run of this process
-    refused: Dict[str, str] = {}                             # section -> why its last text was refused, since something new last came back
+    refused: Dict[str, List[str]] = {}                       # section -> why its texts were refused, one after the other, since something new last came back
     # what a request holds beyond the conversation: the tools, until the provider has counted one, and then what it counted beyond our estimate of the
     # conversation. The review of 02033ff: it began at nothing, so the first request of a run went out at 4,693 tokens of 2,000 that were allowed
     unseen = C.tokens_of(registry.schemas(session))
@@ -307,7 +310,7 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
                     progressed = True
                 lately.append((call.name, result.code))
                 if result.code == "NOT_WRITTEN":
-                    refused[str((call.args or {}).get("section") or "")] = _refusal(result)
+                    refused.setdefault(str(result.data["section"]), []).append(_refusal(result))
                 conversation.append({"role": "tool", "id": call.id, "name": call.name, "args": call.args, "result": wire, "n": len(session.trace), **({"again": True} if again else {})})
                 emit({"type": "tool", "turn": turn_no, "tool": call.name, "ok": result.ok, "code": result.code,
                       "section": str((call.args or {}).get("section") or (call.args or {}).get("account") or "")})
@@ -335,6 +338,7 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
             stuck = bool(stalled) and stalled % hint_after == 0
             if stuck:
                 _drop_attempts(session)
+                session.put_off.update(key for key, whys in refused.items() if len(whys) >= hint_after)
             if stalled >= stop_after:
                 status, why = NO_PROGRESS, f"{stalled} turns in a row brought nothing new (the same calls again, or calls that were refused)"
                 break

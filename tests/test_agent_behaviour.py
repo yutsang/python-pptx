@@ -342,12 +342,49 @@ class B7Recovery(OfflineCase):
         from fdd_utils import review
         self.assertIn("a paragraph was refused for UNTRACED_FIGURE x3", "\n".join(review.lines(review.facts(session))))
 
+    def test_a_section_that_is_refused_again_and_again_waits_for_the_others_and_does_not_end_the_report(self):
+        """2026-12-23, a real run: one sentence of a small account was refused twelve turns in a row, the run ended there, and when it was continued the model
+        began with the same sentence. It had been told that another section could go first."""
+        s, away, sent = self.session(), [], []
+
+        def policy(view, tools):
+            last = next((e for e in reversed(view) if e.get("role") == "tool"), {})
+            others = [key for key, section in s.report.sections.items() if key != "AR" and not section.dealt_with()]
+            if ((last.get("result") or {}).get("error") or {}).get("code") == "COME_BACK_LATER":
+                away.append(1)
+            if s.report.sections["AR"].dealt_with():
+                return say("Handing over.", call("submit_report", leave_open=True))
+            if away and others:
+                return say("Another one, then.", call("leave_section", section=others[0], why="nothing to say of it"))
+            if "Nothing else is left" in str(view[-1].get("text")):
+                return say("It goes to the person.", call("leave_section", section="AR", why="its balance could not be stated"))
+            sent.append(1)
+            return say("The balance is right, sending it.", call("write_section", section="AR", paragraphs=[{"text": "The balance stood at CNY 1."}]))
+        self.assertEqual(self.run_agent(s, policy)["status"], "submitted")
+        self.assertTrue(all(section.dealt_with() for section in s.report.sections.values()))
+        self.assertEqual((len(away), len(sent)), (1, 7))                       # three times, turned away once, and three times more when it is the only one left
+        self.assertEqual(s.report.sections["AR"].skipped, "its balance could not be stated")
+
+    def test_only_a_section_that_others_wait_for_is_told_to_wait(self):
+        s = self.session()
+        bad, good = [{"text": "The balance stood at CNY 1."}], [{"text": A.balance_sentence(self.tool(s, "get_account_evidence", account="AR"))}]
+        for _ in range(5):                                                     # not by the number of refusals alone: the loop says when a run has stopped getting anywhere
+            self.refused(self.tool(s, "write_section", section="AR", paragraphs=bad), "NOT_WRITTEN")
+        s.put_off.add("AR")
+        self.refused(self.tool(s, "write_section", section="AR", paragraphs=good), "COME_BACK_LATER")
+        self.assertTrue(self.tool(s, "write_section", section="Cash", open_items=["who holds the deposit"])["ok"])
+        s.edit_scope = ["AR"]                                                  # the one section a person asked to have written again
+        self.assertTrue(self.tool(s, "write_section", section="AR", paragraphs=good)["ok"])
+        s.edit_scope = None
+        self.assertTrue(self.tool(s, "edit_paragraph", section="AR", paragraph="p1", text=good[0]["text"] + " It is of trade.")["ok"])          # written since: it waits for nothing
+
     def test_a_run_that_ended_on_its_own_attempts_is_continued_without_them(self):
         """The report the owner continued three times: each run began with the attempts of the one before in view, and ended on the same sentence."""
         from unittest import mock
         policy, seen = self._repeats_itself()
         session = self.session()
-        with mock.patch("fdd_utils.runtime.loop._drop_attempts"):          # as it was then
+        from fdd_utils.report.session import ReportSession
+        with mock.patch("fdd_utils.runtime.loop._drop_attempts"), mock.patch.object(ReportSession, "comes_later", return_value=""):          # as it was then
             self.assertEqual(self.run_agent(session, policy)["status"], "no_progress")
         self.assertEqual(max(seen), 11)
         for entry in session.conversation:

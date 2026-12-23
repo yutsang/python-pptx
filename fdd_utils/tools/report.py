@@ -93,15 +93,22 @@ def _commit(session: Any, section: Section, **decided: Any) -> None:
     call was refused for its table choice with its text already in the report.)"""
     for name, value in decided.items():
         setattr(section, name, value)
+    session.put_off.discard(section.key)
     section.written_on = session.reading()
     session.report.touch(section)
 
 
+def _open(session: Any, name: str) -> Section:
+    """The section a call may write in now."""
+    section = section_of(session, name)
+    for code, why in (("OUT_OF_SCOPE", session.may_write(section.key)), ("COME_BACK_LATER", session.comes_later(section.key))):
+        if why:
+            raise ToolError(code, why)
+    return section
+
+
 def write_section(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
-    section = section_of(session, args["section"])
-    refused = session.may_write(section.key)
-    if refused:
-        raise ToolError("OUT_OF_SCOPE", refused)
+    section = _open(session, args["section"])
     items = list(args.get("paragraphs") or [])
     if not items and args.get("table") is None and args.get("open_items") is None:
         raise ToolError("BAD_ARGS", "give paragraphs to write, a table choice, or open_items")
@@ -114,7 +121,7 @@ def write_section(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
             outcome.append({"paragraph": i, "ok": True, "would_print": checked.rendered} if checked.ok
                            else {"paragraph": i, "ok": False, "refused": [f"{r['code']}: {r['message']}" for r in checked.refusals]})
         raise ToolError("NOT_WRITTEN", "nothing was written: at least one paragraph cannot be held to the evidence. Put the refused paragraph(s) right and send the "
-                                       "section again", {"paragraphs": outcome})
+                                       "section again", {"section": section.key, "paragraphs": outcome})
     report = session.report
     table_note = ""
     # the page prints the databook's remark itself, and a paragraph that says it again would stand after it: it is not kept, and that is said, not refused
@@ -164,10 +171,7 @@ def _paragraph(section: Section, name: Any) -> Paragraph:
 
 
 def edit_paragraph(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
-    section = section_of(session, args["section"])
-    refused = session.may_write(section.key)
-    if refused:
-        raise ToolError("OUT_OF_SCOPE", refused)
+    section = _open(session, args["section"])
     paragraph = _paragraph(section, args["paragraph"])
     if paragraph.by == "person":
         raise ToolError("TYPED_BY_PERSON", f"{section.key} {paragraph.id} was typed by a person and stays as typed")
@@ -180,7 +184,7 @@ def edit_paragraph(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     checked = K.check_paragraph(session, section, str(args["text"]), reason=reason, role=paragraph.role)
     if not checked.ok:
         raise ToolError("NOT_WRITTEN", "the paragraph was left as it was: the new text cannot be held to the evidence",
-                        {"refused": [f"{r['code']}: {r['message']}" for r in checked.refusals]})
+                        {"section": section.key, "refused": [f"{r['code']}: {r['message']}" for r in checked.refusals]})
     new = replace(paragraph, text=str(args["text"]).strip(), rendered=checked.rendered, reason=dict(reason or {}), cites=checked.cites, marks=checked.marks,
                   revision=paragraph.revision + 1)
     _commit(session, section, paragraphs=[new if p.id == paragraph.id else p for p in section.paragraphs])

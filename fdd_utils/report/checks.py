@@ -164,6 +164,25 @@ def _dates_beside_figures(singles: List[Tuple[int, str]], named: List[Dict[str, 
     return ""
 
 
+def _each_with_its_date(evidence: Any, here: List[Tuple[int, Dict[str, Any]]], named: List[Dict[str, Any]]) -> str:
+    """The figures a refused sentence prints, each with its ref and the date it is of; and for one whose date the sentence does not name, the same line at the dates it does.
+
+    2026-12-23, a real run: "of the balance at the end of 2023, one line was 0", with that line's ref of the latest date. It was told that "one of the figures has no
+    date of its own", not which, and moved its commas and full stops about until the run was ended. Python has the date of every ref."""
+    said = []
+    for _at, r in here:
+        if not r.get("periods"):
+            continue
+        others = []
+        if r["kind"] == "fact" and not any(_period_matches(d["key"], r["periods"]) for d in named):
+            for f in evidence.contract(r["account"]).facts:
+                if (f.get("role"), str(f.get("line") or ""), f.get("basis")) == (r.get("role"), r.get("line"), r.get("basis")) \
+                        and f"{r['account']}|{f['ref']}" in evidence.seen and any(_period_matches(d["key"], [f.get("period")]) for d in named):
+                    others.append(f"{r['account']}:{f['ref']} at {f['period']}")
+        said.append(f"{r['cite']} ({r['printed']}) is of {' to '.join(r['periods'])}" + (f", and the same line is in {', '.join(others)}" if others else ""))
+    return "; ".join(dict.fromkeys(said))
+
+
 def sheet_of(source: Any, account: str) -> str:
     """The sheet Python reads an account's figures from (the page's sheet for QoE and NAV); '' when it reads none for that name."""
     name = str(account or "")
@@ -519,7 +538,9 @@ def check_paragraph(session: Any, section: Section, text: str, *, reason: Option
         wrong = [d for d in named if not _period_matches(d["key"], here_periods)]
         for d in wrong:
             out.refuse("PERIOD_MISMATCH", f"the sentence \"{clause[:120]}\" names {d['text']} beside figures of "
-                                          f"{', '.join(sorted(set(here_periods))) or 'no period'}: print a figure's period with its own handle ({{{{REF|period}}}})"
+                                          f"{', '.join(sorted(set(here_periods))) or 'no period'}. {_each_with_its_date(evidence, here, named)}. If {d['text']} is when "
+                                          "something happened (a payment, a signing), say that in a sentence of its own with no figure in it; if it is the date of a figure, cite the "
+                                          "figure of that date and print its period with its own handle ({{REF|period}})"
                                           + ("; a number that is not a year is written with its separator (2,024)" if d.get("bare") else ""))
         if wrong:
             continue
@@ -528,7 +549,8 @@ def check_paragraph(session: Any, section: Section, text: str, *, reason: Option
             problem = _dates_beside_figures(singles, named, [p for _x, r in here if len(r.get("periods") or []) != 1 for p in (r.get("periods") or [])])
             if problem:
                 out.refuse("DATE_NOT_BESIDE_ITS_FIGURE", f"the sentence \"{clause[:120]}\" prints figures of {len({p for _x, p in singles})} dates "
-                                                         f"({', '.join(sorted({p for _x, p in singles}))}) and {problem}. Python does not read the words between "
+                                                         f"({', '.join(sorted({p for _x, p in singles}))}) and {problem}. "
+                                                         f"{_each_with_its_date(evidence, here, named)}. Python does not read the words between "
                                                          "them: write each figure with its own date next to it ({{REF}} as at {{REF|period}}) for every figure "
                                                          "of the sentence, or leave the dates out, or give each date its own sentence")
     # A change is stated between the figures it runs between. "{{F11}} ..., {{D1}} from {{F6}}" set the change of the year before (D1) between

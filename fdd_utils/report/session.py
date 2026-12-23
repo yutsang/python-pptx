@@ -55,6 +55,7 @@ class ReportSession:
         self.exports: List[Dict[str, Any]] = []
         self.instructions: str = ""                     # what the person asked for in words, shown to the agent as theirs
         self.edit_scope: Optional[List[str]] = None     # the sections a partial rewrite may change (None: all)
+        self.put_off: set = set()                       # sections whose text was refused again and again: they wait for the others (comes_later)
         self.read_only = False
         self.state_version = 0
         self.model = ""
@@ -178,6 +179,18 @@ class ReportSession:
             return (f"this run is a partial rewrite of {', '.join(self.edit_scope)}: '{section_key}' is outside it and stays as it is "
                     "(a summary may be changed when it is in the scope)")
         return None
+
+    def comes_later(self, section_key: str) -> str:
+        """Why this section waits until the others are dealt with, or "". Never the last one left, nor the only one a person asked for.
+
+        2026-12-23, and not for the first time: one sentence that was refused ended the report. The model was told that another section could go first, and sent
+        the same one again, twelve turns in a run and the first thing in the next, with most of the report not begun. The order of the work is the model's; that the
+        rest of the report does not wait for one sentence is not."""
+        others = [key for key, section in self.report.sections.items() if not section.dealt_with() and key not in self.put_off and (self.edit_scope is None or key in self.edit_scope)]
+        if section_key not in self.put_off or not others:
+            return ""
+        return (f"what you sent for {section_key} was refused again and again, so it waits until the other sections are dealt with: write the next one now. It is "
+                "open again after them")
 
     def record_tool(self, *, turn: int, tool: str, args: Dict[str, Any], result: Any) -> int:
         number = len(self.trace) + 1

@@ -175,6 +175,31 @@ class BesideItsFigure(Case):
         self.assertIn("write each figure with its own date next to it", json.dumps(one_date))
         self.printed(self.write("AR", "The balance stood at {{%s}}, against {{%s}} a year earlier." % (self.now, self.then)))   # no date at all is no claim about one
 
+    def test_a_refusal_over_dates_says_which_figure_is_of_which_and_where_the_right_one_is(self):
+        """2026-12-23, a real run: the line of the end of 2023 was cited with the ref of the latest date, and "one of the figures has no date of its own" did not
+        say which. When the model found the right ref by itself, "... and was collected in 2022" was refused with the advice to print a figure's period. It
+        went back to the wrong ref, and one sentence ended the report. What is refused here was refused before, and is told what to do."""
+        chinese = self.session(self.path, language="Chi")
+        line = self.tool(chinese, "get_account_evidence", account="AR")["lines"][0]
+        first, then, now = (value["ref"] for _period, value in sorted(line["values"].items()))
+        said = "2023年末余额{{%s}}中{{%s|name}}为{{%s}}%s"
+
+        def write(ref, more):
+            return self.tool(chinese, "write_section", section="AR", paragraphs=[{"text": said % (self.then, ref, ref, more)}])
+        wrong = write(now, "。")
+        self.refused(wrong, "DATE_NOT_BESIDE_ITS_FIGURE", inside=True)
+        told = json.dumps(wrong, ensure_ascii=False)
+        self.assertRegex(told, r"AR:%s \([^)]*\) is of 2023-12-31; AR:%s \([^)]*\) is of 2024-09-30, and the same line is in AR:%s at 2023-12-31\." % (self.then, now, then))
+        wrong = write(now, "，已于2022年收回。")
+        self.refused(wrong, "PERIOD_MISMATCH", inside=True)
+        self.assertIn(f"the same line is in AR:{first} at 2022-12-31, AR:{then} at 2023-12-31", json.dumps(wrong, ensure_ascii=False))
+        event = write(then, "，已于2022年收回。")                                             # the right figure, and a year that is no figure's
+        self.refused(event, "PERIOD_MISMATCH", inside=True)
+        told = json.dumps(event, ensure_ascii=False)
+        self.assertIn("is when something happened (a payment, a signing), say that in a sentence of its own with no figure in it", told)
+        self.assertNotIn("the same line is in", told)                          # its figures are right: no other is offered
+        self.assertTrue(write(then, "。该款项已于2022年收回。")["ok"])                        # what it was told to do
+
     def test_dates_listed_together_are_read_in_the_order_of_the_figures(self):
         listed = "As at {{%s|period}} and {{%s|period}}, the balance stood at {{%s}} and {{%s}} respectively."
         self.assertIn("As at 31 December 2023 and 30 September 2024, the balance stood at CNY3.37 million and CNY3.46 million",

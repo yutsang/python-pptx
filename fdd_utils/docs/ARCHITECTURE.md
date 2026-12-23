@@ -67,7 +67,7 @@ session is saved. The run ends with one of these statuses.
 | `offline` | a provider was attempted while the offline switch was on; nothing was sent |
 | `format` | more than three replies in a row could not be read |
 | `idle` | the model called no tool in six replies in a row and did not hand over; after the third it is told where the report stands |
-| `no_progress` | twelve turns in a row brought nothing new; after three, six and nine of them those turns are taken out of its view and it is told what it has been calling, how that ended, why the last text of a section was refused, and which sections are not dealt with |
+| `no_progress` | twelve turns in a row brought nothing new; after three, six and nine of them those turns are taken out of its view and it is told what it has been calling, how that ended, why the last text of a section was refused, and which sections are not dealt with. A section refused in all three of such turns waits until the others are dealt with (`COME_BACK_LATER`) |
 
 Every status leaves a session that can be opened, exported or continued. A run that did not end `submitted` gives a deck marked
 `RUN_INCOMPLETE`.
