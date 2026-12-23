@@ -67,14 +67,15 @@ session is saved. The run ends with one of these statuses.
 | `offline` | a provider was attempted while the offline switch was on; nothing was sent |
 | `format` | more than three replies in a row could not be read |
 | `idle` | the model called no tool in six replies in a row and did not hand over; after the third it is told where the report stands |
-| `no_progress` | twelve turns in a row brought nothing new; after three, six and nine of them those turns are taken out of its view and it is told what it has been calling, how that ended, why the last text of a section was refused, and which sections are not dealt with. A section refused in all three of such turns waits until the others are dealt with (`COME_BACK_LATER`) |
+| `no_progress` | twelve turns in a row brought nothing new; after three, six and nine of them those turns are taken out of its view and it is told what it has been calling, how that ended, why the last text of a section was refused, and which sections are not dealt with. |
 
 Every status leaves a session that can be opened, exported or continued. A run that did not end `submitted` gives a deck marked
 `RUN_INCOMPLETE`.
 
 **A run goes on by itself.** `format`, `idle` and `no_progress` are not for a person to decide, so the first time one of them is reached the
 run begins a new conversation from the report as it stands and the digest, and goes on (`loop.py`, `goes_on`). It does so again as long as
-the last new conversation brought a further section, and ends with that status when it did not. The calls, tokens and minutes stay those of
+the last new conversation brought a further section (in a rewrite: changed one more of the sections it is about, `session.left`), and ends
+with that status when it did not. The calls, tokens and minutes stay those of
 the run. The other endings wait for a person: the budget, the service, the file, Stop.
 
 **A service that does not take the request.** `runtime/provider.py` alone sends a request again; the SDK's own retries are off, so each

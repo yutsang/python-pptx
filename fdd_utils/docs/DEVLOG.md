@@ -638,7 +638,7 @@ it began with the same sentence. Three things came together:
 |---|---|
 | "At the end of 2023 the balance was {it}, of which one line was 0": the 0 was the line's figure of the latest date. The refusal was right and said that "one of the figures has no date of its own", not which, so the model moved its commas and full stops about | a refusal over dates says of each figure which ref and date it is, and for one whose date the sentence does not name, the ref of the same line at the dates it does |
 | in one turn of the twelve the model had the right figure, with "collected in 2024" after it. The year was taken for a figure's and the sentence refused, with the advice to print a figure's period. With its attempts taken out of its view, the model lost the right ref again | the refusal says that a date on which something happened goes into a sentence of its own with no figure in it. That sentence was always let through |
-| the run ended on one sentence, with most sections not begun. The note had said that another section could go first | a section refused in three turns in which nothing else was done waits until the others are dealt with. When only such sections are left, the note says that they can go to the person with a reason |
+| the run ended on one sentence, with most sections not begun. The note had said that another section could go first | a section refused in three turns in which nothing else was done waits until the others are dealt with (taken out again after the review of 7afac68, below). When only such sections are left, the note says that they can go to the person with a reason |
 
 **Not loosened.** A year beside figures of another date is still refused. By position it cannot be told from "{the figure of 2023}, at the end of 2024", which would be false.
 
@@ -664,6 +664,19 @@ of 0.1 a fourth time would bring what the third did.
 workbook. A script that expects `no_progress` within 14 calls (two of the reviewer's do) sees `budget` when it is given 15.
 
 **Not known.** How a real model uses the new conversation: whether it writes account by account, or reads the whole workbook a second time.
+
+### The review of 7afac68, 2026-12-23
+
+Its script was run on the code as it was and showed all three. The two rules they are about were a day old.
+
+| Finding | Was | Now |
+|---|---|---|
+| R08 | a section refused in three idle turns was closed until the others were done, to a right sentence as well: the model read the evidence again, wrote it correctly and was turned away | the rule is out, and `COME_BACK_LATER` with it. A text that holds is written whenever it comes. The note says to go on with another section, and a run that still gets nowhere goes on in a new conversation, which begins with that note |
+| R09 | a rewrite in a finished report went on by itself once at most: every section was dealt with before it began, so it never got one further | what counts is how many of its sections no longer say what they said when the run began. The same text written again does not count. The new conversation is told which are still as they were; the note no longer says of a rewrite that has changed nothing that every section is dealt with |
+| R10 | a part of a long paragraph was 6,000 characters whatever stood on it: with a mark on every ten, an answer of 57,710 | a part is halved until the answer fits, to 200 characters at the least. The marks of one sentence with hundreds of figures all stand where it begins: fifty are shown and the rest counted |
+
+**What taking the rule out costs.** A model that pays no attention to the note sends the same sentence for twelve turns, not three, before the new conversation takes it away.
+No real model has been seen with either.
 
 ## Decisions
 

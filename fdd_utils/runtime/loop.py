@@ -126,24 +126,29 @@ def _refusal(result: Any) -> str:
 
 def _nothing_new(session: Any, lately: List[Tuple[str, str]], turns: int, refused: Optional[Dict[str, List[str]]] = None) -> str:
     """Said to the model when no turn has brought anything for a while: what it has been calling and how that ended, why the last text of each section
-    was refused, and what is still to be written. It is told as a state; what to do about it stays the model's to decide."""
+    was refused, and what is still to be written. It is told as a state; what to do about it stays the model's to decide.
+
+    2026-12-23: one sentence that was refused ended a report with most of it not begun, although the model was told that another section could go first. For a day
+    such a section was then closed until the others were done. That refused a right sentence as well, one written from evidence the model had just read (the review
+    of 7afac68). So nothing is closed: it is told, and a run that still gets nowhere goes on in a new conversation, which begins with this."""
     how = {"": "gave the answer it had given before", "TOOL_FAILED": "broke"}
     counted: Dict[str, int] = {}
     for tool, code in lately:
         said = f"{tool} {how.get(code, 'was refused (' + code + ')')}"
         counted[said] = counted.get(said, 0) + 1
-    left = [key for key, section in session.report.sections.items() if not section.dealt_with() and (session.edit_scope is None or key in session.edit_scope)]
+    refused, left, rewrite = refused or {}, session.left(), session.edit_scope is not None
     lines = [f"Nothing new came back in the last {turns} turns: " + "; ".join(f"{said}, {n} times" if n > 1 else said for said, n in counted.items()) + "."]
-    for section, whys in (refused or {}).items():
+    for section, whys in refused.items():
         lines.append(f"{section}: what you sent was refused, the last time for this: {whys[-1]}")
-    waits = [key for key in left if session.comes_later(key)]
     if refused:
-        lines.append("Those attempts are out of your view now. " + (f"The other sections go first now, then {', '.join(waits)}: what was refused" if waits else "Another section can go first, and this one")
-                     + " can be written later in other words: a sentence with one figure, its name right before it and its date after it, meets the rules about where they stand.")
+        lines.append("Those attempts are out of your view now. " + (f"Go on with another section and come back to {', '.join(refused)} after it. " if set(left) - set(refused) else "")
+                     + "In other words it can be written: a sentence with one figure, its name right before it and its date after it, meets the rules about where they stand.")
     if left:
-        lines.append(f"Not dealt with yet, {len(left)} of {len(session.report.sections)} sections: {', '.join(left[:40])}{' ...' if len(left) > 40 else ''}. Each account can be "
-                     "written from its own evidence (get_account_evidence), and what you could not look into goes in as an open item.")
-        if session.put_off.issuperset(left):
+        lines.append(f"{'As they were when this rewrite began' if rewrite else 'Not dealt with yet'}, {len(left)} of {len(session.edit_scope if rewrite else session.report.sections)} sections: "
+                     f"{', '.join(left[:40])}{' ...' if len(left) > 40 else ''}. Each account can be "
+                     "written from its own evidence (get_account_evidence), and what you could not look into goes in as an open item."
+                     + (" One that needs no change stays as it is: submit_report hands the report over." if rewrite else ""))
+        if not rewrite and all(len(refused.get(key) or []) >= 3 for key in left):
             lines.append("Nothing else is left. What you cannot write so that it holds is left to the person with leave_section, saying what is in the way, and submit_report hands the rest over.")
     else:
         lines.append("Every section is dealt with: hand the report over with submit_report (leave_open: true when what it lists cannot be put right), or change something in it.")
@@ -158,6 +163,7 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
     conversation = session.conversation
     session.clear_cancel()
     before = session.outcome or {}
+    session.stood = {key: session.report.sections[key].says() for key in session.edit_scope or []}
     _converse(session, budget, f"The earlier run ended ({before.get('status') or 'stopped'}: {before.get('why') or 'no reason recorded'})." if session.runs else "")
     before_this_run = len(session.trace)
     run = {"model": provider.name, "scripted": provider.scripted, "started": _now(), "protocol": provider.protocol}
@@ -182,11 +188,12 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
         owner's report ended so with most sections not begun, and nothing in that ending was for a person to decide. Not again when the last new conversation
         brought no further section, since the next would go the same way, and always on the budget the run was given. False: the run ends."""
         nonlocal begun, dealt, in_a_row, idle, stalled, unseen
-        done = sum(1 for section in session.report.sections.values() if section.dealt_with())
+        of = len(session.edit_scope or session.report.sections)
+        done = of - len(session.left())
         if done <= dealt:
             return False
         begun, dealt, in_a_row, idle, stalled = begun + 1, done, 0, 0, 0
-        session.log("went_on", why=why, dealt_with=done, of=len(session.report.sections))
+        session.log("went_on", why=why, dealt_with=done, of=of)
         _begin_again(session, budget, why, *more)
         unseen = max(0, min(unseen, C.tokens_of(registry.schemas(session))))                     # what the old one held beyond the estimate went with it
         lately.clear()
@@ -366,7 +373,6 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
             stuck = bool(stalled) and stalled % hint_after == 0
             if stuck:
                 _drop_attempts(session)
-                session.put_off.update(key for key, whys in refused.items() if len(whys) >= hint_after)
             if stalled >= stop_after:
                 ends = f"{stalled} turns in a row brought nothing new (the same calls again, or calls that were refused)"
                 if goes_on(ends, _nothing_new(session, lately, stalled, refused)):

@@ -52,6 +52,10 @@ class Section:
     def dealt_with(self) -> bool:
         return bool(self.paragraphs) or bool(self.skipped)
 
+    def says(self) -> List[Any]:
+        """What the agent decided for the section, to tell whether a call changed it: a revision counts the same text written again as well."""
+        return [[(p.text, p.reason) for p in self.paragraphs], self.skipped, list(self.open_items), self.table]
+
     def aside_words(self) -> str:
         """What the agent is told of what was set aside, until it writes in the section again: that there was something, not what it said."""
         if not self.aside or self.aside["revision"] != self.revision:

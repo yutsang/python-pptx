@@ -55,7 +55,7 @@ class ReportSession:
         self.exports: List[Dict[str, Any]] = []
         self.instructions: str = ""                     # what the person asked for in words, shown to the agent as theirs
         self.edit_scope: Optional[List[str]] = None     # the sections a partial rewrite may change (None: all)
-        self.put_off: set = set()                       # sections whose text was refused again and again: they wait for the others (comes_later)
+        self.stood: Dict[str, Any] = {}                 # what the sections of a partial rewrite said when the run began (left)
         self.read_only = False
         self.state_version = 0
         self.model = ""
@@ -180,17 +180,13 @@ class ReportSession:
                     "(a summary may be changed when it is in the scope)")
         return None
 
-    def comes_later(self, section_key: str) -> str:
-        """Why this section waits until the others are dealt with, or "". Never the last one left, nor the only one a person asked for.
-
-        2026-12-23, and not for the first time: one sentence that was refused ended the report. The model was told that another section could go first, and sent
-        the same one again, twelve turns in a run and the first thing in the next, with most of the report not begun. The order of the work is the model's; that the
-        rest of the report does not wait for one sentence is not."""
-        others = [key for key, section in self.report.sections.items() if not section.dealt_with() and key not in self.put_off and (self.edit_scope is None or key in self.edit_scope)]
-        if section_key not in self.put_off or not others:
-            return ""
-        return (f"what you sent for {section_key} was refused again and again, so it waits until the other sections are dealt with: write the next one now. It is "
-                "open again after them")
+    def left(self) -> List[str]:
+        """The sections this run is still to deal with: those with neither a text nor a reason to have none and, in a rewrite, those that still say what they said
+        when it began. The review of 7afac68: every section of a finished report is dealt with, so a rewrite that had got one account further was taken for one
+        that had got nowhere."""
+        sections = self.report.sections
+        return [key for key in (sections if self.edit_scope is None else self.edit_scope)
+                if not sections[key].dealt_with() or (self.edit_scope is not None and sections[key].says() == self.stood.get(key))]
 
     def record_tool(self, *, turn: int, tool: str, args: Dict[str, Any], result: Any) -> int:
         number = len(self.trace) + 1

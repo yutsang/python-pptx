@@ -56,7 +56,7 @@ def digest(session: Any, budget: Any = None) -> str:
         lines.append("Pinned: " + "; ".join(f"{ref} = {p.get('where')} ({'no longer holds' if p.get('stale') else 'pinned before the workbook was read again' if p.get('earlier') else str(p.get('label') or '')[:40]})"
                                             for ref, p in list(evidence.pins.items())[-30:]))
     if session.edit_scope is not None:
-        lines.append("This run may change only: " + ", ".join(session.edit_scope))
+        lines.append("This run may change only: " + ", ".join(session.edit_scope) + ". As they were when it began: " + (", ".join(session.left()) or "none"))
     if budget is not None:
         lines.append(f"Budget used: {budget.calls} of {budget.max_calls} model calls, {budget.tokens:,} of {budget.max_tokens:,} tokens.")
     return "\n".join(lines)

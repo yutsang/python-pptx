@@ -93,17 +93,16 @@ def _commit(session: Any, section: Section, **decided: Any) -> None:
     call was refused for its table choice with its text already in the report.)"""
     for name, value in decided.items():
         setattr(section, name, value)
-    session.put_off.discard(section.key)
     section.written_on = session.reading()
     session.report.touch(section)
 
 
 def _open(session: Any, name: str) -> Section:
-    """The section a call may write in now."""
+    """The section a call may write in."""
     section = section_of(session, name)
-    for code, why in (("OUT_OF_SCOPE", session.may_write(section.key)), ("COME_BACK_LATER", session.comes_later(section.key))):
-        if why:
-            raise ToolError(code, why)
+    refused = session.may_write(section.key)
+    if refused:
+        raise ToolError("OUT_OF_SCOPE", refused)
     return section
 
 
@@ -192,10 +191,7 @@ def edit_paragraph(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def leave_section(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
-    section = section_of(session, args["section"])
-    refused = session.may_write(section.key)
-    if refused:
-        raise ToolError("OUT_OF_SCOPE", refused)
+    section = _open(session, args["section"])
     if any(p.by == "person" for p in section.paragraphs):
         raise ToolError("TYPED_BY_PERSON", f"{section.key} holds a paragraph a person typed: it is not left out by the agent")
     _commit(session, section, paragraphs=[], skipped=str(args["why"]).strip()[:400])
@@ -204,6 +200,7 @@ def leave_section(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
 
 
 PART = 6_000                            # characters of a paragraph in one answer, when the whole of it does not fit: as printed, as written, and the marks on it
+SMALLEST = 200                          # ... and no fewer, however many marks there are on them
 
 
 def _in_full(paragraph: Paragraph) -> Dict[str, Any]:
@@ -212,12 +209,22 @@ def _in_full(paragraph: Paragraph) -> Dict[str, Any]:
 
 def _one_paragraph(section: Section, paragraph: Paragraph, offset: int) -> Dict[str, Any]:
     out = {"section": section.key, "paragraph": _in_full(paragraph)}
-    if offset or len(json.dumps(out, ensure_ascii=False)) > MAX_RESULT_CHARS:
-        end, whole = offset + PART, max(len(paragraph.rendered), len(paragraph.text))
+    too_long = lambda: len(json.dumps(out, ensure_ascii=False)) > MAX_RESULT_CHARS                        # noqa: E731
+    if not offset and not too_long():
+        return out
+    whole, size = max(len(paragraph.rendered), len(paragraph.text)), PART
+    while True:                                                             # the review of 7afac68: 6,000 characters with a mark on every ten were 57,710 in the answer
+        end = offset + size
         marks = [m for m in paragraph.marks if offset <= max(0, paragraph.rendered.find(m.get("clause") or "")) < end]
         out["paragraph"] = dict(_in_full(replace(paragraph, rendered=paragraph.rendered[offset:end], text=paragraph.text[offset:end], marks=marks)), characters=whole)
-        if whole > end:
-            out["goes_on_at_offset"] = end
+        if size == SMALLEST or not too_long():
+            break
+        size = max(SMALLEST, size // 2)
+    shown = out["paragraph"].get("marks") or []
+    if too_long() and len(shown) > 50:                                      # one sentence with hundreds of figures: every mark on it stands where it begins
+        out["paragraph"].update(marks=shown[:50], marks_not_shown=len(shown) - 50)
+    if whole > end:
+        out["goes_on_at_offset"] = end
     return out
 
 

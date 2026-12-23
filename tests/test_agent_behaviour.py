@@ -391,23 +391,21 @@ class B7Recovery(OfflineCase):
         self.assertEqual(max(seen), 2)                                       # three attempts, and they are gone
         note = next(str(e["text"]) for e in session.conversation if e.get("role") == "user" and "Nothing new came back" in str(e.get("text")))
         self.assertRegex(note, "AR: what you sent was refused, the last time for this: UNTRACED_FIGURE")
-        self.assertIn("Another section can go first", note)
+        self.assertIn("Go on with another section and come back to AR after it", note)
         from fdd_utils import review
         self.assertIn("a paragraph was refused for UNTRACED_FIGURE x3", "\n".join(review.lines(review.facts(session))))
 
-    def test_a_section_that_is_refused_again_and_again_waits_for_the_others_and_does_not_end_the_report(self):
+    def test_a_section_that_is_refused_again_and_again_does_not_end_the_report(self):
         """2026-12-23, a real run: one sentence of a small account was refused twelve turns in a row, the run ended there, and when it was continued the model
-        began with the same sentence. It had been told that another section could go first."""
-        s, away, sent = self.session(), [], []
+        began with the same sentence."""
+        s, sent, told = self.session(), [], []
 
         def policy(view, tools):
-            last = next((e for e in reversed(view) if e.get("role") == "tool"), {})
             others = [key for key, section in s.report.sections.items() if key != "AR" and not section.dealt_with()]
-            if ((last.get("result") or {}).get("error") or {}).get("code") == "COME_BACK_LATER":
-                away.append(1)
             if s.report.sections["AR"].dealt_with():
                 return say("Handing over.", call("submit_report", leave_open=True))
-            if away and others:
+            if "This conversation begins again" in str(view[1].get("text")) and others:
+                told.append(str(view[1]["text"]))
                 return say("Another one, then.", call("leave_section", section=others[0], why="nothing to say of it"))
             if "Nothing else is left" in str(view[-1].get("text")):
                 return say("It goes to the person.", call("leave_section", section="AR", why="its balance could not be stated"))
@@ -415,30 +413,59 @@ class B7Recovery(OfflineCase):
             return say("The balance is right, sending it.", call("write_section", section="AR", paragraphs=[{"text": "The balance stood at CNY 1."}]))
         self.assertEqual(self.run_agent(s, policy)["status"], "submitted")
         self.assertTrue(all(section.dealt_with() for section in s.report.sections.values()))
-        self.assertEqual((len(away), len(sent)), (1, 7))                       # three times, turned away once, and three times more when it is the only one left
+        self.assertIn("Go on with another section and come back to AR after it", told[0])
+        self.assertEqual((len(sent), s.runs[0]["went_on"]), (15, 1))           # twelve times, and three times more when it is the only one left
         self.assertEqual(s.report.sections["AR"].skipped, "its balance could not be stated")
 
-    def test_only_a_section_that_others_wait_for_is_told_to_wait(self):
+    def test_a_right_text_is_written_whenever_it_comes(self):
+        """The review of 7afac68: after three refusals the section was closed until the others were done, and a right sentence from evidence read since was turned away."""
+        s, bad = self.session(), [{"text": "The balance stood at CNY 1."}]
+
+        def play(_view):
+            for _ in range(3):
+                yield say("It is right.", call("write_section", section="AR", paragraphs=bad))
+            (evidence,) = yield say("I look again.", call("get_account_evidence", account="AR"))
+            (written,) = yield say("From what it says.", call("write_section", section="AR", paragraphs=[{"text": A.balance_sentence(evidence)}]))
+            self.assertTrue(written["ok"], written)
+            (edited,) = yield say("A word more.", call("edit_paragraph", section="AR", paragraph="p1", text=A.balance_sentence(evidence) + " It is of trade."))
+            self.assertTrue(edited["ok"], edited)
+        self.assertEqual(self.run_agent(s, Script(play, then=DemoAnalyst()))["status"], "submitted")
+
+    def test_a_rewrite_goes_on_as_long_as_that_changes_one_more_of_its_sections(self):
+        """The review of 7afac68: in a finished report every section is dealt with, so a rewrite of two accounts ended after one new conversation, whatever it had brought."""
         s = self.session()
-        bad, good = [{"text": "The balance stood at CNY 1."}], [{"text": A.balance_sentence(self.tool(s, "get_account_evidence", account="AR"))}]
-        for _ in range(5):                                                     # not by the number of refusals alone: the loop says when a run has stopped getting anywhere
-            self.refused(self.tool(s, "write_section", section="AR", paragraphs=bad), "NOT_WRITTEN")
-        s.put_off.add("AR")
-        self.refused(self.tool(s, "write_section", section="AR", paragraphs=good), "COME_BACK_LATER")
-        self.assertTrue(self.tool(s, "write_section", section="Cash", open_items=["who holds the deposit"])["ok"])
-        s.edit_scope = ["AR"]                                                  # the one section a person asked to have written again
-        self.assertTrue(self.tool(s, "write_section", section="AR", paragraphs=good)["ok"])
-        s.edit_scope = None
-        self.assertTrue(self.tool(s, "edit_paragraph", section="AR", paragraph="p1", text=good[0]["text"] + " It is of trade.")["ok"])          # written since: it waits for nothing
+        self.assertEqual(self.run_agent(s, DemoAnalyst())["status"], "submitted")
+        words = {key: A.balance_sentence(self.tool(s, "get_account_evidence", account=key)) for key in ("AR", "Cash")}
+
+        def rewrites(*order):
+            """In each conversation the next of these, then talk."""
+            order, begins = list(order), []
+
+            def policy(view, tools):
+                if any(e.get("role") == "assistant" for e in view[-2:]) or not order:
+                    return say("Reviewing.")
+                begins.append(str(view[-1].get("text")))
+                return say("This one.", call("write_section", section=order[0], paragraphs=[{"text": words[order.pop(0)] + " Terms are reviewed."}]))
+            return policy, begins
+        policy, begins = rewrites("AR", "Cash")
+        self.assertEqual(self.run_agent(s, policy, sections=["AR", "Cash"])["status"], "idle")
+        self.assertEqual(s.runs[-1]["went_on"], 2)
+        self.assertIn("As they were when it began: Cash, summary:BS", begins[1])                        # what is done and what is not, for a conversation that has not seen it
+        self.assertEqual([(e["dealt_with"], e["of"]) for e in self.events(s, "went_on")], [(1, 3), (2, 3)])
+        policy, _begins = rewrites("AR", "AR")                                                          # the same text again is no way further
+        self.assertEqual(self.run_agent(s, policy, sections=["AR"])["status"], "idle")
+        self.assertEqual(s.runs[-1]["went_on"], 1)
+        outcome = self.run_agent(s, lambda view, tools: say("", call("list_accounts")), sections=["AR"])
+        self.assertEqual(outcome["status"], "no_progress")
+        note = str(s.conversation[-1]["text"])
+        self.assertIn("As they were when this rewrite began, 2 of 2 sections: AR, summary:BS", note)      # it said that every section was dealt with
 
     def test_a_run_that_ended_on_its_own_attempts_is_continued_without_them(self):
         """The report the owner continued three times: each run began with the attempts of the one before in view, and ended on the same sentence."""
         from unittest import mock
         policy, seen = self._repeats_itself()
         session = self.session()
-        from fdd_utils.report.session import ReportSession
-        with mock.patch("fdd_utils.runtime.loop._drop_attempts"), mock.patch("fdd_utils.runtime.loop._begin_again"), \
-                mock.patch.object(ReportSession, "comes_later", return_value=""):                                                             # as it was then
+        with mock.patch("fdd_utils.runtime.loop._drop_attempts"), mock.patch("fdd_utils.runtime.loop._begin_again"):          # as it was then
             self.assertEqual(self.run_agent(session, policy)["status"], "no_progress")
         self.assertEqual(max(seen), 23)
         for entry in session.conversation:
@@ -607,6 +634,23 @@ class WhatACallAnswersIsWhatHappened(OfflineCase):
         self.refused(self.tool(s, "read_report", paragraph="p1"), "BAD_ARGS")
         self.assertTrue(self.tool(s, "edit_paragraph", section="AR", paragraph=whole.id, delete=True)["ok"])
         self.assertEqual([p["written_as"] for p in self.tool(s, "read_report", section="AR")["paragraphs"]], [figure, "The terms are not in the databook."])     # it fits: in full
+
+    def test_a_paragraph_with_a_mark_on_every_few_words_is_read_back_as_well(self):
+        """The review of 7afac68: 6,000 characters with 700 marks on them were an answer of 57,710, and the size of a part was fixed."""
+        for name, text in (("each mark in its place", " ".join(f"Part {i}." for i in range(1, 801))), ("all in one sentence", "Parts " + ", ".join(str(i) for i in range(101, 801)) + ".")):
+            with self.subTest(name):
+                s = self.session()
+                self.assertTrue(self.tool(s, "write_section", section="AR", paragraphs=[{"text": text}])["ok"])
+                whole, parts, at = s.report.sections["AR"].paragraphs[0], [], 0
+                self.assertGreater(len(whole.marks), 300)
+                while at is not None:
+                    part = self.tool(s, "read_report", section="AR", paragraph="p1", offset=at)
+                    self.assertTrue(part["ok"], str(part)[:300])
+                    parts.append(part["paragraph"])
+                    at = part.get("goes_on_at_offset")
+                self.assertEqual("".join(p["prints"] for p in parts), whole.rendered)
+                self.assertLess(len(parts), 20)
+                self.assertEqual(sum(len(p.get("marks", [])) + p.get("marks_not_shown", 0) for p in parts), len(whole.marks))
 
     def test_the_same_change_again_and_a_hand_over_turned_back_again_bring_nothing(self):
         for name, turn in (("write", lambda n, ev: call("write_section", section="AR", paragraphs=[{"text": A.balance_sentence(ev)}])),
