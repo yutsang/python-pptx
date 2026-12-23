@@ -223,6 +223,7 @@ def export_pptx_from_structured_data_combined(
             generator.refresh_project_placeholders(project_name)
             _stage_log(f"refresh_project_placeholders: {time.perf_counter() - stage_started_at:.2f}s")
             generator.label_statement_slides(project_name)
+        generator.hide_headings_over_nothing()
 
         # Every deck leaves this function labelled. A caller that assessed the
         # run passes its DeliveryDecision; one that did not gets the fail-closed

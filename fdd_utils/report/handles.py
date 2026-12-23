@@ -7,7 +7,8 @@ A paragraph is written with handles in place of its figures:
     {{F3|period}}     the period of F3 as the report writes it (31 December 2024, FY2024, 2024年12月31日, 2024年度 ...)
     {{F3|abs}}        the amount without its sign (a balance below zero otherwise reads "negative CNY..." / "负...")
     {{F3|name}}       the name the databook gives F3: a line's label as its schedule writes it, an account's total by the heading the deck prints
-    {{D1|up}}         a movement the agent says is an increase: the amount alone, and Python refuses it when the figure went down
+    {{D1|up}}         a movement the agent says is an increase: Python refuses it when the figure went down, and prints the amount, with the direction in front of it
+                      where the clause has not said it already ("rose by CNY1.2 million", "较2023年末增加120.0万元"; compose, below)
     {{D1|down}}       the same for a decrease
     {{D1|pct,up}}     the movement as a percentage of the earlier figure, with the direction the agent states (held the same way)
     {{D1|base}}       the period the movement is measured from, as the report writes it (its later period is {{D1|period}})
@@ -231,3 +232,115 @@ def render_one(record: Dict[str, Any], forms: List[str], chinese: bool) -> str:
     if measure == "number":
         return number(abs(value) if "abs" in forms else value)
     return money(value, chinese, signed="abs" not in forms)
+
+
+# -- the handles of a paragraph, printed where they stand ----------------------------------------------------------------------------------
+
+#: The words a clause says a direction with, looked for only to print the direction where it is missing: they let no sentence through and refuse none (what holds a
+#: direction to the figure is render_one). "增至" and "下降至" lead to a balance and not to the change, so they are not the change's direction.
+_SAID = {(True, "up"): re.compile(r"(?:增加|增长|上升|上涨|升高|提高|提升|回升|攀升|扩大|新增|净增|增幅|涨幅|升幅|增加额|高出|多出)(?!至|到)|[增升涨高多](?:[了约近达出])?$"),
+         (True, "down"): re.compile(r"(?:减少|下降|降低|下滑|下跌|回落|缩减|收窄|净减|减幅|降幅|跌幅|减少额|低于)(?!至|到)|[减降跌低少](?:[了约近达])?$"),
+         (False, "up"): re.compile(r"\b(?:increas\w*|r[oi]se\w*|rising|gr[eo]w\w*|up|upward|higher|gain\w*|climb\w*|expan\w*|more|above)\b", re.I),
+         (False, "down"): re.compile(r"\b(?:decreas\w*|fell|fall\w*|drop\w*|declin\w*|down|downward|lower\w*|reduc\w*|shr[aiu]nk\w*|less|fewer|below)\b", re.I)}
+_BREAK = re.compile(r"[，。；、：！？;:!?\n]|,(?!\d)|\.(?!\d)")
+_CLOSED = re.compile(r"（[^（）]*）|\([^()]*\)")
+_COMPARED = re.compile(r".*(?:较|比)", re.S)
+_THOUSANDS = re.compile(r"(?<![\d.,])(\d[\d,]*(?:\.\d+)?)\s*(?:千元人民币|人民币千元|千元)")
+
+
+def _clause_before(text: str) -> str:
+    """What the clause has said by the end of `text`: from its last comma or stop, without the brackets that are closed again. Inside a bracket that is still open
+    it is what the bracket has said, or, where that is nothing, the clause the bracket belongs to."""
+    clause = _CLOSED.sub("", text)
+    clause = clause[max((m.end() for m in _BREAK.finditer(clause)), default=0):]
+    at = max(clause.rfind("（"), clause.rfind("("))
+    return clause[at + 1:] if at >= 0 and clause[at + 1:].strip() else clause
+
+
+def _backwards(record: Dict[str, Any], clause: str) -> bool:
+    """Whether a Chinese clause measures the EARLIER figure against the later one ("2023年末余额较2024年末…"): the one date between 较 and the change is the change's
+    later end. The change itself runs forward in time, so its direction there is the other way round."""
+    from ..ai import figures
+    against, periods = _COMPARED.search(clause), record.get("periods") or []
+    dates = figures.period_mentions(clause[against.end():]) if against and len(periods) == 2 else []
+    if len(dates) != 1:
+        return False
+    key = tuple(dates[0][part] for part in ("year", "month", "day") if dates[0].get(part))
+    ends = [tuple(int(x) for x in str(p)[:10].split("-"))[:len(key)] for p in periods]
+    return key == ends[1] and key != ends[0]
+
+
+def movement_in_place(record: Dict[str, Any], forms: List[str], printed: str, before: str, after: str, chinese: bool) -> str:
+    """A change as it reads where it stands. 2026-12-23, the third deck of a real databook: forty changes were written {{D1|up}} or {{D1|down}} in clauses that said no
+    direction, and the page read "较2023年末50.0万元", which says neither more nor less and can be taken for the balance itself. The agent had stated each direction, in
+    the form; Python had checked it and kept it to itself. It is printed now unless the clause has the word already."""
+    if record.get("dkind") != "movement" or not {"up", "down"} & set(forms):
+        return printed
+    way = "up" if "up" in forms else "down"
+    clause = _clause_before(before)
+    said = _SAID[(chinese, way)]
+    if chinese:
+        if _backwards(record, clause):
+            return ("低" if way == "up" else "高") + printed
+        if said.search(clause.rstrip()) or re.match(r"的?(?:[增减升降涨跌]幅|增加|减少|增长|下降)(?:额)?", after):
+            return printed
+        return ({"up": "增长", "down": "下降"} if "pct" in forms else {"up": "增加", "down": "减少"})[way] + printed
+    rest = _BREAK.split(after, maxsplit=1)[0]
+    if said.search(clause) or said.search(rest) or re.search(r"\b(?:by|of|an?|the|net|plus|minus)\s*$|[+\-\u2212]\s*$", clause, re.I):
+        return printed
+    return ("an increase of " if way == "up" else "a decrease of ") + printed
+
+
+def _copy_of(name: str, text: str) -> int:
+    """Where the words `name` start at the end of `text`, however either is spaced; -1 when the text does not end with them."""
+    want = [ch for ch in name.casefold() if not ch.isspace()]
+    at = len(text)
+    while want and at:
+        at -= 1
+        if text[at].isspace():
+            continue
+        if text[at].casefold() != want.pop():
+            return -1
+    return -1 if want or (at and text[at].isascii() and text[at].isalnum() and text[at - 1].isascii() and text[at - 1].isalnum()) else at
+
+
+def compose(text: str, pieces: List[Tuple[int, int, str, Dict[str, Any]]], chinese: bool) -> Tuple[str, str, List[Tuple[int, int, Dict[str, Any]]], str]:
+    """(the paragraph as the deck prints it, the same with everything a handle printed blanked out, where each figure stands in it, the paragraph with every handle
+    printed and nothing else done to it). What is done to it, 2026-12-23, each seen in the same deck:
+      * a change says its direction (movement_in_place);
+      * a name typed and then printed in a bracket behind itself ("租金收入（租金收入）") is printed once: the words before the bracket are the databook's, and count as such;
+      * an amount typed in thousands, as a note of the databook has it, is written as the page writes every other amount ("648.0千元", "64.8万元")."""
+    plain, out, masked, placed, cursor = [], "", "", [], 0
+
+    def typed(words: str) -> None:
+        nonlocal out, masked
+        plain.append(words)
+        if chinese:
+            words = _THOUSANDS.sub(lambda m: chinese_amount(float(m.group(1).replace(",", "")) * 1000), words)
+        out, masked = out + words, masked + words
+
+    for at, (start, end, printed, record) in enumerate(pieces):
+        typed(text[cursor:start])
+        cursor = end
+        plain.append(printed)
+        if "name" in record.get("forms", []) and re.search(r"[（(]\s*$", out) and re.match(r"\s*[)）]", text[end:]):
+            head = re.sub(r"\s*[（(]\s*$", "", out)
+            copy = _copy_of(printed, head)
+            if copy >= 0:
+                closing = re.match(r"\s*[)）]", text[end:]).end()
+                plain.append(text[end:end + closing])
+                cursor = end + closing
+                if not any(a < len(head) and copy < b for a, b, _r in placed):          # typed: the words that stay are Python's from here on
+                    out, masked = out[:copy] + printed, masked[:copy] + " " * len(printed)
+                    placed.append((copy, len(out), record))
+                else:
+                    out, masked = out[:len(head)], masked[:len(head)]
+                continue
+        upto = pieces[at + 1][0] if at + 1 < len(pieces) else len(text)
+        printed = record["printed"] = movement_in_place(record, record.get("forms", []), printed, out, text[end:upto], chinese)
+        placed.append((len(out), len(out) + len(printed), record))
+        out, masked = out + printed, masked + " " * len(printed)
+    typed(text[cursor:])
+    lead = len(out) - len(out.lstrip())
+    rendered = out.strip()
+    return rendered, masked[lead:lead + len(rendered)], [(a - lead, b - lead, r) for a, b, r in placed], "".join(plain).strip()

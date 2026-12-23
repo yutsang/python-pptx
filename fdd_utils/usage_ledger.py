@@ -8,9 +8,8 @@ re-prompt) are not there at all. This ledger is the complete record instead:
 * ``fdd_utils/data/logs/usage.jsonl`` -- every call through AIClient.get_response,
   successful or not, with prompt / completion / total tokens as the provider
   reported them (or an estimate, labelled as one), the model, the stage, and
-  which upload / session / account it was made for.
-* ``fdd_utils/data/logs/activity.jsonl`` -- what users did: uploads (name, size,
-  hash), Process Data, AI runs, exports, admin unlocks and downloads.
+  which report it was made for.
+* ``fdd_utils/data/logs/activity.jsonl`` -- when somebody opened the downloads below.
 
 Attribution travels in a context variable: ``scope(file=..., account=...)``
 around the work, and ``bind(fn)`` on anything handed to another thread (a
@@ -134,19 +133,18 @@ def read_jsonl(path: Path) -> list:
     return rows
 
 
-# --- admin unlock -----------------------------------------------------------
+# --- the owner's way to the usage and the logs of a server -------------------
 #
-# A .txt dropped into the databook uploader whose content is today's code
-# unlocks the usage download for that browser session. The code depends on the
-# date and a salt, so it changes daily and the owner can compute it on any
-# machine with this checkout (admin_code.py) without reaching the server --
-# which they can only get into now and then. The built-in salt is the default
-# on purpose; admin.unlock_secret in config.yml (or FDD_ADMIN_SECRET) replaces
-# it for anyone who wants a code that cannot be worked out from the source, and
-# then the same value has to be on both machines. Yesterday's and tomorrow's
-# codes are accepted too: the server's clock may sit in another time zone.
-
-_DEFAULT_ADMIN_SALT = "fdd-usage-ledger"
+# A .txt dropped into the databook uploader whose content is today's code opens
+# the two downloads for that browser session (ui/page.py). The code is the date
+# with admin.unlock_secret of config.yml, so it changes daily and the owner works
+# it out on any machine that has the same config.yml (python -m fdd_utils
+# admin-code) without reaching the server, which they can only get into now and
+# then. Yesterday's and tomorrow's codes are accepted too: the server's clock may
+# sit in another time zone.
+# Until 2026-12-23 a secret built into this file stood in for one that was not
+# set. This source is public, so that code was anyone's to work out, and what it
+# opens holds client figures: with no secret in config.yml there is no code.
 
 
 def admin_secret(config: Optional[Dict[str, Any]] = None) -> str:
@@ -156,13 +154,7 @@ def admin_secret(config: Optional[Dict[str, Any]] = None) -> str:
             config = load_yaml_file(package_file_path("config.yml"))
         except Exception:
             config = {}
-    block = (config or {}).get("admin") or {}
-    return str(block.get("unlock_secret") or os.environ.get("FDD_ADMIN_SECRET")
-               or _DEFAULT_ADMIN_SALT).strip()
-
-
-def admin_secret_is_custom(config: Optional[Dict[str, Any]] = None) -> bool:
-    return admin_secret(config) != _DEFAULT_ADMIN_SALT
+    return str(((config or {}).get("admin") or {}).get("unlock_secret") or os.environ.get("FDD_ADMIN_SECRET") or "").strip()
 
 
 def admin_code(secret: str, day: Optional[datetime] = None) -> str:
@@ -243,18 +235,22 @@ def build_usage_report() -> bytes:
     return buffer.getvalue()
 
 
-def build_logs_zip() -> bytes:
-    """Every file under fdd_utils/data/logs, zipped. Holds prompts and client figures."""
+def build_logs_zip(days: int = 30) -> bytes:
+    """The logs, and the record of every report worked on in the last `days`: put under data/sessions of another machine, `python -m fdd_utils
+    review ID` reads it there. Holds client figures. The workbooks and the decks stay on the server, and so does the key of each report's page."""
     import io
+    import time
     import zipfile
 
+    since = time.time() - days * 86400
+    root = _paths.data_dir()
+    chosen = [p for p in _paths.logs_dir().rglob("*") if "response_cache" not in p.parts]
+    chosen += [p for p in _paths.sessions_dir().glob("*/*") if p.name != "page_key" and p.stat().st_mtime >= since]
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        if LOG_DIR.exists():
-            for path in sorted(LOG_DIR.rglob("*")):
-                if path.is_file():
-                    try:
-                        archive.write(path, arcname=str(path.relative_to(LOG_DIR.parent)))
-                    except Exception:
-                        continue
+        for path in sorted(p for p in chosen if p.is_file()):
+            try:
+                archive.write(path, arcname=path.relative_to(root).as_posix())
+            except OSError:                                                      # being written, or gone since
+                continue
     return buffer.getvalue()

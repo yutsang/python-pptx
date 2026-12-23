@@ -124,7 +124,7 @@ def _import_everything(left_over: tuple = ()) -> tuple:
 
 
 def cmd_check(args: argparse.Namespace) -> int:
-    from . import offline, paths, product, version
+    from . import offline, paths, product, usage_ledger, version
     from .runtime.budget import Budget
     _say(f"FDD Agent {version.__version__}  code {version.code_fingerprint()}")
     _say(f"python         {sys.version.split()[0]} on {sys.platform}")
@@ -167,10 +167,29 @@ def cmd_check(args: argparse.Namespace) -> int:
         _say(f"  PROBLEM: {exc}")
     template = paths.template_path()
     _say(f"template       {template}  ({'found' if template.exists() else 'not there: decks are drawn on the plain stand-in and say so'})")
-    _say(f"data           {paths.data_dir()}  (sessions, output, uploads, logs)")
+    try:
+        for folder in (paths.sessions_dir(), paths.uploads_dir(), paths.output_dir(), paths.logs_dir()):
+            (folder / ".write_test").write_text("", encoding="utf-8")
+            (folder / ".write_test").unlink()
+        _say(f"data           {paths.data_dir()}  (sessions, output, uploads, logs: can be written)")
+    except OSError as exc:
+        problems += 1
+        _say(f"  PROBLEM: {paths.data_dir()} cannot be written ({type(exc).__name__}: {exc}): whoever runs the page needs the right to write there")
+    secret = usage_ledger.admin_secret()
+    _say("usage and logs " + ("to be had from the page with the code of the day (python -m fdd_utils admin-code)" if secret else "not to be had from the page: config.yml sets no admin.unlock_secret"))
     _say(f"offline switch {'ON (FDD_AGENTIC_OFFLINE=1: no provider can be called)' if offline.offline() else 'off'}")
     _say("check passed" if not problems else f"check found {problems} problem(s)")
     return 0 if not problems else 1
+
+
+def cmd_admin_code(args: argparse.Namespace) -> int:
+    from . import product, usage_ledger
+    secret = usage_ledger.admin_secret(product.load_config())
+    if not secret:
+        _say("config.yml sets no admin.unlock_secret, so there is no code: set one, the same here and on the server")
+        return 1
+    _say(usage_ledger.admin_code(secret))
+    return 0
 
 
 def cmd_models(args: argparse.Namespace) -> int:
@@ -368,6 +387,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("check", help="the product folder, its configuration and its imports").set_defaults(func=cmd_check)
     sub.add_parser("models", help="the models config.yml offers").set_defaults(func=cmd_models)
+    sub.add_parser("admin-code", help="the code of the day: saved as a .txt and uploaded to a server's page, it gives that server's usage and logs").set_defaults(func=cmd_admin_code)
     p = sub.add_parser("demo", help="a synthetic databook written up by the offline analyst (no model, no key); with --model, by a real model (paid)")
     p.add_argument("--out", help="folder for the databook and the deck (default: fdd_utils/data/output)")
     p.add_argument("--language", choices=["Eng", "Chn"], default="Eng")

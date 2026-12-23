@@ -266,8 +266,10 @@ def run_report(session: ReportSession, *, model: Optional[str] = None, sections:
     budget = budget or Budget.from_config(config)
     with _said_plainly():
         session.follow_workbook()
+    from . import usage_ledger
     try:
-        outcome = run_agent(session, provider, build_registry(), budget, on_event=on_event, **request_limits(config))
+        with usage_ledger.scope(session=session.id, file=os.path.basename(str(session.source.workbook_path))):
+            outcome = run_agent(session, provider, build_registry(), budget, on_event=on_event, **request_limits(config))
         if outcome.get("status") == "submitted" and not sections:
             session.workbook_changed = ""                    # the agent has been through the whole report on the workbook as it reads now
     finally:
@@ -433,6 +435,19 @@ def remove_session(session_id: str) -> None:
 
 
 PAGE_ERRORS = "page_errors.jsonl"
+
+
+def owners_files(text: str) -> Optional[Dict[str, bytes]]:
+    """The usage of this server and its logs, for whoever gives today's code (usage_ledger.admin_code); None for anything else, and always where config.yml sets
+    no admin.unlock_secret. The page shows nobody another person's report; this is for the one who runs the server and can rarely reach it."""
+    from . import usage_ledger
+    try:
+        if not usage_ledger.admin_code_matches(text, usage_ledger.admin_secret(load_config())):
+            return None
+    except ProductError:
+        return None
+    usage_ledger.record_event("admin_unlock")
+    return {"usage": usage_ledger.build_usage_report(), "logs": usage_ledger.build_logs_zip()}
 
 
 def note_error(where: str, error: str, *, session: Any = None, trace: str = "") -> None:

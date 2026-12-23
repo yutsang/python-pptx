@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import unittest
 from unittest import mock
@@ -379,6 +380,69 @@ class WhatALineIsToItsAccount(OfflineCase):
         self.assertEqual(paragraph.rendered, now)
         paragraph.rendered = now.replace("Shareholder", "Another")
         self.assertIn("SOURCE_CHANGED", {f["code"] for f in self.tool(s, "check_report")["findings"]})
+
+
+class HowAParagraphIsPrinted(Case):
+    """2026-12-23, the third deck of the same databook, exported again for nothing: what its photos showed of the printing itself."""
+
+    def test_a_change_says_its_direction_where_its_clause_has_not(self):
+        """Every change read "较2023年末50.0万元": the writer had put the direction in the form ({{D1|down}}), and the page did not print it."""
+        s = self.session(self.path, language="Chi")
+        cash = self.tool(s, "get_account_evidence", account="Cash")
+        ref, fall = A.total_ref(cash), next(d for d in cash["derived"] if d["value"] < 0)["ref"]
+        before = next(t["ref"] for t in cash["totals"] if str(t["period"]).startswith("2023-12-31"))
+
+        def said(text):
+            return self.printed(self.tool(s, "write_section", section="Cash", paragraphs=[{"text": text.replace("REF", ref).replace("OLD", before).replace("FALL", fall)}]))
+
+        self.assertIn("，较2023年末减少126.0万元。", said("余额为{{REF}}，较2023年末{{FALL|down}}。"))
+        self.assertIn("，较2023年末下降21.9%。", said("余额为{{REF}}，较2023年末{{FALL|pct,down}}。"))
+        self.assertIn("较2023年末减少126.0万元（21.9%）", said("余额较2023年末{{FALL|down}}（{{FALL|pct,down}}）。"))
+        # said already, right before it, or in the clause its bracket belongs to: once is enough
+        for written, printed in (("余额较2023年末减少{{FALL|down}}。", "余额较2023年末减少126.0万元。"), ("余额较2023年末下降了{{FALL|down}}。", "余额较2023年末下降了126.0万元。"),
+                                 ("较2023年末的降幅为{{FALL|pct,down}}。", "较2023年末的降幅为21.9%。"), ("余额较2023年末减少（{{FALL|down}}）。", "余额较2023年末减少（126.0万元）。")):
+            self.assertEqual(said(written), printed)
+        # the clause before spoke of something else, or of the other direction
+        self.assertIn("收入增加，余额较2023年末减少126.0万元。", said("收入增加，余额较2023年末{{FALL|down}}。"))
+        self.assertRegex(said("余额由2023年末的{{OLD}}下降至2024年9月末的{{REF}}（{{FALL|down}}）。"), r"下降至2024年9月末的[\d.]+万元（减少[\d.]+万元）。")
+        # the earlier balance measured against the later one is HIGHER by what the balance then fell by
+        self.assertIn("较2024年9月末高126.0万元", said("2023年末余额{{OLD}}较2024年9月末{{FALL|down}}。"))
+
+    def test_an_english_change_says_its_direction_once(self):
+        cash = self.evidence("Cash")
+        ref, fall = A.total_ref(cash), next(d for d in cash["derived"] if d["value"] < 0)["ref"]
+        for written, printed in (("The balance stood at {{%s}}, {{%s|down}} from {{%s|base}}.", ", a decrease of CNY1.26 million from"),
+                                 ("The balance of {{%s}} fell by {{%s|down}} from {{%s|base}}.", "fell by CNY1.26 million from"),
+                                 ("The balance stood at {{%s}}, {{%s|down}} lower than at {{%s|base}}.", ", CNY1.26 million lower than"),
+                                 ("The balance stood at {{%s}} (down {{%s|pct,down}} from {{%s|base}}).", "(down 21.9% from")):
+            self.assertIn(printed, self.printed(self.write("Cash", written % (ref, fall, fall))))
+
+    def test_a_name_in_a_bracket_behind_itself_is_printed_once(self):
+        cash = self.evidence("Cash")
+        ref = A.line_at(cash, "Restricted deposits")["ref"]
+        self.assertIn("of which Restricted deposits were CNY600k", self.printed(self.write("Cash", "Cash was held at banks, of which Restricted deposits ({{%s|name}}) were {{%s}}." % (ref, ref))))
+        self.assertIn("of which Restricted deposits were CNY600k", self.printed(self.write("Cash", "Cash was held at banks, of which restricteddeposits ({{%s|name}}) were {{%s}}." % (ref, ref))))
+        self.assertIn("deposits held as security (Restricted deposits) were", self.printed(self.write("Cash", "Of these, deposits held as security ({{%s|name}}) were {{%s}}." % (ref, ref))))
+
+    def test_what_a_note_has_in_thousands_is_printed_as_the_page_prints_amounts(self):
+        from fdd_utils.report.handles import compose
+        self.assertEqual(compose("调增应交税费648.0千元，另有1,250千元待核实", [], True)[0], "调增应交税费64.8万元，另有125.0万元待核实")
+        self.assertEqual(compose("An accrual of CNY648 thousand was made", [], False)[0], "An accrual of CNY648 thousand was made")
+
+    def test_a_report_printed_the_old_way_is_printed_anew_and_not_called_changed(self):
+        cash = self.evidence("Cash")
+        ref, fall = A.total_ref(cash), next(d for d in cash["derived"] if d["value"] < 0)["ref"]
+        self.printed(self.write("Cash", "The balance stood at {{%s}}, {{%s|down}} from {{%s|base}}." % (ref, fall, fall)))
+        section = self.s.report.sections["Cash"]
+        paragraph = section.paragraphs[0]
+        now, old = paragraph.rendered, paragraph.rendered.replace("a decrease of ", "")
+        self.assertNotEqual(now, old)
+        paragraph.rendered = old
+        section.accepted = [{"paragraph": paragraph.id, "code": "ANY", "text": old, "by": "reviewer"}]
+        self.assertNotIn("SOURCE_CHANGED", {f["code"] for f in self.tool(self.s, "check_report")["findings"]})
+        self.assertEqual((paragraph.rendered, section.accepted[0]["text"]), (now, now))
+        paragraph.rendered = old.replace("4.49", "4.94")                                         # and one that said another figure still is
+        self.assertIn("SOURCE_CHANGED", {f["code"] for f in self.tool(self.s, "check_report")["findings"]})
 
 
 class FinancialsAuthority(OfflineCase):

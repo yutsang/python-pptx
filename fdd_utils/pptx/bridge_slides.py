@@ -542,6 +542,25 @@ def says_again(text: str, said: str) -> bool:
     return bool(text) and (len(covered) >= 0.8 * len(text) or text in said)
 
 
+_OPENS_A_CAUSE = re.compile(r"\s*(?:由于|因|鉴于|虽|尽管|如|若|当|随着|(?:as|because|since|although|though|while|given|if|when|after|with)\b)", re.I)
+
+
+def beyond(text: str, said: str) -> str:
+    """What `text` adds to `said`: the text without the clauses at its end that `said` says already, "" when that is all of it. 2026-12-23, the deck after says_again:
+    a paragraph that gave a figure of its own and then closed with the remark ("该调整与应收账款的50.0万元对应，管理层预计无法收回。") was no repeat as a whole, and the page
+    said the remark twice. Only the end is taken off, and nothing where what stays would be the first half of a sentence ("由于租户退租，…")."""
+    text = str(text or "").strip()
+    if not said or says_again(text, said):
+        return "" if said else text
+    clauses = re.findall(r"(?:[^，。；！？,;]|(?<=\d),(?=\d))+(?:[，。；！？;]+|,(?!\d))?\s*", text)
+    kept = list(clauses)
+    while len(kept) > 1 and "".join(kept) and says_again(kept[-1], said) and not _OPENS_A_CAUSE.match(kept[-2]):
+        kept.pop()
+    if len(kept) == len(clauses) or "".join(clauses) != text:
+        return text
+    return "".join(kept).rstrip("，。；,;. ") + ("。" if re.search(r"[\u4e00-\u9fff]", text) else ".")
+
+
 def remarks_of(bridge: Any) -> Dict[str, str]:
     """{an item's name: what the databook says beside it}, as the page prints it."""
     return {row.label: str(getattr(row, "remark", "") or "").strip() for row in display_rows(bridge) if not row.hidden and str(getattr(row, "remark", "") or "").strip()}

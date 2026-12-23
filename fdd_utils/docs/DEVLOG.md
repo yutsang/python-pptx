@@ -17,7 +17,8 @@ been made from the development machine: those are the owner's, on the company's 
 | 3 workbook tools, template and layout tools, trial deck | done, under test |
 | 4 page, command line, gate, package, documents, clean-folder run | done; the page drawn anew after the second run |
 | what is read of a workbook | one judgement for every reader, and a person says whose the tables are wherever the workbook leaves it open; the findings of three scope reviews are fixed, the last ones wait for the reviewer to read them again |
-| Windows, a real model | three whole reports on a real databook; the deck of the third looked at in PowerPoint, its nine faults fixed, the deck exported again not yet looked at |
+| Windows, a real model | three whole reports on a real databook; the deck of the third looked at in PowerPoint twice, nine faults and then six fixed, the last six not yet looked at there |
+| a server | the steps are in `README.md`, tried on the development Mac; not yet on the owner's server |
 | acceptance E, F | not done |
 
 To check the state, free:
@@ -533,6 +534,30 @@ Left to a person: a remark written one row too low (the reader puts it where the
 
 The gate: 265 tests, 257 before. On `7bacece` the eight new ones fail.
 
+### The same deck exported again, 2026-12-23, and what a server needs
+
+Exported on `7b45f453b4d9` with no model, seven slides photographed again. The nine faults above were gone but one, and there were others:
+
+| On the slide | Why | Now |
+|---|---|---|
+| "较2023年末50.0万元" all over the statement pages: more, or less? | the writer had put the direction in the form (`{{D1|down}}`), Python had checked it and printed the amount alone | the direction is printed unless the clause has it. An earlier balance measured against the later one is said to be higher or lower by it |
+| a name, and the same name again in a bracket | the writer typed the name and put the handle behind it | printed once, the databook's |
+| the blue heading over the empty right half, still | the first repair looked for the name the bar has in the template here | the finished slide is asked whether anything stands under a bar, whatever the bar is called |
+| "testing demo" in every title | the entity was taken from the name of the file by the page before this one, and saved | words that belong to a file are left out of it, in a saved report too when the title is printed |
+| a remark, a sentence of the paragraph's own, and the remark again | the paragraph as a whole was no repeat | the end of a paragraph that says the remark again is left out |
+| 千元 in one paragraph; the net assets in 万元 beside the same figure in 亿元 | a note's own unit, typed; a second formatter with another threshold | one way of writing an amount |
+
+All of it happens when a deck is printed, so a saved report is exported again and needs no model. What a person had accepted stays accepted.
+
+Left alone: a paragraph that ends without its full stop. The renderer takes off a full stop that would stand alone on a line, which the owner asked for. A step that
+put it back was written and taken out again the same day.
+
+For a server, the first product had two things this one had lost: a start-up check that says whether the data can be written, and a way to get the usage
+and the logs from the page. Both are back. The code of the day no longer works from the date alone, because the word it was mixed with stood in a public source.
+The usage lines had no report on them since 2.0; they have now.
+
+The gate: 381 tests, 371 before.
+
 ### The page: one column
 
 The owner: nobody uses the left column. It is gone. The model is chosen in the form, and over the report once there is one; a section is chosen in
@@ -684,5 +709,6 @@ Tool schemas (about 3,500 tokens per request) are not in these estimates.
 1. The owner runs the same databook again on the company's machine, from the page, and sends back `review`'s text.
 2. The reviewer runs the script of the fourth review again: R01 and R02, and what was changed for them.
 3. From what the run measures: whether the room, the budget and the tokens a minute of 2026-12-23 are right for a real model.
-4. The deck of 2026-12-23 exported again and opened in real PowerPoint: where the lines of the QoE and NAV pages break now.
-5. Acceptance E and F, as `docs/ACCEPTANCE.md` has them.
+4. The deck of 2026-12-23 exported a third time and opened in real PowerPoint: the heading over the empty half, the directions, where the lines break.
+5. The owner's server: `check` there, one report from the page.
+6. Acceptance E and F, as `docs/ACCEPTANCE.md` has them.

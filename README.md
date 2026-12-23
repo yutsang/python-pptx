@@ -106,11 +106,48 @@ move fdd_agentic_v2\data fdd_utils\data
 python -m fdd_utils check
 ```
 
+## On a server
+
+What goes there is `fdd_app.py` and `fdd_utils/` with its `config.yml` and `template.pptx`, and nothing else: no `data/` of another machine, no
+workbook, no deck. From a machine where it runs, on Windows (cmd), into a clean folder:
+
+```
+robocopy fdd_utils ..\fdd-server\fdd_utils /E /XD data __pycache__
+copy fdd_app.py ..\fdd-server\
+```
+
+On the server, in that folder:
+
+```
+python -m pip install -r fdd_utils/requirements.txt
+python -m fdd_utils check
+python -m streamlit run fdd_app.py --server.headless true --server.port 8501 --server.maxUploadSize 500
+```
+
+`check` has to be run by the account that will run the page: it tries whether `data/` can be written. `--server.headless true` keeps Streamlit from
+opening a browser and from asking for an e-mail address the first time, which would hold up a start with nobody at the keyboard.
+
+**Usage and logs.** Whoever can rarely reach the server gets both from the page. Give `config.yml` a secret of your own, the same on the server and on your
+own machine:
+
+```
+admin:
+  unlock_secret: "words of your own"
+```
+
+`python -m fdd_utils admin-code`, on your own machine, then prints a code that is good for the day. Save it as a `.txt` and upload it on the page in place
+of a databook: there are two downloads, the usage (tokens by report and by day) and the logs with the sessions of the last thirty days. They hold client
+figures. Without a secret no code opens anything.
+
+What to know before others use it (`fdd_utils/docs/LIMITS.md`, "A server"): there is no login, `data/` is never emptied by itself, and all the reports that run
+at once share one number of tokens a minute.
+
 ## From the command line
 
 | Command | What it does | Cost |
 |---|---|---|
 | `python -m fdd_utils check` | the folder, the packages, the models, the template | free |
+| `python -m fdd_utils admin-code` | the code of the day for the usage and the logs of a server ("On a server") | free |
 | `python -m fdd_utils models` | the models `config.yml` offers | free |
 | `python -m fdd_utils inspect BOOK.xlsx` | entities, Financials sheets and language of a workbook, and the names its tables are titled with | free |
 | `python -m fdd_utils run BOOK.xlsx --entity "NAME"` | the agent writes the report, the deck is exported | a paid run on the chosen model |

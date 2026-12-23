@@ -1068,8 +1068,6 @@ class PowerPointGenerator(
                     if empty_shape is not None and empty_shape.has_text_frame:
                         empty_shape.text_frame.clear()
                         used_slot_shape_ids.add(id(empty_shape))
-                    if slot_name in ("L", "R"):
-                        self._hide_label_band(slide, f"Text-commentary_{slot_name}")
                     continue
 
                 # Find the appropriate shape based on slot_name
@@ -1817,17 +1815,35 @@ class PowerPointGenerator(
     
 
 
-    @staticmethod
-    def _hide_label_band(slide, name: str) -> None:
+    def hide_headings_over_nothing(self) -> None:
         """The heading over a column with nothing in it (2026-12-23, a photo of a real deck: a blue bar with its title over half an empty page). It is made
-        invisible where it stands, never taken out: taking these shapes out is the suspect of the blank pages told of in _localize_label_bands."""
-        for shape in slide.shapes:
-            if _shape_name(shape) == name and getattr(shape, "has_text_frame", False) and not shape.is_placeholder:
-                for paragraph in shape.text_frame.paragraphs:
+        invisible where it stands, never taken out: taking these shapes out is the suspect of the blank pages told of in _localize_label_bands.
+
+        Later the same day: the first attempt hid the bar called Text-commentary_R of a slot the packer had left empty, and the next deck from the company's
+        template had the bar all the same. What a template calls its bars and whether they are placeholders is the template's own affair, so the question is
+        asked of the finished slide: is anything written or drawn under this bar? A slide with one bar keeps it, whatever is under it."""
+        def spans(shape):
+            return None if None in (shape.left, shape.top, shape.width, shape.height) else (int(shape.left), int(shape.left + shape.width), int(shape.top))
+
+        footer = int(self.presentation.slide_height * 0.85)
+        for slide in [slide for slides in (getattr(self, "_statement_slides", None) or {}).values() for slide in slides]:
+            shapes = [shape for shape in slide.shapes if spans(shape)]
+            bars = [shape for shape in shapes if _shape_name(shape).startswith("Text-commentary") and getattr(shape, "has_text_frame", False)]
+            filled = []
+            for bar in bars:
+                left, right, top = spans(bar)
+                filled.append(any(not any(shape is other for other in bars) and top <= spans(shape)[2] < footer
+                                  and min(right, spans(shape)[1]) - max(left, spans(shape)[0]) > (right - left) / 4
+                                  and (getattr(shape, "has_table", False) or (getattr(shape, "has_text_frame", False) and bool(shape.text_frame.text.strip())))
+                                  for shape in shapes))
+            for bar, has_something in zip(bars, filled):
+                if has_something or not any(filled):
+                    continue
+                for paragraph in bar.text_frame.paragraphs:
                     for run in paragraph.runs:
                         run.text = " "
-                shape.fill.background()
-                shape.line.fill.background()
+                bar.fill.background()
+                bar.line.fill.background()
 
     # Chinese text shown in the Commentary label band in Chinese mode --
     # a single word, easy to change if the team prefers another term.

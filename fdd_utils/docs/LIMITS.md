@@ -55,15 +55,16 @@ The product holds no price list. `python -m fdd_utils review SESSION --price IN 
 ### The company's machine
 
 - **Windows.** `check` passed there, the page runs there, and three whole reports were written there (Python 3.13.16, Streamlit 1.68.0, pandas 3.0.5).
-  That was from `fdd_agentic_v2/`; from `fdd_utils/` it has run in the gate on GitHub's Windows only, since 2026-12-23.
+  That was from `fdd_agentic_v2/`. From `fdd_utils/`, since 2026-12-23, `check` passed there, a saved report was exported there and the page started; no
+  report has been written from it there yet.
 - **Python.** The gate passed on 3.13 and on 3.9, each in a new environment made from `fdd_utils/requirements.txt` alone (`README.md`,
   "Verified on"). On 3.9 the two page tests that upload a file are skipped: the Streamlit pip installs there has a test harness that
   cannot upload. Its lower bounds were not tried one by one.
 - **The company's template.** The four real databooks and the synthetic one were drawn on this machine's copy of the template with no
   layout problem by the product's own measure. The copy on the company's machine may differ.
 - **Real PowerPoint.** The trial deck and the inspector measure with font metrics. Where the lines break is known only to PowerPoint. A
-  clean measure here is not a clean page there: the first deck looked at in it (2026-12-23) had nine faults the measure had not shown. They are fixed, and that
-  deck exported again has not been looked at. One place to look first: the date columns of a breakdown table are exactly as wide as
+  clean measure here is not a clean page there: the first deck looked at in it (2026-12-23) had nine faults the measure had not shown. Exported again and looked at
+  again the same day it had six more, of the wording and of one heading (`DEVLOG.md`). They are fixed and not yet looked at there. One place to look first: the date columns of a breakdown table are exactly as wide as
   the measured header (`2022-12-31`, `2022年12月31日`). Drawn with LibreOffice in the acceptance of 2026-12-22, the header broke in two,
   the table grew by a line and its source line touched the table. LibreOffice is not PowerPoint, so this is a question and not a finding.
 - **How the page looks.** Looked at in Chrome on the development Mac, on Streamlit 1.68 in light and dark and on 1.50 in light, at
@@ -72,6 +73,20 @@ The product holds no price list. `python -m fdd_utils review SESSION --price IN 
   uses its own around this product's.
 - **Stop waits for the call in flight.** With a model that takes a minute to answer, the run ends when that answer has come. While the run
   waits for a rate limit, Stop is at once.
+
+### A server
+
+Tried on the development Mac only, from a clean folder made as `README.md` says: two people at once in two browsers, four reports at once in one
+process (each deck the same as when written alone), the usage and the logs taken from the page. No server of the owner's has been seen.
+
+- **There is no login.** Whoever reaches the address of the server can upload a databook and spend tokens. A report is found only by its own address, which
+  holds a random key: whoever is given that address sees the report.
+- **`data/` is never emptied by itself.** Every upload, session and deck stays, with client figures in it. Old folders in `data/sessions`, `data/uploads` and
+  `data/output` can be deleted by hand while nothing runs; a report whose session is gone cannot be opened again.
+- **All the reports of one server share the tokens a minute** (`agent.tokens_per_minute`): two at once each take about as long as both one after the other
+  when the limit is what holds them. The limit of the provider is the account's, so another machine on the same key takes from it too.
+- **Stopping the server stops what is running.** What was written stays, and Continue goes on from there.
+- **Usage counts the runs of the page and of the command line**, by report. What a provider bills is not known here.
 
 ### Real databooks
 

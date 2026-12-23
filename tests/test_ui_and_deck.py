@@ -412,6 +412,36 @@ class Page(PageCase):
         self.assertEqual(self.entity_box(at), "Harbour Ridge Logistics")
         self.assertIsNone(self.question(at))                                                     # one name: nothing to choose from
 
+    def test_a_servers_usage_and_logs_are_for_the_one_who_has_the_code_of_the_day(self):
+        """The first product had this for a server its owner can rarely reach; the page of 2.0 had lost it, and its built-in secret stood in a public source."""
+        import io
+        import zipfile
+        from fdd_utils import usage_ledger
+        kept = self.session()
+        self.assertTrue(product.page_key(kept))
+
+        def shown(code):
+            sent = mock.Mock(size=len(code) + 1, getvalue=lambda: (code + "\n").encode())
+            sent.name = "code.txt"
+            with mock.patch("streamlit.file_uploader", return_value=sent):
+                at = self.page()
+                return [b.proto.label for b in at.get("download_button")], self.said(at, "error")
+
+        today = usage_ledger.admin_code("")
+        self.assertEqual(shown(today)[0], [])                                                  # no secret in config.yml: no code opens anything
+        for code in (today, usage_ledger.admin_code("fdd-usage-ledger")):
+            self.assertIsNone(product.owners_files(code))
+        config = self.tmp / "config.yml"
+        config.write_text("admin:\n  unlock_secret: a-word-of-ours\n", encoding="utf-8")
+        with mock.patch.dict(os.environ, {"FDD_AGENTIC_CONFIG": str(config)}):
+            self.assertEqual(shown("0000000000")[0], [])
+            self.assertIn("Please upload an Excel workbook", shown("0000000000")[1])
+            self.assertEqual(shown(usage_ledger.admin_code("a-word-of-ours"))[0], ["Usage (.xlsx)", "Logs (.zip)"])
+            files = product.owners_files(usage_ledger.admin_code("a-word-of-ours"))
+        names = zipfile.ZipFile(io.BytesIO(files["logs"])).namelist()
+        self.assertIn(f"sessions/{kept.id}/session.json", names)
+        self.assertFalse([n for n in names if n.endswith((".xlsx", ".pptx", "page_key"))], names)
+
     def test_what_is_not_a_databook_is_refused_on_the_page(self):
         at = self.page()
         self.press(at, "process_data_main")
@@ -822,6 +852,74 @@ class Deck(OfflineCase):
         empty, full = shapes["Text-commentary_R"], shapes["Text-commentary_L"]                 # it is still there: slides with such shapes taken out came out blank
         self.assertEqual((empty.text_frame.text.strip(), full.text_frame.text.strip()), ("", "Commentary"))
         self.assertEqual((empty.fill.type, full.fill.type), (MSO_FILL.BACKGROUND, MSO_FILL.SOLID))
+
+    def test_the_heading_over_an_empty_column_is_not_seen_whatever_a_template_calls_its_bars(self):
+        """The first attempt looked for a text box called Text-commentary_R; the next deck from the company's template had the bar over the empty half all the same."""
+        from pptx import Presentation
+        from pptx.enum.dml import MSO_FILL
+        from pptx.oxml.ns import qn
+        s = self.report()
+        for key in ("AR", "OP"):
+            text = " ".join(["The tenants pay monthly in advance under the leases the company signed with them."] * 7)
+            self.assertTrue(self.tool(s, "write_section", section=key, paragraphs=[{"text": text}])["ok"])
+        for form in ("a placeholder", "two bars of one name"):
+            template = Presentation(str(product_template(s)))
+            for bar in (x for slide in template.slides for x in slide.shapes if x.name.startswith("Text-commentary_")):
+                if form == "a placeholder":
+                    holder = bar._element.nvSpPr.nvPr.makeelement(qn("p:ph"), {"type": "body", "idx": "31" if bar.name.endswith("R") else "32"})
+                    bar._element.nvSpPr.nvPr.append(holder)
+                else:
+                    bar.name = "Text-commentary"
+            template.save(str(self.tmp / "bars.pptx"))
+            slide = Presentation(product.export_report(s, str(self.tmp / "deck.pptx"), template=str(self.tmp / "bars.pptx"))["deck"]).slides[1]
+            bars = sorted((x for x in slide.shapes if x.name.startswith("Text-commentary")), key=lambda x: x.left)
+            self.assertEqual([bool(x.text_frame.text.strip()) for x in bars], [True, False], form)
+            self.assertEqual(bars[1].fill.type, MSO_FILL.BACKGROUND, form)
+
+    def test_what_an_item_adds_to_its_remark_is_printed_without_the_remark(self):
+        from fdd_utils.pptx.bridge_slides import beyond
+        from fdd_utils.report.state import Paragraph
+        own = "该调整与应收账款的50.0万元对应"
+        self.assertEqual(beyond(own + "，2024年9月全额计提坏账准备。", self.REMARK), own + "。")
+        self.assertEqual(beyond(own + "，租户所欠租金账龄超过两年，管理层预计无法收回。", self.REMARK), own + "。")
+        self.assertEqual(beyond("It is the CNY1,200 owed by one tenant, management does not expect to recover it.", "The rent is overdue. Management does not expect to recover it."), "It is the CNY1,200 owed by one tenant.")
+        for whole in (own + "。", "由于租户已退租，管理层预计无法收回。", "管理层预计无法收回，但押金可抵扣约三成。"):     # nothing said twice; half a sentence would be left; the end is new
+            self.assertEqual(beyond(whole, self.REMARK), whole)
+        self.assertEqual(beyond("管理层预计无法收回。", self.REMARK), "")
+        # on the deck, with the mark of the paragraph on what is printed of it
+        s = self.remarked(language="Chi")
+        self.assertEqual(self.run_agent(s, DemoAnalyst())["status"], "submitted")
+        item = next(r["item"] for r in self.tool(s, "get_account_evidence", account="NAV")["page_items"] if r["item"].startswith("Provision"))
+        section = s.report.sections["__NAV__"]
+        section.paragraphs = [p for p in section.paragraphs if p.item != item]
+        said = self.tool(s, "write_section", section="NAV", mode="append", paragraphs=[
+            {"text": "该租户已于报告期后退租，建议于2024年9月末全额计提坏账准备。", "role": "item", "item": item, "reason": {"status": "inference"}}])
+        self.assertTrue(said["ok"], said)
+        out = product.export_report(s, str(self.tmp / "beyond.pptx"))
+        self.assertIn(self.REMARK + "该租户已于报告期后退租。", "\n".join(line for page in deck_text(out["deck"]) for line in page))
+        self.assertNotIn("MARK_NOT_SHOWN", {f["code"] for f in out["delivery"]["findings"]})
+
+    def test_the_net_assets_page_writes_a_hundred_million_one_way(self):
+        s = self.session(language="Chi")
+        bridge = s.source.bridges["NAV"]
+        for row in bridge.rows:
+            if row.label in ("Management net assets", "Illustratively adjusted net assets"):
+                row.values[bridge.value_cols[-1]] = 150000.0 if row.label.startswith("Management") else 148850.0
+        out = product.export_report(s, str(self.tmp / "yi.pptx"))
+        opening = next(line for page in deck_text(out["deck"]) for line in page if "目标公司管理层账面净资产为" in line)
+        self.assertIn("账面净资产为1.50亿元，经示意性调整后的净资产为1.49亿元", opening)          # beside a band whose handles print 1.50亿元, it said 15,000万元
+
+    def test_the_words_of_a_file_name_are_not_in_the_titles(self):
+        from fdd_utils.workbook.titles import name_in_filename, without_file_words
+        self.assertEqual(name_in_filename("Project Alder_testing demo_v12 (2).xlsx"), "Alder")
+        for name, filename, kept in (("alder testing demo", "Project alder testing demo__0a1b2c.xlsx", "alder"), ("Testing demo", "testing demo.xlsx", "Testing demo"),
+                                     ("Alder Testing Limited", "Alder Testing Limited.xlsx", "Alder Testing Limited"), ("Alder Demo", "databook.xlsx", "Alder Demo")):
+            self.assertEqual(without_file_words(name, filename), kept)
+        s = self.session(self.book("alder testing demo.xlsx"))
+        s.source.entity_name = "alder testing demo"                                            # what the page took from the file's name, in a report that is saved already
+        titles = [" ".join(page) for page in deck_text(product.export_report(s, str(self.tmp / "named.pptx"))["deck"])]
+        self.assertTrue(titles[0].startswith("Entity overview – Project alder (1)"), titles)
+        self.assertFalse(any("testing demo" in t for t in titles), titles)
 
     def test_an_account_the_agent_wrote_is_printed_whatever_the_renderers_balance_test_says(self):
         """Measured on a real databook: an admitted account whose contract held 29 non-zero component facts was left out of the deck, because the

@@ -79,11 +79,12 @@ def summaries(session: Any) -> Dict[str, str]:
     return out
 
 
-def repeats_the_remark(session: Any, section: Any, item: str, text: str) -> bool:
-    """Whether what was written of an item of the QoE or NAV page is the databook's own remark on it again. The page prints the remark, and does not print it twice."""
-    from ..pptx.bridge_slides import remarks_of, says_again
+def beyond_the_remark(session: Any, section: Any, item: str, text: str) -> str:
+    """What was written of an item of the QoE or NAV page, less what the databook's own remark on it says already; "" when that is all of it. The page prints the remark
+    itself, and says nothing twice."""
+    from ..pptx.bridge_slides import beyond, remarks_of
     bridge = (getattr(session.source, "bridges", None) or {}).get(section.statement) if section.kind == BRIDGE else None
-    return bridge is not None and says_again(text, remarks_of(bridge).get(item, ""))
+    return beyond(text, remarks_of(bridge).get(item, "")) if bridge is not None else text
 
 
 def bridge_inputs(session: Any) -> Tuple[Dict[str, str], Dict[str, List[str]], Dict[str, Dict[str, str]]]:
@@ -103,7 +104,8 @@ def bridge_inputs(session: Any) -> Tuple[Dict[str, str], Dict[str, List[str]], D
         lines = [p.rendered for p in section.paragraphs if p.role == BODY and p.rendered.strip()]
         if lines:
             body[section.statement] = lines
-        reasons = {p.item: p.rendered for p in section.paragraphs if p.role == ITEM and p.item and not repeats_the_remark(session, section, p.item, p.rendered)}
+        reasons = {p.item: beyond_the_remark(session, section, p.item, p.rendered) for p in section.paragraphs if p.role == ITEM and p.item}
+        reasons = {item: text for item, text in reasons.items() if text}
         if reasons:
             causes[section.statement] = reasons
     return bands, body, causes
@@ -250,10 +252,11 @@ def _payloads(session: Any) -> Dict[str, List[Dict[str, Any]]]:
 def _render(session: Any, output_path: str, template: str, decision: DeliveryDecision) -> Dict[str, Any]:
     """The deck at `output_path`. Returns what was drawn: the payload items (with the renderer's table decisions on them) and the bridge pages."""
     from ..pptx import export_pptx_from_structured_data_combined
+    from ..workbook.titles import without_file_words
     source = session.source
     payloads = _payloads(session)
     language = "chinese" if session.evidence.chinese else "english"
-    project = session.report.project or str(getattr(source, "entity_name", "") or "") or None
+    project = session.report.project or without_file_words(str(getattr(source, "entity_name", "") or ""), source.workbook_path) or None
     export_pptx_from_structured_data_combined(
         template, payloads.get("BS") or [], payloads.get("IS") or [], output_path, project_name=project, language=language,
         temp_path=source.workbook_path, selected_sheet=None if source.financials_from else source.financials_sheet,
@@ -270,7 +273,8 @@ def _render(session: Any, output_path: str, template: str, decision: DeliveryDec
         try:
             from ..pptx.bridge_slides import append_bridge_slides
             bands, body, causes = bridge_inputs(session)
-            pages = append_bridge_slides(output_path, template, bridges, language=language, project_name=project, commentary=body, causes=causes, bands=bands)
+            pages = append_bridge_slides(output_path, template, bridges, language=language, project_name=project, commentary=body, causes=causes, bands=bands,
+                                         yi_from=1e8 if session.evidence.chinese else 0)       # 亿元 from a hundred million, as every handle prints it
         except Exception as exc:                                             # noqa: BLE001 -- the pages are an addition: their failure is a finding, not a failed export
             decision.add("BRIDGE_PAGES_FAILED", "review", f"the NAV and QoE pages could not be added to the deck: {type(exc).__name__}: {str(exc)[:200]}")
     lost = _show_marks(output_path, session)
@@ -328,9 +332,11 @@ def _show_marks(deck_path: str, session: Any) -> List[Dict[str, Any]]:
     wanted: List[Tuple[str, str, Dict[str, Any]]] = []
     for key, section in session.report.sections.items():
         for p in section.paragraphs:
-            for m in p.marks if not repeats_the_remark(session, section, p.item, p.rendered) else []:
+            said = p.rendered if p.role != ITEM else beyond_the_remark(session, section, p.item, p.rendered)
+            for m in p.marks if said else []:
                 if m.get("colour") in _RANK and not m.get("accepted") and str(m.get("clause") or "").strip():
-                    wanted.append((key, section.kind, m))
+                    clause = m["clause"] if said == p.rendered else beyond_the_remark(session, section, p.item, m["clause"])      # what of the marked sentence is printed
+                    wanted += [(key, section.kind, dict(m, clause=clause))] if clause else []
     if not wanted:
         return []
     wanted.sort(key=lambda item: _RANK[item[2]["colour"]])                     # the gravest colour is put on last, so it is the one that shows

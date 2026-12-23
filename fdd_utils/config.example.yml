@@ -93,6 +93,14 @@ processing:
     enabled: false
     max_age_days: 30
 
+# --- a server that several people use ------------------------------------------------------------------------------------------------
+
+# With a secret of your own here, `python -m fdd_utils admin-code` prints a code that is good for the day. Saved as a .txt and uploaded on the page in
+# place of a databook, it gives the usage (tokens by report and by day) and the logs of that server, which hold client figures. The same secret on
+# your own machine gives the same code. Left empty, the page gives them to nobody.
+admin:
+  unlock_secret: ""
+
 # The renderer's own settings all have defaults that match the company template; a key is only needed to change one.
 # pptx:
 #   max_commentary_slides_per_statement: 4

@@ -18,6 +18,7 @@ import re
 import time
 import traceback
 from collections import Counter
+from dataclasses import replace
 from typing import Any, Dict, List
 
 import pandas as pd
@@ -39,18 +40,10 @@ BRIDGE_NAMES = {"QoE": "Quality of earnings", "NAV": "Net assets"}
 ENTITY_AUTO, SHEET_AUTO = "_entity_auto", "_sheet_auto"
 #: the answer that none of the names the tables are titled with is the report's company
 NONE_OF_THEM = ""
-#: words of a file name that say what the file is, not whose it is (the first product's list, in its fdd_app.py)
-_FILENAME_STRIP_WORDS = {"project", "databook", "data", "book", "workbook", "fdd", "template", "final", "draft", "copy", "v1", "v2", "v3", "xlsx", "xls", "confidential"}
 _CLASS = {K.RED: "red", K.ORANGE: "orange", K.BLUE: "blue"}
 _KEY = {"red": "does not hold against the evidence", "orange": "for a person to read", "blue": "the LLM's own reading of the figures"}
 _STATUS = {"ready": ("Ready", "good"), "review_required": ("For review", "warn"), "blocked": ("Blocked draft", "bad")}
 _PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-
-
-def entity_from_filename(filename: str) -> str:
-    """The name a file's own name gives, as the first product read it: "Project Alder_databook_final.xlsx" -> "Alder"."""
-    stem = os.path.splitext(os.path.basename(str(filename or "")))[0]
-    return " ".join(t for t in re.sub(r"[._-]+", " ", stem).split() if t.lower() not in _FILENAME_STRIP_WORDS).strip()
 
 
 def _html(text: str) -> None:
@@ -230,6 +223,8 @@ def _databook() -> str:
     uploaded = st.file_uploader("Databook (.xlsx)", accept_multiple_files=False, key="file_uploader")
     if uploaded is not None:
         name = str(uploaded.name)
+        if name.lower().endswith(".txt") and uploaded.size < 200 and _owner(uploaded.getvalue().decode("utf-8-sig", "ignore")):
+            return ""
         if not name.lower().endswith((".xlsx", ".xlsm")):
             st.error("Please upload an Excel workbook (.xlsx or .xlsm).")
         else:
@@ -242,6 +237,21 @@ def _databook() -> str:
     if uploaded is None:
         st.caption(f"Using {state.get('uploaded_filename') or product.file_name(path)}. Upload a file to use another.")
     return path
+
+
+def _owner(code: str) -> bool:
+    """The usage and the logs of this server, for whoever uploads today's code as a .txt. Anyone else is told what a wrong file is told."""
+    state = st.session_state
+    if (state.get("owner") or {}).get("code") != code:
+        state["owner"] = {"code": code, "files": product.owners_files(code)}
+    files = state["owner"]["files"]
+    if files:
+        today = time.strftime("%Y%m%d")
+        usage, logs = st.columns(2)
+        usage.download_button("Usage (.xlsx)", data=files["usage"], file_name=f"fdd-usage-{today}.xlsx", key="owner_usage", **_wide(st.download_button))
+        logs.download_button("Logs (.zip)", data=files["logs"], file_name=f"fdd-logs-{today}.zip", key="owner_logs", **_wide(st.download_button))
+        st.caption("The logs hold client figures.")
+    return bool(files)
 
 
 def _look_into(path: str) -> Dict[str, Any]:
@@ -273,7 +283,7 @@ def _entity(info: Dict[str, Any]) -> Dict[str, Any]:
     entity left the box empty; the language was not known yet, so the half of a two-language name was never chosen; the box was filled once and never
     again. The review of e862eaa, the same day: with several names the first of the alphabet was filled in, and passed on as if a person had chosen it.
     What the page puts in the box by itself settles nothing now: a question that is open stays open until a person answers it."""
-    from ..workbook.titles import name_meant
+    from ..workbook.titles import name_in_filename, name_meant
     from .views import build_entity_selector_model
     state = st.session_state
     stored = str(state.get("entity_text_input") or "")
@@ -291,7 +301,7 @@ def _entity(info: Dict[str, Any]) -> Dict[str, Any]:
         # a name on one tab only is as often a bank's or a phase's: its table can be the report's, and the report is not on it
         companies = [c["name"] for c in names["names"] if c["shown"] and len(c["tabs"]) > 1]
         said = own if state.get("own_names") else [names["suggested"]]
-        name = names["company"] or next((n for n in [names["suggested"], *companies] if n in said and n in companies), "") or entity_from_filename(state.get("uploaded_filename") or "")
+        name = names["company"] or next((n for n in [names["suggested"], *companies] if n in said and n in companies), "") or name_in_filename(state.get("uploaded_filename") or "")
         name = build_entity_selector_model([name] if name else [], "", state.get("language"))["text_value"] or name
         state["entity_text_input"], state[ENTITY_AUTO] = name, name
     state["entity_name"] = str(st.text_input("Entity", placeholder="The company this report is about", key="entity_text_input") or "").strip()
@@ -492,11 +502,14 @@ def _items_html(session: Any, section: Any) -> str:
     """The items of a QoE or NAV page in the order the deck prints them, each with what the databook says beside it (code copies it) and what the LLM wrote of it.
     2026-12-23: only the LLM's paragraphs were here, so an item the databook explains by itself looked as if nobody had explained it."""
     from ..pptx.bridge_slides import item_schedule
-    from ..report.render import repeats_the_remark
+    from ..report.render import beyond_the_remark
     bridge = (getattr(session.source, "bridges", None) or {}).get(section.statement)
     mine: Dict[str, List[Any]] = {}
     for p in section.paragraphs:
         if p.role == ITEM:
+            printed = beyond_the_remark(session, section, p.item, p.rendered)                # as the deck prints it: the remark is above it, and is not said twice
+            if printed != p.rendered:
+                p = replace(p, rendered=printed, marks=[dict(m, clause=beyond_the_remark(session, section, p.item, str(m.get("clause") or ""))) for m in p.marks])
             mine.setdefault(p.item, []).append(p)
     if bridge is None:
         return "".join(_paragraph_html(p) for some in mine.values() for p in some)
@@ -506,7 +519,7 @@ def _items_html(session: Any, section: Any) -> str:
         if row["type"] not in ("item", "child"):
             continue
         name = row["lead"]
-        added = [p for p in mine.pop(name, [])[-1:] if not repeats_the_remark(session, section, name, p.rendered)]
+        added = [p for p in mine.pop(name, [])[-1:] if p.rendered]
         parts = ([f'{look.tag("CODE")} {html.escape(said[name])}'] if said.get(name) else []) + [f'{look.tag("YOU" if p.by == "person" else "LLM")} {_paragraph_html(p, bare=True)}' for p in added]
         out.append(f'<p><b>{html.escape((row["no"] + ". " if row["no"] else "") + name)}</b><br>' + ("<br>".join(parts) or '<span class="fa-quiet">Nothing in the databook or from the LLM says why. The deck prints "to be added".</span>') + "</p>")
     return "".join(out) + "".join(_paragraph_html(p) for some in mine.values() for p in some)

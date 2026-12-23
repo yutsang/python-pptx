@@ -584,3 +584,30 @@ def name_meant(chosen: str, names: Iterable[str]) -> str:
         if found:
             return found[0] if len(found) == 1 else ""
     return ""
+
+
+# -- a name taken from the file's own ------------------------------------------------------------------------------------------
+
+#: words of a file name that say what the file is, and not whose. The first product's list, and since 2026-12-23 the words of a trial run: the deck of a file
+#: called "<project> testing demo" had "testing demo" in the title of every page.
+_OF_THE_FILE = {"project", "databook", "data", "book", "workbook", "fdd", "template", "final", "draft", "copy", "xlsx", "xls", "xlsm", "confidential", "test", "tests", "testing",
+                "demo", "sample", "trial", "latest", "updated", "revised", "version", "backup", "测试", "演示", "样本", "示例", "底稿", "数据簿", "最终版", "终稿", "初稿", "副本"}
+_NO_NAME = re.compile(r"v\d+|\(\d+\)|(?:19|20)\d{2}(?:[01]\d[0-3]\d)?", re.I)
+
+
+def _words_of_file(filename: str) -> List[str]:
+    return re.sub(r"[._-]+", " ", re.split(r"[\\/]", str(filename or ""))[-1].rsplit(".", 1)[0]).split()
+
+
+def name_in_filename(filename: str) -> str:
+    """The name a file's own name gives, as the first product read it: "Project Alder_databook_final.xlsx" -> "Alder"."""
+    return " ".join(w for w in _words_of_file(filename) if w.casefold() not in _OF_THE_FILE and not _NO_NAME.fullmatch(w)).strip()
+
+
+def without_file_words(name: str, filename: str) -> str:
+    """A project's name for the titles of the deck. One that came from the file's name, all of its words standing there, goes without those that say what the file is; a
+    legal name, and one a person wrote otherwise, stay as they are."""
+    words, there = str(name or "").split(), {w.casefold() for w in _words_of_file(filename)}
+    if not words or _LEGAL.search(name) or not all(w.casefold() in there for w in words):
+        return name
+    return " ".join(w for w in words if w.casefold() not in _OF_THE_FILE and not _NO_NAME.fullmatch(w)) or name

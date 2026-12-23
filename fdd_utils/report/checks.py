@@ -43,6 +43,7 @@ class Checked:
     ok: bool = True
     refusals: List[Dict[str, str]] = field(default_factory=list)
     rendered: str = ""
+    plain: str = ""                                                          # the handles printed and nothing else (handles.compose): how a report was printed before 2026-12-23
     cites: List[Dict[str, Any]] = field(default_factory=list)
     marks: List[Dict[str, Any]] = field(default_factory=list)
 
@@ -378,21 +379,7 @@ def check_paragraph(session: Any, section: Section, text: str, *, reason: Option
     if not out.ok:
         return out
     # -- the text the deck prints, and where each printed figure sits in it ------------------------------------------------------
-    rendered, masked, cursor, placed = [], [], 0, []
-    for start, end, printed, record in pieces:
-        rendered.append(text[cursor:start])
-        masked.append(text[cursor:start])
-        at = sum(len(x) for x in rendered)
-        rendered.append(printed)
-        masked.append(" " * len(printed))
-        placed.append((at, at + len(printed), record))
-        cursor = end
-    rendered.append(text[cursor:])
-    masked.append(text[cursor:])
-    out.rendered = "".join(rendered).strip()
-    lead = len("".join(rendered)) - len("".join(rendered).lstrip())
-    masked_text = "".join(masked)[lead:lead + len(out.rendered)]
-    placed = [(a - lead, b - lead, r) for a, b, r in placed]
+    out.rendered, masked_text, placed, out.plain = H.compose(text, pieces, chinese)
     if "{{" in out.rendered or "}}" in out.rendered:
         out.refuse("BAD_HANDLE", "the paragraph still holds '{{' or '}}' after its handles were printed: a handle is written {{F3}} or {{F3|form}}")
         return out
@@ -637,8 +624,13 @@ def recheck_paragraph(session: Any, section: Section, paragraph: Paragraph) -> L
                  "message": f"the paragraph no longer holds against the workbook as it reads now: {first['message']}", "clause": paragraph.rendered, "colour": RED}]
     was = {c["cite"]: c["identity"] for c in paragraph.cites}
     changed = [c["cite"] for c in now.cites if c["cite"] in was and was[c["cite"]] != c["identity"]]
-    if not changed and now.rendered == re.sub(r"[*＊]", "", paragraph.rendered):
-        paragraph.rendered = now.rendered                                    # written before 2026-12-23, when a name was printed with the asterisk of the sheet
+    if not changed and re.sub(r"[*＊]", "", paragraph.rendered) in (now.rendered, now.plain) and now.rendered != paragraph.rendered:
+        # the evidence is what it was and only the printing changed (2026-12-23: names without the asterisk of the sheet, then handles.compose): the paragraph is
+        # printed as it would be today, and what a person accepted of it stays accepted
+        for entry in getattr(section, "accepted", None) or []:
+            if entry.get("paragraph") == paragraph.id and entry.get("text") == paragraph.rendered:
+                entry["text"] = now.rendered
+        paragraph.rendered = now.rendered
     if changed or now.rendered != paragraph.rendered:
         return [{"code": "SOURCE_CHANGED", "severity": "blocked", "message": "the figures behind the paragraph changed since it was written"
                  + (f" ({', '.join(changed)})" if changed else "") + ": it must be written again from the evidence as it is now",

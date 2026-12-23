@@ -114,6 +114,10 @@ The balance stood at {{F3}} as at {{F3|period}}, {{C1|down}} from {{F1}}. It com
 A date, a line's name and the date a change is measured from are handles too (`|period`, `|name`, `|base`): Python prints them from the
 evidence and checks where they stand, next to a figure they belong to. It reads none of the words in between.
 
+Printing a paragraph is more than filling it in (`handles.compose`, since 2026-12-23). A change prints its direction where its clause has not said it ("较2023年末{{D1|down}}"
+comes out as "较2023年末减少126.0万元"); a line's name in a bracket right behind the same name is printed once; an amount a note has in thousands is written the way the page writes
+amounts. The list of words this looks for decides what is printed. It lets no sentence through and refuses none.
+
 `write_section` prints the handles, checks every paragraph and answers with the printed text and its marks. If one paragraph is refused,
 nothing is written and the answer says why, paragraph by paragraph.
 
@@ -244,7 +248,9 @@ record. It works nothing out that the log does not say. `ui/look.py` holds how t
 folder to copy along.
 
 The page shows one report. Its address carries a random key, kept in the session's folder (`page_key`), and a refresh finds the report by
-it. No list of saved reports is drawn: on a machine that several people reach, one person's report is not another's to come upon.
+it. No list of saved reports is drawn: on a machine that several people reach, one person's report is not another's to come upon. The one who runs a server gets
+its usage and logs by uploading the code of the day (`usage_ledger.admin_code`), which exists only where `config.yml` sets `admin.unlock_secret`: the
+source is public, so there is no secret in it to fall back on.
 
 ## What was left with the first product
 
