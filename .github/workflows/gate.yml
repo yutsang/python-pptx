@@ -52,7 +52,7 @@ jobs:
       - name: Check (what is installed, and that every module of the package imports)
         run: python -m fdd_utils check
       - name: Gate (every test, no provider)
-        run: python run_gate.py --json gate-report.json
+        run: python run_gate.py --jobs 4 --json gate-report.json
       - name: Tests of the two commit checks
         run: python -m unittest discover -s ad-hoc/workbench -p "test_*.py"
       - name: Keep the report

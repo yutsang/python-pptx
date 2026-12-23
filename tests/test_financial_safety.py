@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import unittest
+from unittest import mock
 
 from fdd_utils import product
 from fdd_utils.demo.databook import ENTITY, OTHER_ENTITY
@@ -991,6 +993,11 @@ class Scope(OfflineCase):
         outside = self.tmp / "private-notes.md"
         outside.write_text("OUTSIDE-THE-PLAYBOOKS", encoding="utf-8")
         from fdd_utils.tools import finish
+        beside = self.tmp / "playbooks"                                      # on Windows the temporary folder can be on another drive, and no path climbs from one to the other
+        shutil.copytree(finish.PLAYBOOKS, beside)
+        moved = mock.patch.object(finish, "PLAYBOOKS", beside)
+        moved.start()
+        self.addCleanup(moved.stop)
         for name in (str(outside.with_suffix("")), str(outside), os.path.relpath(outside.with_suffix(""), finish.PLAYBOOKS), "../../README", "house_style/../../../README"):
             result = self.tool(s, "read_playbook", name=name)
             self.refused(result, "UNKNOWN_PLAYBOOK")

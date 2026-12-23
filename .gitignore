@@ -155,9 +155,11 @@ LOGGING_ENHANCEMENT_README.md
 # that way -- it documents the verification design, not any engagement.
 !methods.md
 docs/
-# The product's own pages and the guidance its agent reads: made-up figures only, no engagement.
-!fdd_utils/**/*.md
+# The product's own pages and the guidance its agent reads: made-up figures only, no engagement. These two folders and no more: a note of a person's own,
+# written from real reports, stood beside the code in fdd_utils/ for months and was kept out by the rule above.
 !fdd_utils/docs/
+!fdd_utils/docs/*.md
+!fdd_utils/playbooks/*.md
 # Sessions, uploads, decks and logs: a machine's own, with client figures in them.
 fdd_utils/data/
 # The product before 2.0 (2026-12-23), whole, with its config.yml and its runs: kept on the maintainer's machine only. The code alone is at 1586f25.

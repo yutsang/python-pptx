@@ -116,7 +116,7 @@ class OnItsOwn(unittest.TestCase):
 
     def test_private_files_are_kept_out_of_version_control(self):
         private = ["fdd_utils/config.yml", "fdd_utils/template.pptx", "fdd_utils/data/sessions/x/session.json", "fdd_utils/data/logs/usage.jsonl",
-                   "fdd_utils/data/output/review-x.txt", "fdd_utils/data/note.md", "dist/x.zip", "zz_fdd_utils.zip"]
+                   "fdd_utils/data/output/review-x.txt", "fdd_utils/data/note.md", "fdd_utils/a_note_of_mine.md", "dist/x.zip", "zz_fdd_utils.zip"]
         try:
             asked = subprocess.run(["git", "check-ignore", "--no-index", *private, "fdd_utils/docs/LIMITS.md", "fdd_utils/playbooks/layout.md", "fdd_utils/requirements.txt",
                                     "fdd_utils/files.json"], cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8")

@@ -55,7 +55,7 @@ The product holds no price list. `python -m fdd_utils review SESSION --price IN 
 ### The company's machine
 
 - **Windows.** `check` passed there, the page runs there, and three whole reports were written there (Python 3.13.16, Streamlit 1.68.0, pandas 3.0.5).
-  That was from `fdd_agentic_v2/`; from `fdd_utils/` it has run in the gate on GitHub's Windows only.
+  That was from `fdd_agentic_v2/`; from `fdd_utils/` it has run in the gate on GitHub's Windows only, since 2026-12-23.
 - **Python.** The gate passed on 3.13 and on 3.9, each in a new environment made from `fdd_utils/requirements.txt` alone (`README.md`,
   "Verified on"). On 3.9 the two page tests that upload a file are skipped: the Streamlit pip installs there has a test harness that
   cannot upload. Its lower bounds were not tried one by one.
