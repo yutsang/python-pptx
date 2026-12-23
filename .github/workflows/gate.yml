@@ -1,14 +1,12 @@
-# The offline gate on a clean checkout (2026-12-13). Everything this repo's tests need but git does not carry (config.yml, template.pptx, any databook,
-# the issue cases and baselines under fdd_utils/output) is missing here on purpose: what runs is what a stranger's clone can run, and a test that needs
-# material skips ("needs material this machine run did not name") instead of failing.
+# The offline gate on a clean checkout (2026-12-13; the product's own gate since 2026-12-23). Everything a machine keeps to itself (config.yml, template.pptx,
+# any databook, fdd_utils/data) is missing here on purpose: the tests run on synthetic databooks and point the product at empty folders of their own.
 #
-# Why these three cells: the two machines differ in operating system and in pandas (CLAUDE.md, "PANDAS VERSIONS DIFFER": the new string dtype of pandas 3
-# made BS+IS extraction fail on a whole portfolio while every test passed on the older pandas). ubuntu + windows on pandas 3 is the machine that runs the
-# deliverable; Python 3.9 + pandas 2.1.4 is the oldest the code claims (the gate also parses changed files with 3.9).
+# Why these three cells: the two machines differ in operating system and in pandas (the new string dtype of pandas 3 made BS+IS extraction fail on a whole
+# portfolio while every test passed on the older pandas). ubuntu + windows on pandas 3 is the machine that runs the deliverable; Python 3.9 + pandas 2.1.4 is
+# the oldest the code claims.
 #
-# What this is not: real PowerPoint layout (no Office on a runner), the baseline snapshot and the issue-case replay (they hold client material and are
-# local), and a model call (the provider is blocked inside migration_checks.py). A red cell is a message to the maintainer, not a merge block: the repo is
-# pushed to main directly.
+# What this is not: real PowerPoint layout (no Office on a runner), a real workbook, and a model call (refused by the offline switch, fdd_utils/offline.py). A
+# red cell is a message to the maintainer, not a merge block: the repo is pushed to main directly.
 name: gate
 
 on:
@@ -45,19 +43,23 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: fdd_utils/requirements.txt
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt pyflakes "${{ matrix.pandas }}"
+          python -m pip install -r fdd_utils/requirements.txt "${{ matrix.pandas }}"
           python -c "import pandas, sys; print('python', sys.version.split()[0], 'pandas', pandas.__version__)"
-      - name: Gate (every offline suite, provider blocked)
-        run: python ad-hoc/workbench/migration_checks.py --jobs 2 --json gate-report.json
+      - name: Check (what is installed, and that every module of the package imports)
+        run: python -m fdd_utils check
+      - name: Gate (every test, no provider)
+        run: python run_gate.py --json gate-report.json
+      - name: Tests of the two commit checks
+        run: python -m unittest discover -s ad-hoc/workbench -p "test_*.py"
       - name: Keep the report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: gate-report-${{ matrix.os }}-py${{ matrix.python }}
-          path: gate-report.json            # test names and messages only, never workbook content (migration_checks.py docstring)
+          path: gate-report.json            # test names and messages only: every databook the tests read is synthetic
           if-no-files-found: ignore
           retention-days: 14

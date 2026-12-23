@@ -1,0 +1,3 @@
+# what the contract readers here need beside the product's own list
+pypdf>=4.0.0
+pypdfium2>=4.0.0

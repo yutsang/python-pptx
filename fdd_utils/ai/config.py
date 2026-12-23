@@ -135,7 +135,8 @@ def _provider_model_entries(config: Dict[str, Any], provider: str) -> List[Dict[
         # model_name stays None so the client uses the block as it stands. A
         # local block's own available_models was never read by the dropdown
         # and still is not -- ids listed there are not known to be served.
-        return [{"id": None, "label": block.get("chat_model") or "Qwen3-32B", "kind": "chat",
+        # FDD Agent 2.0: an empty local block used to be listed under the name of one model ("Qwen3-32B"), as if the machine served it.
+        return [{"id": None, "label": block.get("chat_model") or "Local model", "kind": "chat",
                  "listed": provider_listed}]
     entries: List[Dict[str, Any]] = []
     for entry in raw or []:

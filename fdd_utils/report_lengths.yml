@@ -1,6 +1,6 @@
 # Characters (whitespace removed) of each account's paragraph in finished team reports, one number per report.
-# The writer is asked for about the median (fdd_utils/agent/lengths.py); an account not listed keeps the evidence rule.
-# Built by: python ad-hoc/workbench/report_lengths.py <report text> [...] --write   (each report named once)
+# The writer is asked for about the median (tools/finish.py); an account not listed has none.
+# Built by a script of the product before 2.0 (git show 1586f25:ad-hoc/workbench/report_lengths.py): <report text> [...] --write   (each report named once)
 reports: 1
 accounts:
   货币资金: [91]

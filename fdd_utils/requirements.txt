@@ -1,28 +1,15 @@
-# AI Pipeline Requirements
-# Updated for multi-agent architecture with multi-threading
-
-# Core Dependencies
+# FDD Agent: what the product imports. The versions it was verified on are in README.md.
 pandas>=2.0.0
-numpy>=1.24.0
 openpyxl>=3.1.0
-pyyaml>=6.0
-
-# AI and API
+python-pptx>=0.6.21
+PyYAML>=6.0
+lxml>=4.9.0
+jieba>=0.42.1
+pillow>=10.0.0
+tqdm>=4.65.0
+# the page (1.50 is the last Streamlit for Python 3.9)
+streamlit>=1.52.0; python_version >= "3.10"
+streamlit>=1.50.0; python_version < "3.10"
+# a real model (the offline demo and the offline gate need neither)
 openai>=1.0.0
 httpx>=0.24.0
-
-# Progress and Logging
-tqdm>=4.65.0
-
-# Data Processing
-tabulate>=0.9.0  # For DataFrame to markdown conversion
-pypinyin>=0.55.0
-
-# Optional: PowerPoint generation (if needed)
-# python-pptx>=0.6.21
-
-# Development (optional)
-# pytest>=7.4.0
-# black>=23.0.0
-# flake8>=6.0.0
-

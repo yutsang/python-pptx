@@ -853,7 +853,8 @@ def _slot_key_for_shape_name(name: str) -> str:
 def _demo() -> int:
     from pptx import Presentation
 
-    template_path = os.path.join(os.path.dirname(__file__), "template.pptx")
+    from . import paths as _paths
+    template_path = str(_paths.template_path())
     if not os.path.exists(template_path):
         print(f"Template not found at {template_path}", file=sys.stderr)
         return 1

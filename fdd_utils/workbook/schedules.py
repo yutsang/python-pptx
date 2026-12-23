@@ -2,15 +2,15 @@ from __future__ import annotations
 
 # re-added: bound by an import in another section of the pre-split module
 from typing import Dict, List, Tuple, Optional, Any, Sequence, Union
-from functools import lru_cache
 
 """
 Normalize FDD financial schedules into integrity-aware payloads.
 """
 
 from .analysis import build_significant_movements, build_trend_summary
-from .inspector import _cell_text, _coerce_numeric, canonical_stage_label, contains_unit_marker, date_row_index, load_workbook_frames, profile_sheet, stage_row_indices
+from .inspector import _cell_text, _coerce_numeric, cached_by_file, canonical_stage_label, contains_unit_marker, date_row_index, first_filled_row, load_workbook_frames, profile_sheet, stage_row_indices
 from .statements import _find_description_column, parse_date
+from .visibility import emptied, hidden_of, left_out, shown
 
 
 from collections import Counter
@@ -90,26 +90,15 @@ def _extract_entity_name_from_block_title(title: str) -> Optional[str]:
     return candidate
 
 
-def _is_strict_entity_title_match(block_title: str, block_entity_name: Optional[str], entity_name: str) -> bool:
-    normalized_entity = str(entity_name or "").strip().lower()
-    if not normalized_entity:
-        return False
-
-    normalized_block_entity = str(block_entity_name or "").strip().lower()
-    if normalized_block_entity:
-        return normalized_block_entity == normalized_entity
-
-    normalized_title = str(block_title or "").strip().lower()
-    pattern = rf"(^|[\s\-–_/()]){re.escape(normalized_entity)}($|[\s\-–_/()])"
-    return bool(re.search(pattern, normalized_title))
-
-
 def _select_entity_block(
     df: pd.DataFrame,
     sheet_name: str,
     default_stage_row_idx: int,
-    entity_name: Optional[str],
 ) -> Dict[str, Any]:
+    """The tab's own block: the one its profile points at. FDD Agent 2.0 (2026-12-22): it used to prefer a block whose title names the company the
+    report is on. The cells of other companies are emptied before a tab is read (scope.py), so nothing is left to tell apart, and the choice did
+    harm: on a real workbook a small side table titled with the company took the place of the account's own, untitled one, and the account lost its
+    total as soon as the company was named."""
     candidates = _stage_row_indices(df)
     if not candidates:
         candidates = [default_stage_row_idx]
@@ -119,10 +108,6 @@ def _select_entity_block(
         next_stage_row_idx = candidates[index + 1] if index + 1 < len(candidates) else len(df)
         block_title = _block_title_for_stage_row(df, candidate_stage_row_idx, sheet_name)
         block_entity_name = _extract_entity_name_from_block_title(block_title)
-        block_context = " ".join(
-            _cell_text(value).lower()
-            for value in df.iloc[max(0, candidate_stage_row_idx - 5) : min(len(df), candidate_stage_row_idx + 2)].to_numpy(dtype=object, copy=False).ravel()
-        )
         blocks.append(
             {
                 "stage_row_idx": candidate_stage_row_idx,
@@ -130,7 +115,6 @@ def _select_entity_block(
                 "data_end_row": next_stage_row_idx,
                 "block_title": block_title,
                 "block_entity_name": block_entity_name,
-                "context": block_context,
             }
         )
 
@@ -139,45 +123,7 @@ def _select_entity_block(
     # a sheet holds N entity blocks, and it used to be built and thrown away.
     # The workbook semantic profile reads it; normalize_financial_schedule
     # ignores the extra key.
-    if not entity_name:
-        return {**default_block, "strict_entity_match": False, "blocks": blocks}
-
-    entity_text = str(entity_name).strip().lower()
-    strict_matches = [
-        block
-        for block in blocks
-        if _is_strict_entity_title_match(
-            block_title=str(block["block_title"]),
-            block_entity_name=block.get("block_entity_name"),
-            entity_name=entity_text,
-        )
-    ]
-    if strict_matches:
-        working_blocks = strict_matches
-        strict_entity_match = True
-    else:
-        working_blocks = blocks
-        strict_entity_match = False
-
-    entity_parts = [part for part in re.split(r"\s+", entity_text) if len(part) >= 3]
-    best_block = default_block
-    best_score = -1
-    for block in working_blocks:
-        score = 0
-        title_lower = str(block["block_title"]).lower()
-        entity_lower = str(block.get("block_entity_name") or "").lower()
-        if entity_text and entity_text == entity_lower:
-            score += 10
-        if entity_text and entity_text in title_lower:
-            score += 6
-        if entity_text and entity_text in block["context"]:
-            score += 4
-        score += sum(1 for part in entity_parts if part in title_lower)
-        score += sum(1 for part in entity_parts if part in block["context"])
-        if score > best_score:
-            best_score = score
-            best_block = block
-    return {**best_block, "strict_entity_match": strict_entity_match, "blocks": blocks}
+    return {**default_block, "blocks": blocks}
 
 
 def _local_date_row_index(df: pd.DataFrame, stage_row_idx: int) -> int:
@@ -669,7 +615,7 @@ def _xml_sheet_style_signals(data: bytes, styles: Dict[str, Any], df: pd.DataFra
     }
 
 
-@lru_cache(maxsize=4)
+@cached_by_file(maxsize=4)        # by the file as well as its path: see cached_by_file
 def _build_workbook_style_index(workbook_path: str) -> Dict[str, Dict[str, Any]]:
     """Every sheet's cell-style signals via exactly ONE openpyxl load, entirely
     synchronous, done for ALL sheets upfront rather than lazily per-sheet.
@@ -747,7 +693,7 @@ def workbook_style_signals(workbook_path: str) -> Dict[str, Dict[str, Any]]:
     return _build_workbook_style_index(workbook_path)
 
 
-@lru_cache(maxsize=4)
+@cached_by_file(maxsize=4)        # by the file as well as its path: see cached_by_file
 def _build_indent_signal_index(workbook_path: str) -> Dict[str, List[Tuple[int, int, str]]]:
     """{sheet_name: [(row_idx, indent_level, description), ...]} for sheets that
     carry at least one real indent level (> 0). A view over
@@ -1394,7 +1340,10 @@ def extract_presentation_detail_table(
             if not values:
                 continue
             entry = {"label": label, "values": values}
-            if any(k in label for k in _TOTAL_KEYWORDS):
+            # FDD Agent 2.0, acceptance D (2026-12-22): the label is lowered, as the main schedule's own rows are (_row_type). Matched as written,
+            # a last row "Total" was a component: the block summed to twice the account, tied to no period and was turned away, so an
+            # English-labelled tab never had a breakdown table.
+            if any(k in label.lower() for k in _TOTAL_KEYWORDS):
                 total_row = entry
             elif label:
                 rows.append(entry)
@@ -1637,8 +1586,10 @@ def _extract_adjacent_detail_columns(
                           if table_start_row is None else table_start_row)
     table_end_row = min(len(df), data_end_row)
     candidates: List[Dict[str, Any]] = []
+    # FDD Agent 2.0 (2026-12-22): a column the sheet hides (empty here) is not the empty column that bounds the table: the run goes on after it.
+    hidden_cols = hidden_of(df)[1]
     for col_idx in range(max_numeric_col_idx + 1, min(len(df.columns), max_numeric_col_idx + min(max_columns, 10) + 1)):
-        if col_idx in numeric_col_indices:
+        if col_idx in numeric_col_indices or col_idx in hidden_cols:
             continue
         text_values = []
         for row_idx in range(table_start_row, table_end_row):
@@ -1831,6 +1782,21 @@ def _first_table_with_rows(primary, fallback_factory):
         result = dict(result)
         result["rejections"] = primary["rejections"]
     return result if result is not None else primary
+
+
+def _of_the_rows_shown(table: Optional[Dict[str, Any]], unseen_rows: List[int], notes_out: List[str]) -> Optional[Dict[str, Any]]:
+    """The breakdown of a schedule that hides some of its rows (FDD Agent 2.0, 2026-12-22). `table` was made of the rows the sheet shows. It is kept when
+    they come to its total, which is so when the hidden ones are the parts of a line shown (a collapsed group). Else there is no table: one that left a
+    part out would not add up, and one with the hidden row in it would print what the workbook does not show."""
+    if table is None or not unseen_rows:
+        return table
+    total = (table.get("total_row") or {}).get("values") or {}
+    listed = {p: sum(float((row.get("values") or {}).get(p) or 0.0) for row in table["rows"]) for p in total}
+    if total and all(abs(listed[p] - float(value or 0.0)) <= max(1.0, abs(float(value or 0.0)) * 0.001) for p, value in total.items()):
+        return table
+    notes_out.append("rows the sheet hides are part of the total: " + ", ".join(str(r + 1) for r in unseen_rows))
+    return None
+
 
 def synthesize_detail_table_from_breakdown(
     row_entries: List[Dict[str, Any]],
@@ -2195,18 +2161,39 @@ def _choose_projection(columns: List[Dict[str, Any]], row_entries: List[Dict[str
     }
 
 
+def _periods_hidden(whole: pd.DataFrame, hidden_cols: Any, stage_map: Dict[int, Optional[str]], date_row_idx: int, rows: range,
+                    columns: List[Dict[str, Any]]) -> Dict[str, str]:
+    """{period: the column it stands in} of the figures the sheet hides, for the periods no column shown gives (FDD Agent 2.0, 2026-12-22). Of the
+    stage the report is on when the schedule has it, hidden or not: with 'Indicative adjusted' hidden and 'Audited' shown, each period is one."""
+    hidden = []
+    for col_idx in sorted(c for c in hidden_cols if c < whole.shape[1]):
+        date = parse_date(whole.iat[date_row_idx, col_idx])
+        if date and stage_map.get(col_idx) and any(_coerce_numeric(whole.iat[row, col_idx]) is not None for row in rows):
+            hidden.append((stage_map[col_idx], date.strftime("%Y-%m-%d"), col_idx))
+    of_the_report = PREFERRED_STAGE in {stage for stage, _date, _col in hidden} | {column["stage"] for column in columns}
+    shown_dates = {column["date"] for column in columns if column["stage"] == PREFERRED_STAGE or not of_the_report}
+    from .supporting import column_letter
+    return {date: column_letter(col_idx) for stage, date, col_idx in hidden if date not in shown_dates and (stage == PREFERRED_STAGE or not of_the_report)}
+
+
 def normalize_financial_schedule(
     workbook_path: str,
     sheet_name: str,
+    sheet_df: pd.DataFrame,
     profile: Optional[Dict[str, Any]] = None,
-    entity_name: Optional[str] = None,
-    sheet_df: Optional[pd.DataFrame] = None,
     statement_type: Optional[str] = None,
 ) -> Dict[str, Any]:
-    df = sheet_df if sheet_df is not None else pd.read_excel(workbook_path, sheet_name=sheet_name, header=None, engine="openpyxl")
+    df = sheet_df                                                            # the report's own frame of the tab: with none given the file was read again here, other companies' cells with it
     profile = profile or profile_sheet(df, sheet_name)
 
-    desc_col_idx = _find_description_column(df)
+    # FDD Agent 2.0 (2026-12-22): what the sheet hides. A hidden column is not read: no total adds across to it. A hidden row's figures are, because
+    # the total Excel wrote counts them, but what is on it (its name, a remark, a title, a header) is taken from `seen`, where it is empty.
+    # Which stage and which date a column is are asked of the `whole` sheet: a stage is written once, over the first of its columns, and with that
+    # one hidden the columns beside it were read as the stage before.
+    hidden_rows, hidden_cols = hidden_of(df)
+    whole, df = df, (emptied(df, cols=hidden_cols) if hidden_cols else df)
+    seen = shown(df)
+    desc_col_idx = _find_description_column(df)                              # told by the unit in the header, which can stand on a hidden row
     if desc_col_idx is None:
         raise ValueError(f"Unable to detect description column for sheet: {sheet_name}")
 
@@ -2214,7 +2201,7 @@ def normalize_financial_schedule(
     date_row_idx = profile.get("date_row_idx")
     if stage_row_idx is None or date_row_idx is None:
         standardized_rollforward_df = _standardize_rollforward_schedule_df(
-            df=df,
+            df=seen.iloc[first_filled_row(seen):] if left_out(df).theirs else seen,     # turned on its side: its rows are no longer the sheet's
             sheet_name=sheet_name,
             profile=profile,
             desc_col_idx=desc_col_idx,
@@ -2227,7 +2214,6 @@ def normalize_financial_schedule(
                 workbook_path=workbook_path,
                 sheet_name=sheet_name,
                 profile=standardized_profile,
-                entity_name=entity_name,
                 sheet_df=standardized_rollforward_df,
                 statement_type=statement_type,
             )
@@ -2240,9 +2226,9 @@ def normalize_financial_schedule(
                 "adjacent_columns": [], "adjacent_cells": [],
                 "requires_main_range_binding": True,
                 "supporting_candidates": find_same_tab_candidates(
-                    df, [], sheet_name=sheet_name,
+                    seen, [], sheet_name=sheet_name,
                     periods=sorted({c["date"] for c in result["columns"]}),
-                    multiplier=_multiply_factor(profile), entity=entity_name or ""),
+                    multiplier=_multiply_factor(profile)),
                 "authority": result["projection_df"].attrs["source_inputs"]["authority"],
             }
             for key in ("projection_df", "projection_df_original", "projection_df_annualized", "prompt_analysis_df"):
@@ -2250,14 +2236,13 @@ def normalize_financial_schedule(
                 result[key].attrs.pop("main_source_region", None)
             return result
         raise ValueError(f"Unable to detect stage/date rows for sheet: {sheet_name}")
-    selected_block = _select_entity_block(df, sheet_name, stage_row_idx, entity_name)
+    selected_block = _select_entity_block(whole, sheet_name, stage_row_idx)
     stage_row_idx = selected_block["stage_row_idx"]
     date_row_idx = selected_block["date_row_idx"]
-    block_title = str(selected_block.get("block_title") or profile.get("title") or sheet_name)
-    block_entity_name = selected_block.get("block_entity_name")
-    strict_entity_match = bool(selected_block.get("strict_entity_match"))
+    block_title = _block_title_for_stage_row(seen, stage_row_idx, sheet_name)
+    block_entity_name = _extract_entity_name_from_block_title(block_title)
 
-    stage_map = _forward_fill_stage_row(df.iloc[stage_row_idx])
+    stage_map = _forward_fill_stage_row(whole.iloc[stage_row_idx])
     data_start_row = max(stage_row_idx, date_row_idx) + 1
     raw_data_end_row = int(selected_block.get("data_end_row") or len(df))
     # The rightmost column carrying a real date on the main block's OWN date
@@ -2301,7 +2286,7 @@ def normalize_financial_schedule(
                 # printed exactly that in four subtable headers --
                 # wrong to a reader and 41.7pt wide against a 40.0pt column,
                 # so it also wrapped.
-                "label": _cell_text(df.iloc[date_row_idx, col_idx]),
+                "label": _cell_text(seen.iloc[date_row_idx, col_idx]),
             }
         )
     # Duplicate stage/date measures can be dropped for normalization, but their
@@ -2311,6 +2296,7 @@ def normalize_financial_schedule(
 
     if not columns:
         raise ValueError(f"No financial value columns detected for sheet: {sheet_name}")
+    unseen_periods = _periods_hidden(whole, hidden_cols, stage_map, date_row_idx, range(data_start_row, data_end_row), columns)
 
     source_start_row = min(stage_row_idx, date_row_idx)
     source_right_col = max(c["col_idx"] for c in physical_table_columns)
@@ -2320,7 +2306,7 @@ def normalize_financial_schedule(
             source_start_row = row_idx
             break
     adjacent_detail_columns = _extract_adjacent_detail_columns(
-        df=df,
+        df=seen,
         block_title=block_title,
         desc_col_idx=desc_col_idx,
         columns=physical_table_columns,
@@ -2340,6 +2326,9 @@ def normalize_financial_schedule(
     row_entries: List[Dict[str, Any]] = []
     working_remark_notes: List[str] = []
     last_label = None
+    last_label_row = None
+    #: rows of the schedule whose figures the total counts and whose name the sheet does not show: hidden, or named by a hidden row above
+    unseen_rows: List[int] = []
     _seen_account_total = False
     for row_idx in range(data_start_row, data_end_row):
         description = _cell_text(df.iloc[row_idx, desc_col_idx])
@@ -2348,7 +2337,7 @@ def normalize_financial_schedule(
         if not description and not has_numeric:
             continue
         if description:
-            last_label = description
+            last_label, last_label_row = description, row_idx
         effective_description = _fallback_description(description, block_title, last_label)
         if not effective_description:
             continue
@@ -2374,6 +2363,8 @@ def normalize_financial_schedule(
             continue
         if _row_type(effective_description) == "total":
             _seen_account_total = True
+        if row_idx in hidden_rows or (not description and last_label_row in hidden_rows):
+            unseen_rows.append(row_idx)
         row_entries.append(
             {
                 "row_idx": row_idx,
@@ -2412,7 +2403,7 @@ def normalize_financial_schedule(
     significant_movements = build_significant_movements(prompt_analysis_df, statement_type=statement_type or "")
     supporting_notes = [
         note
-        for note in _extract_supporting_notes(df, desc_col_idx, columns, data_start_row, data_end_row)
+        for note in _extract_supporting_notes(seen, desc_col_idx, columns, data_start_row, data_end_row)
         if not _is_pure_working_artifact(note, block_title)
     ]
     # Working-remark rows ("Check", "对账单", "差异", ...) are correctly kept out
@@ -2474,7 +2465,7 @@ def normalize_financial_schedule(
         }
         has_adjacent_text = False
         for detail_column in adjacent_detail_columns:
-            detail_value = _cell_text(df.iloc[row["row_idx"], detail_column["col_idx"]])
+            detail_value = "" if row["row_idx"] in unseen_rows else _cell_text(seen.iloc[row["row_idx"], detail_column["col_idx"]])
             adjacent_row[f"{detail_column['header']} | table_header"] = detail_column.get("table_header", "")
             adjacent_row[f"{detail_column['header']} | indicative_adjusted_row"] = detail_column.get("stage_header", "")
             adjacent_row[f"{detail_column['header']} | date_row"] = detail_column.get("date_header", "")
@@ -2518,7 +2509,6 @@ def normalize_financial_schedule(
         "block_entity_name": block_entity_name,
         "block_start_row": data_start_row,
         "block_end_row": data_end_row,
-        "strict_entity_match": strict_entity_match,
         "annualized": bool(annualization.get("annualized")),
         "annualization_factor": annualization.get("factor"),
         "annualization_months": annualization.get("months"),
@@ -2564,7 +2554,7 @@ def normalize_financial_schedule(
         # once, which is exactly what "still no subtables" looked like.
         "presentation_detail_table": _first_table_with_rows(
             extract_presentation_detail_table(
-                df=df,
+                df=seen,
                 desc_col_idx=desc_col_idx,
                 main_block_end_row=data_end_row,
                 columns=columns,
@@ -2574,15 +2564,15 @@ def normalize_financial_schedule(
                 # alone still admits a fee-rate workpaper or a rollforward.
                 account_totals_by_date=projection_totals_by_date,
             ),
-            lambda: synthesize_detail_table_from_breakdown(
-                row_entries=row_entries,
+            lambda: _of_the_rows_shown(synthesize_detail_table_from_breakdown(
+                row_entries=[row for row in row_entries if row["row_idx"] not in unseen_rows],
                 columns=columns,
                 # Projection stage FIRST: it is where this account's own total
                 # came from, so the components can actually sum to it.
                 analysis_stage=[projection["effective_stage"], analysis_stage],
                 block_title=block_title,
                 notes_out=_detail_table_notes,
-            ),
+            ), unseen_rows, _detail_table_notes),
         ),
         # Why no breakdown table was synthesised, when none was. Read by
         # inspect_databook's 3c so "0 rows" says what stopped it.
@@ -2610,6 +2600,8 @@ def normalize_financial_schedule(
             else f"All {analysis_stage} periods"
         ),
         "prompt_analysis_stage": analysis_stage,
+        **({"unseen_rows": unseen_rows} if unseen_rows else {}),
+        **({"unseen_periods": unseen_periods} if unseen_periods else {}),
     }
     from .supporting import collect_source_inputs
     # Keep the exact numeric-table rectangle separate from its contiguous RHS.

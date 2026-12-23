@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any, Dict, Iterable, List, Optional
 
 
+from .digest import DIGEST_KEY
 from .inspector import build_workbook_semantic_profile, load_workbook_frames, profile_workbook
 from .schedules import INTERNAL_ROW_KEY, _build_indent_signal_index, normalize_financial_schedule
 from .resolver import resolve_workbook_mappings
@@ -414,7 +415,7 @@ class reuse_extraction:
 def _with_layout(sheet_df, layout, probe=None):
     if sheet_df is None or not layout:
         return sheet_df
-    from ..agent.layout import apply_layout
+    from ..sources.layout import apply_layout
     return apply_layout(sheet_df, layout, probe)
 
 
@@ -450,9 +451,12 @@ def _extract_normalized_data_from_excel(databook_path, mode="All", entity_name=N
     profiles_started = time.perf_counter()
     # Read first, on its own clock: pandas parsing every sheet (a 科目余额表 of
     # ~12k rows included) is a separate cost from profiling them.
-    workbook_frames = load_workbook_frames(databook_path)
+    load_workbook_frames(databook_path)
     _read_at = time.perf_counter()
-    profiles = profile_workbook(databook_path)
+    # FDD Agent 2.0 (2026-12-22): the frames of this report's own company, another company's cells emptied (workbook/scope.py). A tab that holds
+    # no table of it was read from the first table on it, a sister company's; what a sister's table says beside an account became its notes.
+    from .scope import own_frames
+    workbook_frames, profiles = own_frames(databook_path, entity_name)
     _profiled_at = time.perf_counter()
     # Pre-warm the indent-signal index synchronously, in this (single) thread,
     # BEFORE the ThreadPoolExecutor below fans normalize_financial_schedule
@@ -517,7 +521,6 @@ def _extract_normalized_data_from_excel(databook_path, mode="All", entity_name=N
                 workbook_path=databook_path,
                 sheet_name=sheet_name,
                 profile=profiles.get(sheet_name),
-                entity_name=entity_name,
                 sheet_df=frame,
                 statement_type=statement_type,
             )
@@ -600,10 +603,21 @@ def _extract_normalized_data_from_excel(databook_path, mode="All", entity_name=N
     timings["semantic_profile"] = time.perf_counter() - semantic_started
     digest_started = time.perf_counter()
     try:
-        from .digest import DIGEST_KEY, build_workbook_digest
+        from .digest import build_workbook_digest
         resolution[DIGEST_KEY] = build_workbook_digest(databook_path, profiles, resolution, workbook_frames)
     except Exception as exc:  # a record of the workbook, never a gate on reading it
         logger.warning("Workbook digest skipped for %s: %s", os.path.basename(databook_path), exc)
+
+    # A tab that holds nothing of the report's company reads as an empty one: the map says why (V2, 2026-12-22).
+    from .visibility import left_out
+    for sheet_name, frame in workbook_frames.items():
+        entry = ((resolution.get(DIGEST_KEY) or {}).get("sheets") or {}).get(sheet_name)
+        theirs = left_out(frame).theirs
+        if theirs and entry and not entry["texts"] and not entry["cells"]["r"]:
+            whose = next((name for *_at, name in theirs if name), "another company")
+            why = f"its tables are {whose}'s, and none of them the report's own company's"
+            resolution["normalization_errors"][sheet_name] = why
+            entry.update(status="unmapped", accounts=[], reason=why, other_entity=whose)
 
     timings["digest"] = time.perf_counter() - digest_started
     resolution["timings"] = timings

@@ -921,7 +921,21 @@ def _select_deck_subtables(
             item["_statement_type"] = statement_type
             candidates.append((item, table))
 
-    kept, dropped = _select_presentation_tables(candidates, settings, totals)
+    # FDD Agent 2.0 (2026-12-21): the agent may rule on an account's table itself, having seen the layout its preview measured. An item tagged
+    # "_agent_table": "hide" is no candidate; one tagged "show" is drawn whatever its rank; the others are ruled on as before, in the room the
+    # cap leaves (a table the agent asks for takes a place of the deck's cap, it does not add one).
+    forced = [(item, table) for item, table in candidates if item.get("_agent_table") == "show"]
+    hidden = [(item, table) for item, table in candidates if item.get("_agent_table") == "hide"]
+    auto = [(item, table) for item, table in candidates if item.get("_agent_table") not in ("show", "hide")]
+    if forced or hidden:
+        cap = int(((settings or {}).get("presentation_tables") or (settings or {}).get("subtables") or {}).get("max_per_deck", 3) or 0) if isinstance(settings, dict) else 3
+        kept_auto, dropped = _select_presentation_tables(auto, settings, totals)
+        room = max(0, cap - len(forced))
+        dropped = list(dropped) + [(item, "over the deck's cap once the tables the agent asked for were placed") for item, _table in kept_auto[room:]]
+        kept = forced + list(kept_auto[:room])
+        dropped += [(item, "hidden by the agent") for item, _table in hidden]
+    else:
+        kept, dropped = _select_presentation_tables(candidates, settings, totals)
     keep_ids = {id(item) for item, _table in kept}
     for item, _table in candidates:
         item[_SUBTABLE_DECISION_KEY] = id(item) in keep_ids
@@ -2378,6 +2392,14 @@ def _build_clause_segments(
             # glued minus) after the clauses were judged; the clause is looked for the way it now reads. Without this, 30 of 46
             # marked sentences of an agent deck came out black (client file, 2026-11-09): the person never saw them.
             clause_text = _normalize_slide_commentary_text(clause_text).rstrip("。；;，, ") or clause_text
+        if clause_text not in commentary:
+            # FDD Agent 2.0, 2026-12-21. _drop_orphan_trailing_punctuation runs before this and takes the commentary's last mark when it
+            # would wrap alone; the list above has no ASCII full stop, so an English sentence that ended a commentary and lost its "." was
+            # not found and came out black. Seen on a blocked draft: the one paragraph that no longer held was the one printed like the
+            # others. Only the commentary's own end is tried, so a clause is never matched to half of another sentence.
+            ending = clause_text.rstrip("。．.；; ")
+            if ending and commentary.endswith(ending):
+                clause_text = ending
         search_from = 0
         # Find first non-overlapping occurrence
         while True:

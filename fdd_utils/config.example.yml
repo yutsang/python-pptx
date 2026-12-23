@@ -1,421 +1,99 @@
-# Which model a new session starts on. The dropdown itself is built from each
-# provider's available_models; `listed: false` on a provider block (or on one
-# available_models entry) takes it off the dropdown WITHOUT disabling it -- it
-# stays callable from the command line. `python ad-hoc/workbench/config_report.py`
-# prints, with no AI call, exactly what the dropdown will offer from this file and
-# which model a new session starts on (a default provider that is not in the
-# dropdown leaves the first entry of the list as the start).
+# FDD Agent 2.0: copy this file to config.yml (same folder) and fill in one provider.
+#
+# config.yml is private and per machine: it holds the gateway's address and key, it is never committed and never packaged.
+# `python -m fdd_utils check` reads it and says which models are ready, with no model call.
+# With no config.yml at all the product still runs on the offline scripted analyst, which calls no model and writes a plain report
+# that says so. That is for trying the product, not for a report.
+
+# The model a new report starts on: one provider below, and one id of its available_models.
+# One model writes a whole report. A provider that is not configured is never replaced by another one.
 default:
   ai_provider: "dashscope"
-  model: "dashscope_deepseek-v4-flash-0731"   # an id from that provider's available_models (Flash: measured sufficient, 2026-11-17)
+  model: ""                 # an id from that provider's available_models; empty = the provider's chat_model
 
-openai:
+# --- providers (the three the page lists) ------------------------------------------------------------------------------------------
+
+# An OpenAI-compatible gateway with bearer auth.
+dashscope:
+  api_key: ""
+  api_base: ""              # e.g. https://<host>/<path>/v1
+  chat_model: ""            # the id used when default.model is empty
+  header_names: {}
+  auth: "bearer"
+  charge_code: ""
+  kIdentity_Id: ""          # sent in the request body under this name when the gateway asks for an identifier; empty sends nothing
+  region_override: ""
+  # tool_calls: auto        # auto (default) | native | json. auto asks for native tool calling and, if the gateway refuses the `tools`
+  #                         # parameter on the report's first request, goes on with the JSON action protocol and records that it did.
+  #                         # Either way the same loop, registry, permissions and session run the report.
+  # echo_reasoning: false   # true: a thinking model's reasoning_content is sent back with its assistant turns, for a gateway that needs it
+  available_models: []
+    # - id: "<model id as the gateway names it>"
+    #   kind: chat          # chat models are offered; embedding / rerank entries are ignored
+    #   label: "<name shown on the page>"
+    #   listed: true        # false keeps it off the page; the command line can still name it
+
+# An Azure-OpenAI-compatible enterprise gateway. api_key is also sent as the gateway's subscription header.
+workbench:
+  listed: false
   api_key: ""
   api_base: ""
+  api_version: ""
   chat_model: ""
-  api_version_completion: ""
-
-local:
-  listed: true            # false hides the local model from the UI dropdown
-  api_base: "http://localhost:8000/v1"
-  api_key: "not-needed"
-  chat_model: "Qwen3-32B"   # must match the id your local server serves
-
-deepseek:
-  api_key: ""
-  api_base: "https://api.deepseek.com/v1"
-  chat_model: "deepseek-chat"
-
-# Internal enterprise gateway (Azure OpenAI-compatible). api_key doubles as
-# the 'Ocp-Apim-Subscription-Key' header value the gateway requires.
-# This file is committed to a PUBLIC repository -- keep the real hostname,
-# deployment name and any credential in your own config.yml (gitignored),
-# never here.
-workbench:
-  # Set vendor-specific header names only in your private config.yml.
-  header_names: {}  # mapping: charge_code / region_override -> required HTTP header name
-  listed: false           # off the UI dropdown; still the benchmark baseline
-  api_key: ""
-  api_base: ""            # e.g. https://<your-gateway-host>/genai/azure/openai
-  api_version: ""         # e.g. 2024-12-01-preview
-  chat_model: ""          # your Azure deployment name
+  header_names: {}
   charge_code: ""
   region_override: ""
-  reasoning_effort: "high"           # "high" | "medium" | "low" | "" to omit
-  # Model capability flags — confirmed against the real gateway. Flip these
-  # if a future model/deployment behaves differently; the client also
-  # self-heals on an unrecognised 400 by reading the rejected param's name
-  # from the error body and retrying (up to 4 rounds), so these are a
-  # fast-path, not the only line of defence.
-  supports_temperature: false        # this model only allows temperature=1 (its default)
-  supports_sampling_params: false    # this model rejects top_p / frequency_penalty / presence_penalty
-  use_max_completion_tokens: true    # this model rejects legacy 'max_tokens'
-  # Floor for max_completion_tokens. Reasoning models spend part of the budget on hidden reasoning before the visible answer, so a
-  # complex account can exhaust a small budget and come back empty. 0/blank disables the floor.
+  reasoning_effort: ""               # high | medium | low | "" to send none
+  supports_temperature: false
+  supports_sampling_params: false
+  use_max_completion_tokens: true
   min_max_tokens: 3000
-  # Deployment ids are environment-specific -- fill these in your own
-  # config.yml (gitignored), not in this public example.
   available_models: []
-    # - id: "<your-deployment-id>"
-    #   label: "GPT-5.5"
 
-# DashScope CN AI Workbench (OpenAI-compatible). Real hostname + key live only
-# in your gitignored config.yml — never commit them here. Probe with:
-#   python ad-hoc/workbench/test_dashscope_connectivity.py
-# default.ai_provider / default.model at the top of this file pick the one a
-# session starts on; every `kind: chat` entry below is offered in the sidebar.
-dashscope:
-  header_names: {}  # used only by the connectivity probe with auth: workbench
-  api_key: ""
-  api_base: ""            # e.g. https://<host>/aiworkbench/openAi/v1
-  auth: "bearer"          # bearer | workbench (probe only)
-  charge_code: ""
-  # The DashScope gateway asks for an identifier in the request body, at the level of model, messages, stream and enable_thinking. It is
-  # sent under the name written here (kIdentity_Id); empty sends nothing.
-  kIdentity_Id: ""
-  region_override: ""
-  chat_model: "dashscope_qwen3.7-max"
-  # Only if the gateway's documentation names its thinking switch: the body sent with the agent's thinking / reasoning_effort
-  # per role. Unverified until `python ad-hoc/workbench/agent_acceptance.py probe --send` shows the gateway accepts it. Shape:
-  # thinking_extra_body: {"on": {"enable_thinking": true}, "off": {"enable_thinking": false}}
-  # Prices (optional, yuan per million tokens) go on each entry: price_in, price_out, and price_cached_in for input the
-  # provider reports as served from its prompt cache. Without price_cached_in, cached input is priced at the full price_in
-  # (the agent's books say so). Take it from the provider's price sheet; nothing here assumes a discount.
-  # The dropdown lists these in this order and starts on default.model (above): Flash for the whole report, Pro when a person
-  # wants the stronger model. The agent path (agent.models empty) writes with whatever the dropdown has selected.
-  available_models:
-    - id: "dashscope_deepseek-v4-flash-0731"
-      kind: chat
-      label: "DeepSeek-V4-Flash"
-    - id: "dashscope_deepseek-v4-pro-0813"
-      kind: chat
-      label: "DeepSeek-V4-Pro"
-    - id: "dashscope_qwen3.7-max"
-      kind: chat
-      label: "Qwen3.7-Max"
-    - id: "kimi-k2.6_chat"
-      kind: chat
-      label: "Kimi-K2.6"
-      listed: false   # 2026-10-21: gateway answers "Access Denied" for this account -- hidden from the dropdown
-    - id: "text_v4_embedding"
-      kind: embedding
-      label: "Text-V4-Embedding"
-    - id: "qwen3_rerank"
-      kind: rerank
-      label: "Qwen3-Rerank"
+# A model served on this machine or network (any OpenAI-compatible server).
+local:
+  listed: true
+  api_base: ""              # e.g. http://localhost:8000/v1
+  api_key: "not-needed"
+  chat_model: ""            # the id the server serves
 
-# The agent's own requests are sent with temperature, max_tokens and top_p from a built-in default (top_p 0.9); to change what the
-# model is sent in those, name the agent here:
-# agents:
-#   fdd_agent:
-#     top_p: 0.9
+# --- the agent -----------------------------------------------------------------------------------------------------------------------
+
+agent:
+  # What one report may spend. A guard against a run that does not end, and the room you give the agent; not a plan of the work.
+  # When it runs out the run stops, the report is saved as it stands and the delivery says the run did not finish (RUN_INCOMPLETE).
+  # The numbers behind a # are the product's own, and used as long as the line is left out: `check` prints the ones in force.
+  budget: {}
+    # model_calls: 200
+    # tokens: 12000000      # prompt + completion over the whole report. Every call sends the conversation again, so tokens grow faster than calls.
+    # minutes: 60           # the time a run is held back for a limit of the service is not counted
+  # How large one request may be, in tokens as the provider counts them. Past it, the oldest tool results leave the model's view
+  # (it can ask again) and Python adds the session's state. Set it under the model's context window, with room for its reply.
+  # context_tokens: 120000
+  # How many tokens a run asks for in any minute: it waits before a request that would go over. The provider allows an account so many a minute,
+  # everybody's together and cached or not (1,200,000 for the DeepSeek models on Model Studio, 2026-12), and refuses with 429 above it.
+  # tokens_per_minute: 800000
+  # What the model is sent with each request. Leave a key out to keep its default.
+  model_settings:
+    temperature: 0.1
+    max_tokens: 8000        # the room of one reply. A reply cut at this limit is reported to the model, which then puts less in one reply.
+    # allow_thinking:       # true / false for a gateway with a thinking switch; unset sends nothing
+    # reasoning_effort:     # for a model that takes one
+    # tool_protocol: auto   # auto | native | json, for every provider (a provider block's tool_calls says it per provider)
+    # retries: 4            # of a request that failed on a timeout, a dropped connection or a 5xx. A rate limit (429) is waited for apart, up to 10 minutes
+
+# --- reading the workbook and drawing the deck ---------------------------------------------------------------------------------------
 
 processing:
-  # Cell styles (Excel indent / bold) of each tab, read straight from the .xlsx
-  # zip. Their only use is the indent-based roll-up check: an indented line
-  # whose parent already equals the sum of its children is treated as a
-  # breakdown of that parent rather than as a separate line. false skips the
-  # read entirely (a real databook once spent 20 minutes on it, before the
-  # read was rewritten on 2026-10-21) at the cost of that check.
-  read_cell_styles: true
-  # Keep each answer the model gives, keyed by the exact request (provider,
-  # model, both prompts, sampling parameters), and reuse it when the identical
-  # request comes round again -- which is most of a re-run of the same
-  # workbook. Anything that changes what is asked (a cell, an instruction, the
-  # model) is asked afresh; the verifier, repair and export always run again.
-  # Stored under fdd_utils/logs/response_cache/. FDD_RESPONSE_CACHE=0 in the
-  # environment forces fresh answers for one run without editing this file.
+  read_cell_styles: true    # Excel indent and bold of each tab, used to tell a breakdown line from a line of its own; false skips the read
+  debug_mode: false
+  # Keep each answer of the model by its exact request and reuse it when the identical request comes round again. Off by default.
+  # FDD_RESPONSE_CACHE=1 in the environment turns it on for one run, =0 off.
   response_cache:
     enabled: false
     max_age_days: 30
-  debug_mode: false
 
-# The agent: the one path that writes commentary (fdd_utils/agent; the app and `python fdd_agent.py book` both run it). Everything
-# here has a built-in default, so a missing key or block changes nothing; this block is where a limit is set or a flag turned on.
-agent:
-  max_steps: 12            # model turns per run
-  max_tokens: 120000       # estimated prompt + completion tokens over all requests of one turn; explicit machine settings win
-  max_input_tokens: 48000  # estimated input per routed request, not a gateway context-window guarantee; reserve room for output
-  image_ocr: true          # existing local Tesseract only: chi_sim + eng; text is a non-citable lead
-  tesseract_cmd: ""        # optional path to the executable on the company PC (otherwise FDD_TESSERACT_CMD / PATH)
-  max_seconds: 300
-  max_no_progress: 3       # consecutive steps that add no evidence and resolve nothing
-  max_rejections: 3        # answers the gate may send back before the run stops
-  max_model_calls: 60      # hard cap on model calls over one ASK or EDIT session (the app's workbench panel, --session); 0 = no cap
-  max_calls_per_account: 40  # runaway guard of a WHOLE BOOK: this times its accounts (the app's run, fdd_agent.py book); 0 = no cap
-  max_tokens_per_account: 120000   # the same, for charged tokens. A book is not held to max_session_tokens below: a cap that stops a model half way costs the run again
-  # -- which model answers, and one budget over all of them (agent/routing.py) ---------------------------------------------
-  routing: single          # single | escalate. escalate: a second model takes over a turn after `escalate_after` consecutive
-                           # failures the first model could have repaired from the evidence it had. Never for missing evidence or
-                           # a decision only a person can make. FDD_AGENT_ROUTING or --routing overrides this.
-  escalate_after: 2
-  max_escalations: 1       # per turn
-  handoff_max_tokens: 3000 # size of the task state the second model starts from (it does not get the conversation)
-  # Caps over one ASK or EDIT session (the app's workbench panel, --session): every model, every turn, every retry. Tokens count what the
-  # provider reported where it reported, the estimate where it did not. 0 = no cap. A whole book is held to the per-account guards above.
-  max_session_tokens: 400000
-  max_session_seconds: 0
-  max_session_escalations: 0
-  max_session_cost: 0      # yuan; needs price_in / price_out (yuan per million tokens) on every model in use in its available_models entry
-  # Task kinds that START on the escalation model, within max_escalations / max_session_escalations (routing only):
-  # cross_account, adjustment_bridge. Empty = every turn starts on primary and escalates only on repeated capability failures.
-  escalate_tasks: []
-  # AIClient answers from another configured provider when the requested one is not configured. The agent refuses that
-  # (figures and the bill would go somewhere nobody chose) unless this is true.
-  allow_provider_fallback: false
-  # true (default): a paragraph for one known account is written once from evidence the controller read itself, then
-  # repaired claim by claim (methods.md 5); false: the tool loop from the first step, as before 2026-11-07
-  prepared_write: true
-  # Off until entity_trial.py shows they help. seed_facts: Python writes the balance and movement sentences, the model adds
-  # the rest. review_meaning: a verified paragraph with a cause, notes, a basis caveat or part-year figures is read once by
-  # the escalation model for meaning (needs agent.models.escalation); a repair that does not verify keeps the verified text.
-  # review_meaning: mark -- the escalation model reads each verified paragraph once and only marks the sentences it objects to
-  # (orange in the deck, with its reason); nothing is rewritten or left out. true is the repair mode described above.
-  seed_facts: false
-  review_meaning: false
-  # The model leads each paragraph: it reads the evidence and records what must be said, decides who writes, checks every claim
-  # against what it cites and the verifier's report, and decides; Python reads, computes and verifies as a tool. With
-  # agent.models.escalation set, that model leads and agent.models.primary writes. A claim it keeps against the verifier is
-  # listed for a person. Off until entity_trial.py (pro_lead / flash_lead / mixed_lead) shows it works.
-  lead_write: false
-  # plan_first: the escalation model reads each account's evidence once and writes points and traps; the primary writes from
-  # them. The 2026-11-09 sentence review found the most wrong sentences in that arm (25 of 168): leave off.
-  plan_first: false
-  # tool_loop_on_repeat: when a draft fails the same way twice, hand the turn to the tool loop. Off: the write ends at the
-  # rejection limit and the draft goes into the deck marked (the hand-over cost 0.3-0.9 yuan an account on Pro, 2026-11-09).
-  tool_loop_on_repeat: false
-  # research: the writer is told what its evidence says nothing about (a loan's rate and maturity, receivables' ageing, a
-  # depreciation policy, what cash is made of) and may look ONCE, up to research_lookups read-only lookups; what it does not
-  # find is shown to the reader as a source gap. It never hands the turn to the tool loop. Off until entity_trial.py arm
-  # 'researched' is compared with arm 'flash' on books neither was tuned on.
-  research: false
-  research_lookups: 3
-  # buyside: the writer is the buyer's adviser and not a transcriber (what a balance means for the net assets or the price, the quality of a
-  # balance, a related-party dependence, what to confirm with management), may offer a cause the notes do not state as a possibility marked as an
-  # inference (the deck colours it for a person), and is shown the team's own sentences for the account (mappings.yml patterns) as the form to
-  # follow; every fact still comes from the evidence. Off, the writer states figures and notes and nothing else.
-  # (on since 2026-12-16, also what the code does when the key is absent: false is the one way to turn it off)
-  buyside: true
-  # findings_steps: the most replies the agent takes in step 4 (a model call each, up to 64). A reply carries up to eight steps (open an account, search,
-  # read, work a ratio out, record a finding, answer for an area); ratios cost no reply. The agent starts from what Python worked out (the panel) and may not
-  # finish while an area (revenue, expenses, working capital, debt, equity, cash, related parties, whether the statements tie) has neither a finding nor
-  # a verdict (see findings.AREAS for the current coverage). The state is long (the tables, the panel, every account opened), so a reply is about ten thousand tokens in. Try it alone first:
-  #   python fdd_agent.py findings <databook>
-  findings_steps: 24
-  # findings_role: the model that reads the whole book and writes the key findings of step 4 (escalation, else the primary).
-  findings_role: "escalation"
-  # survey: before the paragraphs are written a model supervises a survey that starts from the Financials lines (agent/graph.py): it reads the
-  # state of every line (its tab, what the tab holds, what is missing) and chooses, step by step, what to search for or read in the workbook;
-  # what a search finds on a line with a tab is filed as notes the writer may cite. survey_steps is the most replies (a model call each, up to 64; a
-  # reply carries up to six steps, a few thousand tokens in); survey_role is the model (escalation, else the primary). Try it alone first:
-  #   python fdd_agent.py survey <databook> --ask --trail
-  # (on since 2026-12-16, also what the code does when the key is absent: false is the one way to turn it off)
-  survey: true
-  survey_steps: 32
-  survey_role: "escalation"
-  # explore: one state for steps 2, 3 and 4, and the agent's own hands on the workbook (PLAN_agent_state.md): the survey can grep words or
-  # numbers, read stages and ranges with no ten-column limit, and bind a range to a Financials line (a support becomes facts the writer may
-  # cite; a different headline is only proposed to a person); the writer is shown each line's state; a figure on another basis must say its
-  # basis; step 4 works on the same state and Look again carries on; the state is saved with the session. Runs the survey (survey_steps
-  # replies) before the paragraphs even when survey is false. Off: everything is as before. Try it alone first:
-  #   python fdd_agent.py survey <databook> --ask --explore --trail
-  explore: false
-  # explore_max_output: with agent.explore on, a reply of the survey or of the key findings may write up to this many tokens even when the
-  # role's max_output (agent.models.<role>.max_output) is lower; every other call (the writer's) keeps its max_output. The first real runs
-  # (2026-12-06) were cut at a max_output of 1500: a findings reply with its figures runs to about 3,500 characters. A reply is billed for
-  # what it writes, not for the ceiling.
-  explore_max_output: 6000
-  # harness: the working habits of an agent harness, after Hermes Agent and offline (PLAN_harness.md). On, the agent leads the reading, the chat and
-  # the key findings with these: the book's NOTES (what it wrote down about this workbook, 2,400 characters at most, a lead and never a fact; the
-  # report does not show them), RECALL over the session's own earlier work, PLAYBOOKS (how a person reads a kind of tab: fdd_utils/agent/playbooks/*.playbook),
-  # the SUMMARY of the older turns of a long chat (one model call every few turns, a summary Python writes if it fails), and the survey's read-only
-  # HANDS in the chat (map, grep, stages, read, lookup; never bind). It makes explore true (the notes live on the state). Python still reads the
-  # cells, recomputes every figure and verifies every sentence; a change to how a tab is read is proposed and a person applies it. Off: nothing
-  # changes. Two more parts (2026-12-09): WRAP, a chat turn that went round in circles or used its steps is asked for an answer once more, with no tool,
-  # instead of ending with nothing; TRIAGE, the survey is not asked to confirm a headline whose tie Python shows as agreeing in every period, and `done` is held
-  # for the lines Python could not settle; EXPLAIN, a chat answer may carry an explanation (why a sentence was refused, what a figure is) that is not judged as
-  # a report sentence, every amount in it still has to be one the page or a tool returned.
-  # FOCUS (2026-12-09), what a chat turn has read stays in view: the open account's evidence is kept in every prompt of the turn and a call made twice with the same
-  # arguments is not run twice; a search for a cause looks at the account's own tab and the adjustments sheet first. harness_off lists parts to leave out:
-  # notes, playbooks, recall, compact, hands, wrap, triage, explain, focus, grade, autoapply, leads, editor. Four parts that give the agent more of the decisions
-  # (2026-12-10): GRADE, orange is a sentence the workbook does not support and only red is one a FACT of the workbook contradicts; before a sentence is red the
-  # workbook is searched for its figures and a second model reads it (it can clear it to orange, or make an unsupported one red only by naming a fact Python can
-  # check), and a deck with orange sentences only is "review required", not blocked; AUTOAPPLY, a reading of a tab that only moves labels is applied without
-  # pressing Apply when the tab ties, every account's totals are read again, and it is taken back when one moved; LEADS, what the agent wrote down about an account
-  # reaches its writer as a lead (never cited, never a source of a figure); EDITOR, after the accounts are written one model reads each statement's paragraphs
-  # side by side and lists what a person should settle (repeats, bases, causes stated as fact, questions for management; it rewrites nothing, and the notes are
-  # information in the delivery sidecar and in the account's expander on the page). Try it alone first:
-  #   python fdd_agent.py survey <databook> --ask --trail      (with harness: true)
-  # (on since 2026-12-16, also what the code does when the key is absent: false is the one way to turn it off)
-  harness: true
-  harness_off: []
-  # -- the agent finds its own answers (2026-12-12): the model costs next to nothing, so the fences come down one at a time; Python still holds every
-  #    figure of a sentence (it is a fact Python read, or one the agent bound and Python tied). Every key below is off or as it was; a run with all of them
-  #    off is the run without them.
-  # profile: "open" widens the numbers below, together: max_steps 12 -> 24, max_seconds 300 -> 900, max_tokens 120000 -> 400000, max_no_progress 3 -> 4,
-  #   max_rejections 3 -> 4, max_calls_per_account 40 -> 120, max_tokens_per_account 120000 -> 400000, findings_steps 24 -> 64, survey_steps 32 -> 64,
-  #   research_lookups 3 -> 12, research_rounds 1 -> 3, inquiry_rounds 4 -> 6. A number you have chosen in this file wins (the shipped default
-  #   written out is not a choice); "" keeps every number as it is.
-  profile: ""
-  # investigate_refusals: a sentence the checker refused is looked into by the agent before it goes back to the writer: it greps and reads the workbook,
-  #   may bind a range as a SUPPORT, then answers; Python holds the answer (a reading must match the cited facts, a contradiction must be a fact of this
-  #   account, a support must be a figure its own bind filed). An answer that does not hold changes nothing. inquiry_rounds (4, at most 8) = replies per
-  #   inquiry; inquiry_max (2, at most 4) = inquiries per account. Look at them with: python ad-hoc/workbench/harness_report.py
-  investigate_refusals: false
-  # inquiry_rounds: 4
-  # inquiry_max: 2
-  # research_rounds: how many replies of one account's write may ask for lookups (research must be on); 1 = once, as the prompt says. research_hands: the
-  #   survey's hands too (grep, read, stages, map, lookup, bind); a bind files a support whose figures Python read, and the paragraph may cite them.
-  # research_rounds: 1
-  research_hands: false
-  # adaptive_research: the writer that may look (research above for an account, nav_qoe_research for the QoE / NAV pages) is offered its lookups whether or not a gap is listed,
-  #   writes at once when the evidence is enough, otherwise picks one lookup, reads the result and decides the next (another word, another tab, or stop); a repair may look too.
-  #   Python decides each lookup's outcome (found / nothing found / refused / cut short / repeat / no budget), a page may name the cell an item comes from and Python files it only
-  #   when it holds the item's amount in the item's own period, and the record of what was looked up is written to the .delivery.json (account_research, bridge_research).
-  #   Lookups, rounds and hands stay research_lookups / research_rounds / research_hands. To try it on a BS/IS account: research: true and adaptive_research: true
-  #   (research_rounds: 2 lets it look twice). false = everything as before.
-  adaptive_research: false
-  # autoapply_wide: before a whole book is written every tab whose labels repeat is read for a better layout (item column and category column): Python's
-  #   suggestion, else the agent's choice; applied only when it takes the repeats down, and taken back, with the reason, when any account's total moved.
-  autoapply_wide: false
-  # parallel: how many accounts of a book are written at the same time (1 = one after another; at most 8). The results are those of one after another,
-  #   the call and token caps hold with calls in flight. A gateway that limits concurrent requests answers slower, not wrong.
-  parallel: 1
-  # overview_fit: the executive summary of each statement is written to the size the template's summary band really holds (measured from coSummaryShape, the
-  #   exporter's own number) and not to a fixed 140 characters; where the band cannot be measured it is 140 as before. An overview written at another size is
-  #   stale and is written again. The number of the template on the machine that exports is the one that counts: a template without the band falls back to 140.
-  # (on since 2026-12-16, also what the code does when the key is absent: false is the one way to turn it off)
-  overview_fit: true
-  # nav_qoe: kill switch of the net-asset (NAV) and quality-of-earnings (QoE) sections. false: the tick box "inc NAV&QoE" in the left panel and the "NAV & QoE" step of the
-  #   review do nothing and the deck is what it was. on (since 2026-12-16, also what the code does when the key is absent): the tick box decides per run; a ticked book gets two pages at the end of the deck, the QoE and the NAV table read off the databook
-  #   (workbook/bridges.py), and the agent writes each page's commentary like an account's (ai/bridge_contract.py: the table is the evidence; two more accounts in the
-  #   call and token ceilings): only a sentence the verifier passed reaches the page, the rest is listed in the delivery, and what the databook cannot say (why an
-  #   adjustment was made) is not written. Also `fdd_agent.py book --nav-qoe` for one run. The pages are drawn
-  #   from the first slide of the template, so the company's template must have the same five shapes there (projTitle, coSummaryShape, Text-commentary,
-  #   textMainBullets, Table Placeholder); a template that does not gives a BRIDGE_PAGES_FAILED finding, not a broken deck.
-  #   On a page: the band under the title is the first three verified sentences (the writer is asked for the team's: QoE the normalised EBITDA and its margin of every period and the names of the adjustments; NAV the adjustments, the adjusted net assets, the other considerations; the figures of the table when none passed), the box holds the schedule of items under it (each item with its figures from the cells, and the databook's own remark beside its row when it has one), and a row the
-  #   sheet hides is drawn when a total above "other considerations" adds it (so the table adds up; BRIDGE_HIDDEN_ROWS_DRAWN says which), else it is only listed
-  #   (BRIDGE_HIDDEN_ROWS). The tick box still decides per run.
-  nav_qoe: true
-  # nav_qoe_yi_from: not set here. The code's own default is 100000000 (the team's reading: 1.23亿元 for 12,300万元, 800万元 stays 万元, a figure below 10,000 yuan in whole yuan, 87元).
-  #   Write the key only to change it: 0 = never use 亿元 (what the pages did before 2026-12-16). Only read when nav_qoe is true.
-  # nav_qoe_research: not set here either. The code's default is true: the writer of a page is told which items of its table have no reason and may look for one in the databook
-  #   (search_notes files what it finds as a note a `cause` sentence may cite; map / grep / read / lookup show it where to look, in the tabs that break an item down), and a reason
-  #   that begins with an item's name and passes the verifier is written under that item. Write false to turn it off. Only read when nav_qoe is true.
-  # nav_qoe_band: not set here either. The code's default is "python": the three sentences under a page's title are written from the table's own cells, in the order of the team's page
-  #   (QoE: the table / the EBITDA and its margin in every period / the illustrative adjustments it lists; NAV: the adjustments / the net assets before and after / the other
-  #   considerations), and the model is asked about a page only when a person's remark for it is given. Write "model" to have the writer write those three as before.
-  #   Only read when nav_qoe is true.
-  # repair_inference: a draft that passes only as an inference (a reason such as "主要因X所致" with no note behind it) goes back to the
-  # writer ONCE, before the deck colours the sentence orange, to cite the note or leave the reason out; what comes back is taken as
-  # it is. On (the verifier colours only what the writer could not settle); false restores the colour without the extra call.
-  repair_inference: true
-  # judge_binding: a sentence the verifier refused only for how it READ the prose (the period or line a figure sits under, a make-up, a
-  # rest) is read by the agent on the last refusal, figure by figure (the stronger model when one is configured, else the writer's), and
-  # Python holds that reading to the evidence: cleared when it holds, red when the agent finds the sentence wrong (the writer then gets
-  # one more reply with what was found), orange when nothing was read. false: such a sentence ends orange, never cleared.
-  judge_binding: true
-  models:                  # provider "" = agent.models decides nothing; then --model / the app's selection, else local
-    primary:    {provider: "", model: "", thinking: "", reasoning_effort: "", max_output: 1500}   # e.g. dashscope / a Flash model id
-    escalation: {provider: "", model: "", thinking: "", reasoning_effort: "", max_output: 1500}   # e.g. dashscope / a Pro model id
-  # thinking: "" (nothing requested), off, on, or low / medium / high; reasoning_effort: low / medium / high (wins over an effort in
-  # thinking). Provider branches: local sends allow_thinking; workbench sends reasoning_effort; dashscope / deepseek send a body ONLY
-  # when their provider block declares thinking_extra_body (see dashscope below), recorded as unverified until a probe shows the
-  # gateway acts on it. On any other branch the record says "not sent by this provider branch". max_output caps each call's output.
-
-logging:
-  suppress_http_logs: true
-
-pptx:
-  # Optional per-machine attribution; the public default is independent analysis.
-  source_labels: {}
-  # bridge_pages (2026-12-16): the NAV page's boxed notice under its table ("重要提示：" and the paragraphs), one string per paragraph. They name the project and what was audited,
-  # which no databook says, so there is no default and no box without them. The line under every table of the NAV and QoE pages is `source_labels` above.
-  #   bridge_pages:
-  #     nav_notice: ["first paragraph", "second paragraph"]
-  # Table style GUID for generated BS/IS tables. Blank = auto-detect from any
-  # styled table already in the template (e.g. your UpSlide style). Find GUIDs
-  # with: python list_table_styles.py <file>.pptx
-  table_style_id: ""
-  presentation_tables:
-    # Renders a native PowerPoint table next to an account's commentary when
-    # workbook.py's extract_presentation_detail_table finds a report-ready
-    # breakdown on that account's sheet (e.g. 管理费用's 会计服务费/审计费/...).
-    # ON since 2026-08-17. It sat "off until verified against a real export"
-    # long enough that seven real entity decks went out with no per-account
-    # breakdown table at all, and the absence was reported as a rendering bug
-    # rather than a setting. An account with a table is pulled out of the
-    # normal commentary-packing pool and given a slot to itself (see
-    # _append_table_accounts_to_distribution) -- set false to compare.
-    # FDD_SUBTABLES=0/1 in the environment overrides whatever is here.
-    enabled: true
-    # Which accounts get a table at all (2026-12-09, after a review of the two
-    # reference reports: of 86 pages only 营业收入 and 营业成本 ever had one,
-    # and a real export drew five, four of them on one slide). An account in
-    # helpers._TABLE_TIERS only: 营业收入/营业成本 (tier 1), fixed assets and
-    # investment property (2), 应收/应付/其他应付/长期应付 (3, and at least
-    # share_balance of that side of the balance sheet), 管理费用/销售费用 (4,
-    # and at least share_income of revenue or of cost). Never a table, the
-    # `never` list below. Only the SUBSTANTIAL lines count against the lines
-    # a table needs: a line is the tail (folded into 其他) when it is under
-    # row_floor in every period or under row_share of the account in every
-    # period. inspect_databook's 3c prints the reason for every account.
-    #
-    # Substantial lines a tier 1 account needs (营业收入, 营业成本).
-    # Below this the lead-in sentence already names every one of them, so
-    # the table is pure repetition -- a real export drew a 2-row
-    # 管理费用 table under "主要包括管理费用-行政及管理层调整". Set 2 for the old
-    # behaviour.
-    min_rows: 3
-    # Substantial lines for fixed assets / investment property, and for the
-    # tiers that must also reach a share of their statement.
-    min_rows_other: 4
-    min_rows_conditional: 5
-    # A line under this (raw currency units, the scale the frames use) in
-    # every period, or under row_share of its account in every period, is
-    # the tail and is not counted.
-    row_floor: 50000
-    row_share: 0.03
-    # Size an account must reach in its statement (tested only when the deck
-    # embeds the statement; otherwise the lines are the only test).
-    share_balance: 0.05
-    share_income: 0.10
-    # Never a table whatever the sheet carries (mapping keys): a sentence says
-    # it better, and for 财务费用 the table beside the statement flips the sign.
-    # never: [Tax and Surcharges, Tax payable, Fin Exp, Cash, Prepayments, Other CL]
-    # Tables in the WHOLE deck, both statements together (not per statement).
-    # Enforced by _select_deck_subtables before either statement is planned,
-    # since the per-statement planner runs BS first and cannot see the budget.
-    # 5 until 2026-12-09; the reference reports have 0 to 2 an entity.
-    max_per_deck: 3
-    # Lines a drawn table shows above its total (2026-10-20). Past this the
-    # smallest lines are folded into one 其他/Others line, so the total still
-    # ties; children (indented drill-downs) go first. Adjustment lines are
-    # always kept. Roll-forward and grouped tables (原值/累计折旧/净值) are
-    # never folded. 0 = show every line the sheet has (the old behaviour).
-    max_rows: 8
-    # When more accounts qualify than max_per_deck allows, the tier decides
-    # first, then the INCOME STATEMENT before the balance sheet (a BS
-    # account's question is "how much", which the embedded BS grid already
-    # answers, while an IS account's is "made of what"; helpers.
-    # _STATEMENT_PRIORITY). Until 2026-12-09 this order was strict and the
-    # only thing that decided, which is how five tables filled a deck.
-    # inspect_databook's 3c prints every rejection, so check there before an
-    # expensive run.
-    #
-    # Within a statement, ranking falls to this list of mapping keys
-    # (mappings.yml, not sheet names); blank = helpers._TABLE_PRIORITY_DEFAULT.
-    # An account not listed still gets a table when there is room, ranked
-    # after the list by component count.
-    # priority: [OI, OC, Tax and Surcharges, GA, Selling cost, Fin Exp, NCA, AR]
-  commentary_packing:
-    # Client-font-aware line fitting. metrics json files are committed IN the repo
-    # (font_metrics/) so a deployment server needs no fonts installed at all.
-    # Regenerate with: python dump_font_metrics.py <font>.ttf > font_metrics/x.json
-    # (find the body font with: python detect_body_font.py template.pptx)
-    # Paths are repo-relative or absolute; blank = measure with the system font.
-    # Verify what's active with: python verify_font_calc.py
-    font_metrics_path_eng: "font_metrics/arial_eng.json"
-    font_metrics_path_chi: "font_metrics/msyh_chi.json"
-    font_family_eng: "Arial"          # system-font fallback family (EN)
-    font_family_chi: "Microsoft YaHei" # system-font fallback family (CN)
+# The renderer's own settings all have defaults that match the company template; a key is only needed to change one.
+# pptx:
+#   max_commentary_slides_per_statement: 4
+#   financial_table_header_blue: true

@@ -201,6 +201,18 @@ def export_pptx_from_structured_data_combined(
                 financials_path=financials_from,
             )
             _stage_log(f"embed_financial_tables: {time.perf_counter() - stage_started_at:.2f}s")
+        # 2026-12-21 (V2): a statement with no paragraph written for it never reached apply_structured_data_to_slides, so none of its four
+        # template pages was marked unused and the trial deck of a half-written report came out at 7 pages for 3 pages of content. Its first
+        # page stays while there is a statement table to show on it (embed_financial_tables falls back to that page); the other three go, and
+        # the first one too when the databook has no such statement at all.
+        for _data, _first, _frame in ((bs_data, 0, "balance_sheet"), (is_data, 4, "income_statement")):
+            if _data:
+                continue
+            _table = (bs_is_results or {}).get(_frame)
+            _has_table = _table is not None and not getattr(_table, "empty", True)
+            _spare = list(range(_first if not _has_table else _first + 1, min(_first + 4, len(generator.presentation.slides))))
+            if _spare:
+                generator._unused_slides_to_remove = list(getattr(generator, "_unused_slides_to_remove", None) or []) + _spare
         if hasattr(generator, "_unused_slides_to_remove") and generator._unused_slides_to_remove:
             stage_started_at = time.perf_counter()
             unused_slides_sorted = sorted(set(generator._unused_slides_to_remove), reverse=True)
@@ -219,6 +231,10 @@ def export_pptx_from_structured_data_combined(
         # a sidecar -- never a change to a slide.
         from ..delivery import apply_to_presentation, unassessed_decision, write_sidecar
         decision = delivery if delivery is not None else unassessed_decision()
+        # FDD Agent 2.0, acceptance D (2026-12-22): the breakdown tables the packer refused for want of room (_plan_slot_distribution), for
+        # the caller. Each was in the log only, and the caller went on believing the deck-wide decision that had kept the table.
+        if getattr(generator, "_tables_refused", None):
+            decision.extras["tables_refused"] = dict(generator._tables_refused)
         apply_to_presentation(generator.presentation, decision)
         stage_started_at = time.perf_counter()
         generator.save(output_path)

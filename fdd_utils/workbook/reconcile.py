@@ -432,7 +432,7 @@ def _reconcile_against_prior_period(
 def reconcile_financial_statements(
     bs_is_results: Dict,
     dfs: Dict[str, pd.DataFrame],
-    mappings_file: str = 'fdd_utils/mappings.yml',
+    mappings_file: Optional[str] = None,        # None = the package's own mappings.yml (the first product's default was a path relative to where it was started)
     mappings: Optional[dict] = None,
     tolerance: float = 1.0,
     materiality_threshold: float = 0.005,

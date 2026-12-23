@@ -27,7 +27,7 @@ FORBIDDEN_SUFFIXES = (".xlsx", ".xlsm", ".xls", ".pptx", ".ppt", ".pdf", ".docx"
 #: the maintainer's per-machine files and the run's outputs
 FORBIDDEN_NAMES = ("config.yml", "config.json", "usage.jsonl", "activity.jsonl")
 FORBIDDEN_SUFFIXES_OF_RUN_FILES = (".delivery.json", ".lineage.json", ".reexport.json")
-FORBIDDEN_FOLDERS = ("fdd_utils/output/",)
+FORBIDDEN_FOLDERS = ("fdd_utils/output/", "fdd_utils/data/", "fdd_utils/logs/")
 ALLOWED_PATHS: Tuple[str, ...] = ()               # a path that must be here on purpose: name it exactly, with the reason beside it
 
 #: credential shapes. The values are never printed.

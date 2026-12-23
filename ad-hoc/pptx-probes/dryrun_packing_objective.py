@@ -61,7 +61,7 @@ from fdd_utils.pptx.helpers import (
     _resolve_font_metrics_path,
 )
 from fdd_utils.pptx.payloads import _load_pptx_settings
-from inspect_pptx import _is_chinese_text
+from fdd_utils.inspect_pptx import _is_chinese_text
 
 BULLET = "■"
 HANG_PT = 10.8

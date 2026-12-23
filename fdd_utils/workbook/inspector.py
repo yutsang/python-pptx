@@ -12,6 +12,7 @@ steps can resolve tabs and normalize values using real workbook metadata.
 
 
 from functools import lru_cache
+import functools
 import logging
 import os
 import re
@@ -60,10 +61,49 @@ _TITLE_SKIP_VALUES = {
 }
 
 
-@lru_cache(maxsize=8)
+def cached_by_file(maxsize: int):
+    """lru_cache for a reading of a workbook that is asked for by its path: the file's size and modification time are part of the key, so
+    a file that changed at the same path is read again.
+
+    FDD Agent 2.0, 2026-12-21. These four readings (the frames, the profile, the style index, the indent view) were cached by the path
+    alone. A report session keeps a workbook's path for days and reads it again whenever it is opened, and a databook is corrected and
+    saved under the same name: in one process the second reading then mixed the old file's frames with the new file's cells read
+    directly. What that looked like: "Financials authority NOT applied: only 6 of 10 accounts agree with the Financials sheet", and a
+    cash figure refused as not the Financials' own when it was. clear_workbook_caches (workbook/flow.py) still clears all of them; it is
+    no longer what a correct reading depends on."""
+    def wrap(fn):
+        @lru_cache(maxsize=maxsize)
+        def at(workbook_path, _stamp):
+            return fn(workbook_path)
+
+        @functools.wraps(fn)
+        def call(workbook_path):
+            return at(workbook_path, file_stamp(workbook_path))
+
+        call.cache_clear = at.cache_clear
+        call.cache_info = at.cache_info
+        return call
+    return wrap
+
+
+def file_stamp(path: Any) -> Optional[tuple]:
+    """(modification time in ns, size) of the file, or None when it cannot be read (the reading itself then says why)."""
+    try:
+        stat = os.stat(path)
+    except (OSError, TypeError, ValueError):
+        return None
+    return (stat.st_mtime_ns, stat.st_size)
+
+
+@cached_by_file(maxsize=8)
 def load_workbook_frames(workbook_path: str) -> Dict[str, pd.DataFrame]:
     """Load all workbook sheets once for profiling/normalization reuse."""
-    return pd.read_excel(workbook_path, sheet_name=None, header=None, engine="openpyxl")
+    frames = pd.read_excel(workbook_path, sheet_name=None, header=None, engine="openpyxl")
+    # FDD Agent 2.0 (2026-12-22): which rows and columns each sheet hides goes with the frame (workbook/visibility.py says why). Nothing is
+    # removed, so a cell keeps its Excel address; the readers that show cells to the agent leave the hidden ones out.
+    from .visibility import mark_hidden
+    mark_hidden(frames, workbook_path)
+    return frames
 
 
 def _cell_text(value: Any) -> str:
@@ -375,6 +415,22 @@ def profile_sheet(df: pd.DataFrame, sheet_name: str) -> Dict[str, Any]:
     }
 
 
+def first_filled_row(df: pd.DataFrame) -> int:
+    filled = df.notna().to_numpy().any(axis=1)
+    return int(filled.argmax()) if len(filled) else 0
+
+
+def profile_own_rows(df: pd.DataFrame, sheet_name: str) -> Dict[str, Any]:
+    """profile_sheet of a frame some of whose rows were emptied (FDD Agent 2.0, 2026-12-22, workbook/scope.py), taken from its first filled row. A
+    header is looked for in the first dozen rows, and with a sister company's table above it this company's begins lower: two of the three companies
+    of a real databook lost all their accounts to that."""
+    top = first_filled_row(df)
+    profile = profile_sheet(df.iloc[top:], sheet_name)
+    for place in (profile, profile["header_signature"]):
+        place.update({key: place[key] + top for key in ("title_row_idx", "stage_row_idx", "date_row_idx") if place.get(key) is not None})
+    return profile
+
+
 def _preflight_sheet_metadata(workbook_path: str) -> Dict[str, Dict[str, Any]]:
     """{sheet_name: {is_hidden, sheet_state, max_row, max_column}} from the
     read-only openpyxl preflight pass.
@@ -412,7 +468,7 @@ def _preflight_sheet_metadata(workbook_path: str) -> Dict[str, Dict[str, Any]]:
     return metadata
 
 
-@lru_cache(maxsize=8)
+@cached_by_file(maxsize=8)
 def profile_workbook(workbook_path: str) -> Dict[str, Dict[str, Any]]:
     started = time.perf_counter()
     workbook_frames = load_workbook_frames(workbook_path)
@@ -452,15 +508,14 @@ def _entity_blocks_for_sheet(df: pd.DataFrame, sheet_name: str, profile: Dict[st
 
     It is the only place that knows a sheet holds N entity blocks; the profile
     keeps the titles so a caller can see a multi-entity tab without re-deriving
-    it. Only the summary fields are kept -- the raw `context` string is a
-    5-row text dump per block and has no consumer here.
+    it. Only the summary fields are kept.
     """
     stage_row_idx = profile.get("stage_row_idx")
     if stage_row_idx is None:
         return []
     try:
         from .schedules import _select_entity_block  # local: schedules imports inspector, module-level would be a cycle
-        selected = _select_entity_block(df, sheet_name, int(stage_row_idx), None)
+        selected = _select_entity_block(df, sheet_name, int(stage_row_idx))
     except Exception as exc:  # pragma: no cover - block detection is best-effort enrichment
         logger.debug("Entity block detection failed for %s: %s", sheet_name, exc)
         return []
@@ -480,13 +535,11 @@ def _entity_blocks_for_sheet(df: pd.DataFrame, sheet_name: str, profile: Dict[st
 
 def build_workbook_semantic_profile(
     workbook_path: str,
-    profiles: Optional[Dict[str, Dict[str, Any]]] = None,
+    profiles: Dict[str, Dict[str, Any]],
+    workbook_frames: Dict[str, pd.DataFrame],
     resolution: Optional[Dict[str, Any]] = None,
-    workbook_frames: Optional[Dict[str, pd.DataFrame]] = None,
 ) -> Dict[str, Any]:
     started = time.perf_counter()
-    profiles = profiles if profiles is not None else profile_workbook(workbook_path)
-    workbook_frames = workbook_frames if workbook_frames is not None else load_workbook_frames(workbook_path)
     resolution = resolution or {}
 
     resolved = resolution.get("resolved") or {}

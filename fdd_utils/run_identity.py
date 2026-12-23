@@ -33,7 +33,9 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
 IDENTITY_FILE = "run_identity.json"
-REPO_ROOT = Path(__file__).resolve().parent.parent
+from . import paths as _paths
+
+REPO_ROOT = _paths.home()
 
 
 def file_sha256(path: Optional[str]) -> Optional[str]:
@@ -50,21 +52,14 @@ def file_sha256(path: Optional[str]) -> Optional[str]:
 
 
 def code_revision() -> str:
-    """The checked-out commit, or "" when git is unavailable (the run machine
-    has reported an empty commit before; .git/HEAD is read directly then)."""
+    """Which code this is: the fingerprint of the package's own files (version.py).
+
+    In the first product this was the checked-out commit, or "" when git is unavailable (the run machine has reported an empty commit before;
+    .git/HEAD was read directly then). This product is delivered as a folder with no git in it, and where it is developed a commit says nothing
+    about files that were changed since. Nothing in this package asks git."""
     try:
-        out = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True,
-                             timeout=5, cwd=str(REPO_ROOT)).stdout.strip()
-        if out:
-            return out
-    except Exception:
-        pass
-    try:
-        head = (REPO_ROOT / ".git" / "HEAD").read_text(encoding="utf-8").strip()
-        if head.startswith("ref:"):
-            ref = REPO_ROOT / ".git" / head.split(" ", 1)[1].strip()
-            head = ref.read_text(encoding="utf-8").strip() if ref.exists() else ""
-        return head[:7]
+        from .version import code_fingerprint
+        return code_fingerprint()
     except Exception:
         return ""
 
@@ -74,8 +69,8 @@ def environment_fingerprint() -> Dict[str, Any]:
     API key, so only its hash is ever recorded."""
     return {
         "code_revision": code_revision(),
-        "config_sha256": file_sha256(str(REPO_ROOT / "fdd_utils" / "config.yml")),
-        "template_sha256": file_sha256(str(REPO_ROOT / "fdd_utils" / "template.pptx")),
+        "config_sha256": file_sha256(str(_paths.config_path())),
+        "template_sha256": file_sha256(str(_paths.template_path())),
     }
 
 
@@ -111,7 +106,8 @@ def compare_identity(saved: Dict[str, Any], current: Dict[str, Any]) -> List[str
             if (saved.get(field) or None) != (current.get(field) or None)]
 
 
-def resolve_run_folder(run: str, log_dir: str = "fdd_utils/logs") -> Optional[str]:
+def resolve_run_folder(run: str, log_dir: Optional[str] = None) -> Optional[str]:
+    log_dir = log_dir or str(_paths.logs_dir())
     """A run folder from a path, a folder name or a bare run id."""
     for candidate in (run, os.path.join(log_dir, run), os.path.join(log_dir, "run_" + str(run).replace("run_", ""))):
         if candidate and os.path.isdir(candidate) and os.path.exists(os.path.join(candidate, "results.yml")):

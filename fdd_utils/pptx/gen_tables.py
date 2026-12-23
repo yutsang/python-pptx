@@ -412,6 +412,11 @@ class _TablesMixin:
         -- so each account's own height is a reasoned estimate with the
         same margin the rest of this feature uses, not a ground-truth
         read-back.
+
+        Do NOT vertically centre the stack in the column (081f01c, reverted
+        as 2b746bd on 2026-08-04): the user read it as "just moved the whole
+        commentary down". The complaint behind it was the extra blank line
+        between a lead-in and its table, which is a box-height question.
         """
         left = int(bullets_shape.left)
         width = int(bullets_shape.width)
@@ -671,6 +676,14 @@ class _TablesMixin:
         figures are divided back down here, at render time only -- dividing
         upstream in extract_presentation_detail_table would break its own
         tie-out against the (also raw-yuan-scale) account total.
+
+        Do NOT size the columns from a character-count estimate (2c6e2b1,
+        reverted as f83ac9a on 2026-08-03): cell text visibly shrank and
+        row heights came out wrong, because
+        _presentation_table_height_pt assumes one line per row and a
+        narrower-than-estimated column wraps. Widths come from
+        Measurer.text_width_pt (real glyph advances), which keeps that
+        one-line assumption true by construction.
         """
         periods = table.get("periods") or []
         period_labels = table.get("period_labels") or {}
@@ -2139,7 +2152,9 @@ class _TablesMixin:
                 currency_unit = _table_unit_label(False)                      # CNY'000; made 人民币千元 below for a Chinese report
             else:
                 try:
-                    excel_df = pd.read_excel(unit_source_path, sheet_name=sheet_name, header=None, nrows=20)
+                    # FDD Agent 2.0 (2026-12-22): the first rows of the report's own statements (workbook/flow.py). Read from the file here, they were
+                    # another company's when its statements stood first on the sheet, and the table took that one's unit.
+                    excel_df = bs_is_results["unit_rows"]
                     blob = ' '.join(
                         excel_df.fillna('').astype(str).agg(' '.join, axis=1).tolist()
                     )

@@ -10,8 +10,7 @@ final_report*
 !*.ipynb
 FDD.Draft Report.For AI solution purpose Only.pptx
 *.txt
-!ad-hoc/workbench/main_files.txt
-!ad-hoc/workbench/main_hashes.txt
+!requirements.txt
 
 # old backups
 archive/
@@ -36,6 +35,7 @@ for_test/
 fdd_utils/config.json
 fdd_utils/config.yml
 fdd_utils/config.yml.bak-*
+fdd_utils/template.pptx
 fdd_utils/logs/
 fdd_utils/output/
 python-pptx-hr/hr_utils/hr_config.yml
@@ -155,6 +155,13 @@ LOGGING_ENHANCEMENT_README.md
 # that way -- it documents the verification design, not any engagement.
 !methods.md
 docs/
+# The product's own pages and the guidance its agent reads: made-up figures only, no engagement.
+!fdd_utils/**/*.md
+!fdd_utils/docs/
+# Sessions, uploads, decks and logs: a machine's own, with client figures in them.
+fdd_utils/data/
+# The product before 2.0 (2026-12-23), whole, with its config.yml and its runs: kept on the maintainer's machine only. The code alone is at 1586f25.
+zz_fdd_utils.zip
 
 # Diagnostic output (see fdd_utils/pptx/gen_packing.py's DP packing report)
 dp_packing_report.txt

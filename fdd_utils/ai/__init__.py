@@ -1,8 +1,7 @@
-"""Where the model meets the workbook: the configuration and the model dropdown, the client that calls a provider, the evidence
-contract each account is read into (evidence_contract.py) and the verifier that holds every sentence to it (claims.py, validator.py).
+"""The model's side of the data: the configuration and the model list, the client that calls a provider (one door for every request), the evidence
+contract each account is read into, the QoE and NAV bridge contracts, and the figures Python works out (figures.py).
 
-Submodules are imported where they are used (`from fdd_utils.ai import claims`); only configuration, the client and what the deck builder
-takes from the old verifier are re-exported here.
+There is no sentence verifier here. A paragraph names its figures by handle and Python prints them (report/evidence.py, report/checks.py).
 """
 from __future__ import annotations
 

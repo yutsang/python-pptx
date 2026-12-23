@@ -24,7 +24,7 @@ def format_value_by_language(value, language: str, _account_name=None) -> str:
     # bare "3091" below 10,000 while everything above it read "705.8万", and a
     # model reading a column where most figures are labelled 万 takes the
     # unlabelled one for 万 as well. A real run shipped 预付款项 as
-    # "余额合计为3,091.0万元 ... 国网江苏818.3万元" on two entities at once, for
+    # "余额合计为3,091.0万元 ... 某供电公司818.3万元" on two entities at once, for
     # an account whose actual balance is 3,091 YUAN and whose largest component
     # is 8,183 yuan -- out by a factor of ten thousand, and consistently so,
     # because the ambiguity is in the data rather than in the model's attention.

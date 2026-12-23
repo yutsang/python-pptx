@@ -199,7 +199,7 @@ def shorten_company_names(text: str) -> str:
 #:   (?<![\d\-])  a digit before it makes this a RANGE, not a sign
 #:                ("2026年1-6月", "2023-01-01"); a hyphen before it is a label
 #:                separator that happens to precede a number.
-#:   (?=[\d])     "NTMK-005中国银行" is a code, but so is anything else
+#:   (?=[\d])     "ABCD-005中国银行" is a code, but so is anything else
 #:                hyphen-then-digit -- what disqualifies it is the missing
 #:                currency unit below, not this.
 #:   the unit     only 元/千元/万元/亿元. "1-6月" and bare "2024-2025" carry no
@@ -462,12 +462,11 @@ def _normalize_slide_commentary_text(text: str) -> str:
     normalized = normalized.replace("\r\n", "\n")
     normalized = re.sub(r"[ \t]+", " ", normalized)
     normalized = re.sub(r"\n{3,}", "\n\n", normalized)
-    normalized = shorten_company_names(normalized)
-    normalized = _rewrite_glued_negative_amounts(normalized)
-    normalized = rewrite_nil_periods_out_of_series(normalized)
-    normalized = round_to_house_precision(normalized)
-    normalized = rewrite_nil_balance(normalized)
-    normalized = drop_nil_residual(normalized)
+    # FDD Agent 2.0 (2026-12-21): the rewrites that used to follow (shorten_company_names, _rewrite_glued_negative_amounts,
+    # rewrite_nil_periods_out_of_series, round_to_house_precision, rewrite_nil_balance, drop_nil_residual) are not applied. In the old product
+    # they repaired figures and phrases a model had typed; here every figure of a paragraph is printed by Python from the evidence (report/handles.py)
+    # and the paragraph was checked as printed, so a rewrite after the check would put text on the slide that nothing checked. The functions stay
+    # in this file, with their history, and nothing on the agent path calls them.
     return normalized.strip()
 
 
@@ -764,9 +763,14 @@ def build_pptx_structured_payloads(
     bs_is_results=None,
     dfs=None,
     resolved_keys=None,
+    keep_without_balance=False,
 ):
     """`resolved_keys` is {tab name: mapping key} from the resolver (workbook.resolved_mapping_keys): the account's mapping is what the resolver
-    decided, and only without it the tab's name or the title of its block is looked up."""
+    decided, and only without it the tab's name or the title of its block is looked up.
+    `keep_without_balance` (FDD Agent 2.0): an account is not left out for failing _has_significant_balance. Whether an account is worth a
+    paragraph is the agent's decision there (it leaves a section with leave_section, and what it left is not in `ai_results`), and the test
+    below is not safe to decide it in its place: on a real databook it read False for an account whose contract held 29 non-zero component
+    facts, because the frame's any_period_nonzero_by_description held one description, a remark the reader had taken for the only line."""
     from .exporters import logger  # local: payloads imports the later exporters; module-level would be a cycle
     if not ai_results:
         return {"BS": [], "IS": []}
@@ -813,7 +817,7 @@ def build_pptx_structured_payloads(
         if account_type not in {"BS", "IS"}:
             continue
 
-        if not _has_significant_balance(financial_data):
+        if not keep_without_balance and not _has_significant_balance(financial_data):
             # Dropping an account here throws away commentary the AI pipeline
             # has already produced and been paid for, and it happens silently
             # -- the only trace was a smaller "IS items: N". Say which account

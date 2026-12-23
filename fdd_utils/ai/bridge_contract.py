@@ -295,7 +295,7 @@ def build_bridge_contract(bridge: Any, kind: str, *, binding: Optional[Dict[str,
                 perm.reasons.append("the two columns cover periods of different length, or the table does not say how long they are; no movement is computed")
         contract.permissions[iso] = perm.to_dict()
         previous = iso
-    from . import claims as CL
+    from . import figures as CL
     CL.standard_derived(contract)
     # -- what the table states as a ratio itself (a margin, a per cent row): a derived figure with the table's own figure, registered after the movements so their D numbers do not
     #    move. When the sheet divides two rows of the table (=D19/D20) and both are facts here, they are divided again and the ratio is valid only if they give the cell's figure
@@ -368,6 +368,11 @@ def build_bridge_contract(bridge: Any, kind: str, *, binding: Optional[Dict[str,
         if len(re.findall(r"[一-鿿A-Za-z]", row.label)) >= 2:
             seen.add(row.label)
             contract.notes.append({"id": f"{account}|note|{len(contract.notes) + 1}", "kind": "other_consideration", "text": text[:NOTE_CHARS], "period": None,
+                                   "sheet": bridge.sheet, "row": row.row})
+    # -- what the databook says beside a row: the page printed it and the model was shown it with no ref, so no sentence could rest on it (2026-12-23) --------
+    for row in rows:
+        if row.label and row.remark:
+            contract.notes.append({"id": f"{account}|note|{len(contract.notes) + 1}", "kind": "row_remark", "text": f"{row.label}: {row.remark}"[:NOTE_CHARS], "period": None,
                                    "sheet": bridge.sheet, "row": row.row})
     # -- what a person said about the page ------------------------------------------------------------------------------------
     for line in [x.strip() for x in re.split(r"\n+", str(remarks or "")) if x.strip()]:

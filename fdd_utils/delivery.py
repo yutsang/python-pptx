@@ -445,10 +445,10 @@ def sidecar_path(deck_path: str) -> str:
 
 
 def _code_revision() -> str:
+    # this product is delivered as a folder with no git in it, so what identifies the code is the fingerprint of the package's own files
     try:
-        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        out = subprocess.run(["git", "-C", root, "rev-parse", "--short", "HEAD"], capture_output=True, text=True, timeout=5)
-        return out.stdout.strip() or "unknown"
+        from .version import code_fingerprint
+        return code_fingerprint()
     except Exception:
         return "unknown"
 

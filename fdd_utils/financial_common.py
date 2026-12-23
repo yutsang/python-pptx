@@ -11,10 +11,19 @@ import yaml
 
 
 def package_file_path(filename: str) -> str:
-    return os.path.join(os.path.dirname(__file__), filename)
+    """A file of this product by the name the copied modules ask for. config.yml, template.pptx, logs and output are the product's own locations
+    (paths.py); everything else is a data file inside the package. The first product kept all of them inside its package folder."""
+    from . import paths
+    return paths.routed(filename)
 
 
 def load_yaml_file(path: str) -> Dict[str, Any]:
+    # A machine that has not written its config.yml yet still reads workbooks, lays out decks and runs the offline model: everything but a
+    # provider's keys has a default in code. Only the product's own config path is forgiven; any other missing file is still an error.
+    if not os.path.exists(path):
+        from . import paths
+        if os.path.abspath(path) == os.path.abspath(str(paths.config_path())):
+            return {}
     with open(path, "r", encoding="utf-8") as handle:
         return yaml.safe_load(handle) or {}
 

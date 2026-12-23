@@ -18,6 +18,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 import pandas as pd
 
 from ..financial_common import cell_text, coerce_numeric
+from .visibility import hidden_of, shown
 
 Region = Tuple[int, int, int, int]          # first row, last row, first column, last column (0-based, inclusive)
 
@@ -271,6 +272,7 @@ def read_block(raw: pd.DataFrame, region: Region, *, periods: Sequence[str], mul
     unit = _unit(unit_texts, multiplier)
     unit_marked = _unit(unit_texts, 0.0) != 0.0
     from .inspector import canonical_stage_label
+    hidden_cols = hidden_of(raw)[1]
     # A second header row (the dates under a stage row) when the row under the header carries no number to the right.
     head_rows = [header]
     if header + 1 <= r1 and not any((header + 1, c) in is_num for c in range(label_col + 1, c1 + 1)) and \
@@ -280,8 +282,8 @@ def read_block(raw: pd.DataFrame, region: Region, *, periods: Sequence[str], mul
     carried: Dict[int, str] = {}
     for h in head_rows[:-1] if len(head_rows) > 1 else []:
         last = ""
-        for c in range(label_col + 1, c1 + 1):             # a merged stage cell names every column under it
-            last = text[(h, c)] or last
+        for c in range(label_col + 1, c1 + 1):             # a merged stage cell names every column under it, up to a hidden one: that can start the next
+            last = text[(h, c)] or ("" if c in hidden_cols else last)
             carried[c] = last
     columns: List[Dict[str, Any]] = []
     titled = _title_period(above[-1:] + title_bits + [text[(header, label_col)]], periods)   # a column naming no period takes the title's, else the latest
@@ -364,19 +366,6 @@ def read_block(raw: pd.DataFrame, region: Region, *, periods: Sequence[str], mul
             "columns": [{k: v for k, v in col.items()} for col in columns], "rows": rows}
 
 
-def _names_another_entity(title: str, entity: str) -> bool:
-    """A title that ends ' - <entity>' naming a different company: a tab holding several entities' blocks side by side."""
-    m = re.search(r"\s[-–—]\s*([^-–—]+)$", str(title or ""))
-    if not m or not entity:
-        return False
-    name, own = m.group(1).strip().lower(), str(entity).strip().lower()
-
-    def marks(text: str) -> set:
-        cjk = re.findall(r"[一-鿿]+", text)
-        return {run[i:i + 2] for run in cjk for i in range(len(run) - 1)} | set(re.findall(r"[a-z]{4,}", text))
-    return bool(marks(name)) and not (marks(name) & marks(own))
-
-
 def _is_template(block: Dict[str, Any]) -> bool:
     """A layout left unfilled: a placeholder date in the title ("2023年ZZ月ZZ日") or placeholder rows (客商1, 客商2). On the
     client file a model wrote "账龄分析显示…" from an empty ageing template (2026-11-09)."""
@@ -387,9 +376,11 @@ def _is_template(block: Dict[str, Any]) -> bool:
 
 
 def find_supporting_blocks(raw: pd.DataFrame, exclude: Sequence[Region], *, periods: Sequence[str], multiplier: float = 1.0,
-                           entity: str = "", max_blocks: int = 4, scale: float = 0.0) -> List[Dict[str, Any]]:
-    """The tables on a tab outside `exclude` (the main schedules), largest first, at most `max_blocks`. A table titled for
-    another company (' - <name>') is left out.
+                           max_blocks: int = 4, scale: float = 0.0) -> List[Dict[str, Any]]:
+    """The tables on a tab outside `exclude` (the main schedules), largest first, at most `max_blocks`. `raw` is a frame of workbook/scope.py: another
+    company's table is not on it. Until 2026-12-22 this module asked by itself whose a table was, by a word its title shared with the company's name: a
+    sister's passed, and a table "by project" did not. Where a table is, is asked of the whole frame, and what it says is read as the sheet shows it: taken
+    from the shown cells alone, two hidden rows cut a table in two and the half without the header was lost.
 
     `scale` is the account's largest balance in yuan. A table that names no unit is read in the schedule's unit; when that
     makes its largest figure more than ten times the account, the table was kept in yuan (a working block under a 千元
@@ -397,7 +388,7 @@ def find_supporting_blocks(raw: pd.DataFrame, exclude: Sequence[Region], *, peri
     too large."""
     if raw is None or raw.empty:
         return []
-    grid = _filled(raw)
+    grid, raw = _filled(raw), shown(raw)
     out = []
     read: List[Tuple[Region, Optional[Dict[str, Any]]]] = []
     for whole in _components(grid, exclude):
@@ -410,7 +401,7 @@ def find_supporting_blocks(raw: pd.DataFrame, exclude: Sequence[Region], *, peri
             # one table and something that is not (a column of remarks beside it): the region is read whole, as it was before the split existed
             read.append((whole, read_block(raw, whole, periods=periods, multiplier=multiplier)))
     for region, block in read:
-        if block is None or _names_another_entity(block["title"], entity) or _is_template(block):
+        if block is None or _is_template(block):
             continue
         block["size"] = max((abs(v) for x in block["rows"] for v in x["values"].values()), default=0.0)
         if scale > 0 and block["size"] > 10 * scale:
@@ -501,12 +492,11 @@ def _source_cells(raw: pd.DataFrame, region: Region, sheet: str,
 
 
 def find_same_tab_candidates(raw: pd.DataFrame, exclude: Sequence[Region], *, sheet_name: str,
-                             periods: Sequence[str], multiplier: float = 1.0,
-                             entity: str = "") -> List[Dict[str, Any]]:
+                             periods: Sequence[str], multiplier: float = 1.0) -> List[Dict[str, Any]]:
     """All disjoint supporting blocks on this one bound tab, with cell provenance.
 
     This is an inspection API, not an account-detail selector. Text-only notes,
-    unrelated workpapers, other-entity blocks and templates remain identifiable
+    unrelated workpapers and templates remain identifiable
     candidates; none is promoted to a fact, permission or presentation table.
     Parsed amount tables reuse read_block (including its adjusted-stage rule),
     but have no top-four/top-25/top-six budget. The raw cells retain all stages.
@@ -514,7 +504,7 @@ def find_same_tab_candidates(raw: pd.DataFrame, exclude: Sequence[Region], *, sh
     """
     if raw is None or raw.empty:
         return []
-    grid = _filled(raw)
+    grid, raw = _filled(raw), shown(raw)
     for r0, r1, c0, c1 in exclude:
         for r in range(max(0, r0), min(len(grid), r1 + 1)):
             for c in range(max(0, c0), min(len(grid[r]), c1 + 1)):
@@ -534,7 +524,6 @@ def find_same_tab_candidates(raw: pd.DataFrame, exclude: Sequence[Region], *, sh
                            "provenance": provenance, "cells": cells, "table": table,
                            "binding_status": "candidate", "requires_binding": True,
                            "eligible_as_account_detail": False,
-                           "other_entity": _names_another_entity(title, entity),
                            "template": _is_template(table) if table else False})
     return candidates
 
@@ -569,10 +558,10 @@ def collect_source_inputs(raw: pd.DataFrame, attrs: Dict[str, Any], *, sheet_nam
             "adjacent_range": _provenance(sheet, rhs, "rhs_columns") if rhs else None,
             "adjacent_columns": [{**c, "provenance": _provenance(sheet, (r0, r1, int(c["col_idx"]), int(c["col_idx"])),
                                                                   "rhs_columns")} for c in columns],
-            "adjacent_cells": _source_cells(raw, rhs, sheet) if rhs else [],
+            "adjacent_cells": _source_cells(shown(raw), rhs, sheet) if rhs else [],
             "supporting_candidates": find_same_tab_candidates(
                 raw, exclusions, sheet_name=sheet, periods=periods,
-                multiplier=float(attrs.get("source_multiplier") or 1), entity=str(attrs.get("entity_name") or "")),
+                multiplier=float(attrs.get("source_multiplier") or 1)),
             "authority": {"preferred_stage": integrity.get("preferred_stage"),
                           "effective_stage": integrity.get("effective_stage"),
                           "rule": "Candidates do not replace indicative adjusted or Financials authority."}}

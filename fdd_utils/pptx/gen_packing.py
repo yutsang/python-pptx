@@ -94,6 +94,16 @@ logger.setLevel(logging.WARNING)
 
 
 
+
+def _packing_report_path() -> str:
+    """Where the packing report is appended. FDD Agent 2.0, 2026-12-21: the first product wrote dp_packing_report.txt into whatever folder
+    the process was started from, which for this product is the product folder itself: every preview and every export of every report
+    added to a file beside fdd_app.py, where a zip of the folder would have taken it along. It is a log, so it goes with the logs
+    (data/logs), which no package holds. The reason it is a file at all is recorded where it is written."""
+    from .. import paths
+    return str(paths.logs_dir() / "dp_packing_report.txt")
+
+
 class _PackingMixin:
     """Deciding which account's commentary lands in which slot: the first pass, the
     DP optimisation, and the rebalance passes that run after it.
@@ -184,6 +194,13 @@ class _PackingMixin:
         claims a fresh one via the identical fallback table_items already
         use below, so it always renders somewhere; this function still never
         reopens or second-guesses the normal pool's own finished output.
+
+        Do NOT make the normal packer reserve a table account's slot by
+        padding that account's commentary cost (the first design,
+        replaced 2026-07-30): the packer still put a SECOND account in the
+        slot, then split one of them across two slides because the padding
+        looked like text it could cut, and two tables were drawn at the
+        same position. Table accounts stay out of the pool entirely.
 
         slide_idx here is 0-based FROM start_slide, matching exactly what
         _distribute_content_across_slots itself returns (its caller,
@@ -1651,6 +1668,23 @@ class _PackingMixin:
                 break
 
 
+    @staticmethod
+    def _cut_between(account: Dict[str, Any], head: str, tail: str) -> str:
+        """The white space a split took from between `head` and `tail`, as the account's whole commentary has it; '' when there was none or
+        the place is not found."""
+        whole = str(account.get("original_commentary") or "")
+        head, tail = head.rstrip(), tail.lstrip()
+        if not whole or not head or not tail or head[-1:].isspace() or tail[:1].isspace():
+            return ""
+        start = whole.find(head)
+        while start >= 0:
+            rest = whole[start + len(head):]
+            after = rest.lstrip()
+            if after.startswith(tail) or tail.startswith(after[:len(tail)]) and after:
+                return rest[:len(rest) - len(after)]
+            start = whole.find(head, start + 1)
+        return ""
+
     def _extend_continuation_in_place(
         self,
         cur_accts: List[Dict[str, Any]],
@@ -1681,7 +1715,11 @@ class _PackingMixin:
         tail_commentary = str(tail_acct.get("commentary", "") or "")
         if not tail_commentary.strip():
             return False
-        combined = (head_commentary + tail_commentary).strip()
+        # FDD Agent 2.0 (acceptance D, 2026-12-22): the two were cut apart by a split that trims both sides, and were joined bare here, so an
+        # English paragraph pulled back across the cut printed "...31 December 2023.The balance stood...": text on the slide that is not the
+        # paragraph Python checked. The white space the cut took is read back from the text both came from; where that place cannot be found
+        # they are joined as before.
+        combined = (head_commentary + self._cut_between(head_acct, head_commentary, tail_commentary) + tail_commentary).strip()
 
         other_used = self._compute_slot_used_lines(
             cur_accts[:-1], cur_name, slot_shape=cur_shape, statement_type=statement_type,
@@ -1755,6 +1793,10 @@ class _PackingMixin:
         new_head = combined[:best_len].strip()
         new_tail = combined[best_len:].strip()
         if not new_head or not new_tail:
+            return False
+        if len(new_head) <= len(head_commentary.strip()):
+            # Only the white space between the two was taken (the offsets above count it): nothing was pulled forward. Saying True here
+            # would have the caller ask again for ever.
             return False
 
         candidate = dict(head_acct)
@@ -2345,7 +2387,7 @@ class _PackingMixin:
         try:
             _msg = ("tight-pack at 1.0" if _solved_factor <= 1.0
                     else f"RELAXED to x{_solved_factor:.2f}")
-            with open("dp_packing_report.txt", "a", encoding="utf-8") as _fh:
+            with open(_packing_report_path(), "a", encoding="utf-8") as _fh:
                 _fh.write(
                     f"{statement_type}: {_msg} | slots used {_used_slots} of {_S_orig} "
                     f"(min {S_min}) | underfill penalty {_final_penalty:.2f} "
@@ -2426,7 +2468,7 @@ class _PackingMixin:
             _pass_trace.append((_pass_name, _slot_fill_snapshot()))
 
         try:
-            with open("dp_packing_report.txt", "a", encoding="utf-8") as _fh:
+            with open(_packing_report_path(), "a", encoding="utf-8") as _fh:
                 _fh.write(f"\n--- {statement_type}: per-pass slot fill (used/capacity) ---\n")
                 _prev_snap = None
                 for _name, _snap in _pass_trace:
@@ -2629,6 +2671,16 @@ class _PackingMixin:
                     item, table, max_slides=max_slides, start_slide=start_slide,
                     is_chinese_databook=is_chinese_databook,
                 )
+                # FDD Agent 2.0, acceptance D (2026-12-22): the verdict is kept for the caller (exporters hands it over in the delivery's
+                # extras). It went to the log only: the deck-wide decision (_subtable_ok) still said "drawn" of a table refused here, and the
+                # agent's preview told it the table was on the page. Kept on the generator, not on `item`: the accounts this method is given
+                # are copies of the caller's (a shallow copy, and a localised one in a Chinese report).
+                _refused = self.__dict__.setdefault("_tables_refused", {})
+                _refused_name = str(item.get("account_name") or item.get("mapping_key") or "")
+                if _too_tall:
+                    _refused[_refused_name] = _why
+                else:
+                    _refused.pop(_refused_name, None)
                 if _too_tall:
                     logger.info("Subtable not drawn for %s: %s",
                                 item.get("mapping_key") or item.get("account_name"), _why)

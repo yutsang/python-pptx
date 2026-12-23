@@ -1,15 +1,15 @@
 """One line per LLM call and per user action, for usage and cost accounting.
 
-The per-run folders (fdd_utils/logs/run_*/data.yml) hold the pipeline's own
+The per-run folders (fdd_utils/data/logs/run_*/data.yml) hold the pipeline's own
 stage calls, keyed account x stage -- a retry overwrites the attempt before it,
 and calls made outside the pipeline (executive summaries, mapping help, the
 re-prompt) are not there at all. This ledger is the complete record instead:
 
-* ``fdd_utils/logs/usage.jsonl`` -- every call through AIClient.get_response,
+* ``fdd_utils/data/logs/usage.jsonl`` -- every call through AIClient.get_response,
   successful or not, with prompt / completion / total tokens as the provider
   reported them (or an estimate, labelled as one), the model, the stage, and
   which upload / session / account it was made for.
-* ``fdd_utils/logs/activity.jsonl`` -- what users did: uploads (name, size,
+* ``fdd_utils/data/logs/activity.jsonl`` -- what users did: uploads (name, size,
   hash), Process Data, AI runs, exports, admin unlocks and downloads.
 
 Attribution travels in a context variable: ``scope(file=..., account=...)``
@@ -28,9 +28,32 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Iterator, Optional
 
-LOG_DIR = Path(__file__).resolve().parent / "logs"
-USAGE_PATH = LOG_DIR / "usage.jsonl"
-ACTIVITY_PATH = LOG_DIR / "activity.jsonl"
+from . import paths as _paths
+
+
+class _Located:
+    """A path that is worked out when it is used: the product's data folder can be moved by an environment variable (paths.py), and a constant
+    fixed at import would keep writing to wherever it pointed when the module was first loaded."""
+
+    def __init__(self, name: str = ""):
+        self._name = name
+
+    def _path(self) -> Path:
+        return _paths.logs_dir() / self._name if self._name else _paths.logs_dir()
+
+    def __fspath__(self) -> str:
+        return str(self._path())
+
+    def __str__(self) -> str:
+        return str(self._path())
+
+    def __getattr__(self, item: str):
+        return getattr(self._path(), item)
+
+
+LOG_DIR = _Located()
+USAGE_PATH = _Located("usage.jsonl")
+ACTIVITY_PATH = _Located("activity.jsonl")
 
 _CONTEXT: contextvars.ContextVar[Dict[str, Any]] = contextvars.ContextVar("fdd_usage_context", default={})
 _WRITE_LOCK = threading.Lock()
@@ -221,7 +244,7 @@ def build_usage_report() -> bytes:
 
 
 def build_logs_zip() -> bytes:
-    """Every file under fdd_utils/logs, zipped. Holds prompts and client figures."""
+    """Every file under fdd_utils/data/logs, zipped. Holds prompts and client figures."""
     import io
     import zipfile
 

@@ -25,7 +25,7 @@ Off unless processing.response_cache.enabled is true in config.yml, because
 that file is per-machine and an unconfigured deployment must behave as it did.
 FDD_RESPONSE_CACHE=0 / 1 in the environment overrides the file either way --
 set 0 to draw fresh samples, e.g. to see how much a model varies run to run.
-Entries live under fdd_utils/logs/response_cache/ (gitignored: they hold the
+Entries live under fdd_utils/data/logs/response_cache/ (gitignored: they hold the
 same client figures the run logs do) and are ignored once older than
 max_age_days.
 """

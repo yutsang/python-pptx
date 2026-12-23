@@ -1,200 +1,205 @@
-# Financial Due Diligence (FDD) Tool
+# FDD Agent
 
-Financial commentary from Excel databooks: the workbook is read and reconciled in code, an
-agent writes each account from its own evidence, every sentence is checked against the
-workbook before it can reach a slide, and the result is exported to PowerPoint.
+One agent writes a financial due diligence report from an Excel databook: the balance sheet and income statement commentary, the summary
+bands, and the QoE and NAV pages. It reads the workbook through local tools, decides what to look into and what to write, sees a trial deck
+measured against the template, and hands the report over. Python holds every figure, the Financials tie-out, the evidence behind each
+sentence, the template and the delivery decision.
 
----
+The product is the folder `fdd_utils/` and the file `fdd_app.py`. Copied together to any place, they run there. Everything a machine keeps
+to itself (its settings, the company's template, the reports made on it) stands inside `fdd_utils/` too.
 
-## Public source and private settings
+This repository is public. Workbooks, decks, templates, settings and run output stay out of it (`ad-hoc/workbench/privacy_check.py`).
 
-This public repository contains the application and fictional demo responses.
-Keep client workbooks, run archives, templates and credentials outside Git.
-The GitHub Download ZIP workflow remains supported. When replacing the code
-folder, retain `fdd_utils/config.yml`, `fdd_utils/template.pptx` and local run
-data separately, then restore them to the same paths.
+## Install
 
-Enterprise gateway routing header names are configured under the provider's
-`header_names` mapping (`charge_code` and `region_override`). Set the actual
-names only in the private config. The public example intentionally leaves this
-mapping empty. Preserve your existing credential and routing values.
+Python 3.9 or later (the company's machine has 3.13). Where `fdd_app.py` is:
 
-Apply the separately supplied private additions once, after restoring your
-existing config (the command makes no model requests and saves a `.bak`):
-
-```sh
-python apply_private_settings.py fdd_utils/config.yml private-config-additions.yml
+```
+python -m pip install -r fdd_utils/requirements.txt
+python -m fdd_utils check
 ```
 
-Keep the additions file private; it is excluded from Git. Later code-only ZIP
-updates continue to use the same private config and template paths.
+`check` prints the versions it found, imports every module, and says which models are ready, whether a template is there, and where the
+data goes. It calls no model. It ends with `check passed`.
 
-Optional `pptx.source_labels.en` and `.zh` retain per-machine attribution.
-Without them, exports use a generic independent-analysis caption.
+## Try it with no key and no workbook
 
-## Quick Start
-
-```bash
-pip install -r requirements.txt
-streamlit run fdd_app.py
+```
+python -m fdd_utils demo
 ```
 
-The review page needs **Streamlit 1.52 or newer**: its one Download button makes the deck on the click and hands it to the browser (a callable given to `st.download_button`,
-first in 1.52.0). On an older install, `pip install -U "streamlit>=1.52.0"` and start the app again; `python deploy_check.py` says which version is running.
+A made-up databook is written up by a scripted stand-in (no model is called) and the deck lands in `fdd_utils/data/output/`. The delivery says what it
+is (`OFFLINE_DEMO_MODEL`, `STAND_IN_TEMPLATE`): the run shows that the install works, it is not a report.
 
-Upload a databook, set the entity and the Financials sheet, press **Process Data**. The reading and reconciliation cost
-nothing; the commentary then starts by itself and **is paid for** (the model in the sidebar's dropdown writes every account in
-scope). The dropdown starts on the model named by `default` in `config.yml`; Flash is enough for the whole report, Pro is there
-when a person wants the stronger one. The same run from the command line: `python fdd_agent.py book <databook.xlsx> --model
-<provider> --model-name <id>`.
+## Start the page
 
----
-
-## How a databook becomes a deck
-
-```mermaid
-flowchart TD
-    classDef det  fill:#E8F0FE,stroke:#1A56DB,stroke-width:2px,color:#0B2A6B
-    classDef llm  fill:#FFF1E0,stroke:#E8710A,stroke-width:2px,color:#7A3E00
-    classDef pool fill:#E6F4EA,stroke:#137333,stroke-width:3px,color:#0B3D1E
-    classDef gate fill:#FEF7E0,stroke:#B06000,stroke-width:2px,color:#5C3A00
-    classDef edge fill:#FFFFFF,stroke:#5F6368,stroke-width:2px,color:#202124
-
-    XL["Excel databook"]
-    OUT["PowerPoint deck + delivery decision"]
-
-    subgraph S1["1. Facts, in code (no model)"]
-        direction TB
-        RES["identify tabs and accounts"]
-        NORM["normalise schedules"]
-        REC["reconcile tabs against the Financials sheet"]
-        SEL["decide which accounts get commentary"]
-        RES --> NORM --> REC --> SEL
-    end
-
-    EV{{"evidence contract per account<br/>every figure with its sheet, row, period and basis<br/>computed movements, shares, gaps · the workbook's notes"}}
-
-    subgraph S2["2. The agent writes (one account at a time)"]
-        direction TB
-        WR["write sentences that cite the evidence"]
-        VER["verify each sentence against what it cites<br/>period, line, sign, unit, rounding, cause"]
-        FIX["a refused sentence goes back alone"]
-        WR --> VER
-        VER -->|"refused"| FIX --> WR
-    end
-
-    SUM["executive summary of each statement<br/>from the finished paragraphs, each sentence verified"]
-    MARK["a sentence still refused is kept in the deck, marked<br/>red: not supported · orange: read differently"]
-    DEC{"delivery decision<br/>ready · review · blocked"}
-    PACK["measure real text height, pack and split<br/>then check every slide's layout"]
-
-    XL --> RES
-    SEL --> EV --> WR
-    VER -->|"verified"| SUM
-    VER -->|"limit reached"| MARK
-    SUM --> DEC
-    MARK --> DEC
-    DEC --> PACK --> OUT
-
-    class XL,RES,NORM,REC,SEL,VER,PACK det
-    class WR,FIX,SUM llm
-    class EV pool
-    class DEC gate
-    class MARK,OUT edge
+```
+python -m streamlit run fdd_app.py
 ```
 
-The model never does arithmetic and never decides whether a sentence is right: the verifier does, from the figures the sentence cites.
-A sentence the writer cannot get right is not dropped or smoothed over; it stays in the deck, coloured, and the file is labelled
-`_DRAFT-BLOCKED` or `_REVIEW` so nobody mistakes it for a finished deliverable.
+Upload a databook, check the entity and the Financials sheet, choose the model, the language and "inc NAV&QoE", press Process Data.
 
----
+When the workbook's tables are titled with more than one name, or with a name that is not the entity's, the page asks "Whose tables are
+this report's?" and reads nothing before it is answered. Choose the company, and every heading that is no company but stands over its
+tables (a bank, a phase, an ageing). The tables of a name you do not choose are not read.
 
-## Architecture
+The work then goes on behind the page, which shows its record as it grows: what the LLM says and every step taken for it, each tagged
+`LLM` or `CODE`, with the time it took and how it came out. A step opens to what was asked and what was answered, and the record scrolls,
+so an earlier step can be read while the run goes on. The bar over it says how many sections are done. Stop ends the run after the step it is
+in, and what is written stays.
 
-The big modules are **packages**; each `__init__.py` re-exports what a flat module would, so `from fdd_utils.pptx import X` works.
+A service that limits requests (error 429) is waited for: the record says so, and counts down to the next try. After ten minutes of refusals
+the run stops with what it has, and Continue goes on from there.
 
-| Module | Responsibility |
-|--------|---------------|
-| `fdd_utils/workbook/` | Workbook profiling, sheet resolution, normalisation, reconciliation, which accounts get commentary |
-| `fdd_utils/ai/` | Model configuration and the dropdown, the model client, the evidence contract, the claim verifier |
-| `fdd_utils/agent/` | The agent: `book.py` (a whole databook), the controller and its tools, sessions, routing and budgets, the deck export and delivery |
-| `fdd_utils/pptx/` | Payloads, packing, tables, text measurement, slide generation |
-| `fdd_utils/ui/` | The Streamlit app: sidebar, processed view, the commentary run, the agent workbench panel, batch |
-| `fdd_utils/mappings.yml` | Account definitions: key, statement type, category, aliases, reference sentences |
-| `fdd_utils/config.yml` | Runtime config (providers, agent limits, PPTX tuning). Per-machine, not tracked; `config.example.yml` is its shape |
+Afterwards a section is chosen in the row over its text, and the page has the Financials, the supporting tabs, the commentary with its marks, the NAV
+and QoE pages, the review list, the run's record, remarks, a rewrite of chosen sections, and Download.
 
-Entry points at the repo root:
+The page shows the report it is working on and lists no other. Its address holds a key of that report: a refresh, or the same address
+opened again, finds it. A report whose address is lost is reached from the command line (`python -m fdd_utils sessions`, then `export`,
+`continue` or `review`).
 
-- `fdd_app.py`: the app. One databook, or several at once (batch: one deck each, a ZIP and a combined deck).
-- `fdd_agent.py`: the agent from the command line: `book` (the whole databook), `ask`, `edit`, `chat`, `report`, `export`, and the free
-  commands (`summary`, `diff`, `deck`, `strip`). A session can be kept in a file and continued.
-- `inspect_databook.py`: what the reader made of a workbook, tab by tab (free); with `--run-ai --export-pptx` the same run as the app.
-- `inspect_pptx.py`: geometry and overflow checks on an exported deck. `inspect_render_truth.py` drives real PowerPoint over COM on
-  Windows and is the only tool that reaches actual ground truth.
-- `ad-hoc/workbench/`: the measuring tools and the offline gate (`migration_checks.py`, free, no model).
+### Trying the page, and reading the run back
 
----
-
-## Methodology
-
-### 1. Facts are compiled before prose
-
-Movements, percentage changes, shares, gaps between a tab and the Financials sheet, and sums are computed in code, and each is
-given an id the writer can cite. A number the writer derives itself has no source to be checked against, which is where invented
-figures come from. A sentence has to cite the facts it rests on, and what it says has to be what they say.
-
-### 2. The judge is arithmetic, not a model
-
-Every sentence is checked against the facts it cites: the period it puts a figure under, the line, the sign, the unit, the rounding
-to the printed precision, a percentage's base, a cause resting on a cited note or marked as inference. A model-judged loop can be
-talked round by a confident rewrite; a sum cannot. Where the verifier can only say "refused for how the prose was read" (which
-period a figure sits under, what a rest is made of), the agent is asked to read the sentence figure by figure and Python holds that
-reading to the evidence; the stronger model does it when one is configured.
-
-### 3. Attempts are bounded, and nothing is hidden
-
-A refused sentence goes back to the writer alone, up to a limit. After that it stays in the deck, marked, and the delivery decision
-names the account and blocks the deck. A paragraph that is all verified but left out something that must be said (a material note, the
-latest balance) is blocked the same way. The cost of a run is capped by a guard per account, not by a quota that could stop a model
-half way.
-
-### 4. Nothing is learned between runs
-
-Nothing a person did to one deck changes the next. What is kept is explicit and local: a session file (`--session`), and one case file
-for every account that ended a run with a refused sentence (`fdd_utils/output/agent_issues/`, git-ignored), which
-`python ad-hoc/workbench/issue_cases.py replay` reads again with the verifier as it is now, free and without the workbook. A fix to the
-verifier is judged on what the paid runs produced, not on the next paid run.
-
-### 5. Every rule that matters lives in code, not only in a prompt
-
-A rule that exists only as prompt text is a preference. Where a convention is load-bearing (a zero balance read as "no balance", units and
-decimals, the period an amount belongs to) it is enforced by the verifier or the exporter after the model is finished.
-
----
-
-## Known limits
-
-- **A verified sentence is not a good paragraph.** The verifier holds figures, periods, signs, units and cited causes to the evidence. It
-  does not judge whether a paragraph says what a reader needs, and a cause the notes do not give is marked as inference, not supplied.
-  `methods.md` sections 4 and 8 say what was measured and what was not.
-- **Extraction depth is the real ceiling.** When a workpaper's breakdown does not survive extraction, no verification or prompting
-  recovers it. That is a per-firm structural problem.
-- **Layout can only be confirmed in real PowerPoint.** Every check in this repo except `inspect_render_truth.py` compares the model
-  against itself, so a clean `inspect_pptx.py` run is not evidence that PowerPoint agrees.
-- **The offline checks do not cover a model.** `migration_checks.py` and `baseline_snapshot.py` use a scripted writer: they prove the code
-  does what it did, on real workbooks, and say nothing about how a model writes.
-
-See [`methods.md`](methods.md) for the checks in detail and what each claim rests on.
-
----
-
-## Run
-
-```bash
-streamlit run fdd_app.py                                                  # the app
-python fdd_agent.py book <databook.xlsx> --model dashscope --model-name <id>   # the same run, from the command line
-python inspect_databook.py <databook.xlsx>                                # free diagnostics
-python inspect_databook.py <databook.xlsx> --run-ai --export-pptx         # diagnostics, then the agent run and the deck
-python inspect_pptx.py <deck.pptx>                                        # geometry checks
-python ad-hoc/workbench/migration_checks.py                               # the offline gate (free)
 ```
+python -m fdd_utils check
+python -m fdd_utils demo-databook demo-databook.xlsx
+python -m streamlit run fdd_app.py
+python -m fdd_utils review
+```
+
+`check` says what is missing before anything is tried. `demo-databook` writes the made-up workbook to upload (its figures are invented,
+so a run on it sends nothing of a client's to a provider). After a run on the page, `review` reads the session saved last: nothing to
+fill in, no model call. It prints the code and the machine, what stopped the run or the page if something did (with the end of the
+traceback), the model the provider says answered, tokens, tools, refusals, what each section cites, the trial decks and the delivery. The
+same lines are written to `fdd_utils/data/output/review-SESSION.txt` in UTF-8, which is the file to send to whoever is looking at the run. An error
+the page showed is kept in `fdd_utils/data/logs/page_errors.jsonl`, so it is in the review after the page has moved on.
+
+## A machine's own files
+
+Two private files are never in the package and never in git. Put them in place once; an update of the code leaves them alone.
+
+| File | What it is | Without it |
+|---|---|---|
+| `fdd_utils/config.yml` | the model gateway: address, key, model ids | only the offline stand-in can run |
+| `fdd_utils/template.pptx` | the company's deck template | decks are drawn on a plain stand-in and say so |
+
+Start `config.yml` from `fdd_utils/config.example.yml`. The first product's `config.yml` can stay as it is: the provider blocks (`dashscope`,
+`workbench`, `local`) have the same keys, and what else it holds is not read.
+
+`check` then lists each model as `ready` and says `template ... (found)`.
+
+### Where the first product is, or 2.0 in its own folder
+
+Until 2026-12-23 `fdd_utils/` held another product, and this one stood in `fdd_agentic_v2/`. Windows (cmd), in the folder that holds both, before the new
+files are put there:
+
+```
+ren fdd_utils zz_fdd_utils
+```
+
+Then put the new `fdd_utils` and `fdd_app.py` in, and give it what the machine had (`move` takes the reports made so far along; they open as before):
+
+```
+copy fdd_agentic_v2\config.yml fdd_utils\config.yml
+copy fdd_agentic_v2\templates\template.pptx fdd_utils\template.pptx
+move fdd_agentic_v2\data fdd_utils\data
+python -m fdd_utils check
+```
+
+## From the command line
+
+| Command | What it does | Cost |
+|---|---|---|
+| `python -m fdd_utils check` | the folder, the packages, the models, the template | free |
+| `python -m fdd_utils models` | the models `config.yml` offers | free |
+| `python -m fdd_utils inspect BOOK.xlsx` | entities, Financials sheets and language of a workbook, and the names its tables are titled with | free |
+| `python -m fdd_utils run BOOK.xlsx --entity "NAME"` | the agent writes the report, the deck is exported | a paid run on the chosen model |
+| `python -m fdd_utils continue SESSION` | goes on with a stopped session | paid |
+| `python -m fdd_utils continue SESSION --sections AR,OP --instructions "..."` | rewrites only those sections | paid, smaller |
+| `python -m fdd_utils export SESSION` | the deck of a session as it stands | free |
+| `python -m fdd_utils sessions` | the saved sessions | free |
+| `python -m fdd_utils trace SESSION` | every tool call of a session, in order | free |
+| `python -m fdd_utils review` | what the last run did (or `review SESSION`): the code and the machine, what stopped it, the model that answered, tokens, tools, refusals, cites, trial decks. Also saved as `fdd_utils/data/output/review-SESSION.txt` | free |
+| `python -m fdd_utils remark SESSION SECTION "text"` | a person's remark, kept with the report | free |
+| `python -m fdd_utils tools` | the agent's tools, as the registry holds them | free |
+| `python -m fdd_utils demo` | the made-up databook, written by the stand-in | free |
+| `python -m fdd_utils demo --model KEY` | the made-up databook, written by a real model: the first trial (`fdd_utils/docs/ACCEPTANCE.md`, E) | paid, small |
+| `python -m fdd_utils demo-databook OUT.xlsx` | the made-up databook alone, to upload on the page | free |
+| `python -m fdd_utils.inspect_pptx DECK.pptx` | a deck's slots, tables and fill, by font metrics | free |
+
+`run` takes `--model`, `--language Eng|Chn`, `--own NAME` (once for each name whose tables are this report's, or `--own none`; the run says
+when it needs it), `--sheet`, `--financials-from` and `--financials-sheet` (a roll-up workbook that holds the Financials), `--no-bridges`,
+`--instructions`, `--template`, `--out` and `--max-calls`. One model writes a whole report. A model that is not configured is refused; the
+run is never sent to another one. `models` also lists a filled-in `deepseek` or `openai` block, which the page does not offer:
+`--model deepseek` reaches it.
+
+`FDD_AGENTIC_OFFLINE=1` in the environment makes it impossible to reach a provider: an attempt is counted and refused before anything is sent.
+
+The package holds a folder called `pptx`, so its files are run as modules (`python -m fdd_utils...`), never by their path.
+
+## Where things are
+
+```
+fdd_app.py                      the page's entry
+fdd_utils/                      the product
+  runtime/                      the loop, the provider adapter, the tool registry, the budget, the context
+  tools/                        the 17 tools the agent calls
+  report/                       the session, the evidence ledger, the handles, the checks, the deck and the delivery
+  sources/ workbook/ ai/ pptx/  reading the workbook, the evidence contracts, the renderer
+  ui/                           the page, its look and its settings
+  playbooks/                    guidance the agent reads when it wants to
+  docs/                         architecture, tools, acceptance, limits, a run's trace, the log of the work
+  config.example.yml            the settings, with no key
+  requirements.txt              what it installs
+  files.json                    the files of this version
+
+  config.yml  template.pptx     private, per machine          (not in git, not in the package)
+  data/                         made on first use: sessions, output, uploads, logs     (not in git, not in the package)
+
+tests/  run_gate.py             the offline gate
+make_package.py                 the deployable zip
+ad-hoc/                         probes for a workbook, a deck or a font, and the two checks before a commit
+```
+
+`data/` holds client figures: sessions, uploaded workbooks, decks with their `.delivery.json` and `.lineage.json`, and the usage ledger.
+`FDD_AGENTIC_DATA`, `FDD_AGENTIC_CONFIG`, `FDD_AGENTIC_TEMPLATE` and `FDD_AGENTIC_HOME` move a location for one process.
+
+## The offline gate
+
+```
+python run_gate.py
+```
+
+Free, about a minute on a machine with twelve processors, with a progress bar (`--jobs N` sets how many tests run at once). Every test
+runs with the offline switch on, away from this machine's `config.yml` and template.
+It ends with `GATE PASSED` and `provider requests sent: 0`. What it covers, and what only a real model, the company's template and real
+PowerPoint can show, is in `fdd_utils/docs/ACCEPTANCE.md` and `fdd_utils/docs/LIMITS.md`.
+
+## The package
+
+```
+python make_package.py
+```
+
+Writes `dist/fdd-agent-<version>-<code>.zip`, which holds `fdd_app.py` and `fdd_utils/`, and prints its sha256. A `config.yml`, a template, a workbook, a
+deck, a session or a string shaped like a key among the chosen files stops the build. After a file of the package was added or taken away, `python make_package.py
+--record` writes `fdd_utils/files.json` again.
+
+To update a machine, replace the code, keep `config.yml`, `template.pptx` and `data/` in `fdd_utils/`, and start the page again: it does not
+notice by itself that its code has changed. A new copy laid over the old one leaves the files the new one no longer has. Nothing uses them,
+but the code's fingerprint is another with them there: `python -m fdd_utils check` names them, to be deleted.
+
+## Verified on
+
+On 2026-12-22 and 23, all on macOS, offline. Every push also runs the gate on Ubuntu and Windows (`.github/workflows/gate.yml`):
+
+| Python | Installed by | pandas | Streamlit | openai | httpx | Gate |
+|---|---|---|---|---|---|---|
+| 3.13.18 | the development environment | 3.1.0 | 1.66.1 | 3.45.0 | 0.28.1 | passed |
+| 3.13.18 | a new environment, with the versions of the company's machine | 3.0.5 | 1.68.0 | 3.74.1 | 0.29.0 | passed |
+| 3.9.6 | a new environment, `pip install -r fdd_utils/requirements.txt` | 2.3.3 | 1.50.0 | 2.48.0 | 0.28.1 | passed, 2 page tests skipped |
+
+On Python 3.9 pip installs a Streamlit whose test harness cannot upload a file, so the two page tests that upload are skipped there. The
+other packages in every row: openpyxl 3.1.5, python-pptx 1.0.2, jieba 0.42.1, PyYAML 6.0.3 or 6.0.5, lxml 6.1.3 or 6.2.1, pillow 11.3.0 or
+13.0.0. The lower bounds in `fdd_utils/requirements.txt` were not tried one by one. On the company's Windows machine three whole reports were written by a real model,
+and one deck was looked at in PowerPoint: `fdd_utils/docs/LIMITS.md`.

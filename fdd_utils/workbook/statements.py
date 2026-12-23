@@ -1038,7 +1038,8 @@ def extract_balance_sheet_and_income_statement(
     workbook_path: str,
     sheet_name: str,
     debug: bool = False,
-    multiply_values: bool = True
+    multiply_values: bool = True,
+    frame: Optional[pd.DataFrame] = None,
 ) -> Dict[str, Any]:
     """
     Extract Balance Sheet and Income Statement from a SINGLE Excel worksheet.
@@ -1049,6 +1050,8 @@ def extract_balance_sheet_and_income_statement(
         sheet_name: Worksheet name containing both BS and IS
         debug: If True, print debugging information
         multiply_values: If True, multiply by 1000 if CNY'000 detected
+        frame: the sheet as the report's own frames hold it (V2, 2026-12-22, workbook/scope.py). A sheet with the statements of two
+            companies was read from the first of them. Read from the file when not given.
         
     Returns:
         Dictionary with keys:
@@ -1070,6 +1073,10 @@ def extract_balance_sheet_and_income_statement(
     # Outside the try below on purpose: a refusal must reach the caller, not become an empty result.
     from .visibility import refuse_hidden
     refuse_hidden(workbook_path, sheet_name)
+    # FDD Agent 2.0 (2026-12-22): it opened the file itself when it was given no frame, and so read whatever stood on the sheet: another company's
+    # statements over this one's. Which cells of the sheet are the report's is said in one place.
+    if frame is None:
+        raise ValueError(f"'{sheet_name}' has to come through workbook/scope.py::statements: this function opens no file")
 
     results = {
         'balance_sheet': None,
@@ -1085,8 +1092,7 @@ def extract_balance_sheet_and_income_statement(
         print(f"Sheet: {sheet_name}")
     
     try:
-        # Load Excel file
-        df = pd.read_excel(workbook_path, sheet_name=sheet_name, header=None, engine='openpyxl')
+        df = frame.copy()
         
         if debug:
             print(f"\n[DEBUG] ✅ Sheet loaded: {df.shape}")
