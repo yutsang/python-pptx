@@ -65,7 +65,10 @@ CHANGED = {
         "imports ai/figures.py; the NAV page's opening paragraph and the split between the band and the box are the writer's when it wrote them "
         "(own_opening, bands), Python's wording stays the default for a page nobody wrote; an example label quoted in a comment uses a "
         "placeholder; a row the sheet hides is drawn where a total adds it and is no item, no line of the opening or the band, and the fixed "
-        "sentence on a tax exposure names no tax when one of the lines it is made of is hidden",
+        "sentence on a tax exposure names no tax when one of the lines it is made of is hidden; a paragraph that says the databook's remark on an item "
+        "again is known (says_again, remarks_of), a remark that ends in a bracket after its full stop gets no second one, a subtotal listed for its "
+        "remark lists none of the lines already listed, and the Chinese lines of these pages carry the line-break rules, the language and the East "
+        "Asian font the other pages have",
     "fdd_agentic/pptx/exporters.py":
         "a statement with no paragraph written gives up its spare template pages, so the trial deck of a half-written report is not padded "
         "with empty pages; the breakdown tables the packer refused for want of room are handed to the caller in the delivery's extras "
@@ -88,6 +91,8 @@ CHANGED = {
         "keep_without_balance: an account the agent wrote is not left out for failing _has_significant_balance (on a real databook that test "
         "read False for an account with 29 non-zero component facts); the default keeps the first product's behaviour; an example code quoted in a "
         "comment keeps its shape with placeholder letters",
+    "fdd_agentic/pptx/generation.py":
+        "the heading over a column with nothing in it is made invisible where it stands (_hide_label_band)",
     "fdd_agentic/run_identity.py":
         "config, template and log locations come from paths.py; code_revision is the package's fingerprint (version.py) and git is not asked: "
         "from a folder inside another repository git answers with that repository's commit",

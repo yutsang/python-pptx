@@ -210,14 +210,32 @@ def _line_of(evidence: Any, record: Dict[str, Any]) -> Optional[Tuple[Any, ...]]
 
 
 def _name_of_line(session: Any, line: Optional[Tuple[Any, ...]]) -> str:
-    """The name the databook gives a line: its label as the schedule writes it, and for an account's total the heading the deck prints."""
+    """The name the databook gives a line: its label as the schedule writes it, without the asterisk some sheets put in front of it (a pointer to a footnote of
+    the sheet, which the deck has not), and for an account's total the heading the deck prints."""
     if line is None or len(line) != 3:
         return ""
     account, role, label = line
     if role == "total":
         from .render import deck_names
         return str((deck_names(getattr(session, "session", session)).get(str(account)) or {}).get("heading") or "").strip()
-    return str(label or "").strip()
+    return str(label or "").strip().lstrip("*＊").strip()
+
+
+def _lines_that_come_to_the_total(contract: Any, period: Any, cited: Dict[str, float]) -> set:
+    """Of the lines a paragraph cites, those that a breakdown "not adding up" says nothing about. The contract adds every line of the tab as one flat list, and a tab
+    that gives its account twice (cost less depreciation, and the net of each class; each bank, and each currency) comes to a whole multiple of the total: no line of it
+    is in doubt. Nor is one that comes to the total together with others the paragraph names: the reader has the sum in front of them. 2026-12-23: the first real deck
+    had two such accounts in orange, and four of the databooks here have one with a flat sum of exactly twice the total."""
+    check = next((c for c in getattr(contract, "checks", None) or [] if c.get("kind") == "detail_vs_total" and c.get("period") == period), None) or {}
+    total, flat = check.get("right"), check.get("left")
+    if not total:
+        return set()
+    near = max(1.0, 0.0005 * abs(total))                                     # much narrower than the tie's own tolerance: this takes a mark away
+    if flat and round(flat / total) in (2, 3) and abs(flat - round(flat / total) * total) <= near:
+        return set(cited)
+    refs = [ref for ref in cited if cited[ref]][:12]
+    sums = [([ref for i, ref in enumerate(refs) if picked >> i & 1]) for picked in range(1, 1 << len(refs))]
+    return {ref for some in sums if abs(sum(cited[ref] for ref in some) - total) <= near for ref in some}
 
 
 def _about(evidence: Any, record: Dict[str, Any]) -> List[Tuple[Any, ...]]:
@@ -414,13 +432,19 @@ def check_paragraph(session: Any, section: Section, text: str, *, reason: Option
         a, b = sentence_of(position)
         return out.rendered[a:b].strip()
 
+    named: Dict[Tuple[Any, Any], Dict[str, float]] = {}                       # the lines of each account and period the paragraph states
+    for _a, _b, record in placed:
+        if record["kind"] == "fact" and record.get("role") == "component" and not _words(record):
+            named.setdefault((record["account"], record.get("period")), {})[record["ref"]] = float(record.get("value") or 0)
+
     for a, _b, record in placed:
         if _words(record):
             continue                                                         # a name or a date is not a figure: its figure, next to it, carries the marks
         if record["kind"] == "fact":
             contract = (source.contracts or {}).get(record["account"])
             perm = ((getattr(contract, "permissions", None) or {}).get(record.get("period")) or {})
-            if record.get("role") == "component" and perm and not perm.get("explain_with_detail", True):
+            if record.get("role") == "component" and perm and not perm.get("explain_with_detail", True) \
+                    and record["ref"] not in _lines_that_come_to_the_total(contract, record.get("period"), named[(record["account"], record.get("period"))]):
                 out.mark("DETAIL_NOT_TIED", "review", f"the breakdown of {record['account']} at {record.get('period')} does not add up to its total: "
                                                       f"{record['cite']} is a line of it", clause_at(a))
             if admitted and record["account"] not in admitted and not str(record["account"]).startswith("__"):
@@ -613,6 +637,8 @@ def recheck_paragraph(session: Any, section: Section, paragraph: Paragraph) -> L
                  "message": f"the paragraph no longer holds against the workbook as it reads now: {first['message']}", "clause": paragraph.rendered, "colour": RED}]
     was = {c["cite"]: c["identity"] for c in paragraph.cites}
     changed = [c["cite"] for c in now.cites if c["cite"] in was and was[c["cite"]] != c["identity"]]
+    if not changed and now.rendered == re.sub(r"[*＊]", "", paragraph.rendered):
+        paragraph.rendered = now.rendered                                    # written before 2026-12-23, when a name was printed with the asterisk of the sheet
     if changed or now.rendered != paragraph.rendered:
         return [{"code": "SOURCE_CHANGED", "severity": "blocked", "message": "the figures behind the paragraph changed since it was written"
                  + (f" ({', '.join(changed)})" if changed else "") + ": it must be written again from the evidence as it is now",

@@ -198,6 +198,20 @@ class Page(PageCase):
         self.assertEqual([bool(m.get("accepted")) for m in marked(at.session_state["report"])], [True, True])
         self.assertEqual([k for k in self.keys(at) if k.startswith("accept_AR")], [])
 
+    def test_the_page_shows_what_the_databook_says_of_an_item_beside_what_the_llm_wrote(self):
+        session = self.session(self.book(edits={("NAV", "E6"): "Overdue rent the tenant will not pay, per management"}))
+        item = next(r["item"] for r in self.tool(session, "get_account_evidence", account="NAV")["page_items"] if r["item"].startswith("Provision"))
+        self.assertTrue(self.tool(session, "write_section", section="NAV", paragraphs=[
+            {"text": "The net assets are shown after one adjustment.", "role": "band"},
+            {"text": "The deposit held covers part of it.", "role": "item", "item": item, "reason": {"status": "inference"}}])["ok"])
+        session.save()
+        at = self.opened(session)
+        self.step(at, "5")
+        said = self.said(self.choose(at, "__NAV__"), "markdown")
+        self.assertRegex(said, r"CODE\s+Overdue rent the tenant will not pay, per management\s+LLM\s+The deposit held covers part of it\.")
+        self.assertIn("Shareholder loan and accrued interest", said)                            # an item nobody explained is shown, and said to be so
+        self.assertIn('The deck prints "to be added"', said)
+
     def test_a_report_is_opened_again_from_its_address_and_exported_with_no_model(self):
         session = self.written_report()
         runs, trace = len(session.runs), len(session.trace)
@@ -714,6 +728,86 @@ class Deck(OfflineCase):
         self.assertEqual(sizes, {Pt(9)})
         names = {run.font.name for shape in deck.slides[0].shapes if shape.name == "textMainBullets" for p in shape.text_frame.paragraphs for run in p.runs}
         self.assertEqual(names, {"Arial"})
+
+    # 2026-12-23: the first deck of a real databook with remarks beside its items, looked at in PowerPoint. What the photos showed is what these five hold.
+
+    REMARK = "租户所欠租金账龄超过两年，管理层预计无法收回。建议于2024年9月末全额计提坏账准备。（待核实）"
+
+    def remarked(self, **options):
+        return self.session(self.book(edits={("NAV", "E6"): self.REMARK, ("NAV", "E7"): "调整小计另含补提税费。（待核实）"}), **options)
+
+    def test_a_bridge_item_says_the_databooks_remark_once(self):
+        from fdd_agentic.pptx.bridge_slides import says_again
+        from fdd_agentic.report.state import Paragraph
+        s = self.remarked(language="Chi")
+        self.assertEqual(self.run_agent(s, DemoAnalyst())["status"], "submitted")
+        page = self.tool(s, "get_account_evidence", account="NAV")
+        row = next(r for r in page["page_items"] if r["item"].startswith("Provision"))
+        self.assertEqual(row["databook_remark"], self.REMARK)
+        section, reason = s.report.sections["__NAV__"], {"status": "databook", "sources": [row["remark_ref"]]}
+        again = "租户所欠租金账龄超过两年，管理层预计无法收回，建议于2024年9月末全额计提坏账准备。"
+        written = self.tool(s, "write_section", section="NAV", mode="append", paragraphs=[{"text": again, "role": "item", "item": row["item"], "reason": reason}])
+        self.assertTrue(written["ok"], written)                                                # said, not refused: there is nothing to put right
+        self.assertEqual(written["not_kept"]["items"], [row["item"]])
+        self.assertEqual([p.item for p in section.paragraphs if p.rendered == again], [])
+        # a report written before keeps the paragraph, and the deck made of it now says it once all the same
+        section.paragraphs.append(Paragraph(id="p90", text=again, rendered=again, role="item", item=row["item"], reason={"status": "inference"}, cites=[]))
+        shown = lambda out: "\n".join(line for page in deck_text(out["deck"]) for line in page)
+        out = product.export_report(s, str(self.tmp / "once.pptx"))
+        text = shown(out)
+        self.assertEqual(text.count("管理层预计无法收回"), 1)
+        self.assertNotIn("MARK_NOT_SHOWN", {f["code"] for f in out["delivery"]["findings"]})   # its mark is on no slide because it is on none
+        self.assertNotIn("（待核实）。", text)
+        # and what the remark does not say is printed after it, with no full stop more than the remark has
+        section.paragraphs = [p for p in section.paragraphs if p.id != "p90"]
+        more = "该租户已于报告期后退租，可收回金额取决于押金抵扣。"
+        self.assertFalse(says_again(more, self.REMARK))
+        self.assertNotIn("not_kept", self.tool(s, "write_section", section="NAV", mode="append", paragraphs=[{"text": more, "role": "item", "item": row["item"], "reason": {"status": "inference"}}]))
+        self.assertIn(self.REMARK + more, shown(product.export_report(s, str(self.tmp / "more.pptx"))))
+
+    def test_the_chinese_lines_of_a_bridge_page_break_as_on_the_other_pages(self):
+        from pptx import Presentation
+        from pptx.oxml.ns import qn
+        s = self.remarked(language="Chi")
+        self.assertEqual(self.run_agent(s, DemoAnalyst())["status"], "submitted")
+        pages = [slide for slide in Presentation(product.export_report(s, str(self.tmp / "deck.pptx"))["deck"]).slides][2:]
+        self.assertEqual(len(pages), 2)
+        for slide in pages:
+            for shape in (x for x in slide.shapes if x.name in ("textMainBullets", "coSummaryShape")):
+                for paragraph in (p for p in shape.text_frame.paragraphs if p.text.strip()):
+                    self.assertEqual((paragraph._p.pPr.get("eaLnBrk"), paragraph._p.pPr.get("hangingPunct")), ("1", "1"), paragraph.text)
+                    for run in paragraph.runs:
+                        self.assertEqual(run._r.rPr.get("altLang"), "zh-CN")
+                        self.assertEqual(run._r.rPr.get("lang"), "zh-CN" if re.search("[\u4e00-\u9fff，。（）；：]", run.text) else "en-US", run.text)
+                        self.assertEqual([x.get("typeface") for x in run._r.rPr.findall(qn("a:ea"))], ["Microsoft YaHei"])
+
+    def test_a_subtotal_with_a_remark_lists_none_of_its_lines_again(self):
+        from fdd_agentic.pptx.bridge_slides import item_schedule
+        bridge = self.remarked().source.bridges["NAV"]
+        next(r for r in bridge.rows if r.label.startswith("Provision")).note = ""              # as the owner's sheet is: remarks beside the items, and no numbers
+        listed = [r["lead"] for r in item_schedule(bridge, "chinese") if r["type"] in ("item", "child")]
+        self.assertEqual(len(listed), len(set(listed)), listed)
+        self.assertIn("Illustratively adjusted net assets", listed)
+
+    def test_the_heading_over_an_empty_column_is_not_seen_and_stays_on_the_slide(self):
+        from pptx import Presentation
+        from pptx.dml.color import RGBColor
+        from pptx.enum.dml import MSO_FILL
+        s = self.report()
+        template = Presentation(str(product_template(s)))
+        for bar in (x for slide in template.slides for x in slide.shapes if x.name.startswith("Text-commentary")):
+            bar.fill.solid()                                                                   # as the company's template has them; the stand-in's bars have no colour
+            bar.fill.fore_color.rgb = RGBColor(0, 51, 141)
+        template.save(str(self.tmp / "bars.pptx"))
+        for key in ("AR", "OP"):
+            text = " ".join(["The tenants pay monthly in advance under the leases the company signed with them."] * 7)
+            self.assertTrue(self.tool(s, "write_section", section=key, paragraphs=[{"text": text}])["ok"])
+        slide = Presentation(product.export_report(s, str(self.tmp / "deck.pptx"), template=str(self.tmp / "bars.pptx"))["deck"]).slides[1]
+        shapes = {x.name: x for x in slide.shapes}
+        self.assertEqual((shapes["textMainBullets_R"].text_frame.text.strip(), bool(shapes["textMainBullets_L"].text_frame.text.strip())), ("", True))
+        empty, full = shapes["Text-commentary_R"], shapes["Text-commentary_L"]                 # it is still there: slides with such shapes taken out came out blank
+        self.assertEqual((empty.text_frame.text.strip(), full.text_frame.text.strip()), ("", "Commentary"))
+        self.assertEqual((empty.fill.type, full.fill.type), (MSO_FILL.BACKGROUND, MSO_FILL.SOLID))
 
     def test_an_account_the_agent_wrote_is_printed_whatever_the_renderers_balance_test_says(self):
         """Measured on a real databook: an admitted account whose contract held 29 non-zero component facts was left out of the deck, because the

@@ -131,9 +131,9 @@
    "blob": "c19085afff7e19fa561cc84eabafbc90a23269ff",
    "copied_sha256": "276488a16d2af54fc2a3b4ef24d3a6d0faf33c29cf101d859a6d074a268b31a3",
    "from": "fdd_utils/pptx/bridge_slides.py",
-   "sha256": "463391f8602d710ccb2a34580acfeaf6b3254c33586f89afb586a5770b12a069",
+   "sha256": "b46141e418735a56851dadb7eb68ff470f0ca4189a788c3f7d47e97b574a9edd",
    "state": "changed here",
-   "why": "imports ai/figures.py; the NAV page's opening paragraph and the split between the band and the box are the writer's when it wrote them (own_opening, bands), Python's wording stays the default for a page nobody wrote; an example label quoted in a comment uses a placeholder; a row the sheet hides is drawn where a total adds it and is no item, no line of the opening or the band, and the fixed sentence on a tax exposure names no tax when one of the lines it is made of is hidden"
+   "why": "imports ai/figures.py; the NAV page's opening paragraph and the split between the band and the box are the writer's when it wrote them (own_opening, bands), Python's wording stays the default for a page nobody wrote; an example label quoted in a comment uses a placeholder; a row the sheet hides is drawn where a total adds it and is no item, no line of the opening or the band, and the fixed sentence on a tax exposure names no tax when one of the lines it is made of is hidden; a paragraph that says the databook's remark on an item again is known (says_again, remarks_of), a remark that ends in a bracket after its full stop gets no second one, a subtotal listed for its remark lists none of the lines already listed, and the Chinese lines of these pages carry the line-break rules, the language and the East Asian font the other pages have"
   },
   "fdd_agentic/pptx/exporters.py": {
    "blob": "15fa2e5b8773f84c4d2d7aff459acfb02e8ef264",
@@ -184,8 +184,9 @@
    "blob": "0e8a84d2d43f44dd13c154fc8a9499390385b58c",
    "copied_sha256": "31c386947854d1ce2fb328360bd289f1d2654dfb3461db0a1050b3150929e0e3",
    "from": "fdd_utils/pptx/generation.py",
-   "sha256": "31c386947854d1ce2fb328360bd289f1d2654dfb3461db0a1050b3150929e0e3",
-   "state": "as copied"
+   "sha256": "88f18d901f7a78ba64b56b5d41794049e08b2b22b9c17dce3cbc5d63df68e3ec",
+   "state": "changed here",
+   "why": "the heading over a column with nothing in it is made invisible where it stands (_hide_label_band)"
   },
   "fdd_agentic/pptx/helpers.py": {
    "blob": "e4a83e080cf3c9a52886337ad172232bb0e7e4fe",
@@ -449,8 +450,8 @@
   }
  },
  "counts": {
-  "as_copied": 26,
-  "changed_here": 33,
+  "as_copied": 25,
+  "changed_here": 34,
   "copied": 59,
   "derived": 2,
   "dropped": 8,

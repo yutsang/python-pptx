@@ -141,6 +141,8 @@ def list_accounts(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     unmatched = _lines_with_no_tab(source)
     if unmatched:
         out["financials_lines_with_no_tab"] = unmatched
+        out["about_the_lines_with_no_tab"] = ("they are in the company's Financials and in its totals; what is missing is a tab matched to them. That is what a text may say of them: they are "
+                                              "not outside the report. Their figures can be read on the Financials sheet and pinned, and propose_mapping takes a tab you find for one")
     summaries = [k for k, s in report.sections.items() if s.kind == "summary"]
     if summaries:
         out["summary_sections"] = {k: ("written" if report.sections[k].paragraphs else "not written") for k in summaries}
@@ -164,8 +166,9 @@ def get_account_evidence(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
                     if ref:
                         items[-1]["remark_ref"] = ref
             view["page_items"] = items
-            view["page"] = ("this is a bridge page: write a band (role band: up to three sentences beside the table), and for an item whose reason you can support, "
-                            "a paragraph with role item and the item's name; an item you write nothing for keeps the databook's own remark or is marked as to be added")
+            view["page"] = ("this is a bridge page: write a band (role band: up to three sentences beside the table), and for an item whose reason you can support, a paragraph "
+                            "with role item and the item's name. The page prints each databook_remark as it stands, before your paragraph: write what it does not say, or nothing "
+                            "(a paragraph that says the remark again is not kept). An item with neither is marked as to be added")
     if section is not None and section.kind == "account":
         from ..report.render import deck_names
         name = deck_names(session).get(view["account"]) or {}

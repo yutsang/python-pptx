@@ -124,6 +124,7 @@ def facts(session: Any, price: Optional[Tuple[float, float]] = None) -> Dict[str
             "cites": len(cites), "cites_pinned_or_computed": sum(1 for c in cites if c.get("kind") in ("pin", "computed")),
             "cites_other_accounts": sorted({str(c["cite"]).rsplit(":", 1)[0] for c in cites if ":" in str(c.get("cite", "")) and str(c["cite"]).rsplit(":", 1)[0] != key}),
             "causes": dict(Counter(str(p.reason.get("status")) for p in section.paragraphs if p.reason)),
+            "page_items": _page_items(session, section),
             "open_items": list(section.open_items), "left": section.skipped, "table": section.table,
             "marks": dict(Counter(m["code"] for p in section.paragraphs for m in p.marks if not m.get("accepted") and m.get("severity") != "info")),
         }
@@ -148,6 +149,14 @@ def facts(session: Any, price: Optional[Tuple[float, float]] = None) -> Dict[str
     if known is not None:
         out["known_answers"] = known
     return out
+
+
+def _page_items(session: Any, section: Any) -> List[int]:
+    """[how many items a QoE or NAV page lists, how many of them carry the databook's own remark]; empty for any other section."""
+    from .pptx.bridge_slides import item_schedule
+    bridge = (getattr(session.source, "bridges", None) or {}).get(section.statement) if section.kind == "bridge" else None
+    items = [] if bridge is None else [r for r in item_schedule(bridge, session.language) if r.get("type") in ("item", "child")]
+    return [len(items), sum(1 for r in items if r.get("remark"))] if items else []
 
 
 def _product() -> Dict[str, Any]:
@@ -324,6 +333,8 @@ def lines(seen: Dict[str, Any]) -> List[str]:
             parts.append(f"{s['cites_pinned_or_computed']} of them pinned or computed")
         if s["cites_other_accounts"]:
             parts.append("cites " + ", ".join(s["cites_other_accounts"]))
+        if s["page_items"]:
+            parts.append(f"{s['page_items'][0]} item(s) on the page, {s['page_items'][1]} with the databook's own remark")
         if s["causes"]:
             parts.append("causes: " + ", ".join(f"{k} {v}" for k, v in s["causes"].items()))
         if s["open_items"]:

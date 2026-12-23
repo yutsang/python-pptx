@@ -486,6 +486,34 @@ many figures it is about; accepting was by kind already.
 
 The gate: 257 tests, 256 before.
 
+### The first deck looked at in PowerPoint, 2026-12-23
+
+A report on `c2935765ad19`, of a databook with a remark beside every QoE and NAV item: 22 of 22 sections in one run, 76 requests, 5.4 million tokens in,
+4.2 minutes besides 206 s held back, nothing refused by the service. Every cause given on the two pages came from the databook (the run before, with no
+remarks, inferred 6 of 7 on the QoE page). Seven slides were photographed. What they showed, and what was done:
+
+| On the slide | Why | Now |
+|---|---|---|
+| a remark, and then the same remark in nearly the same words | the page prints the databook's remark, and the paragraph of the item, which rested on it, said it again | a paragraph with four fifths of its characters in runs the remark has too is not printed, and not kept when it is written: the tool says the page has it |
+| a remark ending "...full stop, bracket", and one full stop more | the joint took a full stop off the end only | a bracket after a full stop is an end |
+| the adjustments listed again under a subtotal that had a remark of its own | a row listed as an item was not counted as listed | it is |
+| lines of the two pages beginning with a full stop or a comma | these pages never had the line-break rules, the language and the East Asian font the other pages have | they have them |
+| a blue heading over an empty right half | the empty column's text was cleared and its heading was not | the heading is made invisible where it stands. It is not taken out: slides with such shapes taken out came out blank once |
+| orange on two breakdowns that do add up | the contract adds every line as one flat list, and the tab gives its account twice | no mark when the flat sum is two or three times the total, or when the lines the paragraph names are the total. Of 26 such breakdowns in five databooks here 18 are of the first kind |
+| names with an asterisk in front | the sheet's pointer to a footnote | left out of the name |
+| "the balance was 100, mainly 500" | a line before its provision, with nothing to say so | the evidence says of such a line that it is larger than the account |
+| the summary calls the largest asset outside the report | it has no tab, and the list of such lines did not say what that means | the list says they are in the Financials and its totals |
+
+A report written before keeps its paragraphs and is exported anew without a model: a name printed with its asterisk is printed again without one and not
+called changed.
+
+The page's NAV & QoE step showed only what the model wrote. It shows each item now, in the order of the table, with the databook's remark (CODE) and what
+the model adds to it (LLM). `review` says how many items a page has and how many carry a remark.
+
+Left to a person: a remark written one row too low (the reader puts it where the sheet has it), and the tab of the asset that has none.
+
+The gate: 265 tests, 257 before. On `7bacece` the eight new ones fail.
+
 ### The page: one column
 
 The owner: nobody uses the left column. It is gone. The model is chosen in the form, and over the report once there is one; a section is chosen in
@@ -636,5 +664,5 @@ Tool schemas (about 3,500 tokens per request) are not in these estimates.
 1. The owner runs the same databook again on the company's machine, from the page, and sends back `review`'s text.
 2. The reviewer runs the script of the fourth review again: R01 and R02, and what was changed for them.
 3. From what the run measures: whether the room, the budget and the tokens a minute of 2026-12-23 are right for a real model.
-4. A deck of a whole report opened in real PowerPoint.
+4. The deck of 2026-12-23 exported again and opened in real PowerPoint: where the lines of the QoE and NAV pages break now.
 5. Acceptance E and F, as `docs/ACCEPTANCE.md` has them.

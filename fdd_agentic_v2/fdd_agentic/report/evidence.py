@@ -247,6 +247,11 @@ class Evidence:
         offset, lines = max(0, int(offset)), max(1, min(int(lines), 60))
         page = names[offset:offset + lines]
         line_rows = [{"line": n, "values": {p: {"ref": put(self._fact(c, f)), "value": amount(f["value"])} for p, f in sorted(by_line[n].items())}} for n in page]
+        for row in line_rows:
+            # 2026-12-23: "the balance was 100, mainly 500" of receivables before their provision. A line larger than its account is no part of the balance.
+            larger = [t["period"] for t in totals if t["value"] and abs((row["values"].get(t["period"]) or {}).get("value") or 0) > 1.005 * abs(t["value"])]
+            if larger:
+                row["larger_than_the_account"] = f"at {', '.join(larger)}: other lines take away from it (a provision, a depreciation), so the account is not made up of it; say what it is before and after"
         other = [f for f in c.facts if f.get("role") not in ("total", "component")]
         # each says which table it stands in, and that table's title once: the title says what the figure is of, and at times whose (2026-12-22)
         support_rows, tables = [], {}

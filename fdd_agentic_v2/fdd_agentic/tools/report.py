@@ -104,7 +104,11 @@ def write_section(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
                                        "section again", {"paragraphs": outcome})
     report = session.report
     table_note = ""
-    if items:
+    # the page prints the databook's remark itself, and a paragraph that says it again would stand after it: it is not kept, and that is said, not refused
+    from ..report.render import repeats_the_remark
+    repeats = [r for r in results if r[1] == ITEM and repeats_the_remark(session, section, str(r[0].get("item")), r[2].rendered)]
+    results = [r for r in results if r not in repeats]
+    if results:
         append = str(args.get("mode") or "replace") == "append"
         kept = list(section.paragraphs) if append else [p for p in section.paragraphs if p.by == "person"]
         fresh: List[Paragraph] = []
@@ -135,6 +139,9 @@ def write_section(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
         out["table"] = section.table
         if table_note:
             out["table_note"] = table_note
+    if repeats:
+        out["not_kept"] = {"items": [str(raw.get("item")) for raw, _role, _checked in repeats], "because": "the page already prints the databook's own remark on each of them, and the paragraph said it again. Nothing more is needed there "
+                                                        "unless you have something the remark does not say"}
     if section.open_items:
         out["open_items"] = section.open_items
     return out

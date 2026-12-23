@@ -79,6 +79,13 @@ def summaries(session: Any) -> Dict[str, str]:
     return out
 
 
+def repeats_the_remark(session: Any, section: Any, item: str, text: str) -> bool:
+    """Whether what was written of an item of the QoE or NAV page is the databook's own remark on it again. The page prints the remark, and does not print it twice."""
+    from ..pptx.bridge_slides import remarks_of, says_again
+    bridge = (getattr(session.source, "bridges", None) or {}).get(section.statement) if section.kind == BRIDGE else None
+    return bridge is not None and says_again(text, remarks_of(bridge).get(item, ""))
+
+
 def bridge_inputs(session: Any) -> Tuple[Dict[str, str], Dict[str, List[str]], Dict[str, Dict[str, str]]]:
     """(bands, body, causes) of the QoE and NAV pages: the band beside the title, the paragraphs that open the box, and each item's reason by
     the item's name. A page the agent wrote nothing for has no entry: the renderer then prints the table's own figures as the band and says
@@ -96,7 +103,7 @@ def bridge_inputs(session: Any) -> Tuple[Dict[str, str], Dict[str, List[str]], D
         lines = [p.rendered for p in section.paragraphs if p.role == BODY and p.rendered.strip()]
         if lines:
             body[section.statement] = lines
-        reasons = {p.item: p.rendered for p in section.paragraphs if p.role == ITEM and p.item}
+        reasons = {p.item: p.rendered for p in section.paragraphs if p.role == ITEM and p.item and not repeats_the_remark(session, section, p.item, p.rendered)}
         if reasons:
             causes[section.statement] = reasons
     return bands, body, causes
@@ -321,7 +328,7 @@ def _show_marks(deck_path: str, session: Any) -> List[Dict[str, Any]]:
     wanted: List[Tuple[str, str, Dict[str, Any]]] = []
     for key, section in session.report.sections.items():
         for p in section.paragraphs:
-            for m in p.marks:
+            for m in p.marks if not repeats_the_remark(session, section, p.item, p.rendered) else []:
                 if m.get("colour") in _RANK and not m.get("accepted") and str(m.get("clause") or "").strip():
                     wanted.append((key, section.kind, m))
     if not wanted:

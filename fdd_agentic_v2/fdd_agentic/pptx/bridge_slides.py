@@ -528,7 +528,23 @@ def _with_cause(why: str, cause: str, chinese: bool) -> str:
     one (the run of 2026-12-16 on the real QoE drew '。。' where the tax sentence met a reason)."""
     if not (why and cause):
         return why or cause
+    if re.search(r"[。.]\s*[（(][^（()）]*[）)]\s*$", why):          # V2, 2026-12-23: "...准备。（待核实）" is a finished sentence with a remark of its own after it, and got a "。" more
+        return why.rstrip() + ("" if chinese else " ") + cause
     return why.rstrip("。.；; ") + ("。" if chinese else ". ") + cause
+
+
+def says_again(text: str, said: str) -> bool:
+    """Whether `text` is what `said` says already: four fifths of its characters stand in runs of four or more that `said` has too. V2, 2026-12-23: the page prints the databook's
+    remark on an item and then what the writer wrote of it, and a writer that rests on the remark writes the remark: eleven items of the first real deck with remarks said it twice."""
+    text, said = (re.sub(r"[\W_]+", "", str(t or "")).casefold() for t in (text, said))
+    runs = {said[i:i + 4] for i in range(len(said) - 3)}
+    covered = {j for i in range(len(text) - 3) if text[i:i + 4] in runs for j in range(i, i + 4)}
+    return bool(text) and (len(covered) >= 0.8 * len(text) or text in said)
+
+
+def remarks_of(bridge: Any) -> Dict[str, str]:
+    """{an item's name: what the databook says beside it}, as the page prints it."""
+    return {row.label: str(getattr(row, "remark", "") or "").strip() for row in display_rows(bridge) if not row.hidden and str(getattr(row, "remark", "") or "").strip()}
 
 
 def item_schedule(bridge: Any, language: str = "english", yi_from: float = 0, causes: Optional[Dict[str, str]] = None, see_bs: bool = False,
@@ -592,6 +608,7 @@ def item_schedule(bridge: Any, language: str = "english", yi_from: float = 0, ca
                 out.append({"type": "heading", "no": "", "lead": section.label + unit, "text": ""})
             opened = True
         # the databook's own remark beside the row, as written, is the cause the page may give (it is the databook's words, not the page's); without one, the tax item has the fixed sentence
+        used.add(row.row)                       # V2, 2026-12-23: a subtotal with a remark of its own listed the lines it adds once more under it, each of them an item above
         out.append({"type": "item", "no": row.note, "lead": row.label, "text": text,
                     "why": _with_cause((getattr(row, "remark", "") or "").strip() or _tax_note(row, bridge, language), causes.get(row.label, ""), chinese),
                     "remark": bool((getattr(row, "remark", "") or "").strip()), "status": (status or {}).get(row.label, ""), "source": (traces or {}).get(row.label, "")})
@@ -857,6 +874,24 @@ def _write_commentary(shape: Any, plan: Sequence[Dict[str, Any]], chinese: bool,
             pPr.insert_element_before(parse_xml('<a:buNone xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"/>'), "a:tabLst", "a:defRPr", "a:extLst")
 
 
+def _break_lines_as_chinese(paragraph: Any) -> None:
+    """What keeps "。" and "，" from starting a line in PowerPoint: the paragraph asks for the East Asian rules and every run says its language and its Chinese font. The other pages have
+    had it since 2026-08 (helpers._apply_east_asian_line_breaking, generation._declare_run_language, which tell what was tried first); these pages were written without it, and ten
+    lines of the first real deck with long remarks began with a full stop or a comma (photos in PowerPoint, 2026-12-23)."""
+    from pptx.oxml.ns import qn
+    from .helpers import _apply_east_asian_line_breaking
+    _apply_east_asian_line_breaking(paragraph)
+    for run in paragraph.runs:
+        properties = run._r.get_or_add_rPr()
+        properties.set("lang", "zh-CN" if re.search(r"[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]", run.text or "") else "en-US")
+        properties.set("altLang", "zh-CN")
+        for old in properties.findall(qn("a:ea")):
+            properties.remove(old)
+        latin = properties.find(qn("a:latin"))
+        if latin is not None:
+            latin.addnext(properties.makeelement(qn("a:ea"), {"typeface": "Microsoft YaHei"}))
+
+
 def _size_commentary(shape: Any, chinese: bool) -> None:
     """Every commentary run of the deck is one size and one font (text.get_font_size_for_text: 9 pt Arial) with the paragraph's own spacing. The template's commentary box
     has no run at all, only an end mark at 2.17 pt, so the text _set_runs puts in it has no size of its own and comes out at the default 18 pt, twice the other pages'
@@ -875,6 +910,8 @@ def _size_commentary(shape: Any, chinese: bool) -> None:
             run.font.color.rgb = _rgb((0, 0, 0))
             if run.font.bold is None:          # a lead-in the page wrote bold (the schedule's headings and item names) keeps it
                 run.font.bold = False
+        if chinese:
+            _break_lines_as_chinese(paragraph)
 
 
 def _numbered(name: str, page: int, pages: int, chinese: bool) -> str:
@@ -899,6 +936,8 @@ def _size_summary(shape: Any, text: str, chinese: bool) -> None:
         for run in paragraph.runs:
             run.font.size = get_font_size_for_text(text, force_chinese_mode=chinese)
             run.font.name = get_font_name_for_text(text)
+        if chinese:
+            _break_lines_as_chinese(paragraph)
 
 
 def _style_cell(cell: Any, text: str, *, bold: bool = False, italic: bool = False, color=(0, 0, 0), fill=None, align: str = "left", size_pt: float = 8.0,

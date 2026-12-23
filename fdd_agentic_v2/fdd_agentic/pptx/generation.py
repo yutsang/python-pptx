@@ -1068,6 +1068,8 @@ class PowerPointGenerator(
                     if empty_shape is not None and empty_shape.has_text_frame:
                         empty_shape.text_frame.clear()
                         used_slot_shape_ids.add(id(empty_shape))
+                    if slot_name in ("L", "R"):
+                        self._hide_label_band(slide, f"Text-commentary_{slot_name}")
                     continue
 
                 # Find the appropriate shape based on slot_name
@@ -1814,6 +1816,18 @@ class PowerPointGenerator(
 
     
 
+
+    @staticmethod
+    def _hide_label_band(slide, name: str) -> None:
+        """The heading over a column with nothing in it (2026-12-23, a photo of a real deck: a blue bar with its title over half an empty page). It is made
+        invisible where it stands, never taken out: taking these shapes out is the suspect of the blank pages told of in _localize_label_bands."""
+        for shape in slide.shapes:
+            if _shape_name(shape) == name and getattr(shape, "has_text_frame", False) and not shape.is_placeholder:
+                for paragraph in shape.text_frame.paragraphs:
+                    for run in paragraph.runs:
+                        run.text = " "
+                shape.fill.background()
+                shape.line.fill.background()
 
     # Chinese text shown in the Commentary label band in Chinese mode --
     # a single word, easy to change if the team prefers another term.

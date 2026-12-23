@@ -136,7 +136,7 @@ A paragraph that is written can still carry a mark for a person, coloured in the
 
 | Mark | Colour | Meaning |
 |---|---|---|
-| `ACCOUNT_NOT_TIED`, `DETAIL_NOT_TIED`, `PIN_DOES_NOT_TIE` | orange | the figure is real, and it does not tie to what it should |
+| `ACCOUNT_NOT_TIED`, `DETAIL_NOT_TIED`, `PIN_DOES_NOT_TIE` | orange | the figure is real, and it does not tie to what it should. A breakdown given two or three times over, or whose lines in the paragraph come to the total, does tie |
 | `FIGURE_AS_READ`, `PIN_UNIT_NOTE` | orange | pinned cells whose unit or period nothing confirmed |
 | `FROM_ANOTHER_SHEET` | orange | a figure pinned from a sheet Python mapped to no account: what it is, is the agent's reading, tie or no tie |
 | `UNTRACED_DATE`, `UNTRACED_NUMBER`, `TYPED_SIGN` | orange | a date, a count or a sign typed by hand |
@@ -261,7 +261,7 @@ Not brought along, because what they decided is now the agent's to decide throug
   sentence here names its figures.
 - `flag.py` and about forty `agent.*` keys. This product has four settings under `agent`: `budget`, `context_tokens`, `tokens_per_minute`, `model_settings`.
 
-`docs/PROVENANCE.json` lists every file: 59 copied (26 untouched, 33 changed, each with its reason), 2 derived, 46 written here.
+`docs/PROVENANCE.json` lists every file: 59 copied (25 untouched, 34 changed, each with its reason), 2 derived, 46 written here.
 
 ## When a databook defeats the agent
 

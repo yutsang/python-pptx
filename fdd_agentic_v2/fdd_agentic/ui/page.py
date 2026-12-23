@@ -474,7 +474,7 @@ def _shown(session: Any) -> str:
     return state["ws_section"] if state.get("ws_section") in keys else next(iter(keys), "")
 
 
-def _paragraph_html(paragraph: Any) -> str:
+def _paragraph_html(paragraph: Any, bare: bool = False) -> str:
     text = html.escape(paragraph.rendered)
     for mark in sorted(paragraph.marks, key=lambda m: -len(str(m.get("clause") or ""))):
         css = _CLASS.get(mark.get("colour"))
@@ -482,8 +482,34 @@ def _paragraph_html(paragraph: Any) -> str:
         if not css or mark.get("accepted") or not clause or clause not in text or "<span" in text:
             continue
         text = text.replace(clause, f'<span class="fa-mark {css}" title="{html.escape(str(mark.get("message") or ""), quote=True)}">{clause}</span>', 1)
+    if bare:
+        return text
     label = {BAND: "<b>Band</b> · ", ITEM: f"<b>{html.escape(paragraph.item)}</b> · "}.get(paragraph.role, "")
     return f'<p class="{"fa-person" if paragraph.by == "person" else ""}">{label}{text}</p>'
+
+
+def _items_html(session: Any, section: Any) -> str:
+    """The items of a QoE or NAV page in the order the deck prints them, each with what the databook says beside it (code copies it) and what the LLM wrote of it.
+    2026-12-23: only the LLM's paragraphs were here, so an item the databook explains by itself looked as if nobody had explained it."""
+    from ..pptx.bridge_slides import item_schedule
+    from ..report.render import repeats_the_remark
+    bridge = (getattr(session.source, "bridges", None) or {}).get(section.statement)
+    mine: Dict[str, List[Any]] = {}
+    for p in section.paragraphs:
+        if p.role == ITEM:
+            mine.setdefault(p.item, []).append(p)
+    if bridge is None:
+        return "".join(_paragraph_html(p) for some in mine.values() for p in some)
+    language, out = "chinese" if session.evidence.chinese else "english", []
+    said = {row["lead"]: str(row.get("why") or "") for row in item_schedule(bridge, language) if row["type"] in ("item", "child")}
+    for row in item_schedule(bridge, language, causes={name: some[-1].rendered for name, some in mine.items()}):
+        if row["type"] not in ("item", "child"):
+            continue
+        name = row["lead"]
+        added = [p for p in mine.pop(name, [])[-1:] if not repeats_the_remark(session, section, name, p.rendered)]
+        parts = ([f'{look.tag("CODE")} {html.escape(said[name])}'] if said.get(name) else []) + [f'{look.tag("YOU" if p.by == "person" else "LLM")} {_paragraph_html(p, bare=True)}' for p in added]
+        out.append(f'<p><b>{html.escape((row["no"] + ". " if row["no"] else "") + name)}</b><br>' + ("<br>".join(parts) or '<span class="fa-quiet">Nothing in the databook or from the LLM says why. The deck prints "to be added".</span>') + "</p>")
+    return "".join(out) + "".join(_paragraph_html(p) for some in mine.values() for p in some)
 
 
 def _account_table(session: Any, key: str, name: str) -> None:
@@ -533,10 +559,11 @@ def _comments(session: Any, findings: List[Dict[str, Any]]) -> None:
 
 
 def _commentary(session: Any, key: str, section: Any, findings: List[Dict[str, Any]]) -> None:
-    if section.paragraphs:
-        typed = all(p.by == "person" for p in section.paragraphs)
-        _html(f'<div class="fa-key"><span>{look.tag("YOU" if typed else "LLM")} wrote the text</span>' + ("" if typed else f'<span>{look.tag("CODE")} put in every figure, from the databook</span>') + "</div>")
-        _html('<div class="fa-paper">' + "".join(_paragraph_html(p) for p in section.paragraphs) + "</div>")
+    bridge = section.kind == BRIDGE
+    if section.paragraphs or (bridge and _items_html(session, section)):
+        typed = bool(section.paragraphs) and all(p.by == "person" for p in section.paragraphs)
+        _html(f'<div class="fa-key"><span>{look.tag("YOU" if typed else "LLM")} wrote the text</span>' + ("" if typed else f'<span>{look.tag("CODE")} put in every figure, from the databook{", and copied the remarks beside the items" if bridge else ""}</span>') + "</div>")
+        _html('<div class="fa-paper">' + "".join(_paragraph_html(p) for p in section.paragraphs if not (bridge and p.role == ITEM)) + (_items_html(session, section) if bridge else "") + "</div>")
         used = {_CLASS.get(m.get("colour")) for p in section.paragraphs for m in p.marks if not m.get("accepted")}
         if used - {None}:
             _html('<div class="fa-key">' + "".join(f'<span><span class="fa-mark {c}">Marked</span> {_KEY[c]}</span>' for c in _KEY if c in used) + "</div>")

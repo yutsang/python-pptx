@@ -329,6 +329,56 @@ class WhatStandsBesideABridgeItem(OfflineCase):
         self.assertNotIn("remark_ref", next(row for row in self.tool(s, "get_account_evidence", account="QoE")["page_items"] if row["item"].startswith("Repairs above")))
 
 
+class WhatALineIsToItsAccount(OfflineCase):
+    """2026-12-23, the first deck of a real databook looked at in PowerPoint: two breakdowns that add up in orange as if they did not, a balance "mainly"
+    made up of a line five times its size, names with the asterisk of the sheet, and the largest asset called outside the report."""
+
+    def written(self, s, *lines, text="It comprised %s."):
+        evidence = self.tool(s, "get_account_evidence", account="OP")
+        refs = [A.line_at(evidence, name)["ref"] for name in lines]
+        said = self.tool(s, "write_section", section="OP", paragraphs=[{"text": text % ", ".join("{{%s|name}} {{%s}}" % (r, r) for r in refs)}])
+        self.assertTrue(said["ok"], said)
+        return said["paragraphs"][0]["prints"], sorted(m["message"].rsplit(": ", 1)[1].split(" ")[0] for m in s.report.sections["OP"].paragraphs[0].marks if m["code"] == "DETAIL_NOT_TIED")
+
+    def test_a_breakdown_that_does_not_add_up_is_marked_and_one_that_does_is_not(self):
+        lines = ("Shareholder loan", "Tenant deposits", "Accrued interest", "Construction payables reclassified", "Others")
+        at = {name: next(r for r in range(4, 14) if self.cell("OP", f"B{r}") == name) for name in lines}
+        book = lambda *values: self.book(edits={("OP", f"K{at[name]}"): v for name, v in zip(lines, values)})
+        twice = self.session(book(30000, 8025, 20000, 18025, 0))                               # the account given twice over: 76,050 against a total of 38,025
+        self.assertEqual(self.tool(twice, "get_account_evidence", account="OP")["periods"][-1]["detail_adds_up"], "ambiguous")
+        self.assertEqual(self.written(twice, "Shareholder loan")[1], [])
+        off = self.session(book(30000, 8025, 20000, 18025, 500))                               # and one that comes to nothing in particular
+        self.assertEqual(len(self.written(off, "Shareholder loan")[1]), 1)
+        self.assertEqual(len(self.written(off, "Shareholder loan", "Accrued interest")[1]), 2)
+        self.assertEqual(self.written(off, "Shareholder loan", "Tenant deposits")[1], [])      # but these two are the total, and the reader sees it
+        self.assertEqual(len(self.written(off, "Shareholder loan", "Tenant deposits", "Others")[1]), 1)
+        near = self.session(book(30000, 8100, 20000, 18025, 500))                              # 75 off a total of 38,025: inside the tie's own tolerance, and still marked
+        self.assertEqual(len(self.written(near, "Shareholder loan", "Tenant deposits")[1]), 2)
+
+    def cell(self, sheet, at):
+        import openpyxl
+        self._sheets = getattr(self, "_sheets", None) or openpyxl.load_workbook(self.book())
+        return self._sheets[sheet][at].value
+
+    def test_a_line_larger_than_its_account_is_shown_as_one(self):
+        lines = {x["line"]: x for x in self.tool(self.session(), "get_account_evidence", account="AR")["lines"]}
+        self.assertIn("2024-09-30", lines["Third-party receivables"]["larger_than_the_account"])
+        self.assertNotIn("larger_than_the_account", lines["Provision for bad and doubtful debts"])
+
+    def test_a_name_is_printed_without_the_sheets_asterisk(self):
+        row = next(r for r in range(4, 14) if self.cell("OP", f"B{r}") == "Shareholder loan")
+        s = self.session(self.book(edits={("OP", f"B{row}"): "*Shareholder loan"}))
+        self.assertEqual(self.written(s, "*Shareholder loan", text="It was mainly %s.")[0], "It was mainly Shareholder loan CNY30.00 million.")
+        # a paragraph written while the asterisk was printed says the same thing: it is printed anew, and not called changed
+        paragraph = s.report.sections["OP"].paragraphs[0]
+        now = paragraph.rendered
+        paragraph.rendered = now.replace("Shareholder", "*Shareholder")
+        self.assertNotIn("SOURCE_CHANGED", {f["code"] for f in self.tool(s, "check_report")["findings"]})
+        self.assertEqual(paragraph.rendered, now)
+        paragraph.rendered = now.replace("Shareholder", "Another")
+        self.assertIn("SOURCE_CHANGED", {f["code"] for f in self.tool(s, "check_report")["findings"]})
+
+
 class FinancialsAuthority(OfflineCase):
     """Where a tab and the Financials disagree, the report states the Financials."""
 
@@ -890,6 +940,7 @@ class Scope(OfflineCase):
         self.assertIn("AR", s.report.sections)
         listed = self.tool(s, "list_accounts")
         self.assertTrue([x for x in listed["financials_lines_with_no_tab"] if "payable" in x["line"].casefold()], listed.get("financials_lines_with_no_tab"))
+        self.assertIn("not outside the report", listed["about_the_lines_with_no_tab"])         # 2026-12-23: a real summary said it of the largest asset, which had no tab
         row = next(x for x in self.tool(s, "book_map")["sheets"] if x["sheet"] == "AP")
         self.assertEqual(row["is"], "nothing on it is this report's to read")
         self.assertIn(OTHER_ENTITY, row["left_out"])
