@@ -6,10 +6,27 @@ saved as it stands and the delivery says the run did not finish."""
 from __future__ import annotations
 
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 #: room for a whole databook in one conversation (every call sends the conversation again, so tokens grow faster than calls); config.yml's agent.budget sets its own
-DEFAULTS = {"model_calls": 200, "tokens": 4_000_000, "minutes": 60}
+DEFAULTS = {"model_calls": 200, "tokens": 12_000_000, "minutes": 60}
+
+# 2026-12-23: a run asked for 1,162,637 tokens in its first minute and was refused at the next request, which was about 70,000. The provider allows 1,200,000 a
+# minute for that model, whatever part of them it had cached, and for everybody who uses the account together.
+#: the tokens a run asks for in any minute, two thirds of that: the rest is for the others, and for what cannot be known before the provider has counted
+PER_MINUTE = 800_000
+
+
+def pause(asked: List[Tuple[float, int]], now: float, coming: int, per_minute: int) -> float:
+    """The seconds to hold a request of `coming` tokens back so that it and those of the minute before it, `asked` as (when, tokens), stay within
+    `per_minute`. A request that is larger than that by itself is held until the minute is empty, and sent."""
+    lately = [(at, tokens) for at, tokens in asked if now - at < 60]
+    held, wait = sum(tokens for _, tokens in lately), 0.0
+    for at, tokens in lately:
+        if held + coming <= per_minute:
+            break
+        held, wait = held - tokens, at + 60 - now
+    return wait
 
 
 class Budget:
@@ -38,7 +55,7 @@ class Budget:
         return self.seconds + (time.time() - self._started)
 
     def held_up(self, seconds: float) -> None:
-        """Time a run spent waiting for the provider's rate limit is not the report's."""
+        """Time a run spent waiting because of the provider's rate limit is not the report's."""
         self._started += seconds
 
     def exhausted(self) -> str:

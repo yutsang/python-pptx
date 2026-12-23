@@ -17,6 +17,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from .. import offline
 from . import context as C
 from .brief import BRIEF, task_text
+from .budget import PER_MINUTE, pause
 from .provider import Provider, ProviderError, Stopped
 
 SUBMITTED, BUDGET, CANCELLED, PROVIDER, OFFLINE, FORMAT, IDLE, NO_PROGRESS, WORKBOOK = ("submitted", "budget", "cancelled", "provider_error", "offline", "format",
@@ -89,7 +90,7 @@ def _nothing_new(session: Any, lately: List[Tuple[str, str]], turns: int) -> str
 
 
 def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, on_event: Optional[Callable[[Dict[str, Any]], None]] = None,
-              context_limit: int = C.DEFAULT_LIMIT, max_format_errors: int = 3, max_idle: int = 2, hint_after: int = 3, stop_after: int = 12) -> Dict[str, Any]:
+              context_limit: int = C.DEFAULT_LIMIT, per_minute: int = PER_MINUTE, max_format_errors: int = 3, max_idle: int = 2, hint_after: int = 3, stop_after: int = 12) -> Dict[str, Any]:
     """Run the agent over the session until it hands the report over or something stops it. Returns the outcome {"status", "why"}; the session is
     saved either way. A session that already has a conversation is continued, not started again."""
     emit = on_event or (lambda event: None)
@@ -107,6 +108,8 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
     turn_no = max([int(r.get("turns") or 0) for r in session.runs[:-1]] + [0])          # turns are numbered through the session, whatever each run's budget
     format_errors = in_a_row = idle = stalled = tool_calls = cut_replies = 0
     lately: List[Tuple[str, str]] = []                       # the calls since something new last came back, and how each ended
+    asked: List[Tuple[float, int]] = []                      # when each request was answered, and its tokens
+    unseen = 0                                               # what the provider counted in the last request beyond our estimate of it
 
     def hold(seconds: float, event: Dict[str, Any]) -> bool:
         """Wait before the provider is asked again: said in the log, and over at once when a person stops the run."""
@@ -115,7 +118,7 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
         began = time.monotonic()
         while not session.cancel_requested() and time.monotonic() - began < seconds:
             time.sleep(min(0.25, max(0.0, seconds - (time.monotonic() - began))))
-        if event["event"] == "limited":
+        if event["event"] in ("limited", "paced"):
             budget.held_up(time.monotonic() - began)
         return not session.cancel_requested()
 
@@ -137,9 +140,14 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
                 break
             if session.conversation_on != session.reading():
                 _converse(session, budget, "The workbook file changed while this run went on.")
-            dropped = C.compact(conversation, session, context_limit, budget)
+            dropped = C.compact(conversation, session, context_limit, budget, unseen)
             if dropped:
-                session.log("context_compacted", dropped=dropped, tokens_now=C.size(conversation))
+                session.log("context_compacted", dropped=dropped, tokens_now=C.size(conversation) + unseen)
+            size = C.size(conversation)
+            wait = 0.0 if provider.scripted else pause(asked, time.monotonic(), size + unseen, per_minute)
+            if wait and not hold(wait, {"event": "paced", "seconds": round(wait, 1), "why": f"to stay within {per_minute:,} tokens a minute"}):
+                status, why = CANCELLED, "a person stopped the run"
+                break
             try:
                 turn = provider.complete(conversation, registry.schemas(session), hold)
             except offline.ProviderBlocked as exc:
@@ -152,6 +160,9 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
                 status, why = CANCELLED, "a person stopped the run"
                 break
             budget.spend(turn.usage)
+            counted = int(turn.usage.get("prompt_tokens") or 0)
+            unseen = counted - size if counted else unseen
+            asked.append((time.monotonic(), size + unseen + int(turn.usage.get("completion_tokens") or 0)))
             turn_no += 1
             entry: Dict[str, Any] = {"role": "assistant", "text": turn.text,
                                      "calls": [{"id": c.id, "name": c.name, "args": c.args, **({"raw": c.raw} if c.raw else {})} for c in turn.calls]}

@@ -49,9 +49,9 @@ class _Progress:
         if self.quiet:
             return
         if event.get("type") == "wait" and self.bar is not None:
-            self.bar.set_description(f"the model's service: again in {event['seconds']:.0f} s")
+            self.bar.set_description(f"next request in {event['seconds']:.0f} s")
         elif event.get("type") == "wait":
-            _say(f"  the model's service did not take the request, again in {event['seconds']:.0f} s: {event['why']}")
+            _say(f"  next request in {event['seconds']:.0f} s: {event['why']}")
         if event.get("type") == "tool":
             done = sum(1 for s in self.session.report.sections.values() if s.dealt_with())
             label = f"turn {event['turn']} {event['tool']}" + (f" {event['section']}" if event.get("section") else "") + ("" if event.get("ok") else f" (refused: {event.get('code')})")
@@ -122,6 +122,7 @@ def _import_everything() -> tuple:
 
 def cmd_check(args: argparse.Namespace) -> int:
     from . import offline, paths, product, version
+    from .runtime.budget import Budget
     _say(f"FDD Agent {version.__version__}  code {version.code_fingerprint()}  (ported from the first product at {version.BASE_REVISION})")
     _say(f"python         {sys.version.split()[0]} on {sys.platform}")
     _say(f"product folder {paths.home()}")
@@ -156,6 +157,11 @@ def cmd_check(args: argparse.Namespace) -> int:
         for choice in product.model_choices(command_line=True):
             _say(f"  model  {choice['key']:<36} {'ready' if choice['ready'] else 'NOT CONFIGURED'}   {choice['label']}")
         _say(f"  a new report starts on: {product.default_model()}")
+        config = product.load_config()
+        own, room, most = config.get("agent") or {}, Budget.from_config(config), product.request_limits(config)
+        kept = [f"budget.{name}" for name in own.get("budget") or {}] + [name for name in ("context_tokens", "tokens_per_minute") if own.get(name)]
+        _say(f"  a report may use {room.max_calls} model calls, {room.max_tokens:,} tokens, {room.max_seconds / 60:.0f} minutes; one request up to {most['context_limit']:,} tokens, "
+             f"{most['per_minute']:,} in any minute  ({'config.yml sets ' + ', '.join(kept) if kept else 'config.yml sets none of these'})")
     except product.ProductError as exc:
         problems += 1
         _say(f"  PROBLEM: {exc}")

@@ -9,7 +9,9 @@ from __future__ import annotations
 import json
 from typing import Any, Dict, List, Optional
 
-DEFAULT_LIMIT = 60_000          # tokens of conversation the model is sent, by the estimate below
+# 2026-12-23: this was 60,000 by the estimate below, on a model that takes a million. The run of the day before had read 70 things in 31 turns and written
+# nothing yet, and its last request was 68,684 tokens by the provider's count. Cut there, a report loses what it has read before it has written from it.
+DEFAULT_LIMIT = 120_000         # tokens of one request, as the provider counts them
 KEEP_RECENT = 6                 # the latest tool results are never dropped from view
 
 
@@ -49,18 +51,20 @@ def digest(session: Any, budget: Any = None) -> str:
     if session.edit_scope is not None:
         lines.append("This run may change only: " + ", ".join(session.edit_scope))
     if budget is not None:
-        lines.append(f"Budget used: {budget.calls} of {budget.max_calls} model calls.")
+        lines.append(f"Budget used: {budget.calls} of {budget.max_calls} model calls, {budget.tokens:,} of {budget.max_tokens:,} tokens.")
     return "\n".join(lines)
 
 
-def compact(conversation: List[Dict[str, Any]], session: Any, limit: int = DEFAULT_LIMIT, budget: Any = None) -> int:
-    """Bring the conversation back inside `limit`, in place. Returns how many tool results were dropped from view (0: nothing was needed)."""
-    if size(conversation) <= limit:
+def compact(conversation: List[Dict[str, Any]], session: Any, limit: int = DEFAULT_LIMIT, budget: Any = None, unseen: int = 0) -> int:
+    """Bring the conversation back inside `limit`, in place. Returns how many tool results were dropped from view (0: nothing was needed). `unseen`: how many
+    tokens more than the estimate the provider counted in the last request. The tools' schemas are in it, and what the estimate misses: figures and cell
+    addresses are a quarter more than it says (2026-12-23, by the tokenizer of the model in use)."""
+    if size(conversation) + unseen <= limit:
         return 0
     live = [e for e in conversation if e.get("role") == "tool" and not e.get("compacted")]
     dropped = 0
     for entry in live[:-KEEP_RECENT] if len(live) > KEEP_RECENT else []:
-        if size(conversation) <= limit * 0.7:
+        if size(conversation) + unseen <= limit * 0.7:
             break
         was = tokens_of(entry.get("result"))
         entry["result"] = {"dropped_from_view": f"{entry.get('name')}({_short(entry.get('args') or {})}) answered earlier (about {was} tokens). "

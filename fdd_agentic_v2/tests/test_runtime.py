@@ -20,7 +20,8 @@ from fdd_agentic import offline, product
 from fdd_agentic.demo.databook import ENTITY
 from fdd_agentic.report import handles as H
 from fdd_agentic.runtime import context as C
-from fdd_agentic.runtime.budget import Budget
+from fdd_agentic.runtime.budget import Budget, pause
+from fdd_agentic.runtime import loop
 from fdd_agentic.runtime import provider as P
 from fdd_agentic.runtime.provider import parse_json_reply
 from fdd_agentic.runtime.registry import obj, validate
@@ -122,9 +123,9 @@ class WhatTheReportMaySpend(unittest.TestCase):
         self.assertIn("minutes are used", Budget(minutes=1, spent={"seconds": 61}).exhausted())
 
     def test_the_defaults_are_room_for_a_whole_report_and_config_sets_its_own(self):
-        self.assertEqual((Budget().max_calls, Budget().max_tokens, Budget().max_seconds), (200, 4_000_000, 3600.0))
+        self.assertEqual((Budget().max_calls, Budget().max_tokens, Budget().max_seconds), (200, 12_000_000, 3600.0))
         own = Budget.from_config({"agent": {"budget": {"model_calls": 40, "minutes": 15}}})
-        self.assertEqual((own.max_calls, own.max_tokens, own.max_seconds), (40, 4_000_000, 900.0))
+        self.assertEqual((own.max_calls, own.max_tokens, own.max_seconds), (40, 12_000_000, 900.0))
 
 
 class ALongSession(OfflineCase):
@@ -162,6 +163,27 @@ class ALongSession(OfflineCase):
         self.assertTrue(self.events(small, "context_compacted"))
         self.assertTrue(all(sec.dealt_with() for sec in small.report.sections.values()))
         self.assertEqual(product.export_report(small, str(self.tmp / "small.pptx"))["status"], "review_required")
+
+    def test_the_room_is_held_to_what_the_provider_counts(self):
+        """2026-12-23: the limit was 60,000, the provider counted 68,684 in one request, and nothing had been taken out: figures and cell addresses are more
+        tokens than the estimate says, and the tools' schemas were in no count of ours."""
+        config = self.tmp / "config.yml"
+        config.write_text("agent:\n  context_tokens: 16000\n", encoding="utf-8")
+        os.environ["FDD_AGENTIC_CONFIG"] = str(config)
+        s, counted = self.session(), []
+        provider = self.provider(DemoAnalyst())
+        send = provider.backend.send
+
+        def counts_more(messages, tools):
+            reply = send(messages, tools)
+            reply["prompt_tokens"] = int(reply["prompt_tokens"] * 1.3) + 3500
+            counted.append(reply["prompt_tokens"])
+            return reply
+        provider.backend.send = counts_more
+        self.assertEqual(product.run_report(s, provider=provider)["status"], "submitted")
+        self.assertTrue(self.events(s, "context_compacted"))
+        self.assertGreater(max(counted), 12_000)                               # the run did fill its room
+        self.assertLess(max(counted), 16_000 * 1.05)                           # what the last turn brought in is an estimate until it is counted
 
 
 class AnotherReading(OfflineCase):
@@ -396,6 +418,57 @@ class ARateLimit(OfflineCase):
         self.assertEqual(pace, {"most_requests_in_a_minute": 3, "most_tokens_in_a_minute": 114_300, "last_minute": {"requests": 1, "tokens": 1_100},
                                 "last_requests": [20_000, 30_000, 41_000, 43_000, 1_000]})
         self.assertIn("in one minute at most 3 requests, and at most 114,300 tokens; in the last minute 1 requests, 1,100 tokens", "\n".join(review.lines(review.facts(s))))
+
+    def test_a_run_asks_for_no_more_in_a_minute_than_its_share(self):
+        """2026-12-23: the log of the refused run had 31 requests and 1,162,637 tokens in its first minute; the next request was about 70,000 and the provider
+        allows 1,200,000. So a run counts what it asks for and waits before it goes over, and the refusal does not come."""
+        config = self.tmp / "config.yml"
+        config.write_text("agent:\n  tokens_per_minute: 60000\n", encoding="utf-8")
+        os.environ["FDD_AGENTIC_CONFIG"] = str(config)
+        now, answered, seen = [1000.0], [], []
+        clock = types.SimpleNamespace(monotonic=lambda: now[0], strftime=time.strftime, sleep=lambda seconds: now.__setitem__(0, now[0] + seconds))
+        s, provider, budget = self.session(), self.provider(DemoAnalyst()), Budget()
+        provider.backend.scripted = False                                      # a service with a limit, which the stand-in has not
+        send = provider.backend.send
+
+        def limited(messages, tools):
+            reply = send(messages, tools)
+            now[0] += 1.4
+            if sum(tokens for at, tokens in answered if now[0] - at < 60) + reply["total_tokens"] > 66_000:
+                raise Refused(429)
+            answered.append((now[0], reply["total_tokens"]))
+            return reply
+        provider.backend.send = limited
+        with mock.patch.object(loop, "time", clock):
+            self.assertEqual(product.run_report(s, provider=provider, budget=budget, on_event=seen.append)["status"], "submitted")
+        held = self.events(s, "provider_wait")
+        self.assertGreater(sum(tokens for _, tokens in answered), 120_000)     # more than two minutes' worth
+        self.assertEqual({e["kind"] for e in held}, {"paced"})                 # held back, and never refused
+        self.assertEqual([e for e in provider.events if e["event"] == "limited"], [])
+        self.assertEqual(sum(1 for e in seen if e["type"] == "wait"), len(held))
+        self.assertLess(budget.elapsed(), 0)                                   # by the real clock no time went by, and the pretend wait was given back
+        from fdd_agentic import review
+        self.assertIn(f"held back by this product {len(held)} time(s)", "\n".join(review.lines(review.facts(s))))
+
+    def test_the_check_says_which_numbers_are_in_force_and_whose_they_are(self):
+        """A config.yml made from an older example keeps the numbers of that day, and a run stops on them with nothing to say why (2026-12-23)."""
+        from fdd_agentic import cli
+        config = self.tmp / "config.yml"
+        config.write_text("agent:\n  budget:\n    tokens: 4000000\n  context_tokens: 60000\n", encoding="utf-8")
+        os.environ["FDD_AGENTIC_CONFIG"] = str(config)
+        with contextlib.redirect_stdout(io.StringIO()) as said:
+            cli.main(["check"])
+        self.assertIn("a report may use 200 model calls, 4,000,000 tokens, 60 minutes; one request up to 60,000 tokens, 800,000 in any minute  "
+                      "(config.yml sets budget.tokens, context_tokens)", said.getvalue())
+
+    def test_how_long_a_request_is_held_back(self):
+        asked = [(0.0, 300), (10.0, 300), (20.0, 300)]
+        self.assertEqual(pause([], 5.0, 5000, 1000), 0.0)                      # larger than a minute allows, and nothing before it: sent, for the service to say
+        self.assertEqual(pause(asked, 25.0, 100, 1000), 0.0)
+        self.assertEqual(pause(asked, 25.0, 400, 1000), 35.0)                  # when the first of them is a minute old
+        self.assertEqual(pause(asked, 25.0, 700, 1000), 45.0)
+        self.assertEqual(pause(asked, 25.0, 5000, 1000), 55.0)                 # when all of them are
+        self.assertEqual(pause(asked, 75.0, 700, 1000), 0.0)
 
     def test_how_long_is_the_providers_to_say_and_grows_when_it_does_not(self):
         self.assertEqual(self.waits(Refused(429, retry_after="17"))[0], [("limited", 17.0)])

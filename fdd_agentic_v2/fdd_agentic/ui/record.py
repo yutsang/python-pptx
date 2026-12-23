@@ -166,7 +166,8 @@ class Record:
         self.llm_seconds = self.code_seconds = 0.0
         self.section = ""                       # the section the last turn was about
         self.doing = ""                         # the tool code is in, '' while the LLM has the turn
-        self.again_at = 0.0                     # while the model's service refuses: when the request is sent again
+        self.again_at = 0.0                     # while a request waits: when it is sent
+        self.refusing = False                   # it waits because the model's service refused it, and not because this product holds it back
         self.model = ""                         # as the provider names the model that answered
         self.heard = 0.0                        # when the log last gained a step
         self._at = 0
@@ -216,6 +217,9 @@ class Record:
         elif kind == "provider_wait":
             seconds = float(e.get("seconds") or 0)
             self.again_at = time.mktime(time.strptime(str(e["t"]), "%Y-%m-%dT%H:%M:%S")) + seconds
+            self.refusing = e.get("kind") != "paced"
+            if not self.refusing:                                            # many in a long run, and nothing went wrong: the line of what goes on now says it
+                return
             self._add(CODE, "The model's service is limiting requests" if e.get("kind") == "limited" else "The model's service did not answer", e, state="note",
                       result=f"asked again after {seconds_text(seconds)}", why=" · ".join([str(e.get("why") or ""), *(f"{k}: {v}" for k, v in (e.get("said") or {}).items())]))
         elif kind == "context_compacted":
@@ -331,5 +335,5 @@ def who_now(record: Record) -> Tuple[str, str]:
     """(who has the turn, what it is doing) while a run goes on."""
     left = record.again_at - time.time()
     if left > 0:
-        return CODE, f"waiting for the model's service, asking again in {left:.0f} s"
+        return CODE, f"waiting for the model's service, asking again in {left:.0f} s" if record.refusing else f"next request in {left:.0f} s, to stay within the service's limit a minute"
     return (CODE, WORDS.get(record.doing, ("", record.doing))[1]) if record.doing else (LLM, "deciding what to do next")

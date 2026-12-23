@@ -242,6 +242,13 @@ def scope_of(session: ReportSession, sections: List[str]) -> List[str]:
     return keys
 
 
+def request_limits(config: Dict[str, Any]) -> Dict[str, int]:
+    """How large one request may be and how many tokens a run asks for in a minute: what config.yml says, and the product's own number where it says nothing."""
+    from .runtime import budget, context
+    own = config.get("agent") or {}
+    return {"context_limit": int(own.get("context_tokens") or context.DEFAULT_LIMIT), "per_minute": int(own.get("tokens_per_minute") or budget.PER_MINUTE)}
+
+
 def run_report(session: ReportSession, *, model: Optional[str] = None, sections: Optional[List[str]] = None, instructions: Optional[str] = None,
                budget: Optional[Budget] = None, on_event: Optional[Callable[[Dict[str, Any]], None]] = None, provider: Any = None) -> Dict[str, Any]:
     """Let the agent write the report, go on with it, or rewrite `sections` (and their summary). Returns how the run ended. The session is
@@ -257,11 +264,10 @@ def run_report(session: ReportSession, *, model: Optional[str] = None, sections:
     if provider is None:
         provider = make_provider(model or default_model(config), session.language, config)
     budget = budget or Budget.from_config(config)
-    limit = int(((config.get("agent") or {}).get("context_tokens")) or 0) or None
     with _said_plainly():
         session.follow_workbook()
     try:
-        outcome = run_agent(session, provider, build_registry(), budget, on_event=on_event, **({"context_limit": limit} if limit else {}))
+        outcome = run_agent(session, provider, build_registry(), budget, on_event=on_event, **request_limits(config))
         if outcome.get("status") == "submitted" and not sections:
             session.workbook_changed = ""                    # the agent has been through the whole report on the workbook as it reads now
     finally:

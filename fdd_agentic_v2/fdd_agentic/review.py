@@ -93,6 +93,7 @@ def facts(session: Any, price: Optional[Tuple[float, float]] = None) -> Dict[str
         "turns_with_no_call": sum(1 for e in turns if not e.get("calls")),
         "context_cut_back": sum(1 for e in events if e.get("event") == "context_compacted"),
         "pace": _pace(turns),
+        "held_back": [float(e.get("seconds") or 0) for e in events if e.get("event") == "provider_wait" and e.get("kind") == "paced"],
     }
     if price:
         provider["cost"] = round(provider["prompt_tokens"] / 1e6 * float(price[0]) + provider["completion_tokens"] / 1e6 * float(price[1]), 2)
@@ -287,6 +288,8 @@ def lines(seen: Dict[str, Any]) -> List[str]:
         pace = p["pace"]
         out.append(f"          in one minute at most {pace['most_requests_in_a_minute']} requests, and at most {pace['most_tokens_in_a_minute']:,} tokens; in the last minute "
                    f"{pace['last_minute']['requests']} requests, {pace['last_minute']['tokens']:,} tokens; the last requests answered: {', '.join(f'{n:,}' for n in pace['last_requests'])} tokens")
+    if p["held_back"]:
+        out.append(f"          held back by this product {len(p['held_back'])} time(s), {sum(p['held_back']):.0f} s in all, to ask for no more than its own limit a minute")
     if "cost" in p:
         out.append(f"          cost at {p['price_per_million'][0]:g} / {p['price_per_million'][1]:g} per million prompt / completion tokens: {p['cost']:,.2f} "
                    "(cached tokens at the full price)")

@@ -83,12 +83,17 @@ headers say of the limit.
 goes on with the JSON action protocol (`{"say": ..., "calls": [{"tool": ..., "args": {...}}]}`) and records that it did. A reply that
 cannot be read is answered with what was wrong. A reply cut at the output limit (`finish_reason: length`) is told so.
 
-**Context.** The whole conversation is on disk. What the model is sent is bounded (`agent.context_tokens`, 60,000 by default): past it the
+**Context.** The whole conversation is on disk. What the model is sent is bounded (`agent.context_tokens`, 120,000 by default, held against what
+the provider counted in the last request and an estimate of what came after it): past it the
 oldest tool results are replaced by a line saying what they were, and Python adds a digest of the session's state. Refs the model was shown
 stay citable, because that is recorded in the ledger and not in the conversation.
 
-**Budget.** `agent.budget`: 200 model calls, 4,000,000 tokens, 60 minutes. A guard against a run that does not end. It is not a plan of the
+**Budget.** `agent.budget`: 200 model calls, 12,000,000 tokens, 60 minutes. A guard against a run that does not end. It is not a plan of the
 work, and nothing is rationed per account.
+
+**Tokens a minute.** `agent.tokens_per_minute`, 800,000 by default: a request that would take the last 60 seconds over it is held back until it
+does not (`runtime/budget.py::pause`), and that time is not the report's. The page counts it down. A refusal of the service is still waited
+for, as above: other people's requests count against the same limit. `check` prints the numbers in force and which of them config.yml sets.
 
 ## Evidence, and how a sentence is held to it
 
@@ -249,7 +254,7 @@ Not brought along, because what they decided is now the agent's to decide throug
 - `routing.py`: several models with roles. One model writes a report here.
 - `ai/claims.py` (the verifier of free sentences): the code that guessed which figure, period, subject and cause a sentence meant. A
   sentence here names its figures.
-- `flag.py` and about forty `agent.*` keys. This product has three settings under `agent`: `budget`, `context_tokens`, `model_settings`.
+- `flag.py` and about forty `agent.*` keys. This product has four settings under `agent`: `budget`, `context_tokens`, `tokens_per_minute`, `model_settings`.
 
 `docs/PROVENANCE.json` lists every file: 59 copied (26 untouched, 33 changed, each with its reason), 2 derived, 46 written here.
 

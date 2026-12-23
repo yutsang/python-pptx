@@ -397,6 +397,24 @@ publishes 15,000 requests and 1,200,000 tokens a minute for that model, for an a
 `review` prints the most requests and tokens in a minute and the size of the last requests, also for a run made before this, so the next word on
 which limit it is comes from that log.
 
+The same day, from that log: 31 requests in about a minute, 1,162,637 tokens in the last minute, the last request 68,684. The next would have been about
+70,000, and 1,200,000 is what the provider allows. So it was the provider's limit of tokens, and this product that reached it; the guess of a
+lower limit in the gateway was wrong. Three things came out of it.
+
+1. The room was 60,000 by our estimate and 68,684 by the provider's count, and nothing had been taken out. Figures and cell addresses are about a
+   quarter more tokens than the estimate says. The room is now held against the provider's count.
+2. The room was small for the model (it takes a million) and for the work. Played again on four local databooks, in the shape of that run and counted
+   with the model's own tokenizer: with room for 60,000 three of them lost what they had read three times and made 19 to 26 requests more, for the
+   same tokens in all; with 90,000 or more nothing was lost, the largest request was 87,000. It is 120,000 now.
+3. The same runs took 2.1 to 3.9 million tokens with every section written once and nothing looked at again. A budget of 4,000,000 would have ended
+   the next real run even without a 429; before these changes one of the four did end on it. It is 12,000,000 now. Most of a request is what the
+   one before it held (94% was cached in that run), which is billed at a fraction and counts in full against the limit a minute.
+
+And a run now asks for at most 800,000 tokens in any minute (`agent.tokens_per_minute`): the limit is the whole account's, so a run that takes all
+of it stops other people's work too. Against a stand-in service that refuses above 1,200,000, the four runs met 0 refusals (3 to 11 before) and
+took 2.5 to 5.3 minutes. `config.example.yml` no longer sets these numbers: a copy of it kept the numbers of the day it was made. `check` prints
+the ones in force and which of them config.yml sets.
+
 `check` on that machine had one problem to report: three files that an earlier version had and this one has not. The new copy was laid over the
 old one. Nothing imported them, and they changed the code's fingerprint, so the run could not be told from one on changed code. `check` holds
 the folder against `docs/PROVENANCE.json` now, names such files, and says what the fingerprint is without them. The fingerprint of that
@@ -551,6 +569,6 @@ Tool schemas (about 3,500 tokens per request) are not in these estimates.
 
 1. The owner runs the same databook again on the company's machine, from the page, and sends back `review`'s text.
 2. The reviewer runs the script of the fourth review again: R01 and R02, and what was changed for them.
-3. From what the run measures: `agent.budget` and `agent.context_tokens` for a real databook, and the gateway's limit.
+3. From what the run measures: whether the room, the budget and the tokens a minute of 2026-12-23 are right for a real model.
 4. A deck of a whole report opened in real PowerPoint.
 5. Acceptance E and F, as `docs/ACCEPTANCE.md` has them.

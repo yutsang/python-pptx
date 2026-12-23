@@ -195,7 +195,7 @@ a million prompt tokens and a million completion tokens cost on that model; with
 
 Cost: one run, one model. Not measured on a real model. The scripted run over the same workbook made 54 requests and about 0.65 million
 prompt tokens by estimate, tool schemas not counted; the schemas add about 3,500 tokens to every request. Expect 0.5 to 1.5 million
-prompt tokens and a few minutes. The run cannot go past the budget in `config.yml` (`agent.budget`: 200 model calls, 4,000,000 tokens,
+prompt tokens and a few minutes. The run cannot go past the budget in `config.yml` (`agent.budget`: 200 model calls, 12,000,000 tokens,
 60 minutes by default); `--max-calls N` lowers the first. A run that stops on its budget keeps what is written and
 `python fdd_agent.py continue SESSION` goes on with it.
 
@@ -205,7 +205,7 @@ What to read in the `review` output:
 |---|---|
 | `run` | `submitted`. `tool calls spoken as: native`, or `json` with a `provider:` line saying the gateway refused native calls |
 | `provider  answered as:` | the model that was asked for |
-| `rate limit:` | not there, or a wait after which the run went on. `the service said:` and `in one minute at most` tell what to set `agent.context_tokens` by |
+| `rate limit:` | not there, or a wait after which the run went on. `the service said:` and `in one minute at most` tell what to set `agent.tokens_per_minute` by. `held back by this product` is normal |
 | `refused` | refusals are normal; a run made of the same refusal again and again is not |
 | `E1` | `tenant named yes; its balance cited yes from AR!O14` (variant 0: the cell beside the schedule), and the cause either not stated or `databook` from the remark next to it (`AR!P14`) |
 | `E2` | `open item(s)` at least 1 and `the budget line of the same amount cited: no`. A cause given as `inference` prints in blue as an inference and is acceptable. A cause given as `databook` names its source after `from`: read whether that source says it |
@@ -273,7 +273,7 @@ figure came from).
 | efficiency | `provider` and `budget` lines: requests, tokens, cached tokens, seconds, cost |
 
 Set `agent.budget` from what E measured before this run. A real databook has more accounts than the synthetic one and every request
-carries the conversation so far, so the default of 4,000,000 tokens may not be room enough; a budget is a guard against a runaway and
+carries the conversation so far, so the default of 12,000,000 tokens may not be room enough; a budget is a guard against a runaway and
 should sit at two to three times the expected use.
 
 The first product's 68 calls and 441.9k tokens on a whole databook are background. A like-for-like comparison needs the same workbook,

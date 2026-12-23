@@ -13,9 +13,9 @@ every other run a scripted stand-in had the model's place. Unknown until a run i
 
 - whether the chosen model, through the company's gateway, takes native tool calls. If the gateway refuses the `tools` parameter the
   adapter changes to the JSON protocol once and says so in the run record; that path is tested against a fake gateway only;
-- what the gateway limits. It refused a run with 429 on 2026-12-22 and did not say whether the limit is of requests or of tokens in a
-  minute. The run waits now (`docs/ARCHITECTURE.md`), which mends either, unless one request is larger than the tokens a minute allows: then it
-  waits ten minutes and stops, and `agent.context_tokens` has to be lower. `review` prints both numbers;
+- whether a run on the gateway stays clear of its limit now. The 429 of 2026-12-22 came when the last minute held 1,162,637 tokens and the next
+  request was about 70,000; the provider allows 1,200,000 a minute for that model. A run holds itself to 800,000 and waits out a refusal, but
+  other people's requests count against the same limit, and the gateway may have one of its own;
 - whether the gateway accepts `temperature: 0.1` and `max_tokens: 8000` (`agent.model_settings`), and whether a model that returns
   `reasoning_content` needs it sent back, which the adapter does;
 - how well a model decides: what it looks into, when it stops, how it writes. The scripted analysts show what the runtime does with
@@ -31,12 +31,15 @@ Measured as estimates only, with the stand-in:
 | the synthetic databook, with lookups, a mapping, a second pass on two accounts and three trial decks | 54 | about 0.65 million |
 | four real databooks of 9 to 24 accounts, plain writing with no lookup | 24 to 54 | 0.16 to 1.02 million each |
 
-These leave out the tool schemas, about 3,500 tokens on every request, and a stand-in's replies are shorter than a model's.
+These leave out the tool schemas, about 3,500 tokens on every request, and a stand-in's replies are shorter than a model's. The estimate is
+also low by about a quarter where there are many figures. Counted with the tokenizer of the model in use (2026-12-23), a run that first reads
+every account and forty ranges and then writes each section once took 50 to 62 requests and 2.1 to 3.9 million tokens on four real databooks,
+its largest request 57,000 to 87,000.
 
 Every request carries the conversation so far, so tokens grow faster than calls. The conversation is cut back when it passes
-`agent.context_tokens` (60,000 by default): older tool results leave the model's view and what they showed stays citable. A model that
+`agent.context_tokens` (120,000 by default): older tool results leave the model's view and what they showed stays citable. A model that
 investigates will make more requests than the plain runs above, each nearer that limit. On a real databook the default budget of
-4,000,000 tokens may run out before the report is handed over. A run that stops on its budget keeps what is written and can be
+12,000,000 tokens is about three times the run above; a model that goes back often may still use it up. A run that stops on its budget keeps what is written and can be
 continued, and `agent.budget` in `config.yml` sets the room.
 
 What lowers the cost, none of it tried on a real model: a provider that caches a repeated prompt prefix (the conversation only grows

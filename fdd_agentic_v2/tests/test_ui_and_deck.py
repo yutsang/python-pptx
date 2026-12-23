@@ -599,6 +599,15 @@ class TheRecordOfARun(OfflineCase):
         self.assertIn("no visible sheet &#x27;Lease list&#x27;", drawn)                          # on the row itself, without opening it
         self.assertEqual(record.steps[-1].what, "The run stopped: the LLM stopped calling tools before the report was finished.")
 
+    def test_a_request_held_back_is_counted_down_and_is_no_step(self):
+        from fdd_agentic.ui.record import Record, who_now
+        now = time.strftime("%Y-%m-%dT%H:%M:%S")
+        with open(self.tmp / "events.jsonl", "w", encoding="utf-8") as log:
+            log.write(json.dumps({"t": now, "event": "provider_wait", "kind": "paced", "seconds": 40.0, "why": "to stay within 800,000 tokens a minute"}) + "\n")
+        record = Record(self.tmp).follow()
+        self.assertEqual(record.steps, [])                                     # many in a long run, and nothing went wrong
+        self.assertRegex(" ".join(who_now(record)), r"CODE next request in (39|40) s, to stay within the service's limit a minute")
+
     def test_the_record_is_read_on_as_the_log_grows(self):
         from fdd_agentic.ui.record import PIECE, Record
         s = self.session()
