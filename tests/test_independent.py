@@ -225,6 +225,65 @@ class ThePacker(unittest.TestCase):
         self.assertIn("credential", refused["fdd_utils/settings.yml"])
 
 
+class TheTwoScriptsBesideTheProduct(unittest.TestCase):
+    """make_deploy_package.py and clean_up.py, each copied into a made-up folder and run there as a person runs it."""
+
+    def setUp(self) -> None:
+        self.base = Path(tempfile.mkdtemp(prefix="fdd-agent-folder-")).resolve()
+        self.addCleanup(shutil.rmtree, self.base, True)
+        self.home = self.base / "tool"
+
+    def put(self, *names: str) -> None:
+        for name in names:
+            path = self.home / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name, encoding="utf-8")
+
+    def run_it(self, script: str, answer: str = "") -> Tuple[int, str]:
+        shutil.copy(str(ROOT / script), str(self.home / script))
+        done = subprocess.run([sys.executable, script], cwd=str(self.home), input=answer, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                              env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+        return done.returncode, done.stdout + done.stderr
+
+    def files(self, folder: Path) -> List[str]:
+        return sorted(p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file())
+
+    def test_a_servers_zip_has_the_settings_and_the_template_and_no_report(self):
+        self.put("fdd_app.py", "fdd_utils/cli.py", "fdd_utils/docs/LIMITS.md", "fdd_utils/config.yml", "fdd_utils/data/sessions/a/session.json", "fdd_utils/data/logs/x.txt",
+                 "fdd_utils/logs/run/data.yml", "fdd_utils/output/deck.pptx", "fdd_utils/book.xlsx", "fdd_utils/__pycache__/cli.pyc", "fdd_utils/pptx/data.py", "book.xlsx")
+        code, said = self.run_it("make_deploy_package.py")
+        self.assertEqual((code, (self.home / "fdd_deploy.zip").exists()), (1, False), said)     # no template: the server's decks would be drawn on a stand-in
+        self.assertIn("template.pptx not found", said)
+        self.put("fdd_utils/template.pptx")
+        code, said = self.run_it("make_deploy_package.py")
+        self.assertEqual(code, 0, said)
+        with zipfile.ZipFile(self.home / "fdd_deploy.zip") as archive:
+            self.assertEqual(sorted(archive.namelist()), ["fdd_app.py", "fdd_utils/cli.py", "fdd_utils/config.yml", "fdd_utils/docs/LIMITS.md", "fdd_utils/pptx/data.py", "fdd_utils/template.pptx"])
+
+    def test_a_folder_is_cleaned_of_old_code_and_loses_nothing_else(self):
+        product = ["fdd_app.py", "fdd_utils/cli.py", "fdd_utils/config.yml", "fdd_utils/data/sessions/a/session.json", "fdd_utils/template.pptx"]
+        code_of_old = ["fdd_agent.py", "requirements.txt", ".gitignore", ".github/workflows/gate.yml", "ad-hoc/workbench/probe.py", "tests/test_x.py", "fdd_agentic_v2/fdd_agentic/cli.py"]
+        own = ["books/a book.xlsx", "books/notes.txt", "review.md", "deck.pptx", "my_script.py", "ad-hoc/workbench/guide.md", "fdd_agentic_v2/config.yml",
+               "fdd_agentic_v2/data/sessions/b/session.json", "zz_fdd_utils/logs/usage.jsonl"]
+        self.put(*product, *code_of_old, *own, ".venv/bin/python")
+        before = self.files(self.home)
+        code, said = self.run_it("clean_up.py", "n\n")
+        self.assertEqual((code, self.files(self.home)), (1, sorted(before + ["clean_up.py"])), said)
+        (self.home / ".git").mkdir()
+        self.assertIn("git checkout", self.run_it("clean_up.py", "y\n")[1])
+        (self.home / ".git").rmdir()
+        old = self.base / "tool_old"
+        old.mkdir()
+        (old / "review.md").write_text("an earlier one", encoding="utf-8")
+        code, said = self.run_it("clean_up.py", "y\n")
+        self.assertEqual(code, 0, said)
+        self.assertEqual(self.files(self.home), sorted(product + [".venv/bin/python", "clean_up.py"]))
+        self.assertEqual(sorted(p.name for p in self.home.iterdir()), [".venv", "clean_up.py", "fdd_app.py", "fdd_utils"])      # no empty folder stays
+        self.assertEqual(self.files(old), sorted([n for n in own if n != "review.md"] + ["review.md", "review (2).md"]))
+        self.assertEqual((old / "review.md").read_text(encoding="utf-8"), "an earlier one")
+        self.assertIn("Nothing to do", self.run_it("clean_up.py")[1])
+
+
 class InACleanFolder(unittest.TestCase):
     """The package unpacked where there is nothing else, run from its own entries by child processes that are given no import path."""
 

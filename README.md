@@ -108,36 +108,26 @@ python -m fdd_utils check
 
 ## On a server
 
-What goes there is `fdd_app.py` and `fdd_utils/` with its `config.yml` and `template.pptx`, and nothing else: no `data/` of another machine, no
-workbook, no deck. From a machine where it runs, on Windows (cmd), into a clean folder:
+On a machine where it runs:
 
 ```
-robocopy fdd_utils ..\fdd-server\fdd_utils /E /XD data __pycache__
-copy fdd_app.py ..\fdd-server\
+python make_deploy_package.py
 ```
 
-On the server, in that folder:
+`fdd_deploy.zip` then holds what the server needs: `fdd_app.py` and `fdd_utils/` with this machine's `config.yml` and `template.pptx`, so it carries the API key.
+The reports and workbooks of this machine are not in it. Unpack it on the server, install `fdd_utils/requirements.txt` the first time, and start the page there:
 
 ```
-python -m pip install -r fdd_utils/requirements.txt
-python -m fdd_utils check
-python -m streamlit run fdd_app.py --server.headless true --server.port 8501 --server.maxUploadSize 500
+python -m streamlit run fdd_app.py --server.headless true
 ```
 
-`check` has to be run by the account that will run the page: it tries whether `data/` can be written. `--server.headless true` keeps Streamlit from
-opening a browser and from asking for an e-mail address the first time, which would hold up a start with nobody at the keyboard.
+`--server.headless true` keeps Streamlit from opening a browser and from asking for an e-mail address the first time, which would hold up a start with nobody
+at the keyboard. An update is the same: unpack the new zip over the old one (the server's `fdd_utils/data/` stays) and start the page again.
 
-**Usage and logs.** Whoever can rarely reach the server gets both from the page. Give `config.yml` a secret of your own, the same on the server and on your
-own machine:
-
-```
-admin:
-  unlock_secret: "words of your own"
-```
-
-`python -m fdd_utils admin-code`, on your own machine, then prints a code that is good for the day. Save it as a `.txt` and upload it on the page in place
-of a databook: there are two downloads, the usage (tokens by report and by day) and the logs with the sessions of the last thirty days. They hold client
-figures. Without a secret no code opens anything.
+**Usage and logs.** Whoever can rarely reach the server gets both from the page. `python -m fdd_utils admin-code`, on your own machine, prints a code that is
+good for the day. Save it as a `.txt` and upload it on the page in place of a databook: there are two downloads, the usage (tokens by report and by day)
+and the logs with the sessions of the last thirty days. They hold client figures. The code is made from the API keys in `config.yml`, so it works while both
+machines have the same ones; `admin.unlock_secret` sets a word of your own in their place.
 
 What to know before others use it (`fdd_utils/docs/LIMITS.md`, "A server"): there is no login, `data/` is never emptied by itself, and all the reports that run
 at once share one number of tokens a minute.
@@ -194,7 +184,9 @@ fdd_utils/                      the product
   data/                         made on first use: sessions, output, uploads, logs     (not in git, not in the package)
 
 tests/  run_gate.py             the offline gate
-make_package.py                 the deployable zip
+make_deploy_package.py          the zip for your server, with your settings and template in it
+make_package.py                 the zip with nothing private in it
+clean_up.py                     leaves the product in a folder and nothing else
 ad-hoc/                         probes for a workbook, a deck or a font, and the two checks before a commit
 ```
 

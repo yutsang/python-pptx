@@ -429,6 +429,10 @@ class Page(PageCase):
 
         today = usage_ledger.admin_code("")
         self.assertEqual(shown(today)[0], [])                                                  # no secret in config.yml: no code opens anything
+        self.assertEqual(usage_ledger.admin_secret({"local": {"api_key": "not-needed"}, "dashscope": {"api_key": ""}, "agent": None}), "")
+        key = {"dashscope": {"api_key": "a-made-up-key-of-the-test"}, "local": {"api_key": "not-needed"}}
+        self.assertEqual(usage_ledger.admin_secret(key), "a-made-up-key-of-the-test")          # nothing to set up: a server is given the same config.yml
+        self.assertEqual(usage_ledger.admin_secret(dict(key, admin={"unlock_secret": "a-word-of-ours"})), "a-word-of-ours")
         for code in (today, usage_ledger.admin_code("fdd-usage-ledger")):
             self.assertIsNone(product.owners_files(code))
         config = self.tmp / "config.yml"

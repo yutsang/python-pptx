@@ -438,8 +438,8 @@ PAGE_ERRORS = "page_errors.jsonl"
 
 
 def owners_files(text: str) -> Optional[Dict[str, bytes]]:
-    """The usage of this server and its logs, for whoever gives today's code (usage_ledger.admin_code); None for anything else, and always where config.yml sets
-    no admin.unlock_secret. The page shows nobody another person's report; this is for the one who runs the server and can rarely reach it."""
+    """The usage of this server and its logs, for whoever gives today's code (usage_ledger.admin_code); None for anything else, and always where config.yml
+    has no secret (usage_ledger.admin_secret). The page shows nobody another person's report; this is for the one who runs the server and can rarely reach it."""
     from . import usage_ledger
     try:
         if not usage_ledger.admin_code_matches(text, usage_ledger.admin_secret(load_config())):

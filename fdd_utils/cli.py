@@ -176,7 +176,7 @@ def cmd_check(args: argparse.Namespace) -> int:
         problems += 1
         _say(f"  PROBLEM: {paths.data_dir()} cannot be written ({type(exc).__name__}: {exc}): whoever runs the page needs the right to write there")
     secret = usage_ledger.admin_secret()
-    _say("usage and logs " + ("to be had from the page with the code of the day (python -m fdd_utils admin-code)" if secret else "not to be had from the page: config.yml sets no admin.unlock_secret"))
+    _say("usage and logs " + ("to be had from the page with the code of the day (python -m fdd_utils admin-code)" if secret else "not to be had from the page: config.yml has no API key and no admin.unlock_secret"))
     _say(f"offline switch {'ON (FDD_AGENTIC_OFFLINE=1: no provider can be called)' if offline.offline() else 'off'}")
     _say("check passed" if not problems else f"check found {problems} problem(s)")
     return 0 if not problems else 1
@@ -186,7 +186,7 @@ def cmd_admin_code(args: argparse.Namespace) -> int:
     from . import product, usage_ledger
     secret = usage_ledger.admin_secret(product.load_config())
     if not secret:
-        _say("config.yml sets no admin.unlock_secret, so there is no code: set one, the same here and on the server")
+        _say("config.yml has no API key and no admin.unlock_secret, so there is no code")
         return 1
     _say(usage_ledger.admin_code(secret))
     return 0

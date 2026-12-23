@@ -95,9 +95,9 @@ processing:
 
 # --- a server that several people use ------------------------------------------------------------------------------------------------
 
-# With a secret of your own here, `python -m fdd_utils admin-code` prints a code that is good for the day. Saved as a .txt and uploaded on the page in
-# place of a databook, it gives the usage (tokens by report and by day) and the logs of that server, which hold client figures. The same secret on
-# your own machine gives the same code. Left empty, the page gives them to nobody.
+# `python -m fdd_utils admin-code` prints a code that is good for the day. Saved as a .txt and uploaded on the page in place of a databook, it gives the usage
+# (tokens by report and by day) and the logs of that server, which hold client figures. Left empty, the code is made from the API keys above, so any
+# machine with this same file has it. Set a word here, the same on both, when the keys of the two machines differ.
 admin:
   unlock_secret: ""
 

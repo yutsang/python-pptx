@@ -249,8 +249,8 @@ folder to copy along.
 
 The page shows one report. Its address carries a random key, kept in the session's folder (`page_key`), and a refresh finds the report by
 it. No list of saved reports is drawn: on a machine that several people reach, one person's report is not another's to come upon. The one who runs a server gets
-its usage and logs by uploading the code of the day (`usage_ledger.admin_code`), which exists only where `config.yml` sets `admin.unlock_secret`: the
-source is public, so there is no secret in it to fall back on.
+its usage and logs by uploading the code of the day (`usage_ledger.admin_code`), which is made from the date and a secret of `config.yml`
+(`admin.unlock_secret`, or the API keys): the source is public, so there is no secret in it to fall back on.
 
 ## What was left with the first product
 

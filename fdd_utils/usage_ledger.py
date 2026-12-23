@@ -137,14 +137,16 @@ def read_jsonl(path: Path) -> list:
 #
 # A .txt dropped into the databook uploader whose content is today's code opens
 # the two downloads for that browser session (ui/page.py). The code is the date
-# with admin.unlock_secret of config.yml, so it changes daily and the owner works
+# with a secret both machines have in config.yml, so it changes daily and the owner works
 # it out on any machine that has the same config.yml (python -m fdd_utils
 # admin-code) without reaching the server, which they can only get into now and
 # then. Yesterday's and tomorrow's codes are accepted too: the server's clock may
 # sit in another time zone.
 # Until 2026-12-23 a secret built into this file stood in for one that was not
 # set. This source is public, so that code was anyone's to work out, and what it
-# opens holds client figures: with no secret in config.yml there is no code.
+# opens holds client figures. The secret is admin.unlock_secret, or, where that is
+# not set, the API keys config.yml has anyway: a server is given the same file, so
+# there is nothing to set up. With neither there is no code.
 
 
 def admin_secret(config: Optional[Dict[str, Any]] = None) -> str:
@@ -154,7 +156,9 @@ def admin_secret(config: Optional[Dict[str, Any]] = None) -> str:
             config = load_yaml_file(package_file_path("config.yml"))
         except Exception:
             config = {}
-    return str(((config or {}).get("admin") or {}).get("unlock_secret") or os.environ.get("FDD_ADMIN_SECRET") or "").strip()
+    own = str(((config or {}).get("admin") or {}).get("unlock_secret") or os.environ.get("FDD_ADMIN_SECRET") or "").strip()
+    keys = [str(block.get("api_key") or "").strip() for _name, block in sorted((config or {}).items()) if isinstance(block, dict)]
+    return own or "|".join(key for key in keys if len(key) >= 20)           # "not-needed" and its like are no secret
 
 
 def admin_code(secret: str, day: Optional[datetime] = None) -> str:

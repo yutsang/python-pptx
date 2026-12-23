@@ -558,6 +558,11 @@ The usage lines had no report on them since 2.0; they have now.
 
 The gate: 381 tests, 371 before.
 
+The same day the owner found that too many steps. `make_deploy_package.py`, which the first product had, is back and makes the server's zip in one command; `clean_up.py` takes
+the old code out of a folder that was updated by laying copies over it, and moves what git does not have to a folder beside it. The code of the day needs nothing set up: without
+`admin.unlock_secret` it is made from the API keys, which the server's `config.yml` has too. The zip was unpacked over the first product's folder, and a report was made there from the
+page. 383 tests.
+
 ### The page: one column
 
 The owner: nobody uses the left column. It is gone. The model is chosen in the form, and over the report once there is one; a section is chosen in
