@@ -127,6 +127,8 @@ Tell Python that a tab it did not match is the schedule of a Financials line. Py
 The report as it stands: every section and its state, or one section in full (what each paragraph prints, how it was written, its marks, the person's remarks, open items).
 
 - `section` (string): one section: an account, summary:BS, summary:IS, QoE or NAV
+- `paragraph` (string): one paragraph of it, by its id
+- `offset` (integer): skip this many characters of the paragraph (paging)
 
 ### `write_section`
 

@@ -52,6 +52,17 @@ def _answers(session: Any, events: List[Dict[str, Any]], tool: str) -> List[Dict
     return out
 
 
+def _held_back(events: List[Dict[str, Any]]) -> List[float]:
+    """The seconds of each wait for room in the minute: what was said when it began, or what it came to when the room was free before that."""
+    out: List[float] = []
+    for e in events:
+        if e.get("event") == "provider_wait" and e.get("kind") == "paced":
+            out.append(float(e.get("seconds") or 0))
+        elif e.get("event") == "wait_over" and out:
+            out[-1] = float(e.get("seconds") or 0)
+    return out
+
+
 def _pace(turns: List[Dict[str, Any]]) -> Dict[str, Any]:
     """How much was asked of the provider in a minute: what a rate limit counts. The log has the second each reply came and how long it took. A refused
     request is not in here (it has no reply); the last minute is the one before the last request that was answered."""
@@ -94,7 +105,7 @@ def facts(session: Any, price: Optional[Tuple[float, float]] = None) -> Dict[str
         "context_cut_back": sum(1 for e in events if e.get("event") == "context_compacted"),
         "attempts_dropped": sum(1 for e in events if e.get("event") == "attempts_dropped"),
         "pace": _pace(turns),
-        "held_back": [float(e.get("seconds") or 0) for e in events if e.get("event") == "provider_wait" and e.get("kind") == "paced"],
+        "held_back": _held_back(events),
     }
     if price:
         provider["cost"] = round(provider["prompt_tokens"] / 1e6 * float(price[0]) + provider["completion_tokens"] / 1e6 * float(price[1]), 2)

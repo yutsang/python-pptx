@@ -343,8 +343,15 @@ LIMIT_PATIENCE = 600
 #: one provider (Alibaba Cloud's error codes, read 2026-12-23: "TPS/TPM triggered throttling") and the end of the credit with another (OpenAI), in the same
 #: words, so it is given the time a minute's limit needs. One that has answered in this run has credit, and is waited for like any other limit.
 QUOTA_PATIENCE = 180
-#: what waiting does not mend although it comes as a 429: the codes of the two providers for a bill, a budget or a purchase
-_UNPAID = re.compile(r"(prepaid|postpaid)_?bill_?overdue|commodity_?not_?purchased|budget_?limit_?exceeded|billing_hard_limit_reached|billing_not_active|free allocated quota exceeded", re.I)
+#: what waiting does not mend although it comes as a 429: the providers' codes for a bill, a budget, a credit or a purchase, and, for those that have no code for
+#: it, words that say the account or its plan is closed: "Account balance is insufficient or the account has been disabled" (Kimi), "您的账户已欠费，请充值后重试"
+#: (Zhipu), from their lists of errors as read 2026-12-23. "Check your plan and billing details" is no such words, since a limit of the minute says it too, and
+#: neither is an account that is held up for a moment. The review of 02033ff: "insufficient_quota: account billing disabled" was waited for nine minutes
+_UNPAID = re.compile(r"(prepaid|postpaid)_?bill_?overdue|commodity_?not_?purchased|budget_?limit_?exceeded|billing_hard_limit_reached|billing_not_active|free allocated quota exceeded"
+                     r"|credit_balance_exhausted|(organization|project|api_key)_spend_limit_exceeded|organization_usage_limit_exceeded"
+                     r"|\b(billing|account|subscription|plan|credits?|balance)\b[^.;\n\"'{}]{0,40}(?<!temporarily )\b(disabled|deactivated|suspended|inactive|not active|expired|overdue|depleted)\b"
+                     r"|\binsufficient (account )?(balance|credits?|funds)\b|\b(balance|credits?|funds) (is|are) insufficient\b"
+                     r"|欠费|余额不足|(账户|账号|套餐)已?被?(到期|失效|停用|冻结|锁定)", re.I)
 _QUOTA = re.compile(r"insufficient_quota|allocation_?quota", re.I)
 
 
@@ -415,12 +422,15 @@ class Provider:
             return self.backend.send(wire_native(conversation), list(schemas))
         return self.backend.send(wire_json(conversation, schemas), None)
 
-    def complete(self, conversation: Sequence[Dict[str, Any]], schemas: Sequence[Dict[str, Any]], hold: Callable[[float, Dict[str, Any]], bool] = _sleep) -> Turn:
+    def complete(self, conversation: Sequence[Dict[str, Any]], schemas: Sequence[Dict[str, Any]], hold: Callable[[float, Dict[str, Any]], bool] = _sleep,
+                 ready: Callable[[], None] = lambda: None) -> Turn:
         """The model's next turn. Raises ProviderError when the provider does not answer, offline.ProviderBlocked when offline. `hold(seconds, event)` waits
-        before the request is sent again, and answers False when a person stopped the run meanwhile (Stopped)."""
+        before the request is sent again, and answers False when a person stopped the run meanwhile (Stopped). `ready()` is called right before each time the
+        conversation leaves, the first and every one after it, and raises when it may not leave as it is."""
         attempt = refused = 0
         waited = 0.0
         while True:
+            ready()
             try:
                 reply = self._send(conversation, schemas)
                 break

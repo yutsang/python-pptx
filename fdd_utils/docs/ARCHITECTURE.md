@@ -72,15 +72,16 @@ session is saved. The run ends with one of these statuses.
 Every status leaves a session that can be opened, exported or continued. A run that did not end `submitted` gives a deck marked
 `RUN_INCOMPLETE`.
 
-**A service that does not take the request.** `runtime/provider.py` alone sends a request again; the SDK's own retries are off, so each refusal
-is in the log. A rate limit (429, or a gateway's 5xx that hands one on) is waited for as long as the service asks, else 5, 10, 20, 40 and then
-60 seconds, at most ten minutes for one request, and that time is not taken from the run's minutes. A 429 whose code is an unpaid bill, a used
-budget or a missing purchase ends the run at once. `insufficient_quota` is the limit of a minute with one provider and the end of the credit with
-another: a service that has not answered in this run yet is given about two minutes for it, one that has is waited for like any limit. A workbook
-saved during a wait is read again before anything is sent. A timeout, a dropped connection or a 5xx
-is tried four times more (`agent.model_settings.retries`), 2, 4, 8 and 16 seconds apart. Anything else ends the run at once. Stop is
-looked for while it waits. `review` prints how often it was refused, how long was waited, how large the requests were and what the answer's
-headers say of the limit.
+**A service that does not take the request.** `runtime/provider.py` alone sends a request again; the SDK's own retries are off, so each
+refusal is in the log. A rate limit (429, or a gateway's 5xx that hands one on) is waited for as long as the service asks, else 5, 10, 20,
+40 and then 60 seconds, at most ten minutes for one request, and that time is not taken from the run's minutes. A 429 whose code is an
+unpaid bill, a used budget or a missing purchase, or whose words say that the account or its plan is closed, ends the run at once.
+`insufficient_quota` is the limit of a minute with one provider and the end of the credit with another: a service that has not answered in
+this run yet is given about two minutes for it, one that has is waited for like any limit. Right before each time a request leaves, the
+first and any after it, Stop is looked for and so is the file (`loop.py::ready`): a workbook saved meanwhile is read again, and the
+conversation with it, before anything is sent. A timeout, a dropped connection or a 5xx is tried four times more
+(`agent.model_settings.retries`), 2, 4, 8 and 16 seconds apart. Anything else ends the run at once. Stop is looked for while it waits.
+`review` prints how often it was refused, how long was waited, how large the requests were and what the answer's headers say of the limit.
 
 **Protocol.** `auto` asks for native tool calling. If the gateway refuses the `tools` parameter on the report's first request, the provider
 goes on with the JSON action protocol (`{"say": ..., "calls": [{"tool": ..., "args": {...}}]}`) and records that it did. A reply that
@@ -90,21 +91,23 @@ still in view: a model that repeats itself does it again when it reads itself. T
 the same answer again, of any tool: a section written as it stood, a hand-over turned back with the same list) leave the conversation for the same reason, every third such turn, and a run that ended `no_progress` is continued without
 them (`runtime/loop.py::_drop_attempts`); the log keeps them all.
 
-**Context.** The whole conversation is on disk. What the model is sent is bounded (`agent.context_tokens`, 120,000 by default, held against what
-the provider counted in the last request and an estimate of what came after it): past it the
-oldest tool results are replaced by a line saying what they were, and Python adds a digest of the session's state. If that is not enough the
-model's long texts are cut to their beginning, then the latest results go as well (an answer it has not read yet says that it did not fit), and at
-last the conversation begins again from the report and the digest. No request is sent that is larger by that count. Refs the model was shown
-stay citable, because that is recorded in the ledger and not in the conversation.
+**Context.** The whole conversation is on disk. What the model is sent is bounded (`agent.context_tokens`, 120,000 by default, held against
+an estimate of the conversation and the tools, put right by what the provider counted in the last request): past it the oldest tool results
+are replaced by a line saying what they were, and Python adds a digest of the session's state. If that is not enough the model's long texts
+are cut to their beginning, then the latest results go as well (an answer it has not read yet says that it did not fit), and at last the
+conversation begins again from the report and the digest. No request is sent that is larger by that count; what the provider counts can
+differ from it by what an estimate misses in the newest part. Refs the model was shown stay citable, because that is recorded in the ledger
+and not in the conversation.
 
 **Budget.** `agent.budget`: 200 model calls, 12,000,000 tokens, 60 minutes. A guard against a run that does not end. It is not a plan of the
 work, and nothing is rationed per account.
 
-**Tokens a minute.** `agent.tokens_per_minute`, 800,000 by default: a request that would take the last 60 seconds over it is held back until it
-does not (`runtime/budget.py::pause`), and that time is not the report's. All runs of one process count together per model, so a run continued at
-once counts what the one before it asked; two processes do not know of each other. A request takes its room before it is sent, so two reports that
-ask at the same moment do not both find the minute empty. The page counts it down. A refusal of the service is still waited
-for, as above: other people's requests count against the same limit. `check` prints the numbers in force and which of them config.yml sets.
+**Tokens a minute.** `agent.tokens_per_minute`, 800,000 by default: a request that would take the last 60 seconds over it is held back until
+it does not (`runtime/budget.py::pause`), and that time is not the report's. All runs of one process count together per model, so a run
+continued at once counts what the one before it asked; two processes do not know of each other. A request takes its room before it is sent,
+so two reports that ask at the same moment do not both find the minute empty, and one that waits goes as soon as a request that is not
+answered gives its room back. The page counts it down. A refusal of the service is still waited for, as above: other people's requests count
+against the same limit. `check` prints the numbers in force and which of them config.yml sets.
 
 ## Evidence, and how a sentence is held to it
 

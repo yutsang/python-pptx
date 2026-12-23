@@ -6,13 +6,14 @@ written, and the answer says why, so the next call can put it right. A section c
 commentary with a reason. Nothing here touches what a person wrote about a section."""
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from typing import Any, Dict, List, Optional
 
 from ..errors import ToolError
 from ..report import checks as K
 from ..report.state import ACCOUNT, BAND, BODY, BRIDGE, ITEM, SUMMARY, SUMMARY_KEYS, Paragraph, Section
-from ..runtime.registry import READ, WRITE, Tool, obj
+from ..runtime.registry import MAX_RESULT_CHARS, READ, WRITE, Tool, obj
 
 PARAGRAPH = {
     "type": "object", "additionalProperties": False, "required": ["text"],
@@ -155,14 +156,19 @@ def write_section(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+def _paragraph(section: Section, name: Any) -> Paragraph:
+    found = next((p for p in section.paragraphs if p.id == str(name)), None)
+    if found is None:
+        raise ToolError("UNKNOWN_PARAGRAPH", f"{section.key} has no paragraph {name}", {"paragraphs": [p.id for p in section.paragraphs]})
+    return found
+
+
 def edit_paragraph(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     section = section_of(session, args["section"])
     refused = session.may_write(section.key)
     if refused:
         raise ToolError("OUT_OF_SCOPE", refused)
-    paragraph = next((p for p in section.paragraphs if p.id == str(args["paragraph"])), None)
-    if paragraph is None:
-        raise ToolError("UNKNOWN_PARAGRAPH", f"{section.key} has no paragraph {args['paragraph']}", {"paragraphs": [p.id for p in section.paragraphs]})
+    paragraph = _paragraph(section, args["paragraph"])
     if paragraph.by == "person":
         raise ToolError("TYPED_BY_PERSON", f"{section.key} {paragraph.id} was typed by a person and stays as typed")
     if args.get("delete"):
@@ -193,12 +199,33 @@ def leave_section(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
             "note": "the statement's table on the page still shows its balance; the delivery lists it as left by the agent, with this reason"}
 
 
+PART = 6_000                            # characters of a paragraph in one answer, when the whole of it does not fit: as printed, as written, and the marks on it
+
+
+def _in_full(paragraph: Paragraph) -> Dict[str, Any]:
+    return dict(_show(paragraph), written_as=paragraph.text, **({"reason": paragraph.reason} if paragraph.reason else {}))
+
+
+def _one_paragraph(section: Section, paragraph: Paragraph, offset: int) -> Dict[str, Any]:
+    out = {"section": section.key, "paragraph": _in_full(paragraph)}
+    if offset or len(json.dumps(out, ensure_ascii=False)) > MAX_RESULT_CHARS:
+        end, whole = offset + PART, max(len(paragraph.rendered), len(paragraph.text))
+        marks = [m for m in paragraph.marks if offset <= max(0, paragraph.rendered.find(m.get("clause") or "")) < end]
+        out["paragraph"] = dict(_in_full(replace(paragraph, rendered=paragraph.rendered[offset:end], text=paragraph.text[offset:end], marks=marks)), characters=whole)
+        if whole > end:
+            out["goes_on_at_offset"] = end
+    return out
+
+
 def read_report(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     report = session.report
+    if args.get("paragraph") and not args.get("section"):
+        raise ToolError("BAD_ARGS", "name the section the paragraph is in")
     if args.get("section"):
         section = section_of(session, args["section"])
-        out: Dict[str, Any] = {"section": section.key, "kind": section.kind, "statement": section.statement,
-                               "paragraphs": [dict(_show(p), written_as=p.text, **({"reason": p.reason} if p.reason else {})) for p in section.paragraphs]}
+        if args.get("paragraph"):
+            return _one_paragraph(section, _paragraph(section, args["paragraph"]), max(0, int(args.get("offset") or 0)))
+        out: Dict[str, Any] = {"section": section.key, "kind": section.kind, "statement": section.statement, "paragraphs": [_in_full(p) for p in section.paragraphs]}
         if section.kind == ACCOUNT:
             out["table"] = section.table
         if section.skipped:
@@ -209,6 +236,10 @@ def read_report(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
             out["set_aside"] = section.aside_words()
         if section.remarks:
             out["person_remarks"] = [r.get("text") for r in section.remarks]
+        # the review of 02033ff: what could be written could not be read back, and there was nothing narrower to ask for
+        if len(json.dumps(out, ensure_ascii=False)) > MAX_RESULT_CHARS:
+            out["paragraphs"] = [{"id": p.id, "characters": len(p.rendered), "begins": p.rendered[:120], **({"marks": len(p.marks)} if p.marks else {})} for p in section.paragraphs]
+            out["too_long_for_one_answer"] = "read it a paragraph at a time: section and paragraph"
         return out
     rows = []
     for key, section in report.sections.items():
@@ -236,7 +267,9 @@ def read_report(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
 
 TOOLS: List[Tool] = [
     Tool("read_report", "The report as it stands: every section and its state, or one section in full (what each paragraph prints, how it was written, its marks, "
-                        "the person's remarks, open items).", obj({"section": {"type": "string", "description": "one section: an account, summary:BS, summary:IS, QoE or NAV"}}),
+                        "the person's remarks, open items).",
+         obj({"section": {"type": "string", "description": "one section: an account, summary:BS, summary:IS, QoE or NAV"},
+              "paragraph": {"type": "string", "description": "one paragraph of it, by its id"}, "offset": {"type": "integer", "description": "skip this many characters of the paragraph (paging)"}}),
          read_report, READ),
     Tool("write_section", "Write a section (it replaces what the agent wrote there before; mode append adds). Figures are handles: {{F3}} the amount, {{F3|period}} its period, "
                           "{{AR:F3}} another account's, {{C1|up}} / {{C1|down}} a movement whose direction you state, {{C1|pct,up}} its percentage, {{C1|base}} the date it is "

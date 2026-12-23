@@ -222,6 +222,8 @@ class Record:
                 return
             self._add(CODE, "The model's service is limiting requests" if e.get("kind") == "limited" else "The model's service did not answer", e, state="note",
                       result=f"asked again after {seconds_text(seconds)}", why=" · ".join([str(e.get("why") or ""), *(f"{k}: {v}" for k, v in (e.get("said") or {}).items())]))
+        elif kind == "wait_over":
+            self.again_at = 0.0
         elif kind == "context_compacted":
             self._add(CODE, "Took the oldest answers out of the LLM's view", e, state="note", result=f"{e.get('dropped')} dropped, their figures stay citable")
         elif kind == "attempts_dropped":

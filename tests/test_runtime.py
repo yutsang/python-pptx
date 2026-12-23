@@ -192,9 +192,9 @@ class ALongSession(OfflineCase):
         config.write_text(f"agent:\n  context_tokens: {tokens}\n", encoding="utf-8")
         os.environ["FDD_AGENTIC_CONFIG"] = str(config)
 
-    def sizes(self, session, policy, calls=30):
+    def sizes(self, session, policy, calls=30, protocol="native"):
         """What each request of a run was by the provider's count, with this policy in the model's place, and how the run ended."""
-        outcome = self.run_agent(session, policy, budget=Budget(model_calls=calls))
+        outcome = self.run_agent(session, policy, protocol=protocol, budget=Budget(model_calls=calls))
         return [e["usage"]["prompt_tokens"] for e in self.events(session, "model")], outcome
 
     def test_long_replies_that_call_nothing_do_not_fill_the_room(self):
@@ -208,7 +208,7 @@ class ALongSession(OfflineCase):
         self.assertTrue(self.events(s, "context_compacted"))
 
     def test_the_answers_of_one_turn_that_do_not_fit_together_are_asked_for_again(self):
-        self.room(4000)
+        self.room(7700)                                                        # the tools are 3,700 of it: the stand-in counts them in the json protocol, as a provider does
         s = self.session()
         asked = [call("get_account_evidence", account=a) for a in ("Cash", "AR", "IP", "OP", "AP", "Cost", "Sales", "Loans") if a in s.report.sections]
         turns = []
@@ -216,9 +216,9 @@ class ALongSession(OfflineCase):
         def policy(view, tools):
             turns.append(view)
             return say("All at once.", *asked) if len(turns) == 1 else say("Alone.", asked[0]) if len(turns) == 2 else say("Stop.", call("submit_report", leave_open=True))
-        seen, outcome = self.sizes(s, policy)
+        seen, outcome = self.sizes(s, policy, protocol="json")
         self.assertEqual(outcome["status"], "submitted")
-        self.assertLessEqual(max(seen), 4000 * 1.05)
+        self.assertLessEqual(max(seen), 7700 * 1.05)
         told = [e["result"].get("dropped_from_view", "") for e in turns[1] if e.get("role") == "tool"]
         self.assertTrue(any("did not fit in one request with the other answers of this turn" in line for line in told), told)
         self.assertIn("totals", [e for e in turns[2] if e.get("role") == "tool"][-1]["result"])               # by itself it is there in full
@@ -245,6 +245,27 @@ class ALongSession(OfflineCase):
         self.assertIn("agent.context_tokens in config.yml", outcome["why"])
         self.room(120000)
         self.assertEqual(self.run_agent(s, DemoAnalyst())["status"], "submitted")
+
+    def test_the_tools_are_counted_from_the_first_request_on(self):
+        """The review of 02033ff: what the provider counted beyond our estimate was known from the second request on, so the first went out at 4,693 of 2,000."""
+        tools = C.tokens_of(build_registry().schemas(None))
+        for protocol in ("native", "json"):
+            with self.subTest(protocol):
+                s, wires = self.session(), []
+                provider = self.provider(lambda view, names: say("", call("submit_report", leave_open=True)), protocol=protocol)
+                send = provider.backend.send
+
+                def measured(messages, schemas):
+                    wires.append(sum(C.tokens_of(str(m.get("content") or "")) for m in messages) + (C.tokens_of(schemas) if schemas else 0))
+                    return send(messages, schemas)
+                provider.backend.send = measured
+                self.room(tools + 500)
+                self.assertEqual(product.run_report(s, provider=provider)["status"], "budget")
+                self.assertEqual(wires, [])
+                self.room(tools + 2500)
+                self.assertEqual(product.run_report(s, provider=provider)["status"], "submitted")
+                self.assertGreater(wires[0], tools)
+                self.assertLessEqual(wires[0], tools + 2500)
 
 
 class AnotherReading(OfflineCase):
@@ -437,6 +458,36 @@ class AnotherReading(OfflineCase):
                 self.assertIn("The workbook file changed while this run went on.", views[-1])
                 self.assertIn("STILLSHOWN", views[-1])
 
+    def refused_tools(self, meanwhile):
+        """What each request of a continued run held when its gateway refuses the tools at the first, after `meanwhile` has happened, and how the run ended."""
+        self.sent(self.s, self.reads(), budget=Budget(model_calls=1))
+        views = []
+
+        def policy(view, tools):
+            views.append(json.dumps(view, ensure_ascii=False))
+            if len(views) == 1:
+                meanwhile()
+                raise Refused(400, "This gateway does not support tools")
+            return say("", call("submit_report", leave_open=True))
+        provider = P.Provider(P.ScriptedBackend(policy, native_tools=None), protocol="auto")
+        outcome = product.run_report(self.s, provider=provider)
+        self.assertEqual(provider.protocol, "json")
+        return views, outcome["status"]
+
+    def test_a_request_sent_again_in_the_other_protocol_is_looked_at_as_the_first_was(self):
+        """The review of 02033ff: the file was looked at after a wait, and a request that is sent again without one went out with a row hidden meanwhile."""
+        views, ended = self.refused_tools(lambda: hide(self.path, "Group deposits", rows=[4]))
+        self.assertEqual((["LATERHIDDEN" in view for view in views], ended), ([True, False], "submitted"))
+        self.assertIn("this conversation begins again", views[1])
+
+    def test_a_run_stopped_while_a_request_is_refused_sends_it_no_more(self):
+        views, ended = self.refused_tools(lambda: product.cancel(self.s))
+        self.assertEqual((len(views), ended), (1, "cancelled"))
+
+    def test_a_request_sent_again_from_the_same_file_goes_on_with_what_was_read(self):
+        views, ended = self.refused_tools(lambda: None)
+        self.assertEqual((["LATERHIDDEN" in view for view in views], ended), ([True, True], "submitted"))
+
 
 class Refused(Exception):
     """An answer of a provider, as its SDK raises it."""
@@ -588,6 +639,18 @@ class ARateLimit(OfflineCase):
             self.assertEqual(waited, [], code)
             self.assertIn("the account's bill, budget or plan", why)
             self.assertIn(code, why)
+        for words in ("insufficient_quota: account billing disabled", "Account balance is insufficient or the account has been disabled", "您的账户已欠费，请充值后重试",
+                      "{'code': 'credit_balance_exhausted', 'type': 'insufficient_quota'}", "{'code': 'project_spend_limit_exceeded', 'type': 'insufficient_quota'}"):
+            for answered in (0, 1):                                            # the review of 02033ff: said in so many words, and waited for nine minutes. An answer
+                with self.subTest(words, answered=answered):                   # that came before says nothing about the credit there is now
+                    provider, paused = self.refusing(*[Refused(429, words)] * 20), []
+                    provider.calls = answered
+                    with self.assertRaisesRegex(P.ProviderError, "the account's bill, budget or plan"):
+                        provider.complete([{"role": "user", "text": "Go on."}], build_registry().schemas(None), lambda seconds, event: paused.append(seconds) or True)
+                    self.assertEqual(paused, [])
+        for words in ("Rate limit reached for the model on tokens per min (TPM): Limit 30000, Used 29000. Please try again in 4s. You can increase it by adding a payment method to your account",
+                      "您的账户已达到速率限制，请您控制请求频率", "Your account is temporarily suspended because of too many requests", "Your plan allows 60 requests a minute"):
+            self.assertEqual(self.waits(Refused(429, words)), ([("limited", 5)], ""), words)                  # a limit that names the account passes, as any does
         quota = Refused(429, "Error code: 429 - {'error': {'code': 'insufficient_quota', 'message': 'You exceeded your current quota, please check your plan and billing details.'}}")
         waited, why = self.waits(*[quota] * 20)
         self.assertEqual([seconds for _kind, seconds in waited], [5, 10, 20, 40, 60])
@@ -650,6 +713,47 @@ class ARateLimit(OfflineCase):
             runs[0].join(20)
             self.assertEqual(first.outcome["status"], "submitted")
             self.assertEqual([e for e in budgets.asked_of(providers[0].name) if e[0] is None], [])
+
+    def test_a_report_that_waits_for_another_goes_when_the_room_is_free_and_not_before(self):
+        """The review of 02033ff: the request of the first report was refused, its room was free, and the second went on waiting for the rest of its minute."""
+        config = self.tmp / "config.yml"
+        config.write_text("agent:\n  tokens_per_minute: 6000\n", encoding="utf-8")
+        os.environ["FDD_AGENTIC_CONFIG"] = str(config)
+        for answered in (False, True):
+            with self.subTest(answered=answered), mock.patch.dict(budgets._ASKED, clear=True):
+                first, second, out, go = self.session(), self.session(), threading.Event(), threading.Event()
+
+                def slow(view, tools):
+                    out.set()
+                    go.wait(20)
+                    if not answered:
+                        raise Refused(400, "no such model")
+                    return say("", call("submit_report", leave_open=True))
+                providers = [self.provider(slow), self.provider(lambda view, tools: say("", call("submit_report", leave_open=True)))]
+                for provider in providers:
+                    provider.backend.scripted = False
+                send = providers[0].backend.send
+                providers[0].backend.send = lambda messages, tools: dict(send(messages, tools), prompt_tokens=5000)
+                runs = [threading.Thread(target=lambda s=s, p=p: product.run_report(s, provider=p)) for s, p in zip((first, second), providers)]
+                runs[0].start()
+                self.assertTrue(out.wait(20))
+                runs[1].start()
+                until = time.time() + 20
+                while not self.events(second, "provider_wait") and time.time() < until:
+                    time.sleep(0.02)
+                self.assertGreater(self.events(second, "provider_wait")[0]["seconds"], 50)
+                go.set()
+                runs[0].join(20)
+                runs[1].join(1.5 if answered else 20)
+                self.assertEqual((runs[1].is_alive(), providers[1].backend.sent), (answered, 0 if answered else 1))
+                if answered:                                                   # what was answered counts for its minute, and Stop ends the wait
+                    product.cancel(second)
+                    runs[1].join(5)
+                self.assertEqual(second.outcome["status"], "cancelled" if answered else "submitted")
+                from fdd_utils import review
+                self.assertEqual(len(self.events(second, "wait_over")), 0 if answered else 1)
+                if not answered:                                               # the review counts what was waited, not what was said when the wait began
+                    self.assertLess(sum(review.facts(second)["provider"]["held_back"]), 20)
 
     def test_a_person_stops_a_run_that_waits_and_goes_on_with_it_later(self):
         s = self.session()

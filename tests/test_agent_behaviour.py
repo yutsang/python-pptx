@@ -483,7 +483,39 @@ class WhatACallAnswersIsWhatHappened(OfflineCase):
         self.assertLess(len(json.dumps(done)), 1000)
         self.assertEqual(self.text(s, "summary:BS"), text.strip())
         self.assertEqual((s.report.revision, s.report.sections["summary:BS"].revision, s.state_version), tuple(v + 1 for v in versions))
-        self.refused(self.tool(s, "read_report", section="summary:BS"), "RESULT_TOO_LARGE")               # a question that is too large is still refused
+        from unittest import mock
+        with mock.patch("fdd_utils.runtime.registry.MAX_RESULT_CHARS", 500):
+            self.refused(self.tool(s, "get_account_evidence", account="AR"), "RESULT_TOO_LARGE")          # a question that is too large is still refused
+
+    def test_what_was_written_can_be_read_back_whatever_its_length(self):
+        """The review of 02033ff: a paragraph of 29,599 characters was written and its section answered RESULT_TOO_LARGE, with nothing narrower to ask for."""
+        s = self.session()
+        evidence = self.tool(s, "get_account_evidence", account="AR")
+        figure = A.balance_sentence(evidence)
+        long = " ".join(f"Operations are described in part {i} of the note." for i in range(700)) + " " + figure
+        self.assertTrue(self.tool(s, "write_section", section="AR", paragraphs=[{"text": figure}, {"text": long}, {"text": "The terms are not in the databook."}])["ok"])
+        whole = s.report.sections["AR"].paragraphs[1]
+        section = self.tool(s, "read_report", section="AR")
+        self.assertTrue(section["ok"], str(section)[:300])
+        self.assertEqual([(p["id"], p["characters"]) for p in section["paragraphs"]], [(p.id, len(p.rendered)) for p in s.report.sections["AR"].paragraphs])
+        self.assertTrue(whole.rendered.startswith(section["paragraphs"][1]["begins"]))
+        parts, at = [], 0
+        while at is not None:
+            part = self.tool(s, "read_report", section="AR", paragraph=whole.id, offset=at)
+            self.assertTrue(part["ok"], str(part)[:300])
+            parts.append(part["paragraph"])
+            at = part.get("goes_on_at_offset")
+        self.assertGreater(len(parts), 1)
+        self.assertEqual(("".join(p["prints"] for p in parts), "".join(p["written_as"] for p in parts)), (whole.rendered, whole.text))
+        self.assertGreater(len(whole.marks), 500)                              # each stands with the part its sentence begins in
+        self.assertEqual(sorted(m for p in parts for m in p.get("marks", [])), sorted(f"[{m['severity']}] {m['code']}: {m['message']}" for m in whole.marks))
+        short = self.tool(s, "read_report", section="AR", paragraph="p1")
+        self.assertEqual((short["paragraph"]["prints"], short["paragraph"]["written_as"]), (s.report.sections["AR"].paragraphs[0].rendered, figure))
+        self.assertNotIn("goes_on_at_offset", short)
+        self.refused(self.tool(s, "read_report", section="AR", paragraph="p9"), "UNKNOWN_PARAGRAPH")
+        self.refused(self.tool(s, "read_report", paragraph="p1"), "BAD_ARGS")
+        self.assertTrue(self.tool(s, "edit_paragraph", section="AR", paragraph=whole.id, delete=True)["ok"])
+        self.assertEqual([p["written_as"] for p in self.tool(s, "read_report", section="AR")["paragraphs"]], [figure, "The terms are not in the databook."])     # it fits: in full
 
     def test_the_same_change_again_and_a_hand_over_turned_back_again_bring_nothing(self):
         for name, turn in (("write", lambda n, ev: call("write_section", section="AR", paragraphs=[{"text": A.balance_sentence(ev)}])),

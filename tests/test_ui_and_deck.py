@@ -692,6 +692,9 @@ class TheRecordOfARun(OfflineCase):
         record = Record(self.tmp).follow()
         self.assertEqual(record.steps, [])                                     # many in a long run, and nothing went wrong
         self.assertRegex(" ".join(who_now(record)), r"CODE next request in (39|40) s, to stay within the service's limit a minute")
+        with open(self.tmp / "events.jsonl", "a", encoding="utf-8") as log:
+            log.write(json.dumps({"t": now, "event": "wait_over", "seconds": 1.0}) + "\n")                      # the room was free before that: the request is out
+        self.assertEqual(who_now(record.follow()), ("LLM", "deciding what to do next"))
 
     def test_the_record_is_read_on_as_the_log_grows(self):
         from fdd_utils.ui.record import PIECE, Record

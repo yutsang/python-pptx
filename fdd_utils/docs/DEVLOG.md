@@ -612,6 +612,23 @@ sentence "You exceeded your current quota, please check your plan and billing de
 known. A person's "Rewrite with the LLM" then stood still: the model read again what it had read in the run before, wrote the same text, and after three turns
 its work was taken out of its view. The answers of this run alone are compared, and a write is a write.
 
+### The review of 02033ff, 2026-12-23
+
+The seven looked at again, and five faults beside them, each seen again here first.
+
+| Fault | Now |
+|---|---|
+| a gateway that refuses the `tools` parameter: the request went out again at once in the json protocol, with a row that had been hidden meanwhile. The file was looked at after a wait, and this one has no wait | `loop.py::ready` is called right before every time a request leaves, the first one too, and nowhere else. It looks for Stop as well |
+| "insufficient_quota: account billing disabled" was waited for, nine minutes after one answer in the run | codes and words that say the account or its plan is closed end the run at once, whatever was answered before |
+| the room of a request that failed was free, and the report that waited for it went on to the end of its minute | the wait looks for room four times a second. The log has `wait_over`, for the page's countdown and `review` |
+| a paragraph of 29,599 characters was written and could not be read back | `read_report` answers a section that is too long with its paragraphs' ids, lengths and beginnings; `paragraph` and `offset` read one of them |
+| the first request of a run was held to the limit without the tools, about 3,700 tokens | they are in the estimate from the first request on, for the limit and for the minute |
+
+**On the words of a refusal.** The lists of errors of Alibaba Cloud, OpenAI, Kimi and Zhipu were read for the second. OpenAI has a code for each case now
+(`credit_balance_exhausted`, three `..._spend_limit_exceeded`), Kimi and Zhipu say it in a sentence. A bare `insufficient_quota`, a limit that names the account and
+an account held up for a moment are waited for as before, and each is in the test. OpenAI's `x-should-retry` header is not read: its page speaks of it for a 503 only, and
+taken for a limit of the minute it would end the runs that the wait was made for.
+
 ## Decisions
 
 **One loop, one model, seventeen tools.** `runtime/loop.py` is the only place the model is asked, and `ai/client.py::_send` the only

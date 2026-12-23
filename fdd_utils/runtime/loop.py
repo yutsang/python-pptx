@@ -17,7 +17,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from .. import offline
 from . import context as C
 from .brief import BRIEF, task_text
-from .budget import PER_MINUTE, asked_of, reserve, settle
+from .budget import PER_MINUTE, asked_of, pause, reserve, settle
 from .provider import Provider, ProviderError, Stopped
 
 SUBMITTED, BUDGET, CANCELLED, PROVIDER, OFFLINE, FORMAT, IDLE, NO_PROGRESS, WORKBOOK = ("submitted", "budget", "cancelled", "provider_error", "offline", "format",
@@ -37,7 +37,7 @@ KEPT = C.KEPT                           # characters of such a reply that stay i
 
 
 class _Moved(Exception):
-    """The workbook file changed while a request waited to be sent: what it holds was read from the file as it was."""
+    """The workbook file changed before a request was sent: what it holds was read from the file as it was."""
 
 
 def _now() -> str:
@@ -165,27 +165,37 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
     lately: List[Tuple[str, str]] = []                       # the calls since something new last came back, and how each ended
     asked = asked_of(provider.name)                          # what was asked of this model in the last minute, by every run of this process
     refused: Dict[str, str] = {}                             # section -> why its last text was refused, since something new last came back
-    unseen = 0                                               # what the provider counted in the last request beyond our estimate of it
+    # what a request holds beyond the conversation: the tools, until the provider has counted one, and then what it counted beyond our estimate of the
+    # conversation. The review of 02033ff: it began at nothing, so the first request of a run went out at 4,693 tokens of 2,000 that were allowed
+    unseen = C.tokens_of(registry.schemas(session))
 
-    def hold(seconds: float, event: Dict[str, Any]) -> bool:
-        """Wait before the provider is asked again: said in the log, and over at once when a person stops the run. Raises _Moved when the workbook was saved
-        meanwhile (the review of 416a7f4: a row hidden during such a wait was sent once more when the request was sent again)."""
-        session.log("provider_wait", kind=event["event"], **{k: v for k, v in event.items() if k != "event"})
-        emit({"type": "wait", "seconds": seconds, "why": event["why"]})
-        began = time.monotonic()
-        while not session.cancel_requested() and time.monotonic() - began < seconds:
-            time.sleep(min(0.25, max(0.0, seconds - (time.monotonic() - began))))
-        if event["event"] in ("limited", "paced"):
-            budget.held_up(time.monotonic() - began)
+    def ready() -> None:
+        """Whether the conversation may leave as it is, looked at right before each time it does: a person has not stopped the run, and the workbook is the one
+        it was read from. The review of 416a7f4: a row hidden while a refused request waited was sent once more when the request was sent again. That was looked
+        at after the wait, and a request sent again without one, in the other protocol, went out with such a row (the review of 02033ff)."""
         if session.cancel_requested():
-            return False
+            raise Stopped()
         try:
             moved = bool(session.source.stale_reason())
         except Exception:                                                    # noqa: BLE001 -- gone, or half saved: follow_workbook, which comes next, says which
             moved = True
         if moved:
             raise _Moved()
-        return True
+
+    def hold(seconds: float, event: Dict[str, Any], over: Callable[[], bool] = lambda: False) -> bool:
+        """Wait before the provider is asked (again): said in the log, and over at once when a person stops the run, or when `over()` says that what was waited
+        for has come."""
+        session.log("provider_wait", kind=event["event"], **{k: v for k, v in event.items() if k != "event"})
+        emit({"type": "wait", "seconds": seconds, "why": event["why"]})
+        began = time.monotonic()
+        while not session.cancel_requested() and time.monotonic() - began < seconds:
+            if over():
+                session.log("wait_over", seconds=round(time.monotonic() - began, 1))              # the page counts the wait down by the log
+                break
+            time.sleep(min(0.25, max(0.0, seconds - (time.monotonic() - began))))
+        if event["event"] in ("limited", "paced"):
+            budget.held_up(time.monotonic() - began)
+        return not session.cancel_requested()
 
     try:
         while True:
@@ -220,9 +230,11 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
             try:
                 while not provider.scripted and room is None:
                     wait, room = reserve(asked, time.monotonic(), size + unseen, per_minute)
-                    if room is None and not hold(wait, {"event": "paced", "seconds": round(wait, 1), "why": f"to stay within {per_minute:,} tokens a minute"}):
+                    # room comes back before the time is up when a request that was out is not answered, or was smaller than it was taken for (the review of 02033ff)
+                    if room is None and not hold(wait, {"event": "paced", "seconds": round(wait, 1), "why": f"to stay within {per_minute:,} tokens a minute"},
+                                                 lambda: pause(list(asked), time.monotonic(), size + unseen, per_minute) <= 0.01):
                         raise Stopped()
-                turn = provider.complete(conversation, registry.schemas(session), hold)
+                turn = provider.complete(conversation, registry.schemas(session), hold, ready)
             except _Moved:
                 continue                                                     # back to the top, where the file is read again and the conversation with it
             except offline.ProviderBlocked as exc:
