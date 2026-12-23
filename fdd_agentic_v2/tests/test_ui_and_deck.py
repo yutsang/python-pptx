@@ -180,6 +180,24 @@ class Page(PageCase):
         dots = {name for name in names if name.startswith(":orange[●]")}
         self.assertEqual(len(dots), len([k for k in marks if session.report.sections[k].kind != "bridge"]))
 
+    def test_a_paragraph_with_the_same_mark_on_several_figures_is_shown_and_accepted(self):
+        """2026-12-23, the first two reports a real model finished: a breakdown that does not add up marks each of its figures, the page drew a button for
+        each under one key, and Streamlit refused the page. No synthetic report had two marks of a kind on one paragraph."""
+        session = self.session(self.book(edits={("AR", "K6"): -1160}))
+        evidence = self.tool(session, "get_account_evidence", account="AR")
+        gross, provision = (A.line_at(evidence, name)["ref"] for name in ("Third-party receivables", "Provision for bad and doubtful debts"))
+        text = "It comprised {{%s|name}} of {{%s}} and {{%s|name}} of {{%s}}." % (gross, gross, provision, provision)
+        self.assertTrue(self.tool(session, "write_section", section="AR", paragraphs=[{"text": text}])["ok"])
+        session.save()
+        marked = lambda s: [m for m in s.report.sections["AR"].paragraphs[0].marks if m["code"] == "DETAIL_NOT_TIED"]
+        self.assertEqual(len(marked(session)), 2)
+        at = self.choose(self.opened(session), "AR")
+        (button,) = [b for b in at.button if str(b.key or "").startswith("accept_AR")]
+        self.assertIn("(2 figures)", button.label)
+        self.press(at, button.key)
+        self.assertEqual([bool(m.get("accepted")) for m in marked(at.session_state["report"])], [True, True])
+        self.assertEqual([k for k in self.keys(at) if k.startswith("accept_AR")], [])
+
     def test_a_report_is_opened_again_from_its_address_and_exported_with_no_model(self):
         session = self.written_report()
         runs, trace = len(session.runs), len(session.trace)

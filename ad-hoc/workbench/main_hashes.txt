@@ -232,7 +232,7 @@ bf15e9fc0227989d  fdd_agentic_v2/fdd_agentic/report/handles.py
 10a12bb50c5d2bbc  fdd_agentic_v2/fdd_agentic/report/session.py
 955b6fbd059c9a1e  fdd_agentic_v2/fdd_agentic/report/state.py
 892b54127e07d4f6  fdd_agentic_v2/fdd_agentic/report_lengths.yml
-a69d4afa472eb16a  fdd_agentic_v2/fdd_agentic/review.py
+cc586ed673b79c58  fdd_agentic_v2/fdd_agentic/review.py
 bf3b3a7a2146d2e6  fdd_agentic_v2/fdd_agentic/run_identity.py
 2cf8571fa145a58a  fdd_agentic_v2/fdd_agentic/runtime/__init__.py
 8827a62d5e56abfd  fdd_agentic_v2/fdd_agentic/runtime/brief.py
@@ -257,7 +257,7 @@ aa57b74e0b96244e  fdd_agentic_v2/fdd_agentic/tools/finish.py
 6415f78c8b299694  fdd_agentic_v2/fdd_agentic/tools/workbook.py
 fa8f8295a88cfdb7  fdd_agentic_v2/fdd_agentic/ui/__init__.py
 260925f52917a0b2  fdd_agentic_v2/fdd_agentic/ui/look.py
-ff7812e5987e8853  fdd_agentic_v2/fdd_agentic/ui/page.py
+5ecf2476c4d3ca65  fdd_agentic_v2/fdd_agentic/ui/page.py
 c68a8060f9fe8491  fdd_agentic_v2/fdd_agentic/ui/record.py
 b7ed91d89f1a3784  fdd_agentic_v2/fdd_agentic/ui/runner.py
 34ba070ccd213c27  fdd_agentic_v2/fdd_agentic/ui/views.py
@@ -292,12 +292,12 @@ e3b0c44298fc1c14  fdd_agentic_v2/tests/__init__.py
 e8d55a9c8a0d6942  fdd_agentic_v2/tests/left_out.py
 269af234aa6ec5ce  fdd_agentic_v2/tests/show_trace.py
 fb21ad553a2073eb  fdd_agentic_v2/tests/support.py
-5f8d1d19d35cd56b  fdd_agentic_v2/tests/test_agent_behaviour.py
+93fe0c365dca5491  fdd_agentic_v2/tests/test_agent_behaviour.py
 2c2e30610e3d47ff  fdd_agentic_v2/tests/test_financial_safety.py
 5f9591e36ddc4890  fdd_agentic_v2/tests/test_independent.py
 dcaadd1bd66dbcd6  fdd_agentic_v2/tests/test_runtime.py
 3351ef36a476251a  fdd_agentic_v2/tests/test_scope.py
-10f1e512d99b7b0c  fdd_agentic_v2/tests/test_ui_and_deck.py
+7a0b512ba8b994a6  fdd_agentic_v2/tests/test_ui_and_deck.py
 3b0a069a929890da  fdd_app.py
 5768771098a63e93  fdd_utils/__init__.py
 0b8891bce3cd7fc9  fdd_utils/agent/__init__.py

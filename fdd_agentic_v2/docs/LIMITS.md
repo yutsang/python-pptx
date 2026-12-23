@@ -7,10 +7,10 @@ measured only as an estimate, and what the design leaves to a person.
 
 ### A real model
 
-The owner has started four reports on a real model, from the page on the company's machine, on 2026-12-22 and 23. None was finished as
-this is written: each was stopped by something this product did not handle (`docs/DEVLOG.md`). They show that the gateway answers, that the
-model calls the tools natively, and, the fourth, that it writes sections and mends most refusals in one or two tries. In every other run a
-scripted stand-in had the model's place. Unknown until a run is finished (`docs/ACCEPTANCE.md`, part E):
+On 2026-12-23 two reports on a real databook were finished by a real model on the company's machine: 22 of 22 sections, handed over by the model.
+Four runs before them were stopped by something this product did not handle (`docs/DEVLOG.md`). Nobody has yet compared what the two say with
+the databook and the project team's own report. In every other run a scripted stand-in had the model's place. Still unknown
+(`docs/ACCEPTANCE.md`, part E):
 
 - whether the JSON protocol works on a real gateway: the adapter changes to it once when the `tools` parameter is refused, and that path is
   tested against a fake gateway only;
@@ -37,10 +37,13 @@ also low by about a quarter where there are many figures. Counted with the token
 every account and forty ranges and then writes each section once took 50 to 62 requests and 2.1 to 3.9 million tokens on four real databooks,
 its largest request 57,000 to 87,000.
 
+Measured on a real model once (2026-12-23, a databook of 22 sections, from the page): 103 requests, 8.3 million tokens of which 8.0 million were
+cached, 80,000 a request on average, about 12 minutes with 6 of them spent waiting to stay under the tokens a minute.
+
 Every request carries the conversation so far, so tokens grow faster than calls. The conversation is cut back when it passes
 `agent.context_tokens` (120,000 by default): older tool results leave the model's view and what they showed stays citable. A model that
 investigates will make more requests than the plain runs above, each nearer that limit. On a real databook the default budget of
-12,000,000 tokens is about three times the run above; a model that goes back often may still use it up. A run that stops on its budget keeps what is written and can be
+12,000,000 tokens is half as much again as that run; a model that goes back often may use it up (another took 11.5 million). A run that stops on its budget keeps what is written and can be
 continued, and `agent.budget` in `config.yml` sets the room.
 
 What lowers the cost, none of it tried on a real model: a provider that caches a repeated prompt prefix (the conversation only grows

@@ -339,6 +339,8 @@ class B7Recovery(OfflineCase):
         note = next(str(e["text"]) for e in session.conversation if e.get("role") == "user" and "Nothing new came back" in str(e.get("text")))
         self.assertRegex(note, "AR: what you sent was refused, the last time for this: UNTRACED_FIGURE")
         self.assertIn("Another section can go first", note)
+        from fdd_agentic import review
+        self.assertIn("a paragraph was refused for UNTRACED_FIGURE x3", "\n".join(review.lines(review.facts(session))))
 
     def test_a_run_that_ended_on_its_own_attempts_is_continued_without_them(self):
         """The report the owner continued three times: each run began with the attempts of the one before in view, and ended on the same sentence."""

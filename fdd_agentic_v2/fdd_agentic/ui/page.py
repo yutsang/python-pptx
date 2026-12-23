@@ -17,6 +17,7 @@ import os
 import re
 import time
 import traceback
+from collections import Counter
 from typing import Any, Dict, List
 
 import pandas as pd
@@ -551,11 +552,11 @@ def _commentary(session: Any, key: str, section: Any, findings: List[Dict[str, A
                 word, tone = {"blocked": ("Blocked", "bad"), "review": ("To review", "warn")}.get(f["severity"], ("To know", ""))
                 _html(f'<div style="padding:.2rem 0">{look.pill(word, tone)} {html.escape(str(f["message"]))}</div>')
             for p in section.paragraphs:
-                for m in p.marks:
-                    if m.get("severity") == "review" and not m.get("accepted"):
-                        st.button(f"Accept as it stands: {m['code'].replace('_', ' ').lower()}, {p.id}", key=f"accept_{key}_{p.id}_{m['code']}",
-                                  on_click=product.accept_mark, args=(session, key, p.id, m["code"]), kwargs={"by": "reviewer"},
-                                  help="You read the marked sentence and accept it. That holds until the paragraph is written again.")
+                # a paragraph carries a mark for each figure it is about, and they are accepted together (2026-12-23: a button for each, with one key, took the page down)
+                for code, times in Counter(m["code"] for m in p.marks if m.get("severity") == "review" and not m.get("accepted")).items():
+                    st.button(f"Accept as it stands: {code.replace('_', ' ').lower()}, {p.id}" + (f" ({times} figures)" if times > 1 else ""), key=f"accept_{key}_{p.id}_{code}",
+                              on_click=product.accept_mark, args=(session, key, p.id, code), kwargs={"by": "reviewer"},
+                              help="You read what is marked and accept it. That holds until the paragraph is written again.")
     _remarks(session, key, section)
 
 

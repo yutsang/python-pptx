@@ -102,6 +102,13 @@ def facts(session: Any, price: Optional[Tuple[float, float]] = None) -> Dict[str
     trace = list(session.trace)
     tools = Counter(row["tool"] for row in trace)
     refused = Counter(f"{row['tool']}: {row.get('code')}" for row in trace if not row.get("ok"))
+    # which rule a paragraph was refused for: NOT_WRITTEN says that it was, and the rule is what there is to look at
+    rules: Counter = Counter()
+    for tool in WRITES:
+        for answer in _answers(session, events, tool):
+            detail = (answer.get("error") or {}).get("detail") or {}
+            reasons = [r for p in detail.get("paragraphs") or [] for r in p.get("refused") or []] + list(detail.get("refused") or [])
+            rules.update({str(r).split(":", 1)[0] for r in reasons})
     state = session.evidence.to_dict()
     pins = [{"ref": ref, "where": pin.get("where"), "label": pin.get("label"), "for": pin.get("home") or pin.get("account") or "",
              "what": "text" if pin.get("value") is None else "figure", "value": pin.get("value"),
@@ -129,7 +136,7 @@ def facts(session: Any, price: Optional[Tuple[float, float]] = None) -> Dict[str
                        "changed_before_the_next": sorted({name for n, name in writes if (preview.get("n") or 0) < n < until})})
     check = K.check_report(session)
     out = {"id": session.id, "workbook": Path(str(session.source.workbook_path)).name, "runs": [dict(run) for run in session.runs],
-           "budget": dict(session.budget), "provider": provider, "tools": dict(tools), "refused": dict(refused),
+           "budget": dict(session.budget), "provider": provider, "tools": dict(tools), "refused": dict(refused), "refused_for": dict(rules),
            "lookups": {name: tools.get(name, 0) for name in LOOKUPS}, "pins": pins, "computed": computed,
            "mappings": [{"sheet": e.get("sheet"), "line": e.get("line"), "ties": e.get("ties")} for e in events if e.get("event") == "mapping_proposed"],
            "sections": sections, "layout": layout,
@@ -299,6 +306,8 @@ def lines(seen: Dict[str, Any]) -> List[str]:
     out.append("tools     " + (", ".join(f"{name} {count}" for name, count in sorted(seen["tools"].items(), key=lambda kv: (-kv[1], kv[0]))) or "none called"))
     if seen["refused"]:
         out.append("refused   " + ", ".join(f"{name} x{count}" for name, count in sorted(seen["refused"].items(), key=lambda kv: (-kv[1], kv[0]))))
+    if seen["refused_for"]:
+        out.append("          a paragraph was refused for " + ", ".join(f"{rule} x{count}" for rule, count in sorted(seen["refused_for"].items(), key=lambda kv: (-kv[1], kv[0]))))
     for item in seen["mappings"]:
         ties = item.get("ties") or {}
         out.append(f"mapping   sheet '{item.get('sheet')}' proposed as the Financials line '{item.get('line')}': " + (", ".join(f"{k} {v}" for k, v in ties.items()) or "no tie-out"))

@@ -198,5 +198,5 @@ All on macOS, offline, with the gate run from a copy of the package unpacked out
 On Python 3.9 pip installs a Streamlit whose test harness cannot upload a file, so the two page tests that upload are skipped there. The
 other packages in every row: openpyxl 3.1.5, python-pptx 1.0.2, jieba 0.42.1, PyYAML 6.0.3 or 6.0.5, lxml 6.1.3 or 6.2.1, pillow 11.3.0 or
 13.0.0. The lower bounds in `requirements.txt` are the first product's, but for Streamlit's on Python 3.9, and were not tried one by one. On
-Windows the check and the page have run; a whole report by a real model, and a deck opened in real PowerPoint, are still to be seen:
+Windows the check and the page have run; a whole report by a real model has been written there twice; a deck opened in real PowerPoint is still to be seen:
 `docs/LIMITS.md`.

@@ -461,6 +461,31 @@ ref, so it could write of an item and not cite why. A remark beside a row is a n
 
 The gate: 256 tests, 252 before. On `62989b8` the new ones fail.
 
+### Two reports finished, 2026-12-23, and a page that would not show them
+
+On `4f4b4877556a`. The report that had stayed at 12 of 22 was continued and handed over, and a new one was written from the page in one run.
+
+| | Continued | New, from the page |
+|---|---|---|
+| Sections | the last 10, and all 22 gone over again | 22 |
+| Requests, tool calls | 145, 234 | 103, 210 |
+| Tokens in, of them cached | 11.5 million, 98% | 8.2 million, 97% |
+| Refusals of the service | 0 | 0 |
+| Held back by this product | 591 s | 349 s |
+| At work besides | 6.3 min | 5.8 min |
+| `write_section` refused | 15 of 120 | 21 of 49 |
+| Attempts taken out of view | once | four times |
+
+The new one is the first evidence that a real model goes on once its attempts are gone: it happened four times and the run was handed over.
+
+**The page failed on both.** A breakdown that does not add up to its total marks each of its figures, the page drew an "Accept" button for each mark, and
+all of them had one key. No synthetic report had two marks of a kind on one paragraph. There is one button for a kind of mark now, which says how
+many figures it is about; accepting was by kind already.
+
+`review` names the rules that paragraphs were refused for. 21 of 49 is a lot of rewriting, and `NOT_WRITTEN` did not say which rule to look at.
+
+The gate: 257 tests, 256 before.
+
 ### The page: one column
 
 The owner: nobody uses the left column. It is gone. The model is chosen in the form, and over the report once there is one; a section is chosen in
