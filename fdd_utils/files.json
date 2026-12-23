@@ -26,6 +26,7 @@
 "keyword_registry.py",
 "mappings.yml",
 "offline.py",
+"own_packages.py",
 "paths.py",
 "playbooks/account_commentary.md",
 "playbooks/bridge_pages.md",

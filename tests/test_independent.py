@@ -284,6 +284,39 @@ class TheTwoScriptsBesideTheProduct(unittest.TestCase):
         self.assertIn("Nothing to do", self.run_it("clean_up.py")[1])
 
 
+class AServerWhoseLxmlDoesNotLoad(unittest.TestCase):
+    """2026-12-23: a server's shared folder of packages held an lxml with no compiled part for its Python. The page opened, and called the workbook unreadable."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="fdd-lxml-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        broken = self.tmp / "shared" / "lxml"
+        broken.mkdir(parents=True)
+        (broken / "__init__.py").write_text("", encoding="utf-8")
+        self.env = {**{k: v for k, v in os.environ.items() if k not in _ENV}, "PYTHONPATH": str(self.tmp / "shared"), "PYTHONIOENCODING": "utf-8",
+                    "FDD_AGENTIC_DATA": str(self.tmp / "data"), "FDD_AGENTIC_OFFLINE": "1"}
+
+    def _demo(self) -> "subprocess.CompletedProcess[str]":
+        return subprocess.run([sys.executable, "-m", "fdd_utils", "demo"], cwd=ROOT, env=self.env, capture_output=True, text=True, encoding="utf-8", timeout=300)
+
+    def test_the_message_is_about_the_machine_and_gives_the_command(self):
+        done = self._demo()
+        said = done.stdout + done.stderr
+        self.assertNotEqual(done.returncode, 0, said)
+        self.assertNotIn("Open it in Excel", said)
+        self.assertIn("not about the workbook", said)
+        self.assertIn(f'-m pip install --upgrade --no-deps --target "{self.tmp / "data" / "packages"}" lxml', said)
+
+    def test_a_copy_in_the_products_own_folder_is_used_and_the_deck_is_made(self):
+        import lxml
+        own = self.tmp / "data" / "packages" / "lxml"
+        own.mkdir(parents=True)
+        (own / "__init__.py").write_text(f"__path__ = [{str(Path(lxml.__file__).parent)!r}]\n", encoding="utf-8")   # stands for the one pip puts there
+        done = self._demo()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertTrue(list((self.tmp / "data" / "output").glob("*.pptx")), done.stdout)
+
+
 class InACleanFolder(unittest.TestCase):
     """The package unpacked where there is nothing else, run from its own entries by child processes that are given no import path."""
 

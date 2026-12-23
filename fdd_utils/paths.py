@@ -6,6 +6,7 @@
     <home>/data/output/               decks, each with its .delivery.json and .lineage.json
     <home>/data/logs/                 the usage ledger and the response cache
     <home>/data/uploads/              workbooks the page received
+    <home>/data/packages/             an lxml of our own, only where the machine's does not load (own_packages.py)
 
 `<home>` is this package's own folder: the product is `fdd_utils/` and `fdd_app.py`, and nothing else. Each location can be moved with an environment
 variable, which is how a test or a second copy of the product keeps its files apart:

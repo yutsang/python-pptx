@@ -124,7 +124,7 @@ def _import_everything(left_over: tuple = ()) -> tuple:
 
 
 def cmd_check(args: argparse.Namespace) -> int:
-    from . import offline, paths, product, usage_ledger, version
+    from . import offline, own_packages, paths, product, usage_ledger, version
     from .runtime.budget import Budget
     _say(f"FDD Agent {version.__version__}  code {version.code_fingerprint()}")
     _say(f"python         {sys.version.split()[0]} on {sys.platform}")
@@ -138,6 +138,9 @@ def cmd_check(args: argparse.Namespace) -> int:
             needed = name in ("pandas", "openpyxl", "pptx", "yaml")
             problems += 1 if needed else 0
             _say(f"  {name:<10} MISSING ({type(exc).__name__}){'' if needed else '  (needed for: ' + {'streamlit': 'the page', 'openai': 'a real model', 'httpx': 'a real model', 'tqdm': 'the progress bar'}[name] + ')'}")
+    if own_packages.fault():
+        problems += 1
+        _say(f"  PROBLEM: {own_packages.fault()}")
     left_over = version.left_over()
     if left_over:                                                            # a copy laid over an older one keeps the files the newer one no longer has
         _say(f"left over      {len(left_over)} file(s) of an earlier version, which nothing here uses. Without them the code is {version.code_fingerprint(left_over)}. Delete them:")

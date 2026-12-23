@@ -20,6 +20,8 @@ import os
 import re
 from typing import Any, Dict, FrozenSet, Iterable, List, NamedTuple, Optional, Tuple
 
+from .. import own_packages
+
 _CACHE: Dict[Tuple[str, float, int], Optional[Dict[str, str]]] = {}
 
 
@@ -174,6 +176,8 @@ def hidden_cells(path: str) -> Dict[str, Tuple[FrozenSet[int], Tuple[Tuple[int, 
                 if member in held:                                           # a sheet named and not in the file is not loaded either
                     with z.open(member) as stream:
                         out[str(sheet.get("name"))] = _marks(stream)
+    except ImportError as exc:                                               # the machine's fault: saving the workbook again would change nothing
+        raise HiddenMarksError(own_packages.fault() or str(exc)) from exc
     except Exception as exc:                                                 # noqa: BLE001 -- whatever stopped it, "hides nothing" is not the answer
         raise HiddenMarksError(f"which rows and columns this workbook hides could not be read ({type(exc).__name__}: {str(exc)[:120]}). "
                                "Open it in Excel and save it again as .xlsx") from exc
