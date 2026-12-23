@@ -225,7 +225,7 @@ b53542690b96ee37  fdd_agentic_v2/fdd_agentic/pptx/payloads.py
 49d35ecbae00e993  fdd_agentic_v2/fdd_agentic/pptx/text.py
 f5b3176cf350552a  fdd_agentic_v2/fdd_agentic/product.py
 e80378b4dc3186ad  fdd_agentic_v2/fdd_agentic/report/__init__.py
-ce149a2b26486efb  fdd_agentic_v2/fdd_agentic/report/checks.py
+6500310023815e53  fdd_agentic_v2/fdd_agentic/report/checks.py
 b3cd097741c9fa93  fdd_agentic_v2/fdd_agentic/report/evidence.py
 bf15e9fc0227989d  fdd_agentic_v2/fdd_agentic/report/handles.py
 3f75e4a48f0ea85e  fdd_agentic_v2/fdd_agentic/report/render.py
@@ -237,8 +237,8 @@ bf3b3a7a2146d2e6  fdd_agentic_v2/fdd_agentic/run_identity.py
 2cf8571fa145a58a  fdd_agentic_v2/fdd_agentic/runtime/__init__.py
 8827a62d5e56abfd  fdd_agentic_v2/fdd_agentic/runtime/brief.py
 955c26a5874e78ab  fdd_agentic_v2/fdd_agentic/runtime/budget.py
-299c9ea0b78aa2dd  fdd_agentic_v2/fdd_agentic/runtime/context.py
-e5a43f2c5e387afa  fdd_agentic_v2/fdd_agentic/runtime/loop.py
+335c73dc65629b01  fdd_agentic_v2/fdd_agentic/runtime/context.py
+986d2e278a2ca1bb  fdd_agentic_v2/fdd_agentic/runtime/loop.py
 557a10397779299f  fdd_agentic_v2/fdd_agentic/runtime/provider.py
 19932e7964f8b1b7  fdd_agentic_v2/fdd_agentic/runtime/registry.py
 4c9972aa84d9e086  fdd_agentic_v2/fdd_agentic/runtime/scripted.py
@@ -258,7 +258,7 @@ c6dc6d89f2247209  fdd_agentic_v2/fdd_agentic/tools/workbook.py
 fa8f8295a88cfdb7  fdd_agentic_v2/fdd_agentic/ui/__init__.py
 260925f52917a0b2  fdd_agentic_v2/fdd_agentic/ui/look.py
 ff7812e5987e8853  fdd_agentic_v2/fdd_agentic/ui/page.py
-2799b66e3a705b86  fdd_agentic_v2/fdd_agentic/ui/record.py
+486dad2902482f26  fdd_agentic_v2/fdd_agentic/ui/record.py
 b7ed91d89f1a3784  fdd_agentic_v2/fdd_agentic/ui/runner.py
 34ba070ccd213c27  fdd_agentic_v2/fdd_agentic/ui/views.py
 f6588c0455f69b09  fdd_agentic_v2/fdd_agentic/usage_ledger.py
@@ -293,9 +293,9 @@ e8d55a9c8a0d6942  fdd_agentic_v2/tests/left_out.py
 269af234aa6ec5ce  fdd_agentic_v2/tests/show_trace.py
 fb21ad553a2073eb  fdd_agentic_v2/tests/support.py
 5e1cd5a2730b4ae6  fdd_agentic_v2/tests/test_agent_behaviour.py
-f1f5848e5b00f058  fdd_agentic_v2/tests/test_financial_safety.py
+a144b7cad79da015  fdd_agentic_v2/tests/test_financial_safety.py
 5f9591e36ddc4890  fdd_agentic_v2/tests/test_independent.py
-a092f8f5ec9902ee  fdd_agentic_v2/tests/test_runtime.py
+a9eaefd350d37c60  fdd_agentic_v2/tests/test_runtime.py
 3351ef36a476251a  fdd_agentic_v2/tests/test_scope.py
 10f1e512d99b7b0c  fdd_agentic_v2/tests/test_ui_and_deck.py
 3b0a069a929890da  fdd_app.py

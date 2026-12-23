@@ -66,7 +66,7 @@ session is saved. The run ends with one of these statuses.
 | `workbook` | the file was changed while the run went on and could not be read again, or it is no longer clear whose its tables are |
 | `offline` | a provider was attempted while the offline switch was on; nothing was sent |
 | `format` | more than three replies in a row could not be read |
-| `idle` | the model stopped calling tools without handing over |
+| `idle` | the model called no tool in six replies in a row and did not hand over; after the third it is told where the report stands |
 | `no_progress` | twelve turns in a row brought nothing new; after three, six and nine of them the agent is told what it has been calling, how that ended, and which sections are not dealt with |
 
 Every status leaves a session that can be opened, exported or continued. A run that did not end `submitted` gives a deck marked
@@ -81,7 +81,9 @@ headers say of the limit.
 
 **Protocol.** `auto` asks for native tool calling. If the gateway refuses the `tools` parameter on the report's first request, the provider
 goes on with the JSON action protocol (`{"say": ..., "calls": [{"tool": ..., "args": {...}}]}`) and records that it did. A reply that
-cannot be read is answered with what was wrong. A reply cut at the output limit (`finish_reason: length`) is told so.
+cannot be read is answered with what was wrong. A reply cut at the output limit (`finish_reason: length`) is told so. When such a reply called
+no tool, only its first 300 characters stay in the conversation, and what the model asks next is answered in full even if the same answer is
+still in view: a model that repeats itself does it again when it reads itself. The log has more of it.
 
 **Context.** The whole conversation is on disk. What the model is sent is bounded (`agent.context_tokens`, 120,000 by default, held against what
 the provider counted in the last request and an estimate of what came after it): past it the

@@ -420,6 +420,21 @@ old one. Nothing imported them, and they changed the code's fingerprint, so the 
 the folder against `docs/PROVENANCE.json` now, names such files, and says what the fingerprint is without them. The fingerprint of that
 machine came out exactly as `37e0e75` with those three files.
 
+### The fourth run, 2026-12-23: it writes, and talks itself to a stop
+
+No refusal of the service in it. The model read for about 40 turns, wrote five sections and ended `idle`. What the page's record shows:
+
+- **It repeated itself.** It had written a section with the ref next to the one it meant, saw the wrong name printed, and went over what it
+  remembered of the evidence, the same three lines, to the end of the reply: 8,000 tokens and no call. The loop sent all of it back and the model
+  did the same twice more. The third such reply ended the run. The person pressed Continue, it asked for the evidence, and the next call was right.
+  Now only the start of such a reply is sent back, the model is told that a tool answers what a ref holds, and what it asks next is answered in
+  full. A run ends after six replies in a row that call nothing (three before), with the state of the report told after the third. Not known: whether
+  the model repeats itself as often without its own text before it. The stand-in in the test does only when it reads itself.
+- **One refusal came three times.** `NOT_ITS_ENDS` spoke of "the sentence" and the model put a comma where a full stop was asked for. It quotes the
+  sentence now and says that a comma does not end one. The rule is as it was.
+- **It read each account twice**, as evidence and as cells, and asked for two tabs with hidden columns seven times. That is the model's to decide;
+  it cost about 30 calls.
+
 ### The page: one column
 
 The owner: nobody uses the left column. It is gone. The model is chosen in the form, and over the report once there is one; a section is chosen in

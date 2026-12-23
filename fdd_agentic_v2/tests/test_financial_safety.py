@@ -196,6 +196,7 @@ class BesideItsFigure(Case):
         compared = "The balance stood at {{%s}} as at {{%s|period}}, {{%s}} from {{%s}} as at {{%s|period}}."
         wrong = self.write("AR", compared % (self.now, self.now, self.rise_before, self.then, self.then))       # the change of the year before (+510, not +90)
         self.refused(wrong, "NOT_ITS_ENDS", inside=True)
+        self.assertRegex(json.dumps(wrong, ensure_ascii=False), r'the sentence \\"The balance stood at .*Put a full stop between the two')
         self.assertIn("an increase of CNY90k from CNY3.37 million", self.printed(self.write("AR", compared % (self.now, self.now, self.rise, self.then, self.then))))
 
 

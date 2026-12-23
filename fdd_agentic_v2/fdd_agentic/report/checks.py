@@ -530,9 +530,11 @@ def check_paragraph(session: Any, section: Section, text: str, *, reason: Option
                 continue
             for r in here_records:
                 if _series(r) == series and r.get("period") not in (change.get("periods") or []):
-                    out.refuse("NOT_ITS_ENDS", f"{change['cite']} is the change from {' to '.join(change.get('periods') or [])}, and the sentence sets it beside "
-                                               f"{r['cite']} ({r.get('period')}), a figure of the same line at another date: state the change between the "
-                                               "figures the sentence compares (compute, kind movement, gives it a ref), or give that figure its own sentence")
+                    # 2026-12-23: a real model split such a sentence with a comma, three times over: it was told of "the sentence", and not which nor where one ends
+                    out.refuse("NOT_ITS_ENDS", f"{change['cite']} is the change from {' to '.join(change.get('periods') or [])}, and the sentence "
+                                               f"\"{out.rendered[a:b].strip()[:160]}\" sets it beside {r['cite']} ({r.get('period')}), a figure of the same line at "
+                                               "another date. Put a full stop between the two (a comma does not end a sentence), or state the change between the "
+                                               "figures the sentence compares (compute, kind movement, gives it a ref)")
     # A figure is called by the name the databook gives it, printed by Python next to it. 2026-12-22: "Provision for bad and doubtful debts of
     # {{F15}}" printed the gross receivables under the provision's name, and "甲 70 万、乙 30 万" swapped passed every round of review, because
     # the name was words and Python does not read words. A name is now a handle ({{F15|name}}); what is checked is where it stands.

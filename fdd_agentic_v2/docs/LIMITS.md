@@ -7,12 +7,13 @@ measured only as an estimate, and what the design leaves to a person.
 
 ### A real model
 
-Two runs were started on a real model, both by the owner from the page on the company's machine on 2026-12-22. Neither wrote a report:
-each was stopped by a fault of this product (`docs/DEVLOG.md`). They show that the gateway answers and that the model calls the tools. In
-every other run a scripted stand-in had the model's place. Unknown until a run is finished (`docs/ACCEPTANCE.md`, part E):
+The owner has started four runs on a real model, from the page on the company's machine, on 2026-12-22 and 23. None has finished a report as
+this is written: each was stopped by something this product did not handle (`docs/DEVLOG.md`). They show that the gateway answers, that the
+model calls the tools natively, and, the fourth, that it writes sections and mends most refusals in one or two tries. In every other run a
+scripted stand-in had the model's place. Unknown until a run is finished (`docs/ACCEPTANCE.md`, part E):
 
-- whether the chosen model, through the company's gateway, takes native tool calls. If the gateway refuses the `tools` parameter the
-  adapter changes to the JSON protocol once and says so in the run record; that path is tested against a fake gateway only;
+- whether the JSON protocol works on a real gateway: the adapter changes to it once when the `tools` parameter is refused, and that path is
+  tested against a fake gateway only;
 - whether a run on the gateway stays clear of its limit now. The 429 of 2026-12-22 came when the last minute held 1,162,637 tokens and the next
   request was about 70,000; the provider allows 1,200,000 a minute for that model. A run holds itself to 800,000 and waits out a refusal, but
   other people's requests count against the same limit, and the gateway may have one of its own;

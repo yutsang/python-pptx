@@ -28,6 +28,12 @@ SUBMITTED, BUDGET, CANCELLED, PROVIDER, OFFLINE, FORMAT, IDLE, NO_PROGRESS, WORK
 #: told as one: without it a model that puts three sections into one reply is cut every time and never learns why its call was unreadable.
 CUT = ("Your last reply was cut off at the output limit of one reply, so a call in it may be missing or incomplete. Put less in one reply: "
        "one section per write_section, fewer calls at a time.")
+#: ... and when such a reply called nothing. 2026-12-23, a real run: unsure which of two refs was which, the model wrote the same three lines about it again
+#: and again to the end of the reply. The whole of it, 8,000 tokens, was sent back to it, it read itself and did the same twice more, and the run ended at
+#: 5 of 22 sections. A person pressed Continue, it asked for the evidence again, and the next call was right. So the reply is not sent back beyond its start.
+WENT_ON = ("Your last reply ran to the output limit of one reply and called no tool, so nothing came of it, and only its beginning is kept. What a ref or a cell "
+           "holds is answered by a tool: when you are not sure, ask again (get_account_evidence, read_cells) instead of recalling it. Then go on, one short line and the call.")
+KEPT = 300                              # characters of such a reply that stay in the conversation
 
 
 def _now() -> str:
@@ -90,7 +96,7 @@ def _nothing_new(session: Any, lately: List[Tuple[str, str]], turns: int) -> str
 
 
 def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, on_event: Optional[Callable[[Dict[str, Any]], None]] = None,
-              context_limit: int = C.DEFAULT_LIMIT, per_minute: int = PER_MINUTE, max_format_errors: int = 3, max_idle: int = 2, hint_after: int = 3, stop_after: int = 12) -> Dict[str, Any]:
+              context_limit: int = C.DEFAULT_LIMIT, per_minute: int = PER_MINUTE, max_format_errors: int = 3, max_idle: int = 5, hint_after: int = 3, stop_after: int = 12) -> Dict[str, Any]:
     """Run the agent over the session until it hands the report over or something stops it. Returns the outcome {"status", "why"}; the session is
     saved either way. A session that already has a conversation is continued, not started again."""
     emit = on_event or (lambda event: None)
@@ -164,15 +170,16 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
             unseen = counted - size if counted else unseen
             asked.append((time.monotonic(), size + unseen + int(turn.usage.get("completion_tokens") or 0)))
             turn_no += 1
-            entry: Dict[str, Any] = {"role": "assistant", "text": turn.text,
+            cut = turn.finish == "length"                    # the provider says the reply stopped at its output limit
+            went_on = cut and not turn.calls and len(turn.text) > KEPT
+            entry: Dict[str, Any] = {"role": "assistant", "text": turn.text[:KEPT] + " ..." if went_on else turn.text,
                                      "calls": [{"id": c.id, "name": c.name, "args": c.args, **({"raw": c.raw} if c.raw else {})} for c in turn.calls]}
             if turn.reasoning:
                 entry["reasoning"] = turn.reasoning[:6000]
             conversation.append(entry)
             session.log("model", turn=turn_no, protocol=turn.protocol, say=turn.text[:2000], calls=[{"tool": c.name, "args": c.args} for c in turn.calls],
-                        usage=turn.usage, format_error=turn.format_error, **({"thinking": turn.reasoning[:4000]} if turn.reasoning else {}))
+                        usage=turn.usage, format_error=turn.format_error, **({"cut": True} if cut else {}), **({"thinking": turn.reasoning[:4000]} if turn.reasoning else {}))
             emit({"type": "turn", "turn": turn_no, "say": turn.text[:300], "calls": [c.name for c in turn.calls]})
-            cut = turn.finish == "length"                    # the provider says the reply stopped at its output limit
             if cut:
                 cut_replies += 1
             if turn.format_error:
@@ -189,10 +196,12 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
                 if idle > max_idle:
                     status, why = IDLE, "the model stopped calling tools without handing the report over"
                     break
-                conversation.append({"role": "user", "text": (CUT + " " if cut else "") + "No tool was called. Go on with the report through the tools, or hand it "
-                                                             "over with submit_report."})
+                told = WENT_ON if cut else "No tool was called. Go on with the report through the tools, or hand it over with submit_report."
+                if idle == 3:                                                # what a run that is continued is told: until 2026-12-23 it ended here
+                    told += "\n\n" + C.digest(session, budget)
+                conversation.append({"role": "user", "text": told})
                 continue
-            idle = 0
+            unsure, idle = idle > 0, 0                       # it has just talked instead of asking: what it asks now is answered in full, also what is still in view
             progressed = submitted = cancelled = False
             for call in turn.calls:
                 if cancelled:
@@ -202,9 +211,10 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
                 result = registry.run(session, call, turn=turn_no)
                 tool_calls += 1
                 wire = result.wire()
-                if result.repeated and C.earlier_result_visible(conversation, result.repeated):
+                in_view = bool(result.repeated) and C.earlier_result_visible(conversation, result.repeated)
+                if in_view and not unsure:
                     wire = {"ok": True, "same_as_before": f"identical to your earlier call (tool call #{result.repeated}) and nothing has changed since: use that result"}
-                elif result.ok:
+                elif result.ok and not in_view:
                     progressed = True
                 lately.append((call.name, result.code))
                 conversation.append({"role": "tool", "id": call.id, "name": call.name, "args": call.args, "result": wire, "n": len(session.trace)})

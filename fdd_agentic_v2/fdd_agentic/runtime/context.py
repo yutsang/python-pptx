@@ -34,7 +34,7 @@ def _short(args: Dict[str, Any]) -> str:
 def digest(session: Any, budget: Any = None) -> str:
     """The session's state in a few lines, from the report and the ledger: what is written, what is open, which computed and pinned figures exist."""
     report, evidence = session.report, session.evidence
-    lines = ["SESSION STATE (written by Python from the session; older tool results above were dropped from view and can be asked for again)"]
+    lines = ["SESSION STATE (written by Python from the session; a tool result that was dropped from view above can be asked for again)"]
     states = []
     for key, section in report.sections.items():
         state = "written" if section.paragraphs else ("left: " + section.skipped[:60]) if section.skipped else "NOT WRITTEN"

@@ -535,6 +535,54 @@ class ACutReply(OfflineCase):
         self.assertEqual(s.runs[-1]["cut_replies"], 1)
 
 
+class ARunawayReply(OfflineCase):
+    """2026-12-23, a real run: unsure which of two refs was which, the model wrote the same lines to the end of its reply and called nothing. It was sent the
+    whole of it back, read itself, did the same twice more, and the run ended at 5 of 22 sections. Continue got it out at once."""
+
+    LOOP = "Wait, let me check the evidence again. F13 is the one. But the page says F14. " * 60
+
+    def test_it_is_not_sent_back_and_the_run_goes_on(self):
+        inner, sent = DemoAnalyst(), []
+
+        def policy(view, tools):
+            if len(sent) == 6 or sent[-1] > 10:                                # it falls into it once, and again whenever it reads itself doing it
+                return {"say": self.LOOP, "calls": [], "cut": True}
+            return inner(view, tools)
+        s, provider = self.session(), self.provider(policy)
+        send = provider.backend.send
+
+        def looked_at(messages, tools):                                        # the wire itself: the stand-in's own view of a reply is cut short
+            sent.append(sum(str(m.get("content")).count("F13 is the one") for m in messages if m["role"] == "assistant"))
+            return send(messages, tools)
+        provider.backend.send = looked_at
+        self.assertEqual(product.run_report(s, provider=provider)["status"], "submitted")
+        self.assertEqual(s.runs[-1]["cut_replies"], 1)
+        self.assertLess(max(sent), 5)
+        told = next(e["text"] for e in s.conversation if e["role"] == "user" and "ran to the output limit" in e["text"])
+        self.assertIn("ask again (get_account_evidence, read_cells) instead of recalling it", told)
+        self.assertGreater(len(self.events(s, "model")[5]["say"]), 1000)       # the log has what it wrote
+        from fdd_agentic.ui.record import Record
+        step = next(x for x in Record(s.folder).follow().steps if x.what == "wrote to the output limit and called no tool")
+        self.assertLess(len(step.text), 320)
+
+    def test_what_it_asks_after_it_is_answered_in_full_and_a_model_that_only_talks_is_stopped(self):
+        answers = []
+
+        def play(_view):
+            answers.append((yield say("On.", call("get_account_evidence", account="AR")))[0])
+            answers.append((yield say("Again.", call("get_account_evidence", account="AR")))[0])
+            yield {"say": self.LOOP, "calls": [], "cut": True}
+            answers.append((yield say("Again.", call("get_account_evidence", account="AR")))[0])
+            while True:
+                yield say("I am thinking about it.")
+        s = self.session()
+        self.assertEqual(self.run_agent(s, Script(play))["status"], "idle")
+        shown = [("same_as_before" in a, "totals" in a) for a in answers]
+        self.assertEqual(shown, [(False, True), (True, False), (False, True)])
+        talk = [e["text"] for e in s.conversation if e["role"] == "user"][-5:]
+        self.assertEqual(["SESSION STATE" in text for text in talk], [False, False, True, False, False])                # told where the report stands, once
+
+
 class NoProviderOffline(OfflineCase):
     def test_a_real_model_is_counted_and_refused_before_anything_is_sent(self):
         config = self.tmp / "config.yml"

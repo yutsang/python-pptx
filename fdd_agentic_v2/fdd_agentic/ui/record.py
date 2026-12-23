@@ -245,7 +245,10 @@ class Record:
         seconds = float(usage.get("duration") or 0)
         self.model = str(usage.get("model_reported") or self.model)
         self.replies, self.tokens, self.llm_seconds = self.replies + 1, self.tokens + tokens, self.llm_seconds + seconds
-        self._add(LLM, f"chose {_count(len(calls), 'step')}" if calls else "called no tool", e, text=str(e.get("say") or "").strip(), thinking=str(e.get("thinking") or "").strip(),
+        went_on = bool(e.get("cut")) and not calls                           # it wrote to the output limit and did nothing: a wall of text that says one thing
+        say = str(e.get("say") or "").strip()
+        self._add(LLM, f"chose {_count(len(calls), 'step')}" if calls else "wrote to the output limit and called no tool" if went_on else "called no tool", e,
+                  text=say[:L.KEPT] + " ..." if went_on and len(say) > L.KEPT else say, thinking=str(e.get("thinking") or "").strip(),
                   seconds=seconds or None, tokens=tokens, state="refused" if e.get("format_error") else "ok",
                   why=f"The reply could not be read ({e['format_error']}); the LLM was asked again." if e.get("format_error") else "")
         self._queue = [str(c.get("tool") or "") for c in calls]
