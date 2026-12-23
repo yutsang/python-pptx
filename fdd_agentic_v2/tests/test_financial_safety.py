@@ -237,6 +237,25 @@ class NamedByTheDatabook(Case):
         self.printed(self.write("AR", listed % (self.gross, self.provision, self.gross, self.provision)))
         self.refused(self.write("AR", listed % (self.gross, self.provision, self.provision, self.gross)), "NAME_NOT_BESIDE_ITS_FIGURE", inside=True)
 
+    def test_a_line_may_be_named_with_no_figure_before_the_next_one_is(self):
+        """2026-12-23, a real run: revenue is all of one line, and of that line one tenant's part was so much on three dates. The sentence was right and was
+        refused some fifty times, because the first name printed had to get the first figure; the run never came past its twelfth section."""
+        said = "The balance is mostly {{%s|name}}, against which {{%s|name}} was {{%s}} as at {{%s|period}}."
+        self.assertIn("The balance is mostly Third-party receivables, against which Provision for bad and doubtful debts was negative CNY1.26 million",
+                      self.printed(self.write("AR", said % (self.gross, self.provision, self.provision, self.provision))))
+        chinese = self.session(self.path, language="Chi")
+        self.assertTrue(self.tool(chinese, "get_account_evidence", account="AR")["ok"])
+        dated = "余额主要为{{%s|name}}，其中{{%s|name}}于{{%s|period}}及{{%s|period}}分别为{{%s}}及{{%s}}。"
+        both = self.tool(chinese, "write_section", section="AR", paragraphs=[{"text": dated % (
+            self.provision, self.gross, self.gross_before, self.gross, self.gross_before, self.gross)}])
+        self.assertTrue(both["ok"], both)
+        # the first name is still not a name for the figure, and a name that was passed by is not one for a figure further on
+        wrong = self.write("AR", "The balance is mostly {{%s|name}}, of which the provision was {{%s}}." % (self.gross, self.provision))
+        self.refused(wrong, "NAME_NOT_BESIDE_ITS_FIGURE", inside=True)
+        self.assertIn("Write {{AR:%s|name}} right before {{AR:%s}}; a name you type yourself is not counted" % (self.provision, self.provision), json.dumps(wrong))
+        self.refused(self.write("AR", "{{%s|name}} and {{%s|name}} were {{%s}} and {{%s}}." % (self.gross, self.provision, self.provision, self.gross)),
+                     "NAME_NOT_BESIDE_ITS_FIGURE", inside=True)
+
     def test_an_amount_written_before_its_name_is_held_the_same_way(self):
         chinese = self.session(self.path, language="Chi")
         self.assertTrue(self.tool(chinese, "get_account_evidence", account="AR")["ok"])
@@ -290,6 +309,24 @@ class NamedByTheDatabook(Case):
         old = Paragraph(id="p1", text="Third-party receivables were {{%s}}." % self.gross, rendered="Third-party receivables were CNY4.72 million.")
         marks = checks.recheck_paragraph(self.s, section, old)
         self.assertEqual([(m["code"], m["severity"]) for m in marks], [("NAME_NOT_PRINTED", "blocked")])
+
+
+class WhatStandsBesideABridgeItem(OfflineCase):
+    """2026-12-23: the owner has the reasons for the QoE and NAV items written into the databook, beside the items. The page printed them; the model was
+    shown them with no ref, so what it wrote about an item could not rest on them."""
+
+    def test_the_databooks_remark_can_be_cited_as_the_reason(self):
+        s = self.session(self.book(edits={("NAV", "E10"): "Subordinated by the lender under the letter of June 2024"}))
+        for page, item, words in (("QoE", "One-off transaction fees", "Professional fees for the proposed transaction"), ("NAV", "Shareholder loan", "Subordinated by the lender")):
+            evidence = self.tool(s, "get_account_evidence", account=page)
+            row = next(row for row in evidence["page_items"] if row["item"].startswith(item))
+            self.assertIn(words, row["databook_remark"])
+            self.assertIn(words, next(n["text"] for n in evidence["notes"] if n["ref"] == row["remark_ref"]))
+            written = self.tool(s, "write_section", section=page, paragraphs=[{"text": f"{words}, as the databook has it.", "role": "item", "item": row["item"],
+                                                                               "reason": {"status": "databook", "sources": [row["remark_ref"]]}}])
+            self.assertTrue(written["ok"], written)
+            self.assertNotIn("REASON_INFERRED", json.dumps(written))
+        self.assertNotIn("remark_ref", next(row for row in self.tool(s, "get_account_evidence", account="QoE")["page_items"] if row["item"].startswith("Repairs above")))
 
 
 class FinancialsAuthority(OfflineCase):

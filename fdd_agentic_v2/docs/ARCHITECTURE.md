@@ -67,7 +67,7 @@ session is saved. The run ends with one of these statuses.
 | `offline` | a provider was attempted while the offline switch was on; nothing was sent |
 | `format` | more than three replies in a row could not be read |
 | `idle` | the model called no tool in six replies in a row and did not hand over; after the third it is told where the report stands |
-| `no_progress` | twelve turns in a row brought nothing new; after three, six and nine of them the agent is told what it has been calling, how that ended, and which sections are not dealt with |
+| `no_progress` | twelve turns in a row brought nothing new; after three, six and nine of them those turns are taken out of its view and it is told what it has been calling, how that ended, why the last text of a section was refused, and which sections are not dealt with |
 
 Every status leaves a session that can be opened, exported or continued. A run that did not end `submitted` gives a deck marked
 `RUN_INCOMPLETE`.
@@ -83,7 +83,9 @@ headers say of the limit.
 goes on with the JSON action protocol (`{"say": ..., "calls": [{"tool": ..., "args": {...}}]}`) and records that it did. A reply that
 cannot be read is answered with what was wrong. A reply cut at the output limit (`finish_reason: length`) is told so. When such a reply called
 no tool, only its first 300 characters stay in the conversation, and what the model asks next is answered in full even if the same answer is
-still in view: a model that repeats itself does it again when it reads itself. The log has more of it.
+still in view: a model that repeats itself does it again when it reads itself. The log has more of it. Turns that brought nothing (refused calls,
+the same calls again) leave the conversation for the same reason, every third such turn, and a run that ended `no_progress` is continued without
+them (`runtime/loop.py::_drop_attempts`); the log keeps them all.
 
 **Context.** The whole conversation is on disk. What the model is sent is bounded (`agent.context_tokens`, 120,000 by default, held against what
 the provider counted in the last request and an estimate of what came after it): past it the
@@ -94,7 +96,8 @@ stay citable, because that is recorded in the ledger and not in the conversation
 work, and nothing is rationed per account.
 
 **Tokens a minute.** `agent.tokens_per_minute`, 800,000 by default: a request that would take the last 60 seconds over it is held back until it
-does not (`runtime/budget.py::pause`), and that time is not the report's. The page counts it down. A refusal of the service is still waited
+does not (`runtime/budget.py::pause`), and that time is not the report's. All runs of one process count together per model, so a run continued at
+once counts what the one before it asked; two processes do not know of each other. The page counts it down. A refusal of the service is still waited
 for, as above: other people's requests count against the same limit. `check` prints the numbers in force and which of them config.yml sets.
 
 ## Evidence, and how a sentence is held to it
@@ -124,7 +127,7 @@ nothing is written and the answer says why, paragraph by paragraph.
 | `PERIOD_MISMATCH` | a date in the sentence, typed or printed by a handle, is not the date of a figure of that sentence |
 | `DATE_NOT_BESIDE_ITS_FIGURE` | figures of more than one date in a sentence, and a date that does not stand next to its own figure |
 | `NOT_ITS_ENDS`, `CHANGE_WITHOUT_ITS_BASE` | a change set beside a figure it does not run between, or printed with nothing that shows what it is a change from |
-| `NAME_NOT_PRINTED`, `NAME_NOT_BESIDE_ITS_FIGURE` | a line, or another account, printed without the databook's name next to it; a name next to a figure of another line |
+| `NAME_NOT_PRINTED`, `NAME_NOT_BESIDE_ITS_FIGURE` | a line, or another account, printed without the databook's name next to it; a name next to a figure of another line. A line may be named with no figure of its own ("mostly A, of which B was 5") when the figure has its own name right before it |
 | `UNTRACED_FIGURE` | an amount typed by hand that no cited evidence holds |
 | `TEXT_NOT_A_FIGURE`, `NOT_COMPUTABLE` | a note cited as an amount; arithmetic the inputs do not allow |
 | `REASON_STATUS_REQUIRED`, `REASON_WITHOUT_SOURCE`, `NOT_A_REASON_SOURCE`, `BAD_REASON` | a cause with no status, no source, or a figure offered as its proof |

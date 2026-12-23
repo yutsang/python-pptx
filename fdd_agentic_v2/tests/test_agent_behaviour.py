@@ -311,14 +311,48 @@ class B7Recovery(OfflineCase):
         session = self.session()
         outcome = self.run_agent(session, lambda view, tools: say("Listing the accounts.", call("list_accounts")))
         self.assertEqual(outcome["status"], "no_progress")
-        answers_ = self.results(session, "list_accounts")
-        self.assertIn("accounts", answers_[0])
-        self.assertTrue(all("same_as_before" in answer for answer in answers_[1:]))
-        self.assertEqual(len(answers_), 13)                                  # one that brought something, twelve that did not
+        self.assertEqual(len(session.trace), 13)                             # one that brought something, twelve that did not
+        (answer,) = self.results(session, "list_accounts")                   # and those are not left in its view
+        self.assertIn("accounts", answer)
         hints = [str(e.get("text")) for e in session.conversation if e.get("role") == "user" and "Nothing new came back" in str(e.get("text"))]
         self.assertEqual(len(hints), 3)
         self.assertIn("list_accounts", hints[0])                             # what was asked again, and what is still to be written
         self.assertIn("Cash", hints[0])
+
+    def _repeats_itself(self):
+        """What the real model did on 2026-12-23: as long as it sees its refused text it sends it again; when it does not, it works."""
+        inner, turns = DemoAnalyst(), []
+
+        def policy(view, tools):
+            turns.append(sum(1 for e in view if e.get("role") == "tool" and ((e.get("result") or {}).get("error") or {}).get("code") == "NOT_WRITTEN"))
+            if turns[-1] or len(turns) == 8:
+                return say("The balance is right, sending it.", call("write_section", section="AR", paragraphs=[{"text": "The balance stood at CNY 1."}]))
+            return inner(view, tools)
+        return policy, turns
+
+    def test_a_refused_text_is_not_left_in_front_of_the_model_to_be_sent_again(self):
+        policy, seen = self._repeats_itself()
+        session = self.session()
+        self.assertEqual(self.run_agent(session, policy)["status"], "submitted")
+        self.assertTrue(all(s.dealt_with() for s in session.report.sections.values()))
+        self.assertEqual(max(seen), 2)                                       # three attempts, and they are gone
+        note = next(str(e["text"]) for e in session.conversation if e.get("role") == "user" and "Nothing new came back" in str(e.get("text")))
+        self.assertRegex(note, "AR: what you sent was refused, the last time for this: UNTRACED_FIGURE")
+        self.assertIn("Another section can go first", note)
+
+    def test_a_run_that_ended_on_its_own_attempts_is_continued_without_them(self):
+        """The report the owner continued three times: each run began with the attempts of the one before in view, and ended on the same sentence."""
+        from unittest import mock
+        policy, seen = self._repeats_itself()
+        session = self.session()
+        with mock.patch("fdd_agentic.runtime.loop._drop_attempts"):          # as it was then
+            self.assertEqual(self.run_agent(session, policy)["status"], "no_progress")
+        self.assertEqual(max(seen), 11)
+        for entry in session.conversation:
+            entry.pop("stands", None)                                        # nor was this written down
+        before = len(seen)
+        self.assertEqual(self.run_agent(session, policy)["status"], "submitted")
+        self.assertEqual(max(seen[before:]), 0)
 
     def test_a_tool_that_breaks_does_not_end_the_report(self):
         """2026-12-22, the second run on the company's machine: read_cells raised on every range of a real tab. The model was told that its
@@ -330,7 +364,7 @@ class B7Recovery(OfflineCase):
         def play(view):
             for turn in range(8):
                 results = yield say("Looking at the tab.", call("read_cells", sheet="AR", cells=f"A1:M{20 + turn}"))
-                seen["answers"].append(results[0])
+                seen["answers"].extend(results)
                 seen["notes"].append(results.note)
 
         session = self.session()

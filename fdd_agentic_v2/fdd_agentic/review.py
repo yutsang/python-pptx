@@ -92,6 +92,7 @@ def facts(session: Any, price: Optional[Tuple[float, float]] = None) -> Dict[str
         "turns_with_several_calls": sum(1 for e in turns if len(e.get("calls") or []) > 1),
         "turns_with_no_call": sum(1 for e in turns if not e.get("calls")),
         "context_cut_back": sum(1 for e in events if e.get("event") == "context_compacted"),
+        "attempts_dropped": sum(1 for e in events if e.get("event") == "attempts_dropped"),
         "pace": _pace(turns),
         "held_back": [float(e.get("seconds") or 0) for e in events if e.get("event") == "provider_wait" and e.get("kind") == "paced"],
     }
@@ -294,7 +295,7 @@ def lines(seen: Dict[str, Any]) -> List[str]:
         out.append(f"          cost at {p['price_per_million'][0]:g} / {p['price_per_million'][1]:g} per million prompt / completion tokens: {p['cost']:,.2f} "
                    "(cached tokens at the full price)")
     out.append(f"          turns with several calls {p['turns_with_several_calls']}, with none {p['turns_with_no_call']}; unreadable replies {p['unreadable_replies']}; "
-               f"the context was cut back {p['context_cut_back']} time(s)")
+               f"the context was cut back {p['context_cut_back']} time(s), attempts that got nowhere were taken out of it {p['attempts_dropped']} time(s)")
     out.append("tools     " + (", ".join(f"{name} {count}" for name, count in sorted(seen["tools"].items(), key=lambda kv: (-kv[1], kv[0]))) or "none called"))
     if seen["refused"]:
         out.append("refused   " + ", ".join(f"{name} x{count}" for name, count in sorted(seen["refused"].items(), key=lambda kv: (-kv[1], kv[0]))))

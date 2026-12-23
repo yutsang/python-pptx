@@ -5,9 +5,9 @@
    "blob": "70bdb0cc0b37c0f13b27b0c64b8ec5c94f88331c",
    "copied_sha256": "d6d242ee16686d928f9019a4e1fb23e5be28ba891c86f77f1a8b15bd097f52ca",
    "from": "fdd_utils/ai/bridge_contract.py",
-   "sha256": "68ef336734e831a481b000d8f4ad9262d6affa1b6df8e02a858c8568855cf149",
+   "sha256": "bc4ca5b6e299606b022ec83784e9969200bd40e757f4934785c58718985bb5bd",
    "state": "changed here",
-   "why": "imports ai/figures.py, the part of the first product's ai/claims.py this product kept"
+   "why": "imports ai/figures.py, the part of the first product's ai/claims.py this product kept; a remark beside a row of the bridge is a note of its contract"
   },
   "fdd_agentic/ai/client.py": {
    "blob": "a31a44d81bff0a7c6e43addfe447046252f286c0",

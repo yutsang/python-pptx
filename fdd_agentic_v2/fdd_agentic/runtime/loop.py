@@ -17,7 +17,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from .. import offline
 from . import context as C
 from .brief import BRIEF, task_text
-from .budget import PER_MINUTE, pause
+from .budget import PER_MINUTE, asked_of, pause
 from .provider import Provider, ProviderError, Stopped
 
 SUBMITTED, BUDGET, CANCELLED, PROVIDER, OFFLINE, FORMAT, IDLE, NO_PROGRESS, WORKBOOK = ("submitted", "budget", "cancelled", "provider_error", "offline", "format",
@@ -70,16 +70,46 @@ def _converse(session: Any, budget: Any, why: str = "") -> None:
             pin["earlier"] = True                                             # what it is called are the agent's own words, from before (context.py::digest)
     conversation[:] = [e for e in conversation if not e.get("digest")]
     _close_open_calls(conversation)
+    if (session.outcome or {}).get("status") == NO_PROGRESS:
+        _drop_attempts(session)
     if not conversation:
         conversation.append({"role": "system", "text": BRIEF})
-    conversation.append({"role": "user", "text": task_text(session, budget, resumed=why and "\n".join((
+    conversation.append({"role": "user", "stands": True, "text": task_text(session, budget, resumed=why and "\n".join((
         why + (" The workbook, or the way it is read, is not what it was: this conversation begins again, and what you read before has to be read again." if another
                else " The workbook has been read again from the same file."), C.digest(session, budget))))})
 
 
-def _nothing_new(session: Any, lately: List[Tuple[str, str]], turns: int) -> str:
-    """Said to the model when no turn has brought anything for a while: what it has been calling and how that ended, and what is still to be
-    written. It is told as a state; what to do about it stays the model's to decide."""
+def _drop_attempts(session: Any) -> None:
+    """Take what brought nothing out of the model's view: all after the last answer that brought something, or after what was last said to it to go on from.
+
+    2026-12-23: a real model sent one refused sentence again and again, twelve turns in each of four runs, although it was told so after three, six and nine
+    of them. It had its own attempts before it, one like the other, and wrote what came next; and each run that was continued had those of the run before.
+    The log keeps them, and the note that follows says what was refused and why."""
+    conversation = session.conversation
+    at = len(conversation)
+    for i in range(at - 1, -1, -1):
+        entry, result = conversation[i], conversation[i].get("result") or {}
+        if entry.get("stands") or (entry.get("role") == "tool" and result.get("ok") and "same_as_before" not in result):
+            at = i + 1
+            while at < len(conversation) and conversation[at].get("role") == "tool":          # the other answers of that turn
+                at += 1
+            break
+    kept = [e for e in conversation[at:] if e.get("digest")]
+    if len(kept) < len(conversation) - at:
+        session.log("attempts_dropped", turns=sum(1 for e in conversation[at:] if e.get("role") == "assistant"))
+        conversation[at:] = kept
+
+
+def _refusal(result: Any) -> str:
+    """Why a call was refused, in the tool's words."""
+    data = result.data or {}
+    reasons = [r for p in data.get("paragraphs") or [] if isinstance(p, dict) for r in p.get("refused") or []] or data.get("refused") or [result.message]
+    return " / ".join(str(r) for r in reasons)[:700]
+
+
+def _nothing_new(session: Any, lately: List[Tuple[str, str]], turns: int, refused: Optional[Dict[str, str]] = None) -> str:
+    """Said to the model when no turn has brought anything for a while: what it has been calling and how that ended, why the last text of each section
+    was refused, and what is still to be written. It is told as a state; what to do about it stays the model's to decide."""
     how = {"": "gave the answer it had given before", "TOOL_FAILED": "broke"}
     counted: Dict[str, int] = {}
     for tool, code in lately:
@@ -87,6 +117,11 @@ def _nothing_new(session: Any, lately: List[Tuple[str, str]], turns: int) -> str
         counted[said] = counted.get(said, 0) + 1
     left = [key for key, section in session.report.sections.items() if not section.dealt_with() and (session.edit_scope is None or key in session.edit_scope)]
     lines = [f"Nothing new came back in the last {turns} turns: " + "; ".join(f"{said}, {n} times" if n > 1 else said for said, n in counted.items()) + "."]
+    for section, why in (refused or {}).items():
+        lines.append(f"{section}: what you sent was refused, the last time for this: {why}")
+    if refused:
+        lines.append("Those attempts are out of your view now. Another section can go first, and this one can be written later in other words: a sentence with one figure, its name "
+                     "right before it and its date after it, meets the rules about where they stand.")
     if left:
         lines.append(f"Not dealt with yet, {len(left)} of {len(session.report.sections)} sections: {', '.join(left[:40])}{' ...' if len(left) > 40 else ''}. Each account can be "
                      "written from its own evidence (get_account_evidence), and what you could not look into goes in as an open item.")
@@ -114,7 +149,8 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
     turn_no = max([int(r.get("turns") or 0) for r in session.runs[:-1]] + [0])          # turns are numbered through the session, whatever each run's budget
     format_errors = in_a_row = idle = stalled = tool_calls = cut_replies = 0
     lately: List[Tuple[str, str]] = []                       # the calls since something new last came back, and how each ended
-    asked: List[Tuple[float, int]] = []                      # when each request was answered, and its tokens
+    asked = asked_of(provider.name) if not provider.scripted else []             # when each request was answered, and its tokens
+    refused: Dict[str, str] = {}                             # section -> why its last text was refused, since something new last came back
     unseen = 0                                               # what the provider counted in the last request beyond our estimate of it
 
     def hold(seconds: float, event: Dict[str, Any]) -> bool:
@@ -169,6 +205,7 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
             counted = int(turn.usage.get("prompt_tokens") or 0)
             unseen = counted - size if counted else unseen
             asked.append((time.monotonic(), size + unseen + int(turn.usage.get("completion_tokens") or 0)))
+            del asked[:-500]
             turn_no += 1
             cut = turn.finish == "length"                    # the provider says the reply stopped at its output limit
             went_on = cut and not turn.calls and len(turn.text) > KEPT
@@ -217,6 +254,8 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
                 elif result.ok and not in_view:
                     progressed = True
                 lately.append((call.name, result.code))
+                if result.code == "NOT_WRITTEN":
+                    refused[str((call.args or {}).get("section") or "")] = _refusal(result)
                 conversation.append({"role": "tool", "id": call.id, "name": call.name, "args": call.args, "result": wire, "n": len(session.trace)})
                 emit({"type": "tool", "turn": turn_no, "tool": call.name, "ok": result.ok, "code": result.code,
                       "section": str((call.args or {}).get("section") or (call.args or {}).get("account") or "")})
@@ -238,21 +277,25 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
             if progressed:
                 stalled = 0
                 lately.clear()
+                refused.clear()
             else:
                 stalled += 1
+            stuck = bool(stalled) and stalled % hint_after == 0
+            if stuck:
+                _drop_attempts(session)
             if stalled >= stop_after:
                 status, why = NO_PROGRESS, f"{stalled} turns in a row brought nothing new (the same calls again, or calls that were refused)"
                 break
             notes: List[str] = []
             if cut:
                 notes.append(CUT)
-            if stalled and stalled % hint_after == 0:
-                notes.append(_nothing_new(session, lately, stalled))
+            if stuck:
+                notes.append(_nothing_new(session, lately, stalled, refused))
             left = budget.nearly_out()
             if left:
                 notes.append(f"Budget: {left}. Bring the report to a state you can hand over: what is supported is written, what is open is recorded, then submit_report.")
             if notes:
-                conversation.append({"role": "user", "text": "\n".join(notes)})
+                conversation.append({"role": "user", "text": "\n".join(notes), **({"stands": True} if stuck else {})})
     finally:
         session.put_back()
         run.update(ended=_now(), status=status or "error", why=why, turns=turn_no, tool_calls=tool_calls, format_errors=format_errors, protocol=provider.protocol,

@@ -17,6 +17,15 @@ DEFAULTS = {"model_calls": 200, "tokens": 12_000_000, "minutes": 60}
 PER_MINUTE = 800_000
 
 
+#: what this process has asked of each model, as (when it was answered, tokens): the limit is the account's, so every run of the process counts, and a run that
+#: is continued counts what the one before it asked (2026-12-23: a Continue began at nothing, asked 1,148,353 in a minute and was refused)
+_ASKED: Dict[str, List[Tuple[float, int]]] = {}
+
+
+def asked_of(model: str) -> List[Tuple[float, int]]:
+    return _ASKED.setdefault(model, [])
+
+
 def pause(asked: List[Tuple[float, int]], now: float, coming: int, per_minute: int) -> float:
     """The seconds to hold a request of `coming` tokens back so that it and those of the minute before it, `asked` as (when, tokens), stay within
     `per_minute`. A request that is larger than that by itself is held until the minute is empty, and sent."""

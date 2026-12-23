@@ -369,6 +369,11 @@ def build_bridge_contract(bridge: Any, kind: str, *, binding: Optional[Dict[str,
             seen.add(row.label)
             contract.notes.append({"id": f"{account}|note|{len(contract.notes) + 1}", "kind": "other_consideration", "text": text[:NOTE_CHARS], "period": None,
                                    "sheet": bridge.sheet, "row": row.row})
+    # -- what the databook says beside a row: the page printed it and the model was shown it with no ref, so no sentence could rest on it (2026-12-23) --------
+    for row in rows:
+        if row.label and row.remark:
+            contract.notes.append({"id": f"{account}|note|{len(contract.notes) + 1}", "kind": "row_remark", "text": f"{row.label}: {row.remark}"[:NOTE_CHARS], "period": None,
+                                   "sheet": bridge.sheet, "row": row.row})
     # -- what a person said about the page ------------------------------------------------------------------------------------
     for line in [x.strip() for x in re.split(r"\n+", str(remarks or "")) if x.strip()]:
         contract.notes.append({"id": f"{account}|note|{len(contract.notes) + 1}", "kind": "person_remark", "text": line[:NOTE_CHARS], "period": None,

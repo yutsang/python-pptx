@@ -248,7 +248,7 @@ def _names_beside_figures(session: Any, evidence: Any, home: str, tokens: List[D
     figure that has to be named is; otherwise the refusal's code and what to say.
 
     A name printed by a handle waits for the next figure, which has to be of that line (several names in a row are taken in order, so "A and
-    B were x and y respectively" reads). A figure with no name in front of it continues the line just named, or is named by the name that
+    B were x and y respectively" reads), or of the name right before it: a line can be named with no figure of its own. A figure with no name in front of it continues the line just named, or is named by the name that
     follows it. What has to be named: a line of a schedule, and the total of any account other than the section's own (the page's heading
     names that one). Python reads none of the words in between."""
     def needs(line: Optional[Tuple[Any, ...]]) -> bool:
@@ -261,6 +261,7 @@ def _names_beside_figures(session: Any, evidence: Any, home: str, tokens: List[D
 
     pending: List[Tuple[Tuple[Any, ...], Dict[str, Any]]] = []      # names printed, waiting for their figure
     waiting: List[Tuple[Tuple[Any, ...], Dict[str, Any]]] = []      # figures printed, waiting for their name
+    passed: List[Tuple[Any, ...]] = []                              # names printed with no figure of their own
     current: Optional[Tuple[Any, ...]] = None
     for record in tokens:
         own = _line_of(evidence, record)
@@ -281,11 +282,17 @@ def _names_beside_figures(session: Any, evidence: Any, home: str, tokens: List[D
             while pending and pending[0][0] in about:
                 pending.pop(0)
                 taken += 1
+            if not taken and pending[-1][0] in about:
+                # 2026-12-23: "revenue is all {{F4|name}}, of which {{F15|name}} was {{F15}}" was refused, because the first name had to be served first. The
+                # sentence was right, no change to it but leaving the first name out could mend it, and a real model sent it some fifty times.
+                passed, pending, taken = passed + [line for line, _name in pending[:-1]], [], 1
             if not taken:
                 line, name = pending[0]
                 what = f"{called(own)}" if own is not None and _name_of_line(session, own) else "not a figure of that line"
                 return "NAME_NOT_BESIDE_ITS_FIGURE", (f"the sentence prints the name {called(line)} ({name['cite']}) and the next figure is {record['cite']}, which is {what}: "
-                                                      "a name stands next to a figure of its own line. Give each figure its own name next to it")
+                                                      "a name stands next to a figure of its own line. "
+                                                      + (f"Write {{{{{record['cite']}|name}}}} right before {{{{{record['cite']}}}}}; a name you type yourself is not counted"
+                                                         if own is not None and _name_of_line(session, own) else "Give each figure its own name next to it"))
             current = own if own is not None else (about[0] if len(about) == 1 else None)
         elif own is not None and own == current:
             continue
@@ -293,6 +300,9 @@ def _names_beside_figures(session: Any, evidence: Any, home: str, tokens: List[D
             current = about[0] if len(about) == 1 else None
         else:
             current = own
+            if own in passed:                                        # "A and B were {{B}} and {{A}}": the names in one order, the figures in the other
+                return "NAME_NOT_BESIDE_ITS_FIGURE", (f"{record['cite']} is {called(own)}, a name the sentence printed before a figure of another line: names and figures stand in the "
+                                                      f"same order, or each name right before its figure ({{{{{record['cite']}|name}}}} {{{{{record['cite']}}}}})")
             if needs(own):
                 waiting.append((own, record))
     if waiting:

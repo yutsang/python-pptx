@@ -19,6 +19,7 @@ from tests.support import OfflineCase, Script, call, hide, say
 from fdd_agentic import offline, product
 from fdd_agentic.demo.databook import ENTITY
 from fdd_agentic.report import handles as H
+from fdd_agentic.runtime import budget as budgets
 from fdd_agentic.runtime import context as C
 from fdd_agentic.runtime.budget import Budget, pause
 from fdd_agentic.runtime import loop
@@ -439,8 +440,11 @@ class ARateLimit(OfflineCase):
             answered.append((now[0], reply["total_tokens"]))
             return reply
         provider.backend.send = limited
-        with mock.patch.object(loop, "time", clock):
+        with mock.patch.object(loop, "time", clock), mock.patch.dict(budgets._ASKED, clear=True):
             self.assertEqual(product.run_report(s, provider=provider, budget=budget, on_event=seen.append)["status"], "submitted")
+            other = self.session()                                             # started at once, as Continue does: the minute before is the account's, not the run's
+            self.assertEqual(product.run_report(other, provider=provider)["status"], "submitted")
+        self.assertEqual({e["kind"] for e in self.events(other, "provider_wait")}, {"paced"})
         held = self.events(s, "provider_wait")
         self.assertGreater(sum(tokens for _, tokens in answered), 120_000)     # more than two minutes' worth
         self.assertEqual({e["kind"] for e in held}, {"paced"})                 # held back, and never refused

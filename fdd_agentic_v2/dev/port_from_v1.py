@@ -41,7 +41,7 @@ _MOVED = "|".join(name[:-3] for name in SOURCE_MODULES)
 #: copied, then changed in this product: what changed and why. One line per file; the hunks themselves are `--check` away.
 CHANGED = {
     "fdd_agentic/ai/bridge_contract.py":
-        "imports ai/figures.py, the part of the first product's ai/claims.py this product kept",
+        "imports ai/figures.py, the part of the first product's ai/claims.py this product kept; a remark beside a row of the bridge is a note of its contract",
     "fdd_agentic/ai/client.py":
         "a second door, chat(messages, tools): the provider-specific part of _request moved into _send so both doors share it; _send is the one "
         "place the SDK is called and reports each attempt to offline.py, which refuses it when the run is offline; the reply's finish_reason and "

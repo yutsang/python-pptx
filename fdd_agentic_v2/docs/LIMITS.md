@@ -7,7 +7,7 @@ measured only as an estimate, and what the design leaves to a person.
 
 ### A real model
 
-The owner has started four runs on a real model, from the page on the company's machine, on 2026-12-22 and 23. None has finished a report as
+The owner has started four reports on a real model, from the page on the company's machine, on 2026-12-22 and 23. None was finished as
 this is written: each was stopped by something this product did not handle (`docs/DEVLOG.md`). They show that the gateway answers, that the
 model calls the tools natively, and, the fourth, that it writes sections and mends most refusals in one or two tries. In every other run a
 scripted stand-in had the model's place. Unknown until a run is finished (`docs/ACCEPTANCE.md`, part E):
@@ -15,8 +15,8 @@ scripted stand-in had the model's place. Unknown until a run is finished (`docs/
 - whether the JSON protocol works on a real gateway: the adapter changes to it once when the `tools` parameter is refused, and that path is
   tested against a fake gateway only;
 - whether a run on the gateway stays clear of its limit now. The 429 of 2026-12-22 came when the last minute held 1,162,637 tokens and the next
-  request was about 70,000; the provider allows 1,200,000 a minute for that model. A run holds itself to 800,000 and waits out a refusal, but
-  other people's requests count against the same limit, and the gateway may have one of its own;
+  request was about 70,000; the provider allows 1,200,000 a minute for that model. The runs of one process hold themselves to 800,000 together and
+  wait out a refusal, but other processes and other people count against the same limit, and the gateway may have one of its own;
 - whether the gateway accepts `temperature: 0.1` and `max_tokens: 8000` (`agent.model_settings`), and whether a model that returns
   `reasoning_content` needs it sent back, which the adapter does;
 - how well a model decides: what it looks into, when it stops, how it writes. The scripted analysts show what the runtime does with

@@ -435,6 +435,32 @@ No refusal of the service in it. The model read for about 40 turns, wrote five s
 - **It read each account twice**, as evidence and as cells, and asked for two tabs with hidden columns seven times. That is the model's to decide;
   it cost about 30 calls.
 
+### The same report continued, 2026-12-23: one sentence refused some fifty times
+
+Continued three times, the report came to 12 of 22 sections and stayed there. Each run ended `no_progress` on the same section. From the record and
+`review` of that session:
+
+- **The sentence was right and the rule was wrong.** It said that revenue is all of one line and what one tenant's part of it was on three dates. The
+  first name had no figure of its own, `NAME_NOT_BESIDE_ITS_FIGURE` gave the next figure to the first name printed, and nothing but leaving that name
+  out could mend it. A name right before its figure is enough now, and a name with no figure is passed by. Two names in one order and their figures in
+  the other are refused as before. The refusal also says that a name the model types itself is not counted.
+- **The model sent it again because it had it before it.** Twelve attempts a run, one like the other, with the note after three, six and nine of them;
+  and a run that was continued began with those of the run before. They are taken out of its view now, every third turn, and it is told what was
+  refused and why. The run goes on with other sections instead. A text that is still refused in the end leaves its section open for a person. It
+  was considered to keep a text after three refusals with an orange mark, and left out: an amount under the wrong name is what the rule is there for.
+- **The service refused it three times** after all, for 5 to 10 seconds: 1,148,353 tokens in one minute. Each continued run began to count at
+  nothing. The count is the process's now.
+
+What it cost is mostly those attempts: 9.8 million tokens in, 97% of them cached. Not known: whether a real model does go on elsewhere when its
+attempts are gone. The stand-in in the test does.
+
+The owner is filling the databook's remarks for the QoE and NAV items, to show the page with them. Tried on the synthetic workbook with a remark beside
+every item: the slides printed each of them whole (up to 200 characters without another page, 290 took one more), and the model was shown them without a
+ref, so it could write of an item and not cite why. A remark beside a row is a note of the page's evidence now, and the item names its ref
+(`remark_ref`).
+
+The gate: 256 tests, 252 before. On `62989b8` the new ones fail.
+
 ### The page: one column
 
 The owner: nobody uses the left column. It is gone. The model is chosen in the form, and over the report once there is one; a section is chosen in

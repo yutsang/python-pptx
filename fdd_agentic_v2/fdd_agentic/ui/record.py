@@ -224,6 +224,8 @@ class Record:
                       result=f"asked again after {seconds_text(seconds)}", why=" · ".join([str(e.get("why") or ""), *(f"{k}: {v}" for k, v in (e.get("said") or {}).items())]))
         elif kind == "context_compacted":
             self._add(CODE, "Took the oldest answers out of the LLM's view", e, state="note", result=f"{e.get('dropped')} dropped, their figures stay citable")
+        elif kind == "attempts_dropped":
+            self._add(CODE, "Cleared the attempts that got nowhere from the LLM's view", e, state="note", result=_count(int(e.get("turns") or 0), "reply", "replies"))
         elif kind == "run_ended":
             status = str(e.get("status") or "")
             well = status in (L.SUBMITTED, L.CANCELLED)

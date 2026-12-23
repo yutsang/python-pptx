@@ -155,10 +155,14 @@ def get_account_evidence(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
         bridge = (getattr(session.source, "bridges", None) or {}).get(section.statement)
         if bridge is not None:
             items = []
+            said = [n for n in session.evidence.contract(view["account"]).notes if n.get("kind") == "row_remark"]
             for row in item_schedule(bridge, "chinese" if session.evidence.chinese else "english"):
                 if row.get("type") in ("item", "child"):
                     items.append({"item": row.get("lead"), "figures": str(row.get("text") or "")[:200],
                                   **({"databook_remark" if row.get("remark") else "the_page_prints": str(row["why"])[:300]} if row.get("why") else {})})
+                    ref = next((n["ref"] for n in said if row.get("remark") and str(row["why"]) in n["text"] and str(row.get("lead")) in n["text"]), "")
+                    if ref:
+                        items[-1]["remark_ref"] = ref
             view["page_items"] = items
             view["page"] = ("this is a bridge page: write a band (role band: up to three sentences beside the table), and for an item whose reason you can support, "
                             "a paragraph with role item and the item's name; an item you write nothing for keeps the databook's own remark or is marked as to be added")
