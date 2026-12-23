@@ -648,6 +648,23 @@ by step, with evidence read in between. The loop closes it, and only when the ru
 **Seen and left.** "Of the balance at the end of 2023, the line was {the figure of September 2024}, collected in 2024" goes through: the year stands beside a figure of that
 year. And a share was printed beside a figure it is not the share of: nothing holds a share to the figure before it.
 
+### The program goes on by itself, 2026-12-23
+
+The run above stopped twice and waited for a person, who had nothing to decide: they pressed Continue. Asked for by the owner: the program does that.
+
+| Ended for | Now |
+|---|---|
+| twelve turns with nothing new, six replies that called no tool, four replies nobody could read | a new conversation begins from what is written, with where the report stands and why the last text of a section was refused, and the run goes on. Again as long as that brings a further section |
+| the budget, the service, the file, Stop | as before: a person looks |
+
+**Why a new conversation.** The old one, without the attempts that got nowhere, was given to the model three times already in those twelve turns. At a temperature
+of 0.1 a fourth time would bring what the third did.
+
+**What it costs.** A run that really is stuck ends after about 26 turns where it took 13, on the budget it was given. A new conversation reads again what it needs of the
+workbook. A script that expects `no_progress` within 14 calls (two of the reviewer's do) sees `budget` when it is given 15.
+
+**Not known.** How a real model uses the new conversation: whether it writes account by account, or reads the whole workbook a second time.
+
 ## Decisions
 
 **One loop, one model, seventeen tools.** `runtime/loop.py` is the only place the model is asked, and `ai/client.py::_send` the only

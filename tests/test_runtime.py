@@ -281,8 +281,11 @@ class AnotherReading(OfflineCase):
         self.s = self.session(self.path, include_bridges=False)
 
     def sent(self, session, play, then=None, **more) -> list:
-        """What the model was sent before each turn of a run in which it plays this script."""
-        views, script = [], Script(play, then)
+        """What the model was sent before each turn of a run in which it plays this script. After it a person stops the run, which leaves the conversation as it is."""
+        def stopped(_view, _tools):
+            product.cancel(session)
+            return say("Nothing more to do.")
+        views, script = [], Script(play, then or stopped)
 
         def policy(view, tools):
             views.append(json.dumps(view, ensure_ascii=False))
@@ -341,12 +344,13 @@ class AnotherReading(OfflineCase):
         views = self.sent(product.open_report(self.s.folder), self.looks)      # the same file: it is shown all of it
         self.assertEqual([w for w in self.WORDS if w not in views[-1]], [])
         hide(self.path, "Group deposits", rows=[4])
-        for _run in range(2):                                                  # and once more: what was put back after the first is taken out again for the second
+        for then in (None, lambda view, tools: say("Nothing more to do.")):    # and once more, in a run that goes on in a new conversation: what was put back after the first is taken out again for the second
             s = product.open_report(self.s.folder)
-            views = self.sent(s, self.looks)
+            views = self.sent(s, self.looks, then)
+            self.assertEqual("went_on" in s.runs[-1], then is not None)
             self.assertEqual({w for w in self.WORDS for view in views if w in view}, set())
             self.assertIn("set aside, written before the workbook was read as it is now: 1 paragraph(s), 1 open item(s)", views[-1])
-            self.assertIn("The balance stood at", views[-1])                   # the paragraph on cash cites what still holds, and stays
+            self.assertTrue(any("The balance stood at" in view for view in views))         # the paragraph on cash cites what still holds, and stays
             # the run is over: the report holds what it held, and the check says what no longer stands
             self.assertIn("HELDWORD", self.text(s, "OP"))
             self.assertEqual((s.report.sections["OP"].open_items, s.report.sections["Cash"].open_items, s.report.sections["AR"].skipped),

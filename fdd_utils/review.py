@@ -291,6 +291,7 @@ def lines(seen: Dict[str, Any]) -> List[str]:
     for run in seen["runs"]:
         out.append(f"run       {run.get('model')}: {run.get('status')} ({run.get('why')}); {run.get('turns')} turns, {run.get('tool_calls')} tool calls, "
                    f"{run.get('format_errors')} unreadable replies" + (f", {run['cut_replies']} cut at the output limit" if run.get("cut_replies") else "")
+                   + (f"; went on by itself {run['went_on']} time(s), in a new conversation" if run.get("went_on") else "")
                    + f"; tool calls spoken as: {run.get('protocol')}")
         events = run.get("provider_events") or []
         limited = [e for e in events if e.get("event") == "limited"]

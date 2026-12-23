@@ -72,6 +72,11 @@ session is saved. The run ends with one of these statuses.
 Every status leaves a session that can be opened, exported or continued. A run that did not end `submitted` gives a deck marked
 `RUN_INCOMPLETE`.
 
+**A run goes on by itself.** `format`, `idle` and `no_progress` are not for a person to decide, so the first time one of them is reached the
+run begins a new conversation from the report as it stands and the digest, and goes on (`loop.py`, `goes_on`). It does so again as long as
+the last new conversation brought a further section, and ends with that status when it did not. The calls, tokens and minutes stay those of
+the run. The other endings wait for a person: the budget, the service, the file, Stop.
+
 **A service that does not take the request.** `runtime/provider.py` alone sends a request again; the SDK's own retries are off, so each
 refusal is in the log. A rate limit (429, or a gateway's 5xx that hands one on) is waited for as long as the service asks, else 5, 10, 20,
 40 and then 60 seconds, at most ten minutes for one request, and that time is not taken from the run's minutes. A 429 whose code is an
@@ -95,7 +100,7 @@ them (`runtime/loop.py::_drop_attempts`); the log keeps them all.
 an estimate of the conversation and the tools, put right by what the provider counted in the last request): past it the oldest tool results
 are replaced by a line saying what they were, and Python adds a digest of the session's state. If that is not enough the model's long texts
 are cut to their beginning, then the latest results go as well (an answer it has not read yet says that it did not fit), and at last the
-conversation begins again from the report and the digest. No request is sent that is larger by that count; what the provider counts can
+conversation begins again from the report and the digest, as it does for a run that goes on by itself. No request is sent that is larger by that count; what the provider counts can
 differ from it by what an estimate misses in the newest part. Refs the model was shown stay citable, because that is recorded in the ledger
 and not in the conversation.
 

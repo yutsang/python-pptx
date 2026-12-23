@@ -228,6 +228,8 @@ class Record:
             self._add(CODE, "Took the oldest answers out of the LLM's view", e, state="note", result=f"{e.get('dropped')} dropped, their figures stay citable")
         elif kind == "attempts_dropped":
             self._add(CODE, "Cleared the attempts that got nowhere from the LLM's view", e, state="note", result=_count(int(e.get("turns") or 0), "reply", "replies"))
+        elif kind == "went_on":
+            self._add(CODE, "Went on by itself, in a new conversation", e, state="note", result=f"{e.get('dealt_with')} of {e.get('of')} sections done", why=str(e.get("why") or ""))
         elif kind == "run_ended":
             status = str(e.get("status") or "")
             well = status in (L.SUBMITTED, L.CANCELLED)

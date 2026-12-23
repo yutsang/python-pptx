@@ -7,8 +7,9 @@
 There is no second runner, no per-account sub-loop, no role that writes and another that repairs: one model, one conversation, one registry,
 for the whole report. Python does not choose the next tool, does not force a lookup and does not rewrite a sentence. What it does here: count
 the budget, keep the conversation inside its room, tell the model when its reply could not be read, notice a run that has stopped getting
-anywhere (the same calls again, nothing but refusals), say what it has been doing and what is still unwritten a few times before ending it,
-and save the session after every turn so that a stop of any kind leaves a report that can be opened, exported or continued."""
+anywhere (the same calls again, nothing but refusals), say what it has been doing and what is still unwritten a few times, begin a new
+conversation when that did not help and end the run when that did not either, and save the session after every turn so that a stop of any
+kind leaves a report that can be opened, exported or continued."""
 from __future__ import annotations
 
 import time
@@ -34,6 +35,8 @@ CUT = ("Your last reply was cut off at the output limit of one reply, so a call 
 WENT_ON = ("Your last reply ran to the output limit of one reply and called no tool, so nothing came of it, and only its beginning is kept. What a ref or a cell "
            "holds is answered by a tool: when you are not sure, ask again (get_account_evidence, read_cells) instead of recalling it. Then go on, one short line and the call.")
 KEPT = C.KEPT                           # characters of such a reply that stay in the conversation
+#: said of a run that ends although it had gone on by itself (run_agent: goes_on)
+AGAIN = ". The program had gone on by itself in a new conversation, and that brought no further section"
 
 
 class _Moved(Exception):
@@ -83,13 +86,14 @@ def _converse(session: Any, budget: Any, why: str = "") -> None:
                else " The workbook has been read again from the same file."), C.digest(session, budget))))})
 
 
-def _begin_again(session: Any, budget: Any) -> None:
-    """The conversation no longer fits in one request, whatever is cut from it (the calls of a long session are never cut). The report and the ledger hold
-    what came of it, so a new one begins from them, as after a workbook that changed; the log keeps the old."""
-    session.log("conversation_closed", entries=len(session.conversation), why="it no longer fits in one request")
+def _begin_again(session: Any, budget: Any, why: str, *more: str) -> None:
+    """A new conversation in place of one that no longer fits in one request, whatever is cut from it (the calls of a long session are never cut), or that no
+    longer gets anywhere. The report and the ledger hold what came of it, so the new one begins from them, as after a workbook that changed; the log keeps
+    the old."""
+    session.log("conversation_closed", entries=len(session.conversation), why=why)
+    budget.warned = False                                                     # that little is left was said in the old one
     session.conversation[:] = [{"role": "system", "text": BRIEF}, {"role": "user", "stands": True, "text": task_text(session, budget, resumed="\n".join((
-        "What was said before no longer fits in one request, so this conversation begins again. What is written stands, and what you still need of the workbook has to be read again.",
-        C.digest(session, budget))))}]
+        f"This conversation begins again: {why}. What is written stands, and what you still need of the workbook has to be read again.", C.digest(session, budget), *more)))}]
 
 
 def _drop_attempts(session: Any) -> None:
@@ -171,6 +175,24 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
     # what a request holds beyond the conversation: the tools, until the provider has counted one, and then what it counted beyond our estimate of the
     # conversation. The review of 02033ff: it began at nothing, so the first request of a run went out at 4,693 tokens of 2,000 that were allowed
     unseen = C.tokens_of(registry.schemas(session))
+    begun, dealt = 0, -1                                     # how often this run began a new conversation to get further, and the sections dealt with when it last did
+
+    def goes_on(why: str, *more: str) -> bool:
+        """Do what a person did who pressed Continue on a run that had stopped getting anywhere: go on from what is written, in a new conversation. 2026-12-23, the
+        owner's report ended so with most sections not begun, and nothing in that ending was for a person to decide. Not again when the last new conversation
+        brought no further section, since the next would go the same way, and always on the budget the run was given. False: the run ends."""
+        nonlocal begun, dealt, in_a_row, idle, stalled, unseen
+        done = sum(1 for section in session.report.sections.values() if section.dealt_with())
+        if done <= dealt:
+            return False
+        begun, dealt, in_a_row, idle, stalled = begun + 1, done, 0, 0, 0
+        session.log("went_on", why=why, dealt_with=done, of=len(session.report.sections))
+        _begin_again(session, budget, why, *more)
+        unseen = max(0, min(unseen, C.tokens_of(registry.schemas(session))))                     # what the old one held beyond the estimate went with it
+        lately.clear()
+        refused.clear()
+        session.save()
+        return True
 
     def ready() -> None:
         """Whether the conversation may leave as it is, looked at right before each time it does: a person has not stopped the run, and the workbook is the one
@@ -222,7 +244,7 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
             if dropped:
                 session.log("context_compacted", dropped=dropped, tokens_now=C.size(conversation) + unseen)
             if C.size(conversation) + unseen > context_limit:
-                _begin_again(session, budget)
+                _begin_again(session, budget, "what was said before no longer fits in one request")
                 unseen = max(0, min(unseen, C.tokens_of(registry.schemas(session))))             # what the old one held beyond the estimate went with it
             size = C.size(conversation)
             if size + unseen > context_limit:
@@ -274,7 +296,10 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
                 format_errors += 1
                 in_a_row += 1
                 if in_a_row > max_format_errors:
-                    status, why = FORMAT, f"{in_a_row} replies in a row could not be read ({turn.format_error})"
+                    ends = f"{in_a_row} replies in a row could not be read ({turn.format_error})"
+                    if goes_on(ends):
+                        continue
+                    status, why = FORMAT, ends + AGAIN
                     break
                 conversation.append({"role": "user", "text": "Your last reply could not be read: " + turn.format_error + (" " + CUT if cut else "")})
                 continue
@@ -282,7 +307,10 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
             if not turn.calls:
                 idle += 1
                 if idle > max_idle:
-                    status, why = IDLE, "the model stopped calling tools without handing the report over"
+                    ends = "the model stopped calling tools without handing the report over"
+                    if goes_on(ends):
+                        continue
+                    status, why = IDLE, ends + AGAIN
                     break
                 told = WENT_ON if cut else "No tool was called. Go on with the report through the tools, or hand it over with submit_report."
                 if idle == 3:                                                # what a run that is continued is told: until 2026-12-23 it ended here
@@ -340,7 +368,10 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
                 _drop_attempts(session)
                 session.put_off.update(key for key, whys in refused.items() if len(whys) >= hint_after)
             if stalled >= stop_after:
-                status, why = NO_PROGRESS, f"{stalled} turns in a row brought nothing new (the same calls again, or calls that were refused)"
+                ends = f"{stalled} turns in a row brought nothing new (the same calls again, or calls that were refused)"
+                if goes_on(ends, _nothing_new(session, lately, stalled, refused)):
+                    continue
+                status, why = NO_PROGRESS, ends + AGAIN
                 break
             notes: List[str] = []
             if cut:
@@ -355,7 +386,7 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
     finally:
         session.put_back()
         run.update(ended=_now(), status=status or "error", why=why, turns=turn_no, tool_calls=tool_calls, format_errors=format_errors, protocol=provider.protocol,
-                   provider_events=list(provider.events), **({"cut_replies": cut_replies} if cut_replies else {}))
+                   provider_events=list(provider.events), **({"cut_replies": cut_replies} if cut_replies else {}), **({"went_on": begun} if begun else {}))
         session.outcome = {"status": status or "error", "why": why or "the run ended on an error; see the log", "at": _now()}
         session.budget = budget.to_dict()
         session.log("run_ended", **{k: run[k] for k in ("status", "why", "turns", "tool_calls", "format_errors", "protocol")}, budget=session.budget)

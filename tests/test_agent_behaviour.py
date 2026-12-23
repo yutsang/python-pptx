@@ -274,6 +274,9 @@ class B7Recovery(OfflineCase):
         session = self.session()
         outcome = self.run_agent(session, lambda view, tools: {"raw": "Sorry, here is my analysis in prose."}, protocol="json")
         self.assertEqual(outcome["status"], "format")
+        self.assertEqual((session.runs[-1]["format_errors"], session.runs[-1]["went_on"]), (8, 1))              # four, and four more in a new conversation
+        self.assertIn("could not be read", outcome["why"])
+        self.assertIn("The program had gone on by itself", outcome["why"])
         self.assertTrue(os.path.exists(session.folder / "session.json"))
 
     def test_a_native_call_with_broken_arguments_is_refused_and_sent_again(self):
@@ -311,13 +314,63 @@ class B7Recovery(OfflineCase):
         session = self.session()
         outcome = self.run_agent(session, lambda view, tools: say("Listing the accounts.", call("list_accounts")))
         self.assertEqual(outcome["status"], "no_progress")
-        self.assertEqual(len(session.trace), 13)                             # one that brought something, twelve that did not
+        self.assertEqual(len(session.trace), 26)                             # one that brought something, twelve that did not, and the same in a new conversation
         (answer,) = self.results(session, "list_accounts")                   # and those are not left in its view
         self.assertIn("accounts", answer)
         hints = [str(e.get("text")) for e in session.conversation if e.get("role") == "user" and "Nothing new came back" in str(e.get("text"))]
-        self.assertEqual(len(hints), 3)
-        self.assertIn("list_accounts", hints[0])                             # what was asked again, and what is still to be written
-        self.assertIn("Cash", hints[0])
+        self.assertEqual(len(hints), 4)                                      # what the new conversation begins with, and three times in it
+        for hint in hints:
+            self.assertIn("list_accounts", hint)                             # what was asked again, and what is still to be written
+            self.assertIn("Cash", hint)
+
+    def test_a_run_that_gets_nowhere_goes_on_by_itself_in_a_new_conversation(self):
+        """2026-12-23, the owner's report stopped with most sections not begun, waited for a person, and all the person had to do was to press Continue."""
+        from fdd_utils import review
+        from fdd_utils.ui.record import Record
+        ways = {"a sentence that is refused": say("It is right.", call("write_section", section="AR", paragraphs=[{"text": "The balance stood at CNY 1."}])),
+                "the same call": say("The accounts.", call("list_accounts")), "talk": say("I am thinking about it."), "replies nobody can read": {"raw": "The cash looks fine."}}
+        for name, turn in ways.items():
+            with self.subTest(name):
+                s, inner, kept, first = self.session(), DemoAnalyst(), {}, []
+
+                def policy(view, tools):
+                    done = [key for key, section in s.report.sections.items() if section.dealt_with()]
+                    if any("This conversation begins again" in str(e.get("text")) for e in view):
+                        first.append(view)
+                        return inner(view, tools)
+                    if len(done) < 2:
+                        return inner(view, tools)
+                    kept.update({key: self.snapshot(s)[key]["paragraphs"] for key in done})
+                    return turn
+                self.assertEqual(self.run_agent(s, policy, protocol="json")["status"], "submitted")
+                self.assertTrue(all(section.dealt_with() for section in s.report.sections.values()))
+                self.assertEqual((len(s.runs), s.runs[0]["went_on"]), (1, 1))                                 # one run, and nobody pressed anything
+                self.assertTrue(any(kept.values()))
+                self.assertEqual({key: self.snapshot(s)[key]["paragraphs"] for key in kept}, kept)            # what was written stands
+                begins = first[0][-1]["text"]
+                self.assertEqual(len(first[0]), 2)                                                            # the brief, and this
+                self.assertIn("SESSION STATE", begins)
+                if name == "a sentence that is refused":
+                    self.assertIn("AR: what you sent was refused, the last time for this: UNTRACED_FIGURE", begins)
+                step = next(x for x in Record(s.folder).follow().steps if x.what.startswith("Went on by itself"))
+                self.assertEqual((step.who, step.result), ("CODE", f"2 of {len(s.report.sections)} sections done"))
+                self.assertIn("went on by itself 1 time(s)", "\n".join(review.lines(review.facts(s))))
+
+    def test_it_goes_on_as_long_as_that_brings_a_section_and_on_the_budget_it_was_given(self):
+        def one_and_then_talk(s):
+            def policy(view, tools):
+                left = [key for key, section in s.report.sections.items() if not section.dealt_with()]
+                if not left:
+                    return say("Done.", call("submit_report", leave_open=True))
+                return say("Well.") if any(e.get("role") == "assistant" for e in view) else say("This one.", call("leave_section", section=left[0], why="nothing to say of it"))
+            return policy
+        s = self.session()
+        self.assertEqual(self.run_agent(s, one_and_then_talk(s))["status"], "submitted")
+        self.assertEqual(s.runs[0]["went_on"], len(s.report.sections) - 1)
+        s = self.session()
+        self.assertEqual(self.run_agent(s, one_and_then_talk(s), budget=Budget(model_calls=30))["status"], "budget")
+        self.assertEqual((s.budget["calls"], s.runs[0]["went_on"]), (30, 4))
+        self.assertIn("are left for this report", "\n".join(str(e.get("text")) for e in s.conversation))      # said in the last conversation too
 
     def _repeats_itself(self):
         """What the real model did on 2026-12-23: as long as it sees its refused text it sends it again; when it does not, it works."""
@@ -384,9 +437,10 @@ class B7Recovery(OfflineCase):
         policy, seen = self._repeats_itself()
         session = self.session()
         from fdd_utils.report.session import ReportSession
-        with mock.patch("fdd_utils.runtime.loop._drop_attempts"), mock.patch.object(ReportSession, "comes_later", return_value=""):          # as it was then
+        with mock.patch("fdd_utils.runtime.loop._drop_attempts"), mock.patch("fdd_utils.runtime.loop._begin_again"), \
+                mock.patch.object(ReportSession, "comes_later", return_value=""):                                                             # as it was then
             self.assertEqual(self.run_agent(session, policy)["status"], "no_progress")
-        self.assertEqual(max(seen), 11)
+        self.assertEqual(max(seen), 23)
         for entry in session.conversation:
             entry.pop("stands", None)                                        # nor was this written down
         before = len(seen)
@@ -569,7 +623,7 @@ class WhatACallAnswersIsWhatHappened(OfflineCase):
                     return say("", turn(len(turns), evidence))
                 outcome = self.run_agent(s, policy, budget=Budget(model_calls=30))
                 self.assertEqual(outcome["status"], "no_progress")
-                self.assertLessEqual(len(turns), 14)
+                self.assertLessEqual(len(turns), 28)                                   # in one conversation, and once more in a new one
                 self.assertTrue(self.events(s, "attempts_dropped"))
 
     def test_work_that_goes_over_the_same_ground_is_not_taken_for_standing_still(self):

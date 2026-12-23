@@ -27,7 +27,8 @@ A refusal is an answer the model can act on: a code, a sentence, and what helps 
 
 A call identical to an earlier one, with nothing changed in the session since, is answered "same as before" and points at the earlier
 result. A turn that brings nothing new (such repeats, or only refusals) counts as stalled: after three, six and nine in a row
-the loop takes them out of the model's view and says what was refused and why, after twelve the run ends as `no_progress`. A call that succeeds and is not such a repeat resets the count.
+the loop takes them out of the model's view and says what was refused and why, after twelve the run goes on in a new conversation, or ends as
+`no_progress` when the last new one brought no further section. A call that succeeds and is not such a repeat resets the count.
 
 The refusals of the evidence ledger (`NOT_READ`, `STALE_REF`, `UNIT_UNKNOWN`, `PERIOD_CONFLICT`, `OTHER_ENTITY`, `HIDDEN_SHEET` and the rest)
 and of the paragraph check are listed in `ARCHITECTURE.md`.
