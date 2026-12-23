@@ -124,9 +124,9 @@ python -m streamlit run fdd_app.py --server.headless true
 `--server.headless true` keeps Streamlit from opening a browser and from asking for an e-mail address the first time, which would hold up a start with nobody
 at the keyboard. An update is the same: unpack the new zip over the old one (the server's `fdd_utils/data/` stays) and start the page again.
 
-**A server whose packages are shared.** Where its `lxml` was made for another Python, no workbook can be read and no deck written. The page and
-`python -m fdd_utils check` then say so, with the command that installs a copy into `fdd_utils/data/packages/`. Only this product uses that copy, and only
-while the server's own does not load.
+**A server whose packages are shared.** Where its `lxml` was made for another Python, no workbook can be read and no deck written. The zip
+brings one for Windows and Python 3.9 to 3.14, in `fdd_utils/data/packages/`. Only this product uses it, and only while the server's own does not load. On any
+other server the page and `python -m fdd_utils check` say what is wrong, with the command that installs a copy there.
 
 **Usage and logs.** Whoever can rarely reach the server gets both from the page. `python -m fdd_utils admin-code`, on your own machine, prints a code that is
 good for the day. Save it as a `.txt` and upload it on the page in place of a databook: there are two downloads, the usage (tokens by report and by day)

@@ -242,7 +242,7 @@ class TheTwoScriptsBesideTheProduct(unittest.TestCase):
     def run_it(self, script: str, answer: str = "") -> Tuple[int, str]:
         shutil.copy(str(ROOT / script), str(self.home / script))
         done = subprocess.run([sys.executable, script], cwd=str(self.home), input=answer, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                              env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+                              env=dict(os.environ, PYTHONIOENCODING="utf-8", PIP_NO_INDEX="1", PIP_FIND_LINKS=str(self.base / "wheels"), PIP_CONFIG_FILE=os.devnull))
         return done.returncode, done.stdout + done.stderr
 
     def files(self, folder: Path) -> List[str]:
@@ -259,6 +259,27 @@ class TheTwoScriptsBesideTheProduct(unittest.TestCase):
         self.assertEqual(code, 0, said)
         with zipfile.ZipFile(self.home / "fdd_deploy.zip") as archive:
             self.assertEqual(sorted(archive.namelist()), ["fdd_app.py", "fdd_utils/cli.py", "fdd_utils/config.yml", "fdd_utils/docs/LIMITS.md", "fdd_utils/pptx/data.py", "fdd_utils/template.pptx"])
+        self.assertIn("WITHOUT lxml", said)                                   # no pip index in this test, as behind a firewall: the zip is made all the same
+
+    def test_a_servers_zip_brings_an_lxml_for_each_python_the_server_may_have(self):
+        import make_deploy_package
+        self.put("fdd_app.py", "fdd_utils/config.yml", "fdd_utils/template.pptx")
+        (self.base / "wheels").mkdir()
+        tags = ["cp" + version.replace(".", "") for version in make_deploy_package.PYTHONS]
+        name, version = make_deploy_package.LXML.split("==")
+        for tag in tags:                                                      # made-up wheels, as pip wants them
+            with zipfile.ZipFile(self.base / "wheels" / f"{name}-{version}-{tag}-{tag}-win_amd64.whl", "w") as wheel:
+                wheel.writestr("lxml/__init__.py", "")
+                wheel.writestr(f"lxml/etree.{tag}-win_amd64.pyd", tag)
+                wheel.writestr(f"{name}-{version}.dist-info/METADATA", f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n")
+                wheel.writestr(f"{name}-{version}.dist-info/WHEEL", f"Wheel-Version: 1.0\nRoot-Is-Purelib: false\nTag: {tag}-{tag}-win_amd64\n")
+        code, said = self.run_it("make_deploy_package.py")
+        self.assertEqual(code, 0, said)
+        with zipfile.ZipFile(self.home / "fdd_deploy.zip") as archive:
+            held = archive.namelist()
+        self.assertEqual(len(held), len(set(held)))
+        self.assertEqual(sorted(n for n in held if n.endswith(".pyd")), sorted(f"fdd_utils/data/packages/lxml/etree.{tag}-win_amd64.pyd" for tag in tags), said)
+        self.assertIn("fdd_utils/data/packages/lxml/__init__.py", held)
 
     def test_a_folder_is_cleaned_of_old_code_and_loses_nothing_else(self):
         product = ["fdd_app.py", "fdd_utils/cli.py", "fdd_utils/config.yml", "fdd_utils/data/sessions/a/session.json", "fdd_utils/template.pptx"]

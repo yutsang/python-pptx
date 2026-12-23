@@ -55,6 +55,22 @@ jobs:
         run: python run_gate.py --jobs 4 --json gate-report.json
       - name: Tests of the two commit checks
         run: python -m unittest discover -s ad-hoc/workbench -p "test_*.py"
+      # The only place where the lxml in the server's zip is loaded by a real Windows Python. The shared folder comes first on the path and has no compiled part
+      - name: The server's zip where the server's own lxml does not load
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          FDD_AGENTIC_OFFLINE: "1"
+          FDD_AGENTIC_TEMPLATE: none.pptx
+        run: |
+          cp fdd_utils/config.example.yml fdd_utils/config.yml && echo stand-in > fdd_utils/template.pptx
+          python make_deploy_package.py
+          mkdir -p "$RUNNER_TEMP/server" "$RUNNER_TEMP/shared/lxml" && touch "$RUNNER_TEMP/shared/lxml/__init__.py"
+          python -m zipfile -e fdd_deploy.zip "$RUNNER_TEMP/server" && cd "$RUNNER_TEMP/server"
+          export PYTHONPATH="$RUNNER_TEMP\\shared"
+          if python -c "from lxml import etree"; then echo "the broken lxml was not the one found"; exit 1; fi
+          python -c "import fdd_utils; from lxml import etree; print(etree.__file__)"
+          python -m fdd_utils demo
       - name: Keep the report
         if: always()
         uses: actions/upload-artifact@v4
