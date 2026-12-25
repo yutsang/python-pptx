@@ -43,6 +43,11 @@ def is_a_time(text: str) -> bool:
 
 #: what stands between the two sides of a title
 _DASH = re.compile(r"\s[-\u2013]\s")
+#: dates a title is written with that ai/figures.period_mentions, which reads sentences, does not read: 2024-09-30, 30/09/2024, 30 Sep 24, FY24, 9M24
+_DATE_IN_FIGURES = re.compile(r"(?<!\d)(?:\d{4}\s?[-/.]\s?\d{1,2}(?:\s?[-/.]\s?\d{1,2})?|\d{1,2}\s?[-/.]\s?\d{1,2}\s?[-/.]\s?(?:\d{4}|\d{2}))(?!\d)"
+                              r"|\b(?:\d{1,2}[\s-]+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?[\s'\u2019-]+(?:\d{4}|\d{2})\b|\b(?:FY|\d{1,2}M)\s?\d{2}(?:\d{2})?\b", re.I)
+#: the words that lead up to a date and are part of saying when: "as at", "for the year ended", "\u622a\u81f3"
+_UP_TO_A_DATE = re.compile(r"(?:(?<![^\s(\uff08\[])(?:as|at|of|on|for|the|from|to|and|years?|periods?|months?|end(?:ed|ing)?|\d+)|\u622a\u81f3|\u622a\u6b62|[\u4e8e\u81f3\u5230])\s*$", re.I)
 #: "(continued)" after a title: the same table going on
 _GOES_ON = re.compile(r"(?:\s*[(（\[]\s*|\s+|^)(?:续|續|continued|cont'd|cont\.)\s*[)）\]]?\s*$", re.I)
 #: a way of cutting the figures, no company: "按项目", "by project", "Per customer"
@@ -79,9 +84,25 @@ def is_a_company(name: str) -> bool:
     return bool(name) and not small and not _A_CUT.match(name) and not is_about(name) and not is_a_time(name)
 
 
+def without_a_time(text: str) -> str:
+    """What a side of a title says besides when: "Alder Logistics as at 30 September 2024", "Alder Logistics (30 September 2024)" and "30 September 2024 - Alder
+    Logistics" give Alder Logistics, a date alone ''. It is what stands before the first date, or behind a dash after the last.
+
+    Until the review of e49c431 a title with a date in it named nobody. Three commits had been made to keep a sister company's table out of a report, and with
+    "as at 30 September 2024" after her name, which is how most databooks write it, it was read as the report's own: pinned, cited and printed with no mark."""
+    from ..ai.figures import period_mentions
+    spans = sorted([(m["start"], m["end"]) for m in period_mentions(text)] + [m.span() for m in _DATE_IN_FIGURES.finditer(text)])
+    if not spans:
+        return text
+    before, after = text[:spans[0][0]], _DASH.split(" " + text[max(end for _start, end in spans):], maxsplit=1)
+    while before != (cut := _UP_TO_A_DATE.sub("", before).rstrip(" -\u2013\u2014,\uff0c\u3001:\uff1a(\uff08[")):
+        before = cut
+    return before.strip() or (after[1].strip() if len(after) > 1 else "")
+
+
 def read_title(text: Any, first: Iterable[str] = (), known: Optional[Dict[str, str]] = None) -> Tuple[str, str]:
     """(the company a title names, what its table is about), without a unit in brackets or a "(continued)" after them; ('', '') for a text that is no
-    such title. "Accounts receivable - <company>" is the usual order; `first` are the companies this workbook writes before the dash. In a title of
+    such title. A date in it is when, and what is left is who (without_a_time). "Accounts receivable - <company>" is the usual order; `first` are the companies this workbook writes before the dash. In a title of
     more parts ("Accounts receivable - <company> - breakdown") the company is the part that is `known` for one."""
     from .inspector import contains_unit_marker
     from .schedules import _extract_entity_name_from_block_title
@@ -91,12 +112,13 @@ def read_title(text: Any, first: Iterable[str] = (), known: Optional[Dict[str, s
     parts = _DASH.split(str(text))
     if known and len(parts) > 2:
         for i, part in enumerate(parts):
-            company = next((known[k] for k in _forms(part) if k in known), "")
+            company = next((known[k] for k in _forms(without_a_time(part)) if k in known), "")
             if company:
                 return company, key_of(parts[0] if i else parts[1])
     before = _DASH.split(str(text), maxsplit=1)[0].strip()
     if key_of(before) in first:
         return before, key_of(_DASH.split(after, maxsplit=1)[0])
+    after = without_a_time(after)
     unit = re.search(r"\s*[(\uff08\[][^()\uff08\uff09\[\]]*[)\uff09\]]\s*$", after)
     if unit and unit.start() and contains_unit_marker(unit.group()):
         after = after[:unit.start()].strip()
@@ -190,7 +212,7 @@ class SheetTitles:
         for col, text in self.texts.get((block, row), []):
             name, about = read_title(text, self.first, known)
             if not name and known:
-                name = next((known[k] for k in _forms(_SAID_TO_BE.sub("", text)) if k in known), "")
+                name = next((known[k] for k in _forms(without_a_time(_SAID_TO_BE.sub("", text))) if k in known), "")
                 alone += bool(name)
             if name:
                 titles.append(Title(row, col, name, about))

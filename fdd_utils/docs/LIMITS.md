@@ -136,7 +136,8 @@ sheet map, the search, the label beside a figure, the notes, the supporting tabl
 - **The names of a workbook are the ones its schedules are titled with.** Read as a title: "subject - NAME" or "NAME - subject", the
   dash (a hyphen or an en dash) with a space on each side, over the figures of a table and alone on its row but for a unit, a date or a
   link that has its column to itself. A name that stands over tables of two subjects or more is known from then on, and is read where it
-  stands alone or as one part of three. A title with the name in brackets, after a colon or an em dash, or after a dash with no spaces is
+  stands alone or as one part of three. A date in the title ("subject - NAME as at 30 September 2024", "subject - 30 September 2024 -
+  NAME") is taken off first, and what is left is the name. A title with the name in brackets, after a colon or an em dash, or after a dash with no spaces is
   not read: such a sheet tells nothing apart, and is read as this report's.
 - **A person says which of these names are the report's.** Python settles it alone in three cases: the tables name nobody; the name typed
   is written on them, in either of its languages, with its legal form or without; or the name typed is a part of one of them, or only one

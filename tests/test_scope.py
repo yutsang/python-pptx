@@ -747,6 +747,20 @@ class SeveralCompanies(Case):
         self.assertEqual([where for where, text in self.handed(s, words=["SISTERREMARK"]).items() if "SISTERREMARK" in text or "4321" in text], [])
         self.assertTrue(self.tool(s, "pin_evidence", sheet="Group deposits", cells="C4")["ok"])
 
+    def test_a_date_after_the_companys_name_does_not_make_her_table_this_reports(self):
+        """The review of e49c431: a title with a date in it named nobody, so "Accounts receivable - <sister> as at 30 September 2024", as most databooks write it, was this
+        report's own. Her tenants were lines beside the account's, her figure was pinned and printed with no mark, and the delivery did not speak of the rows."""
+        hers = {"B23": "CNY'000", "C23": datetime(2023, 12, 31), "D23": datetime(2024, 9, 30), "B24": "Receivable from SISTERTENANT", "C24": 81230.0, "D24": 86230.0,
+                "B25": "Receivable from another", "C25": 4000.0, "D25": 5000.0, "B26": "Total", "C26": 85230.0, "D26": 91230.0}
+        for title in (f"Accounts receivable - {OTHER_ENTITY} as at 30 September 2024", f"\u5e94\u6536\u8d26\u6b3e - {OTHER_ENTITY}\uff08\u622a\u81f32024\u5e749\u670830\u65e5\uff09"):
+            with self.subTest(title):
+                s = self.session(self.book(bridges=False, edits={("AR", at): value for at, value in {"B22": title, **hers}.items()}), own=[ENTITY], include_bridges=False)
+                said = self.handed(s, words=["SISTERTENANT"])
+                self.assertEqual([where for where, text in said.items() if "SISTERTENANT" in text or "91230" in text.replace(",", "")], [])
+                self.refused(self.tool(s, "pin_evidence", sheet="AR", cells="D26", unit="thousand"), "OTHER_ENTITY")
+                left = next(f["message"] for f in self.findings(s) if f["code"] == "LEFT_OUT_OF_THE_READING")
+                self.assertIn(f"AR: rows 22-26 of {OTHER_ENTITY}", left)
+
     def test_a_list_of_companies_with_no_title_is_read_for_the_one(self):
         """A sheet of balances with a column headed Company, titled for nobody: the sister company alone on it, or both. And the report's company known by
         its Financials only, or by one tab of many."""
@@ -891,6 +905,14 @@ class Layouts(Case):
         self.assertEqual(self.others([[own], *table, [], [sister], *table]), [6, 7, 8, 9])
         for cut in ("by project", "按项目", "accrual basis", "30 September 2024"):                 # a way of cutting the figures, a basis, a date
             self.assertEqual(self.others([[own], *table, [], [f"AR - {cut}"], *table]), [], cut)
+        # a date in a title says when, wherever it stands, and what is left of the title says whose
+        for when in ("AR - {} as at 30 September 2024", "AR - {} (30 September 2024)", "AR - {} - 30 September 2024", "AR - {} at 31 Dec 2023", "AR - {} FOR THE YEAR ENDED 31 DECEMBER 2024",
+                     "AR - {} (CNY'000) as at 30 Sep 24", "AR - {} 2024-09-30 (continued)", "AR - {}2024\u5e749\u670830\u65e5", "AR - {}\uff08\u622a\u81f32024\u5e749\u670830\u65e5\uff09",
+                     "AR - 2024\u5e749\u670830\u65e5 - {}", "{} as at 30 September 2024"):
+            stacked = [[own], *table, [], [when.format("Birch Storage")], *table, [], [when.format("Alder Logistics")], *table]
+            self.assertEqual(self.others(stacked, also=["Birch Storage", "Birch Storage", "Alder Logistics", "Alder Logistics"]), [6, 7, 8, 9], when)
+        for alone in ("\u622a\u81f32024\u5e749\u670830\u65e5", "1 January 2024 to 30 September 2024", "2024\u5e749\u670830\u65e5\u4f59\u989d", "ZZ ZZZ 20ZZ", "FY2024", "by project as at 30 September 2024"):
+            self.assertEqual(self.others([[own], *table, [], [f"AR - {alone}"], *table]), [], alone)
         # an account's own table has no title and one far right of it has: nothing left of that one goes with it
         far = [[], ["", "2024-09-30", x, x, x, x, x, sister], ["Rent", 5.0, x, x, x, x, x, "", "2024-09-30"], ["Total", 5.0, x, x, x, x, x, "Rent", 6.0]]
         self.assertEqual((self.others(far, also=["Alder Logistics"], right=2), self.others(far, also=["Alder Logistics"], left=6)), ([], [2, 3, 4]))
