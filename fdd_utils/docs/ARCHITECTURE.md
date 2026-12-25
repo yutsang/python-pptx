@@ -163,6 +163,7 @@ A paragraph that is written can still carry a mark for a person, coloured in the
 | `UNTRACED_DATE`, `UNTRACED_NUMBER`, `TYPED_SIGN` | orange | a date, a count or a sign typed by hand |
 | `TYPED_BY_PERSON`, with `UNTRACED_FIGURE` | orange on the figure | a person typed the paragraph: it is kept as typed, and an amount in it that no evidence holds is marked |
 | `DIRECTION_NOT_PRINTED` | orange | a change printed as an amount alone: its clause can be read as measuring either date against the other, and does not say which way |
+| `NAME_WITHOUT_ITS_FIGURE` | none | a name printed with no figure of its own before the name and figure of another line: told to the writer and kept in the lineage. "Mostly A, of which B was 5" is right and "A and B were 5" is not, and only reading tells them apart |
 | `REASON_INFERRED` | blue | the cause is the agent's reading of the figures |
 | a paragraph that no longer holds after the workbook changed | red | blocks delivery |
 

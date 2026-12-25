@@ -284,6 +284,29 @@ class NamedByTheDatabook(Case):
         self.refused(self.write("AR", "{{%s|name}} and {{%s|name}} were {{%s}} and {{%s}}." % (self.gross, self.provision, self.provision, self.gross)),
                      "NAME_NOT_BESIDE_ITS_FIGURE", inside=True)
 
+    def test_a_name_passed_by_is_told_to_the_writer_and_kept_for_the_reviewer(self):
+        """The review of e49c431: every one of these is written since a name may stand with no figure, and each gives the second line's amount to the first as well.
+        Python does not read the words, so it still writes them, and says which figure is whose."""
+        other = self.evidence("OP")["lines"][0]
+        other = next(iter(other["values"].values()))["ref"]
+        for said in ("{{A|name}}, {{B|name}} was {{B}}.", "{{A|name}} and {{B|name}} was {{B}}.", "The balance, including {{A|name}} and {{B|name}}, was {{B}}.",
+                     "{{A|name}} was unchanged at the level of {{B|name}}, {{B}}."):
+            answer = self.write("AR", said.replace("A|", self.gross + "|").replace("B|", self.provision + "|").replace("{{B}}", "{{%s}}" % self.provision))
+            self.printed(answer)
+            (told,) = [m for m in answer["paragraphs"][0]["marks"] if "NAME_WITHOUT_ITS_FIGURE" in m]
+            self.assertIn("'Third-party receivables' (AR:%s) is printed with no figure of its own, and the figure behind it is AR:%s, which is of 'Provision for bad" % (self.gross, self.provision), told)
+        three = "{{OP:%s|name}}, {{%s|name}} and {{%s|name}} totalled {{%s}}." % (other, self.gross, self.provision, self.provision)
+        self.printed(self.write("AR", three))
+        self.assertEqual(self.marks("AR", "info"), ["NAME_WITHOUT_ITS_FIGURE"] * 2)
+        self.assertEqual([m["colour"] for m in self.s.report.sections["AR"].paragraphs[0].marks if m["severity"] == "info"], ["", ""])      # nothing to colour in the deck
+        self.assertEqual([f["code"] for f in self.tool(self.s, "check_report")["findings"] if f.get("section") == "AR"], ["NAME_WITHOUT_ITS_FIGURE"] * 2)
+        # each name with its own figure, or one figure that Python knows is of them all, leaves nothing to say
+        whole = self.tool(self.s, "compute", kind="sum", refs=[self.gross, self.provision], account="AR")["ref"]
+        for right in ("{{%s|name}} and {{%s|name}} were {{%s}} and {{%s}} respectively." % ((self.gross, self.provision) * 2),
+                      "{{%s|name}} and {{%s|name}} totalled {{%s}}." % (self.gross, self.provision, whole)):
+            self.printed(self.write("AR", right))
+            self.assertNotIn("NAME_WITHOUT_ITS_FIGURE", self.marks("AR", "info"))
+
     def test_an_amount_written_before_its_name_is_held_the_same_way(self):
         chinese = self.session(self.path, language="Chi")
         self.assertTrue(self.tool(chinese, "get_account_evidence", account="AR")["ok"])

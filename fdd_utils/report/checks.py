@@ -281,14 +281,16 @@ def _about(evidence: Any, record: Dict[str, Any]) -> List[Tuple[Any, ...]]:
     return out
 
 
-def _names_beside_figures(session: Any, evidence: Any, home: str, tokens: List[Dict[str, Any]]) -> Tuple[str, str]:
-    """One sentence's names and figures, in the order they stand. ("", "") when every name stands next to a figure of its own line and every
-    figure that has to be named is; otherwise the refusal's code and what to say.
+def _names_beside_figures(session: Any, evidence: Any, home: str, tokens: List[Dict[str, Any]]) -> Tuple[str, str, List[Tuple[str, str]]]:
+    """One sentence's names and figures, in the order they stand. ("", "", ...) when every name stands next to a figure of its own line and every
+    figure that has to be named is; otherwise the refusal's code and what to say. Third, the names printed with no figure of their own, each with
+    the figure that came next, which is another line's.
 
     A name printed by a handle waits for the next figure, which has to be of that line (several names in a row are taken in order, so "A and
     B were x and y respectively" reads), or of the name right before it: a line can be named with no figure of its own. A figure with no name in front of it continues the line just named, or is named by the name that
     follows it. What has to be named: a line of a schedule, and the total of any account other than the section's own (the page's heading
-    names that one). Python reads none of the words in between."""
+    names that one). Python reads none of the words in between, so it cannot tell "mostly A, of which B was 5" from "A and B were 5": both
+    are written, and the second is why the names passed by are told to the writer (the review of e49c431, F4)."""
     def needs(line: Optional[Tuple[Any, ...]]) -> bool:
         if line is None or not _name_of_line(session, line):
             return False
@@ -300,6 +302,7 @@ def _names_beside_figures(session: Any, evidence: Any, home: str, tokens: List[D
     pending: List[Tuple[Tuple[Any, ...], Dict[str, Any]]] = []      # names printed, waiting for their figure
     waiting: List[Tuple[Tuple[Any, ...], Dict[str, Any]]] = []      # figures printed, waiting for their name
     passed: List[Tuple[Any, ...]] = []                              # names printed with no figure of their own
+    told: List[Tuple[str, str]] = []                                # the same, said: the name, and the figure behind it
     current: Optional[Tuple[Any, ...]] = None
     for record in tokens:
         own = _line_of(evidence, record)
@@ -308,7 +311,7 @@ def _names_beside_figures(session: Any, evidence: Any, home: str, tokens: List[D
                 line, figure = waiting[0]
                 if line != own:
                     return "NAME_NOT_BESIDE_ITS_FIGURE", (f"{figure['cite']} is {called(line)}, and the name printed after it is {called(own)} ({record['cite']}): "
-                                                          f"a name stands next to a figure of its own line ({{{{{figure['cite']}|name}}}})")
+                                                          f"a name stands next to a figure of its own line ({{{{{figure['cite']}|name}}}})"), told
                 waiting.pop(0)
                 current = own
             elif own is not None:
@@ -323,6 +326,7 @@ def _names_beside_figures(session: Any, evidence: Any, home: str, tokens: List[D
             if not taken and pending[-1][0] in about:
                 # 2026-12-23: "revenue is all {{F4|name}}, of which {{F15|name}} was {{F15}}" was refused, because the first name had to be served first. The
                 # sentence was right, no change to it but leaving the first name out could mend it, and a real model sent it some fifty times.
+                told += [(f"{called(line)} ({name['cite']})", f"{record['cite']}, which is of {called(pending[-1][0])}") for line, name in pending[:-1]]
                 passed, pending, taken = passed + [line for line, _name in pending[:-1]], [], 1
             if not taken:
                 line, name = pending[0]
@@ -330,7 +334,7 @@ def _names_beside_figures(session: Any, evidence: Any, home: str, tokens: List[D
                 return "NAME_NOT_BESIDE_ITS_FIGURE", (f"the sentence prints the name {called(line)} ({name['cite']}) and the next figure is {record['cite']}, which is {what}: "
                                                       "a name stands next to a figure of its own line. "
                                                       + (f"Write {{{{{record['cite']}|name}}}} right before {{{{{record['cite']}}}}}; a name you type yourself is not counted"
-                                                         if own is not None and _name_of_line(session, own) else "Give each figure its own name next to it"))
+                                                         if own is not None and _name_of_line(session, own) else "Give each figure its own name next to it")), told
             current = own if own is not None else (about[0] if len(about) == 1 else None)
         elif own is not None and own == current:
             continue
@@ -340,15 +344,15 @@ def _names_beside_figures(session: Any, evidence: Any, home: str, tokens: List[D
             current = own
             if own in passed:                                        # "A and B were {{B}} and {{A}}": the names in one order, the figures in the other
                 return "NAME_NOT_BESIDE_ITS_FIGURE", (f"{record['cite']} is {called(own)}, a name the sentence printed before a figure of another line: names and figures stand in the "
-                                                      f"same order, or each name right before its figure ({{{{{record['cite']}|name}}}} {{{{{record['cite']}}}}})")
+                                                      f"same order, or each name right before its figure ({{{{{record['cite']}|name}}}} {{{{{record['cite']}}}}})"), told
             if needs(own):
                 waiting.append((own, record))
     if waiting:
         line, figure = waiting[0]
         return "NAME_NOT_PRINTED", (f"{figure['cite']} is {called(line)}: print that name next to it with its handle ({{{{{figure['cite']}|name}}}} before or after "
                                     f"the figure, as in \"{{{{{figure['cite']}|name}}}} of {{{{{figure['cite']}}}}}\"). Python does not read a name you type, so the name "
-                                    "on the page has to be the databook's; a sentence that goes on about the same line names it again")
-    return "", ""
+                                    "on the page has to be the databook's; a sentence that goes on about the same line names it again"), told
+    return "", "", told
 
 
 def check_paragraph(session: Any, section: Section, text: str, *, reason: Optional[Dict[str, Any]] = None, role: str = BODY) -> Checked:
@@ -590,9 +594,12 @@ def check_paragraph(session: Any, section: Section, text: str, *, reason: Option
     # the name was words and Python does not read words. A name is now a handle ({{F15|name}}); what is checked is where it stands.
     for a, b in spans:
         tokens = [r for x, _y, r in sorted(placed, key=lambda item: item[0]) if a <= x < b and not ({"period", "base"} & set(r.get("forms", [])))]
-        code, problem = _names_beside_figures(session, evidence, home, tokens)
+        code, problem, passed_by = _names_beside_figures(session, evidence, home, tokens)
         if code:
             out.refuse(code, f"in \"{out.rendered[a:b].strip()[:120]}\": {problem}")
+        for name, figure in passed_by:
+            out.mark("NAME_WITHOUT_ITS_FIGURE", "info", f"{name} is printed with no figure of its own, and the figure behind it is {figure}. A reader must not take that figure for both: if the "
+                                                        "sentence says something of the amount of the first, print its own figure next to it", out.rendered[a:b].strip(), "")
     # A typed amount or percentage restates a figure its own sentence prints, or quotes the text the paragraph cites. One the paragraph cites
     # somewhere else is not enough: "{{F11}} as at {{F11|period}}. It was CNY3.46 million as at 31 December 2022." typed the latest balance
     # under the date of another.
