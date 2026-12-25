@@ -43,7 +43,7 @@ class Checked:
     ok: bool = True
     refusals: List[Dict[str, str]] = field(default_factory=list)
     rendered: str = ""
-    plain: str = ""                                                          # the handles printed and nothing else (handles.compose): how a report was printed before 2026-12-23
+    earlier: Tuple[str, ...] = ()                                            # how the same paragraph was printed before: its handles and nothing else, until 2026-12-23, and then until e49c431
     cites: List[Dict[str, Any]] = field(default_factory=list)
     marks: List[Dict[str, Any]] = field(default_factory=list)
 
@@ -398,7 +398,9 @@ def check_paragraph(session: Any, section: Section, text: str, *, reason: Option
     if not out.ok:
         return out
     # -- the text the deck prints, and where each printed figure sits in it ------------------------------------------------------
-    out.rendered, masked_text, placed, out.plain = H.compose(text, pieces, chinese)
+    on_1223 = H.compose(text, pieces, chinese, as_on_1223=True)[0]
+    out.rendered, masked_text, placed, plain = H.compose(text, pieces, chinese)
+    out.earlier = (plain, on_1223)
     if "{{" in out.rendered or "}}" in out.rendered:
         out.refuse("BAD_HANDLE", "the paragraph still holds '{{' or '}}' after its handles were printed: a handle is written {{F3}} or {{F3|form}}")
         return out
@@ -446,6 +448,11 @@ def check_paragraph(session: Any, section: Section, text: str, *, reason: Option
     for a, _b, record in placed:
         if _words(record):
             continue                                                         # a name or a date is not a figure: its figure, next to it, carries the marks
+        if record.get("direction_open"):
+            up = "up" in record["forms"]
+            out.mark("DIRECTION_NOT_PRINTED", "review", f"{record['cite']} is {'an increase' if up else 'a decrease'} from {' to '.join(record['periods'])}. Its clause can be read as measuring either "
+                                                        f"date against the other, so Python printed the amount and no direction: write the word yourself right before the handle "
+                                                        f"({'增加' if up else '减少'}{record['raw']} for the later against the earlier, {'低' if up else '高'}{record['raw']} for the earlier against the later)", clause_at(a))
         if record["kind"] == "fact":
             contract = (source.contracts or {}).get(record["account"])
             perm = ((getattr(contract, "permissions", None) or {}).get(record.get("period")) or {})
@@ -646,12 +653,14 @@ def recheck_paragraph(session: Any, section: Section, paragraph: Paragraph) -> L
                  "message": f"the paragraph no longer holds against the workbook as it reads now: {first['message']}", "clause": paragraph.rendered, "colour": RED}]
     was = {c["cite"]: c["identity"] for c in paragraph.cites}
     changed = [c["cite"] for c in now.cites if c["cite"] in was and was[c["cite"]] != c["identity"]]
-    if not changed and re.sub(r"[*＊]", "", paragraph.rendered) in (now.rendered, now.plain) and now.rendered != paragraph.rendered:
+    if not changed and re.sub(r"[*＊]", "", paragraph.rendered) in (now.rendered, *now.earlier) and now.rendered != paragraph.rendered:
         # the evidence is what it was and only the printing changed (2026-12-23: names without the asterisk of the sheet, then handles.compose): the paragraph is
-        # printed as it would be today, and what a person accepted of it stays accepted
+        # printed as it would be today. What a person accepted was the sentence they read. Until e49c431 their acceptance was moved to the new one, which nobody
+        # had read, and nothing said so (the review of e49c431, F3): it ends here, and the delivery says why the mark is open again (check_report)
         for entry in getattr(section, "accepted", None) or []:
             if entry.get("paragraph") == paragraph.id and entry.get("text") == paragraph.rendered:
-                entry["text"] = now.rendered
+                entry["printed_anew"] = now.rendered
+        session.log("printed_anew", section=section.key, paragraph=paragraph.id, was=paragraph.rendered, now=now.rendered)
         paragraph.rendered = now.rendered
     if changed or now.rendered != paragraph.rendered:
         return [{"code": "SOURCE_CHANGED", "severity": "blocked", "message": "the figures behind the paragraph changed since it was written"
@@ -767,6 +776,11 @@ def check_report(session: Any) -> Dict[str, Any]:
                         + (f": {accepted['note']}" if accepted.get("note") else "") + f" -- {mark['message']}", key)
                     continue
                 add(mark["code"], mark["severity"], f"{paragraph.id}: {mark['message']}", key, fixable=mark["severity"] == "blocked")
+                was = next((a for a in getattr(section, "accepted", None) or [] if a.get("printed_anew") == paragraph.rendered
+                            and (a.get("paragraph"), a.get("code")) == (paragraph.id, mark["code"])), None)
+                if was:
+                    add("ACCEPTED_BEFORE_IT_WAS_PRINTED_ANEW", "info", f"{paragraph.id}: {mark['code']} was accepted by {was.get('by') or 'a person'} ({was.get('at')}) for the sentence as it was printed "
+                                                                       "then. This version prints it with other words, so the mark is open again", key)
         if not section.dealt_with():
             what = {SUMMARY: "the summary of the page is not written", BRIDGE: "the page has its table and no commentary"}.get(section.kind, "no commentary and no decision to leave it without")
             add("SECTION_NOT_DEALT_WITH", "review", what, key, fixable=True)

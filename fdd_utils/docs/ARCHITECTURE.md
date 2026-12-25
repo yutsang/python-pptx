@@ -131,7 +131,9 @@ evidence and checks where they stand, next to a figure they belong to. It reads 
 
 Printing a paragraph is more than filling it in (`handles.compose`, since 2026-12-23). A change prints its direction where its clause has not said it ("较2023年末{{D1|down}}"
 comes out as "较2023年末减少126.0万元"); a line's name in a bracket right behind the same name is printed once; an amount a note has in thousands is written the way the page writes
-amounts. The list of words this looks for decides what is printed. It lets no sentence through and refuses none.
+amounts. The list of words this looks for decides whether a direction is printed, never which one: that is the evidence's, and the handle's form has to agree with it. A
+clause that can be read as measuring either date against the other gets no word, and the mark `DIRECTION_NOT_PRINTED` tells the writer to say it. A saved paragraph that prints
+otherwise today is printed anew when it is checked; what a person had accepted of it then has to be read again, and the delivery and the log say so.
 
 `write_section` prints the handles, checks every paragraph and answers with the printed text and its marks. If one paragraph is refused,
 nothing is written and the answer says why, paragraph by paragraph.
@@ -160,6 +162,7 @@ A paragraph that is written can still carry a mark for a person, coloured in the
 | `FROM_ANOTHER_SHEET` | orange | a figure pinned from a sheet Python mapped to no account: what it is, is the agent's reading, tie or no tie |
 | `UNTRACED_DATE`, `UNTRACED_NUMBER`, `TYPED_SIGN` | orange | a date, a count or a sign typed by hand |
 | `TYPED_BY_PERSON`, with `UNTRACED_FIGURE` | orange on the figure | a person typed the paragraph: it is kept as typed, and an amount in it that no evidence holds is marked |
+| `DIRECTION_NOT_PRINTED` | orange | a change printed as an amount alone: its clause can be read as measuring either date against the other, and does not say which way |
 | `REASON_INFERRED` | blue | the cause is the agent's reading of the figures |
 | a paragraph that no longer holds after the workbook changed | red | blocks delivery |
 

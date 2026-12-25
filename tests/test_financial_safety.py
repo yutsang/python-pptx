@@ -430,8 +430,43 @@ class HowAParagraphIsPrinted(Case):
         # the clause before spoke of something else, or of the other direction
         self.assertIn("收入增加，余额较2023年末减少126.0万元。", said("收入增加，余额较2023年末{{FALL|down}}。"))
         self.assertRegex(said("余额由2023年末的{{OLD}}下降至2024年9月末的{{REF}}（{{FALL|down}}）。"), r"下降至2024年9月末的[\d.]+万元（减少[\d.]+万元）。")
-        # the earlier balance measured against the later one is HIGHER by what the balance then fell by
-        self.assertIn("较2024年9月末高126.0万元", said("2023年末余额{{OLD}}较2024年9月末{{FALL|down}}。"))
+
+    def test_no_direction_is_printed_where_the_clause_can_be_read_either_way(self):
+        """The review of e49c431: a balance that rose by 9.0 was printed "低9.0万元" in "与2023年末相比2024年9月末余额…", because the same two dates stand in the same places in "2023年末
+        余额较2024年9月末…", where that is right. Python does not say which of the two a sentence is; it prints the amount, and tells the writer and the reviewer."""
+        s = self.session(self.path, language="Chi")
+        ar = self.tool(s, "get_account_evidence", account="AR")
+        ref, rise = A.total_ref(ar), ar["derived"][-1]["ref"]
+        before = next(t["ref"] for t in ar["totals"] if str(t["period"]).startswith("2023-12-31"))
+
+        def said(text):
+            text = text.replace("REF", ref).replace("OLD", before).replace("RISE", rise)
+            shown = self.tool(s, "write_section", section="AR", paragraphs=[{"text": text}])["paragraphs"][0]
+            return shown["prints"], [m for m in shown.get("marks") or [] if "DIRECTION_NOT_PRINTED" in m]
+
+        for open_one in ("{{OLD|period}}余额为{{OLD}}，相比之下{{REF|period}}余额{{RISE|up}}。", "与{{RISE|base}}相比{{RISE|period}}余额{{RISE|up}}。",
+                         "{{OLD|period}}余额为{{OLD}}，同比口径下{{REF|period}}余额{{RISE|up}}。", "{{OLD|period}}余额{{OLD}}较{{REF|period}}{{RISE|up}}。",
+                         "{{OLD}}为{{OLD|period}}余额，较{{REF|period}}{{OLD|period}}余额{{RISE|pct,up}}。"):
+            printed, marks = said(open_one)
+            self.assertNotRegex(printed, r"[高低]\d|[增减]", open_one)
+            self.assertEqual(len(marks), 1, open_one)
+            self.assertIn("增加{{%s|" % rise, marks[0])                             # and is told what to write
+        self.assertIn("DIRECTION_NOT_PRINTED", {f["code"] for f in self.tool(s, "check_report")["findings"] if f["severity"] == "review"})
+        # said by the writer, either way, it is the writer's; and a comma, or the earlier date alone, leaves nothing open
+        for written, printed in (("与{{RISE|base}}相比{{RISE|period}}余额增加{{RISE|up}}。", "余额增加9.0万元。"), ("{{OLD|period}}余额{{OLD}}较{{REF|period}}低{{RISE|up}}。", "低9.0万元。"),
+                                 ("与{{RISE|base}}相比，{{RISE|period}}余额{{RISE|up}}。", "余额增加9.0万元。"), ("{{REF|period}}余额{{REF}}较{{OLD|period}}{{RISE|up}}。", "日增加9.0万元。")):
+            self.assertEqual((said(written)[0][-len(printed):], said(written)[1]), (printed, []), written)
+
+    def test_a_report_saved_with_the_wrong_direction_is_printed_without_it(self):
+        s = self.session(self.path, language="Chi")
+        ar = self.tool(s, "get_account_evidence", account="AR")
+        rise = ar["derived"][-1]["ref"]
+        self.assertTrue(self.tool(s, "write_section", section="AR", paragraphs=[{"text": "与{{D|base}}相比{{D|period}}余额{{D|up}}。".replace("D|", rise + "|")}])["ok"])
+        paragraph = s.report.sections["AR"].paragraphs[0]
+        now, paragraph.rendered = paragraph.rendered, paragraph.rendered.replace("余额", "余额低")
+        self.assertNotIn("SOURCE_CHANGED", {f["code"] for f in self.tool(s, "check_report")["findings"]})
+        self.assertEqual(paragraph.rendered, now)
+        self.assertEqual([e["now"] for e in self.events(s, "printed_anew")], [now])
 
     def test_an_english_change_says_its_direction_once(self):
         cash = self.evidence("Cash")
@@ -463,11 +498,33 @@ class HowAParagraphIsPrinted(Case):
         now, old = paragraph.rendered, paragraph.rendered.replace("a decrease of ", "")
         self.assertNotEqual(now, old)
         paragraph.rendered = old
-        section.accepted = [{"paragraph": paragraph.id, "code": "ANY", "text": old, "by": "reviewer"}]
         self.assertNotIn("SOURCE_CHANGED", {f["code"] for f in self.tool(self.s, "check_report")["findings"]})
-        self.assertEqual((paragraph.rendered, section.accepted[0]["text"]), (now, now))
+        self.assertEqual(paragraph.rendered, now)
         paragraph.rendered = old.replace("4.49", "4.94")                                         # and one that said another figure still is
         self.assertIn("SOURCE_CHANGED", {f["code"] for f in self.tool(self.s, "check_report")["findings"]})
+
+    def test_what_a_person_accepted_is_not_moved_to_words_they_have_not_read(self):
+        """The review of e49c431: a person accepted "较2023年末9.0万元", a later version printed "较2023年末减少9.0万元", and the acceptance was moved to it with nothing said."""
+        cash = self.evidence("Cash")
+        ref, fall = A.total_ref(cash), next(d for d in cash["derived"] if d["value"] < 0)["ref"]
+        pin = self.tool(self.s, "pin_evidence", sheet="Capex plan", cells="C5")["ref"]
+        text = "The balance stood at {{%s}}, {{%s|down}} from {{%s|base}}, after a payment of {{%s}}." % (ref, fall, fall, pin)
+        self.printed(self.write("Cash", text))
+        paragraph = self.s.report.sections["Cash"].paragraphs[0]
+        now = paragraph.rendered
+        paragraph.rendered = now.replace("a decrease of ", "")                                   # as a version before 2026-12-23 printed it, and as the person read it
+        self.assertNotEqual(paragraph.rendered, now)
+        product.accept_mark(self.s, "Cash", paragraph.id, "FIGURE_AS_READ", by="reviewer", note="agreed to the board paper")
+
+        def codes():
+            return [f["code"] for f in self.tool(self.s, "check_report")["findings"] if f.get("section") == "Cash"]
+
+        for _ in range(2):                                                                       # the check after says so too
+            self.assertEqual(sorted(codes()), ["ACCEPTED_BEFORE_IT_WAS_PRINTED_ANEW", "FIGURE_AS_READ"])
+        self.assertEqual(paragraph.rendered, now)
+        self.assertEqual([(e["paragraph"], e["now"]) for e in self.events(self.s, "printed_anew")], [(paragraph.id, now)])
+        product.accept_mark(self.s, "Cash", paragraph.id, "FIGURE_AS_READ", by="reviewer")       # read again, it is accepted again
+        self.assertEqual(codes(), ["ACCEPTED_BY_PERSON"])
 
 
 class FinancialsAuthority(OfflineCase):
