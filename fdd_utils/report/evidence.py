@@ -214,6 +214,9 @@ class Evidence:
             perm = (c.permissions or {}).get(p) or {}
             row = {"period": p, "label": self.label(c, p), "financials_tie": checks.get(p, {}).get("total_vs_financials", "not_checked"),
                    "detail_adds_up": checks.get(p, {}).get("detail_vs_total", "not_checked")}
+            flat = next((i for i in c.checks or [] if i["period"] == p and i["kind"] == "detail_vs_total" and i["status"] in ("ambiguous", "mismatch") and i.get("right")), None)
+            if flat:
+                row["its_lines_come_to"] = f"{amount(flat['left']):,} against a total of {amount(flat['right']):,}"
             months = ((c.period_meta or {}).get(p) or {}).get("months")
             if self.is_flow(c) and months:
                 row["months"] = months

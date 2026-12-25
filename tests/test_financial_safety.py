@@ -389,7 +389,7 @@ class WhatALineIsToItsAccount(OfflineCase):
         refs = [A.line_at(evidence, name)["ref"] for name in lines]
         said = self.tool(s, "write_section", section="OP", paragraphs=[{"text": text % ", ".join("{{%s|name}} {{%s}}" % (r, r) for r in refs)}])
         self.assertTrue(said["ok"], said)
-        return said["paragraphs"][0]["prints"], sorted(m["message"].rsplit(": ", 1)[1].split(" ")[0] for m in s.report.sections["OP"].paragraphs[0].marks if m["code"] == "DETAIL_NOT_TIED")
+        return said["paragraphs"][0]["prints"], sorted(re.search(r"(\S+) is a line of it", m["message"]).group(1) for m in s.report.sections["OP"].paragraphs[0].marks if m["code"] == "DETAIL_NOT_TIED")
 
     def test_a_breakdown_that_does_not_add_up_is_marked_and_one_that_does_is_not(self):
         lines = ("Shareholder loan", "Tenant deposits", "Accrued interest", "Construction payables reclassified", "Others")
@@ -397,14 +397,25 @@ class WhatALineIsToItsAccount(OfflineCase):
         book = lambda *values: self.book(edits={("OP", f"K{at[name]}"): v for name, v in zip(lines, values)})
         twice = self.session(book(30000, 8025, 20000, 18025, 0))                               # the account given twice over: 76,050 against a total of 38,025
         self.assertEqual(self.tool(twice, "get_account_evidence", account="OP")["periods"][-1]["detail_adds_up"], "ambiguous")
-        self.assertEqual(self.written(twice, "Shareholder loan")[1], [])
         off = self.session(book(30000, 8025, 20000, 18025, 500))                               # and one that comes to nothing in particular
-        self.assertEqual(len(self.written(off, "Shareholder loan")[1]), 1)
-        self.assertEqual(len(self.written(off, "Shareholder loan", "Accrued interest")[1]), 2)
-        self.assertEqual(self.written(off, "Shareholder loan", "Tenant deposits")[1], [])      # but these two are the total, and the reader sees it
-        self.assertEqual(len(self.written(off, "Shareholder loan", "Tenant deposits", "Others")[1]), 1)
         near = self.session(book(30000, 8100, 20000, 18025, 500))                              # 75 off a total of 38,025: inside the tie's own tolerance, and still marked
-        self.assertEqual(len(self.written(near, "Shareholder loan", "Tenant deposits")[1]), 2)
+        for s in (twice, off):
+            # Python does not go looking for lines that happen to come to the total, nor clear them all because the whole is twice the total (the review of e49c431)
+            self.assertEqual(len(self.written(s, "Shareholder loan", "Tenant deposits", "Accrued interest", "Construction payables reclassified")[1]), 4)
+            # the writer says which lines are the account, and Python that they come to its total: also when the sum is worked out after the paragraph is written
+            self.sum_of(s, "Shareholder loan", "Tenant deposits")
+            self.tool(s, "check_report")
+            marks = [m for m in s.report.sections["OP"].paragraphs[0].marks if m["code"].startswith("DETAIL_")]
+            self.assertEqual([m["code"] for m in marks], ["DETAIL_TIED_BY_A_SUM"] * 2 + ["DETAIL_NOT_TIED"] * 2)
+            self.assertRegex(marks[0]["message"], r"one of the lines that C1 \(OP:F\d+ \+ OP:F\d+\) adds up to it")       # and by what, for who reads the report
+        self.assertIn("against a total of", self.tool(off, "get_account_evidence", account="OP")["periods"][-1]["its_lines_come_to"])
+        for lines, said in ((("Shareholder loan", "Tenant deposits"), 2), (("Shareholder loan", "Accrued interest"), 2)):        # a sum that is not quite it, and one that is not it
+            self.sum_of(near, *lines)
+            self.assertEqual(len(self.written(near, *lines)[1]), said)
+
+    def sum_of(self, s, *lines):
+        evidence = self.tool(s, "get_account_evidence", account="OP")
+        self.assertTrue(self.tool(s, "compute", kind="sum", account="OP", refs=[A.line_at(evidence, name)["ref"] for name in lines])["ok"])
 
     def cell(self, sheet, at):
         import openpyxl

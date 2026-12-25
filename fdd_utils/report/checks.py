@@ -241,21 +241,34 @@ def _name_of_line(session: Any, line: Optional[Tuple[Any, ...]]) -> str:
     return str(label or "").strip().lstrip("*＊").strip()
 
 
-def _lines_that_come_to_the_total(contract: Any, period: Any, cited: Dict[str, float]) -> set:
-    """Of the lines a paragraph cites, those that a breakdown "not adding up" says nothing about. The contract adds every line of the tab as one flat list, and a tab
-    that gives its account twice (cost less depreciation, and the net of each class; each bank, and each currency) comes to a whole multiple of the total: no line of it
-    is in doubt. Nor is one that comes to the total together with others the paragraph names: the reader has the sum in front of them. 2026-12-23: the first real deck
-    had two such accounts in orange, and four of the databooks here have one with a flat sum of exactly twice the total."""
+def _total_of(contract: Any, period: Any) -> Optional[float]:
     check = next((c for c in getattr(contract, "checks", None) or [] if c.get("kind") == "detail_vs_total" and c.get("period") == period), None) or {}
-    total, flat = check.get("right"), check.get("left")
+    return check.get("right") or None
+
+
+def _sum_that_is_the_total(evidence: Any, contract: Any, record: Dict[str, Any]) -> str:
+    """The C ref of a sum of lines of this account and period, this one among them, that comes to the account's total; "" when the session has worked none out. A
+    contract adds every line of the tab as one flat list, and a tab that gives its account twice (each bank, and each currency) adds up to a multiple of the total: which
+    of its lines are one way of listing it, the writer knows from reading it.
+
+    Failed attempt, 2026-12-23 to e49c431: Python lifted the mark by itself, for all lines when the flat sum was two or three times the total, and for any of the cited lines
+    that came to the total in some combination. Of a dozen unrelated lines some combination often does, and a breakdown with one line entered twice too many comes to
+    twice the total as well (the review of e49c431, F6). It is lifted now for a sum somebody meant, and that sum stays in the ledger for whoever reads the report."""
+    total = _total_of(contract, record.get("period"))
     if not total:
-        return set()
-    near = max(1.0, 0.0005 * abs(total))                                     # much narrower than the tie's own tolerance: this takes a mark away
-    if flat and round(flat / total) in (2, 3) and abs(flat - round(flat / total) * total) <= near:
-        return set(cited)
-    refs = [ref for ref in cited if cited[ref]][:12]
-    sums = [([ref for i, ref in enumerate(refs) if picked >> i & 1]) for picked in range(1, 1 << len(refs))]
-    return {ref for some in sums if abs(sum(cited[ref] for ref in some) - total) <= near for ref in some}
+        return ""
+    for ref, made in evidence.computed.items():
+        cites = made.get("inputs") or []
+        if made.get("dkind") != "sum" or not made.get("valid") or made.get("stale") or record["cite"] not in cites or len(set(cites)) != len(cites) \
+                or abs(float(made["value"]) - total) > max(1.0, 0.0005 * abs(total)):       # much narrower than the tie's own tolerance: this takes a mark away
+            continue
+        try:
+            lines = [evidence.resolve("", *H.split_token(cite), need_seen=False) for cite in cites]
+        except ToolError:
+            continue
+        if all((x.get("kind"), x.get("role"), x.get("account"), x.get("period")) == ("fact", "component", record["account"], record.get("period")) for x in lines):
+            return ref
+    return ""
 
 
 def _about(evidence: Any, record: Dict[str, Any]) -> List[Tuple[Any, ...]]:
@@ -444,11 +457,6 @@ def check_paragraph(session: Any, section: Section, text: str, *, reason: Option
         a, b = sentence_of(position)
         return out.rendered[a:b].strip()
 
-    named: Dict[Tuple[Any, Any], Dict[str, float]] = {}                       # the lines of each account and period the paragraph states
-    for _a, _b, record in placed:
-        if record["kind"] == "fact" and record.get("role") == "component" and not _words(record):
-            named.setdefault((record["account"], record.get("period")), {})[record["ref"]] = float(record.get("value") or 0)
-
     for a, _b, record in placed:
         if _words(record):
             continue                                                         # a name or a date is not a figure: its figure, next to it, carries the marks
@@ -460,10 +468,15 @@ def check_paragraph(session: Any, section: Section, text: str, *, reason: Option
         if record["kind"] == "fact":
             contract = (source.contracts or {}).get(record["account"])
             perm = ((getattr(contract, "permissions", None) or {}).get(record.get("period")) or {})
-            if record.get("role") == "component" and perm and not perm.get("explain_with_detail", True) \
-                    and record["ref"] not in _lines_that_come_to_the_total(contract, record.get("period"), named[(record["account"], record.get("period"))]):
-                out.mark("DETAIL_NOT_TIED", "review", f"the breakdown of {record['account']} at {record.get('period')} does not add up to its total: "
-                                                      f"{record['cite']} is a line of it", clause_at(a))
+            if record.get("role") == "component" and perm and not perm.get("explain_with_detail", True):
+                by = _sum_that_is_the_total(evidence, contract, record)
+                if by:
+                    out.mark("DETAIL_TIED_BY_A_SUM", "info", f"the breakdown of {record['account']} at {record.get('period')} as a whole does not add up to its total; {record['cite']} is "
+                                                             f"one of the lines that {by} ({evidence.computed[by]['formula']}) adds up to it", clause_at(a), "")
+                else:
+                    out.mark("DETAIL_NOT_TIED", "review", f"the breakdown of {record['account']} at {record.get('period')} does not add up to its total: {record['cite']} is a line of it. "
+                                                          "If the tab lists the account more than once, or with lines that are part of others, compute the sum of the lines that make up "
+                                                          "the total, this one among them: when it comes to the total, this mark goes", clause_at(a))
             if admitted and record["account"] not in admitted and not str(record["account"]).startswith("__"):
                 out.mark("ACCOUNT_NOT_TIED", "review", f"{record['account']} has no Financials line it ties to: {record['cite']} is the tab's own figure", clause_at(a))
         elif record["kind"] == "pin":
@@ -735,6 +748,7 @@ class _UnseenEvidence:
     def __init__(self, evidence: Any):
         self._e = evidence
         self.chinese = evidence.chinese
+        self.computed = evidence.computed
 
     def resolve(self, home: str, account: str, ref: str, *, raw: str = "", need_seen: bool = True) -> Dict[str, Any]:
         return self._e.resolve(home, account, ref, raw=raw, need_seen=False)
