@@ -759,6 +759,21 @@ def accepted_by_person(section: Section, paragraph: Paragraph, mark: Dict[str, A
     return None
 
 
+def near_their_remarks(session: Any, section: Section) -> List[Tuple[Paragraph, str]]:
+    """Each item paragraph of a QoE or NAV page that closes in nearly the words of the databook's remark, which the page prints before it, with those words. One that is the
+    remark itself is not printed, and is not here."""
+    from ..pptx.bridge_slides import is_the_remark, near_the_remark, remarks_of
+    bridge = (getattr(session.source, "bridges", None) or {}).get(section.statement) if section.kind == BRIDGE else None
+    remarks = remarks_of(bridge) if bridge is not None else {}
+    found = [(p, near_the_remark(p.rendered, remarks[p.item])) for p in section.paragraphs if p.item in remarks and p.by == "agent" and not is_the_remark(p.rendered, remarks[p.item])]
+    return [(p, words) for p, words in found if words]
+
+
+def close_to_the_remark(item: str, words: str) -> str:
+    return (f"the page prints the databook's remark on '{item}' and then \"{words[:160]}\", which is nearly in its words. If it says the same, write only what the remark does not say; "
+            "if it says something else, make the difference plain")
+
+
 def check_report(session: Any) -> Dict[str, Any]:
     """Everything a person should know before the deck goes out, and what the agent could still do about it. Changes nothing but the marks
     of the paragraphs (each is rechecked)."""
@@ -795,6 +810,8 @@ def check_report(session: Any) -> Dict[str, Any]:
             add("SECTION_LEFT_BY_AGENT", "info", f"left without commentary by the agent: {section.skipped}", key)
         if section.kind == BRIDGE and section.paragraphs and not any(p.role == BAND for p in section.paragraphs):
             add("BRIDGE_BAND_NOT_WRITTEN", "review", "the page has no band (the sentences beside the table)", key, fixable=True)
+        for paragraph, words in near_their_remarks(session, section):
+            add("CLOSE_TO_THE_REMARK", "review", f"{paragraph.id}: {close_to_the_remark(paragraph.item, words)}", key, fixable=True)
         for item in section.open_items:
             add("OPEN_ITEM", "review", item, key)
         for remark in section.remarks:

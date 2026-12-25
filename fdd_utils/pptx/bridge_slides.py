@@ -533,32 +533,47 @@ def _with_cause(why: str, cause: str, chinese: bool) -> str:
     return why.rstrip("。.；; ") + ("。" if chinese else ". ") + cause
 
 
-def says_again(text: str, said: str) -> bool:
-    """Whether `text` is what `said` says already: four fifths of its characters stand in runs of four or more that `said` has too. V2, 2026-12-23: the page prints the databook's
-    remark on an item and then what the writer wrote of it, and a writer that rests on the remark writes the remark: eleven items of the first real deck with remarks said it twice."""
+_CLAUSE = re.compile(r"(?:[^，。；！？,;.]|(?<=\d),(?=\d)|\.(?!\s|$))+(?:[，。；！？;.]+|,(?!\d))?\s*")
+
+
+def _clauses(text: str) -> List[Tuple[str, bool]]:
+    """(each clause without its punctuation, whether a sentence ends with it)."""
+    out = [(re.sub(r"\s+", " ", c.strip(" ，。；！？,;.\n\t")).casefold(), c.strip()[-1:] in "。；！？;.") for c in _CLAUSE.findall(str(text or ""))]
+    return [(c, ends) for c, ends in out if c]
+
+
+def is_the_remark(text: str, said: str) -> bool:
+    """Whether `text` is whole sentences of `said`, word for word, commas and full stops aside: the only case in which the page can leave it out and lose nothing.
+
+    Failed attempt, both of 2026-12-23: a paragraph with four fifths of its characters in runs the remark has too was not printed, and the end of one that said the
+    remark again was cut off ("该调整与应收账款的50.0万元对应，管理层预计无法收回。"). By that measure "管理层预计可以收回" is "管理层预计无法收回", 50.0 is 500.0, and a sentence
+    lost its condition with its end (the review of e49c431, F5). What was checked is printed whole now, and what is close to the remark is told to the writer (near_the_remark)."""
+    mine, theirs = _clauses(text), _clauses(said)
+    n = len(mine)
+    return bool(n) and any([c for c, _e in theirs[i:i + n]] == [c for c, _e in mine] and (i == 0 or theirs[i - 1][1]) and (i + n == len(theirs) or theirs[i + n - 1][1])
+                           for i in range(len(theirs) - n + 1))
+
+
+def _close(text: str, said: str) -> bool:
     text, said = (re.sub(r"[\W_]+", "", str(t or "")).casefold() for t in (text, said))
     runs = {said[i:i + 4] for i in range(len(said) - 3)}
     covered = {j for i in range(len(text) - 3) if text[i:i + 4] in runs for j in range(i, i + 4)}
     return bool(text) and (len(covered) >= 0.8 * len(text) or text in said)
 
 
-_OPENS_A_CAUSE = re.compile(r"\s*(?:由于|因|鉴于|虽|尽管|如|若|当|随着|(?:as|because|since|although|though|while|given|if|when|after|with)\b)", re.I)
-
-
-def beyond(text: str, said: str) -> str:
-    """What `text` adds to `said`: the text without the clauses at its end that `said` says already, "" when that is all of it. 2026-12-23, the deck after says_again:
-    a paragraph that gave a figure of its own and then closed with the remark ("该调整与应收账款的50.0万元对应，管理层预计无法收回。") was no repeat as a whole, and the page
-    said the remark twice. Only the end is taken off, and nothing where what stays would be the first half of a sentence ("由于租户退租，…")."""
+def near_the_remark(text: str, said: str) -> str:
+    """The words `text` closes with (or all of it) that are nearly the remark's: four fifths of their characters stand in runs of four or more that `said` has too. The
+    page prints the remark right before them. Whether they say the same thing or the opposite takes reading, so this decides nothing: it is what the writer is shown."""
     text = str(text or "").strip()
-    if not said or says_again(text, said):
-        return "" if said else text
-    clauses = re.findall(r"(?:[^，。；！？,;]|(?<=\d),(?=\d))+(?:[，。；！？;]+|,(?!\d))?\s*", text)
-    kept = list(clauses)
-    while len(kept) > 1 and "".join(kept) and says_again(kept[-1], said) and not _OPENS_A_CAUSE.match(kept[-2]):
-        kept.pop()
-    if len(kept) == len(clauses) or "".join(clauses) != text:
+    if not said or not text:
+        return ""
+    if _close(text, said):
         return text
-    return "".join(kept).rstrip("，。；,;. ") + ("。" if re.search(r"[\u4e00-\u9fff]", text) else ".")
+    clauses = _CLAUSE.findall(text)
+    at = len(clauses)
+    while at > 1 and _close(clauses[at - 1], said):
+        at -= 1
+    return "".join(clauses[at:]).strip()
 
 
 def remarks_of(bridge: Any) -> Dict[str, str]:

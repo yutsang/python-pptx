@@ -123,9 +123,9 @@ def write_section(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
                                        "section again", {"section": section.key, "paragraphs": outcome})
     report = session.report
     table_note = ""
-    # the page prints the databook's remark itself, and a paragraph that says it again would stand after it: it is not kept, and that is said, not refused
-    from ..report.render import beyond_the_remark
-    repeats = [r for r in results if r[1] == ITEM and not beyond_the_remark(session, section, str(r[0].get("item")), r[2].rendered)]
+    # the page prints the databook's remark itself, and a paragraph that is the remark would stand after it: it is not kept, and that is said, not refused
+    from ..report.render import is_its_remark
+    repeats = [r for r in results if r[1] == ITEM and is_its_remark(session, section, str(r[0].get("item")), r[2].rendered)]
     results = [r for r in results if r not in repeats]
     decided: Dict[str, Any] = {}
     if results:
@@ -155,8 +155,11 @@ def write_section(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
         if table_note:
             out["table_note"] = table_note
     if repeats:
-        out["not_kept"] = {"items": [str(raw.get("item")) for raw, _role, _checked in repeats], "because": "the page already prints the databook's own remark on each of them, and the paragraph said it again. Nothing more is needed there "
+        out["not_kept"] = {"items": [str(raw.get("item")) for raw, _role, _checked in repeats], "because": "the page already prints the databook's own remark on each of them, and the paragraph is that remark word for word. Nothing more is needed there "
                                                         "unless you have something the remark does not say"}
+    near = [K.close_to_the_remark(p.item, words) for p, words in K.near_their_remarks(session, section)]
+    if near:
+        out["close_to_the_remark"] = near
     if section.open_items:
         out["open_items"] = section.open_items
     return out

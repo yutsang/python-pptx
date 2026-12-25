@@ -793,7 +793,6 @@ class Deck(OfflineCase):
         return self.session(self.book(edits={("NAV", "E6"): self.REMARK, ("NAV", "E7"): "调整小计另含补提税费。（待核实）"}), **options)
 
     def test_a_bridge_item_says_the_databooks_remark_once(self):
-        from fdd_utils.pptx.bridge_slides import says_again
         from fdd_utils.report.state import Paragraph
         s = self.remarked(language="Chi")
         self.assertEqual(self.run_agent(s, DemoAnalyst())["status"], "submitted")
@@ -817,8 +816,8 @@ class Deck(OfflineCase):
         # and what the remark does not say is printed after it, with no full stop more than the remark has
         section.paragraphs = [p for p in section.paragraphs if p.id != "p90"]
         more = "该租户已于报告期后退租，可收回金额取决于押金抵扣。"
-        self.assertFalse(says_again(more, self.REMARK))
-        self.assertNotIn("not_kept", self.tool(s, "write_section", section="NAV", mode="append", paragraphs=[{"text": more, "role": "item", "item": row["item"], "reason": {"status": "inference"}}]))
+        answer = self.tool(s, "write_section", section="NAV", mode="append", paragraphs=[{"text": more, "role": "item", "item": row["item"], "reason": {"status": "inference"}}])
+        self.assertEqual({"not_kept", "close_to_the_remark"} & set(answer), set())
         self.assertIn(self.REMARK + more, shown(product.export_report(s, str(self.tmp / "more.pptx"))))
 
     def test_the_chinese_lines_of_a_bridge_page_break_as_on_the_other_pages(self):
@@ -888,28 +887,35 @@ class Deck(OfflineCase):
             self.assertEqual([bool(x.text_frame.text.strip()) for x in bars], [True, False], form)
             self.assertEqual(bars[1].fill.type, MSO_FILL.BACKGROUND, form)
 
-    def test_what_an_item_adds_to_its_remark_is_printed_without_the_remark(self):
-        from fdd_utils.pptx.bridge_slides import beyond
-        from fdd_utils.report.state import Paragraph
-        own = "该调整与应收账款的50.0万元对应"
-        self.assertEqual(beyond(own + "，2024年9月全额计提坏账准备。", self.REMARK), own + "。")
-        self.assertEqual(beyond(own + "，租户所欠租金账龄超过两年，管理层预计无法收回。", self.REMARK), own + "。")
-        self.assertEqual(beyond("It is the CNY1,200 owed by one tenant, management does not expect to recover it.", "The rent is overdue. Management does not expect to recover it."), "It is the CNY1,200 owed by one tenant.")
-        for whole in (own + "。", "由于租户已退租，管理层预计无法收回。", "管理层预计无法收回，但押金可抵扣约三成。"):     # nothing said twice; half a sentence would be left; the end is new
-            self.assertEqual(beyond(whole, self.REMARK), whole)
-        self.assertEqual(beyond("管理层预计无法收回。", self.REMARK), "")
-        # on the deck, with the mark of the paragraph on what is printed of it
+    def test_only_the_remark_word_for_word_is_left_out_as_said_already(self):
+        """The review of e49c431: what was close to the remark was not printed, or lost its end, after it had been checked. "预计可以收回" is close to "预计无法收回"."""
+        from fdd_utils.pptx.bridge_slides import is_the_remark, near_the_remark
+        english = "The rent is overdue. If the tenant leaves, management does not expect to recover it. A provision of CNY50.0 is proposed."
+        for text, remark in (("租户所欠租金账龄超过两年，管理层预计无法收回，建议于2024年9月末全额计提坏账准备。", self.REMARK), ("租户所欠租金账龄超过两年，管理层预计无法收回。", self.REMARK),
+                             ("The rent is overdue; if the tenant leaves, management does not expect to recover it.", english)):
+            self.assertTrue(is_the_remark(text, remark), text)
+        for text, remark, near in (("租户所欠租金账龄超过两年，管理层预计可以收回。", self.REMARK, "租户所欠租金账龄超过两年，管理层预计可以收回。"),          # the opposite
+                                   ("Management does not expect to recover it.", english, "Management does not expect to recover it."),       # its condition is gone
+                                   ("A provision of CNY500 is proposed.", english, "A provision of CNY500 is proposed."),                      # ten times the amount
+                                   ("该调整与应收账款的50.0万元对应，管理层预计无法收回。", self.REMARK, "管理层预计无法收回。"),
+                                   ("该租户已于报告期后退租。", self.REMARK, "")):
+            self.assertEqual((is_the_remark(text, remark), near_the_remark(text, remark)), (False, near), text)
+
+    def test_what_was_checked_of_an_item_is_printed_whole(self):
         s = self.remarked(language="Chi")
         self.assertEqual(self.run_agent(s, DemoAnalyst())["status"], "submitted")
         item = next(r["item"] for r in self.tool(s, "get_account_evidence", account="NAV")["page_items"] if r["item"].startswith("Provision"))
         section = s.report.sections["__NAV__"]
         section.paragraphs = [p for p in section.paragraphs if p.item != item]
-        said = self.tool(s, "write_section", section="NAV", mode="append", paragraphs=[
-            {"text": "该租户已于报告期后退租，建议于2024年9月末全额计提坏账准备。", "role": "item", "item": item, "reason": {"status": "inference"}}])
+        text = "该租户已于报告期后退租，建议于2024年9月末暂不全额计提坏账准备。"
+        said = self.tool(s, "write_section", section="NAV", mode="append", paragraphs=[{"text": text, "role": "item", "item": item, "reason": {"status": "inference"}}])
         self.assertTrue(said["ok"], said)
-        out = product.export_report(s, str(self.tmp / "beyond.pptx"))
-        self.assertIn(self.REMARK + "该租户已于报告期后退租。", "\n".join(line for page in deck_text(out["deck"]) for line in page))
-        self.assertNotIn("MARK_NOT_SHOWN", {f["code"] for f in out["delivery"]["findings"]})
+        out = product.export_report(s, str(self.tmp / "whole.pptx"))
+        self.assertIn(self.REMARK + text, "\n".join(line for page in deck_text(out["deck"]) for line in page))      # it lost its second half, which says the opposite of the remark
+        self.assertIn("建议于2024年9月末暂不全额计提坏账准备。", said["close_to_the_remark"][0])                        # the writer is told, and so is who reads the delivery
+        codes = {f["code"] for f in out["delivery"]["findings"]}
+        self.assertIn("CLOSE_TO_THE_REMARK", codes)
+        self.assertNotIn("MARK_NOT_SHOWN", codes)
 
     def test_the_net_assets_page_writes_a_hundred_million_one_way(self):
         s = self.session(language="Chi")

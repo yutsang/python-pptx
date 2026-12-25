@@ -18,7 +18,6 @@ import re
 import time
 import traceback
 from collections import Counter
-from dataclasses import replace
 from typing import Any, Dict, List
 
 import pandas as pd
@@ -502,14 +501,11 @@ def _items_html(session: Any, section: Any) -> str:
     """The items of a QoE or NAV page in the order the deck prints them, each with what the databook says beside it (code copies it) and what the LLM wrote of it.
     2026-12-23: only the LLM's paragraphs were here, so an item the databook explains by itself looked as if nobody had explained it."""
     from ..pptx.bridge_slides import item_schedule
-    from ..report.render import beyond_the_remark
+    from ..report.render import is_its_remark
     bridge = (getattr(session.source, "bridges", None) or {}).get(section.statement)
     mine: Dict[str, List[Any]] = {}
     for p in section.paragraphs:
-        if p.role == ITEM:
-            printed = beyond_the_remark(session, section, p.item, p.rendered)                # as the deck prints it: the remark is above it, and is not said twice
-            if printed != p.rendered:
-                p = replace(p, rendered=printed, marks=[dict(m, clause=beyond_the_remark(session, section, p.item, str(m.get("clause") or ""))) for m in p.marks])
+        if p.role == ITEM and not is_its_remark(session, section, p.item, p.rendered):       # as the deck prints it: the remark is above it, and is not said twice
             mine.setdefault(p.item, []).append(p)
     if bridge is None:
         return "".join(_paragraph_html(p) for some in mine.values() for p in some)
@@ -519,7 +515,7 @@ def _items_html(session: Any, section: Any) -> str:
         if row["type"] not in ("item", "child"):
             continue
         name = row["lead"]
-        added = [p for p in mine.pop(name, [])[-1:] if p.rendered]
+        added = mine.pop(name, [])[-1:]
         parts = ([f'{look.tag("CODE")} {html.escape(said[name])}'] if said.get(name) else []) + [f'{look.tag("YOU" if p.by == "person" else "LLM")} {_paragraph_html(p, bare=True)}' for p in added]
         out.append(f'<p><b>{html.escape((row["no"] + ". " if row["no"] else "") + name)}</b><br>' + ("<br>".join(parts) or '<span class="fa-quiet">Nothing in the databook or from the LLM says why. The deck prints "to be added".</span>') + "</p>")
     return "".join(out) + "".join(_paragraph_html(p) for some in mine.values() for p in some)

@@ -79,12 +79,11 @@ def summaries(session: Any) -> Dict[str, str]:
     return out
 
 
-def beyond_the_remark(session: Any, section: Any, item: str, text: str) -> str:
-    """What was written of an item of the QoE or NAV page, less what the databook's own remark on it says already; "" when that is all of it. The page prints the remark
-    itself, and says nothing twice."""
-    from ..pptx.bridge_slides import beyond, remarks_of
+def is_its_remark(session: Any, section: Any, item: str, text: str) -> bool:
+    """Whether what was written of an item of the QoE or NAV page is the databook's own remark on it, word for word: the page prints the remark itself, once."""
+    from ..pptx.bridge_slides import is_the_remark, remarks_of
     bridge = (getattr(session.source, "bridges", None) or {}).get(section.statement) if section.kind == BRIDGE else None
-    return beyond(text, remarks_of(bridge).get(item, "")) if bridge is not None else text
+    return bridge is not None and is_the_remark(text, remarks_of(bridge).get(item, ""))
 
 
 def bridge_inputs(session: Any) -> Tuple[Dict[str, str], Dict[str, List[str]], Dict[str, Dict[str, str]]]:
@@ -104,8 +103,7 @@ def bridge_inputs(session: Any) -> Tuple[Dict[str, str], Dict[str, List[str]], D
         lines = [p.rendered for p in section.paragraphs if p.role == BODY and p.rendered.strip()]
         if lines:
             body[section.statement] = lines
-        reasons = {p.item: beyond_the_remark(session, section, p.item, p.rendered) for p in section.paragraphs if p.role == ITEM and p.item}
-        reasons = {item: text for item, text in reasons.items() if text}
+        reasons = {p.item: p.rendered for p in section.paragraphs if p.role == ITEM and p.item and not is_its_remark(session, section, p.item, p.rendered)}
         if reasons:
             causes[section.statement] = reasons
     return bands, body, causes
@@ -332,11 +330,11 @@ def _show_marks(deck_path: str, session: Any) -> List[Dict[str, Any]]:
     wanted: List[Tuple[str, str, Dict[str, Any]]] = []
     for key, section in session.report.sections.items():
         for p in section.paragraphs:
-            said = p.rendered if p.role != ITEM else beyond_the_remark(session, section, p.item, p.rendered)
-            for m in p.marks if said else []:
+            if p.role == ITEM and is_its_remark(session, section, p.item, p.rendered):
+                continue                                                     # not printed, so there is nothing to colour
+            for m in p.marks:
                 if m.get("colour") in _RANK and not m.get("accepted") and str(m.get("clause") or "").strip():
-                    clause = m["clause"] if said == p.rendered else beyond_the_remark(session, section, p.item, m["clause"])      # what of the marked sentence is printed
-                    wanted += [(key, section.kind, dict(m, clause=clause))] if clause else []
+                    wanted.append((key, section.kind, m))
     if not wanted:
         return []
     wanted.sort(key=lambda item: _RANK[item[2]["colour"]])                     # the gravest colour is put on last, so it is the one that shows
