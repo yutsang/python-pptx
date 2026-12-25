@@ -115,7 +115,7 @@ def of_the_reading(session: Any) -> List[Tuple[str, str, str, str]]:
     company of that name."""
     from ..sources import explore
     from ..sources.entities import own_names
-    from ..workbook.scope import taken_for_others
+    from ..workbook.scope import taken_for_others, titles_over_no_table
     from ..workbook.titles import is_one_of, name_meant
     source = session.source
     out: List[Tuple[str, str, str, str]] = []
@@ -129,6 +129,11 @@ def of_the_reading(session: Any) -> List[Tuple[str, str, str, str]]:
     if doubtful:
         out.append(("LEFT_OUT_HOLDS_ITS_FIGURES", "review", f"tables titled for {', '.join(doubtful[:6])} were left out as another company's, and their totals are figures of this report's "
                     "own Financials. If they are this company's all the same (a bank, a phase, a way of cutting the figures), read the workbook again and say so", ""))
+    astray = [(sheet, row, col, name) for sheet, row, col, name in titles_over_no_table(str(source.workbook_path), ours) if not name_meant(named, [name])]
+    if astray:
+        said_at = ", ".join(f"{sheet}!{explore.a1(row, col)} ({name})" for sheet, row, col, name in astray[:6]) + (f" and {len(astray) - 6} more" if len(astray) > 6 else "")
+        out.append(("TITLE_OVER_NO_TABLE", "review", f"{said_at} read{'s' if len(astray) == 1 else ''} as the title of another company's table and stand{'s' if len(astray) == 1 else ''} over none that Python "
+                    "can see, and the tables further down that sheet that have no title are read as this report's. If one of them is that company's, put its title right above it and read the workbook again", ""))
     statements, other_file = str(getattr(source, "financials_sheet", "") or ""), getattr(source, "financials_from", None)
     frames = explore.frames(source)
     sheets = [(sheet, frames.get(sheet), sheet == statements and not other_file) for sheet in explore.visible(source)]

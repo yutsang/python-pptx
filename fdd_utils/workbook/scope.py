@@ -253,6 +253,14 @@ def taken_for_others(workbook: str, own: Names, financials_sheet: Optional[str] 
     return sorted(name for name, (tied, of) in held.items() if tied and tied * 2 >= of and not is_one_of(name, ours))
 
 
+def titles_over_no_table(workbook: str, own: Names) -> List[Tuple[str, int, int, str]]:
+    """[(sheet, row, column, the name)]: titles of other companies that stand over no table, on sheets where the report reads a table that nothing is written over.
+    Whose that table is, is for a person to say; until they do it is read as the report's own, as every untitled table is."""
+    ours = _stripped(own)
+    return [(sheet, t.row, t.col, t.name) for sheet, read in index(workbook)[1].items() if read.unplaced
+            for t in read.over_no_table(_asked(str(workbook), file_stamp(workbook), ours, sheet)) if not is_one_of(t.name, ours)]
+
+
 def financials_of(workbook: str, own: Names) -> Optional[str]:
     """The Financials sheet that names the report's company and no other, when exactly one does: a workbook of three companies has three."""
     titles, ours = index(workbook)[1], names_as_one(own)

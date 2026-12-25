@@ -139,6 +139,9 @@ sheet map, the search, the label beside a figure, the notes, the supporting tabl
   stands alone or as one part of three. A date in the title ("subject - NAME as at 30 September 2024", "subject - 30 September 2024 -
   NAME") is taken off first, and what is left is the name. A title with the name in brackets, after a colon or an em dash, or after a dash with no spaces is
   not read: such a sheet tells nothing apart, and is read as this report's.
+- **A title is over a table that begins at most three rows below it (any number, for a name the workbook uses elsewhere) and two columns to its side.** One that stands further off is over none, and the
+  untitled tables below it are read as this report's. Where such a title names another company, the page and the delivery say which cell it is
+  (`TITLE_OVER_NO_TABLE`), and a person looks.
 - **A person says which of these names are the report's.** Python settles it alone in three cases: the tables name nobody; the name typed
   is written on them, in either of its languages, with its legal form or without; or the name typed is a part of one of them, or only one
   is found, and that one is on more than half of the schedules or on the Financials. Otherwise the page asks before anything is read

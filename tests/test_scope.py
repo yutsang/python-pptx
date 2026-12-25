@@ -566,6 +566,33 @@ class WhichCompany(Case):
         s = self.read(ENTITY, titled("Bank of Cedar", "AR"))
         self.assertIn("titled for Bank of Cedar", {f["code"]: f["message"] for f in self.findings(s)}["LEFT_OUT_HOLDS_ITS_FIGURES"])
 
+    def test_a_title_that_stands_over_no_table_is_for_a_person_to_look_at(self):
+        """The review of e49c431: a sister company's title three columns left of her table. The table has no title Python can see, is read as this report's, and nothing said so."""
+        from openpyxl import load_workbook
+
+        def book(name, title, at):
+            path = self.book(name, bridges=False)
+            work = load_workbook(path)
+            sheet = work.create_sheet("Yard rents")
+            sheet["A1"] = title
+            for r, row in enumerate((("CNY'000", "2023-12-31", "2024-09-30"), ("North yard", 410.0, 415.0), ("South yard", 220.0, 230.0), ("Total", 630.0, 645.0)), start=2):
+                for c, value in enumerate(row):
+                    sheet.cell(r, at + c, value)
+            work.save(path)
+            return self.session(path, entity=ENTITY, include_bridges=False, own=[ENTITY])
+        hers = f"Yard rents - {OTHER_ENTITY}"
+        astray = book("astray.xlsx", hers, 5)
+        self.assertEqual(self.tool(astray, "read_cells", sheet="Yard rents", cells="E3:G3")["ok"], True)         # it is read as this report's: nobody can say that it is not
+        (found,) = [f for f in self.findings(astray) if f["code"] == "TITLE_OVER_NO_TABLE"]
+        self.assertEqual(found["severity"], "review")
+        self.assertIn(f"Yard rents!A1 ({OTHER_ENTITY})", found["message"])
+        self.assertIn("Yard rents!A1", " ".join(step.why for step in Record(astray.folder).follow().steps if step.state == "note"))      # on the page before the run
+        # over its table it is that table's title, and the report's own name tells of nobody else
+        placed = book("placed.xlsx", hers, 2)
+        self.assertIn("Yard rents", self.left(placed))
+        for s in (placed, book("own.xlsx", f"Yard rents - {ENTITY}", 5)):
+            self.assertNotIn("TITLE_OVER_NO_TABLE", {f["code"] for f in self.findings(s)})
+
     def test_a_part_of_a_name_settles_only_the_workbooks_own_company(self):
         """ "Alder" was enough to read the one table titled for Alder East Storage into a report on Alder West, whose own tables have no title."""
         one = titled("", *ACCOUNT_TABS) | titled("Alder East Storage", "Loans")

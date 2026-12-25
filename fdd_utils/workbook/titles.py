@@ -197,6 +197,7 @@ class SheetTitles:
         self.is_statements = entry.get("kind") == "financial_summary"
         self.hides: Any = None                                               # what the sheet hides (visibility.LeftOut), for a sheet of another file
         self.titles: Dict[int, List[Title]] = {}                             # block of figures -> its titles, top to bottom, left to right
+        self.unplaced: List[Title] = []                                      # titles that stand over no table: too far from one, to the side or above it
         self._where: Optional[Dict[Tuple[int, int], int]] = None
         self._columns: Dict[int, List[int]] = {}                             # row -> its filled columns, left to right
         self._split: Dict[Tuple[int, int], List[Tuple[int, int]]] = {}
@@ -247,6 +248,7 @@ class SheetTitles:
         """block of figures -> the title rows over it: its own rows above its first figure, else those of a block of text just above it. The name of a
         `known` company stands over the first table under it however many rows are blank between."""
         found: Dict[int, List[List[Title]]] = {}
+        self.unplaced = []
         rows_of: Dict[int, List[int]] = {}
         for block, row in sorted(self.texts):
             rows_of.setdefault(block, []).append(row)
@@ -267,6 +269,8 @@ class SheetTitles:
             for other, begins in under.items():
                 if not found[other] and begins <= reach:
                     found[other] = [self._title_row(block, titles[0].row, known, over=other) for titles in titled]
+            if not any(begins <= reach for begins in under.values()):
+                self.unplaced += [t for titles in titled for t in titles]
         return {block: rows for block, rows in found.items() if rows}
 
     def settle(self, candidates: Dict[int, List[List[Title]]], uses: Dict[str, int], known: Optional[Dict[str, str]] = None) -> None:
@@ -281,6 +285,12 @@ class SheetTitles:
                 self.titles.setdefault(block, []).extend(t for t in self._title_row(block, row, known)
                                                          if t.heads or (t.subject and (key_of(t.name) in uses or t.subject in subjects)))
         self.titles = {b: sorted(t) for b, t in self.titles.items() if t}
+
+    def over_no_table(self, whose: Callable[[int, int], Optional[str]]) -> List[Title]:
+        """The titles that stand over no table, on a sheet where a table below them has no title of its own and `whose` gives it to the report: it may be theirs. The
+        review of e49c431, F8: a sister company's title three columns left of her table, and the table was in the report with nothing to say so."""
+        firsts = [min((r, c) for r, row in self.numbers[b].items() for c in row) for b in self.numbers if b not in self.titles and self.numbers[b]]
+        return [t for t in self.unplaced if any(r > t.row and whose(r, c) is None for r, c in firsts)]
 
     # -- asking ---------------------------------------------------------------------------------------------------------------
 
