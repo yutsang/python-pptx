@@ -1035,6 +1035,87 @@ class SavingASession(OfflineCase):
         self.assertEqual(errors, [])
         self.assertEqual(product.open_report(s.id, read_only=True).id, s.id)
 
+    # The review of e49c431, D1: every copy of a report holds the whole of it and saved the whole of it.
+
+    def test_a_remark_from_a_window_opened_before_a_run_does_not_undo_the_run(self):
+        s = self.session()
+        window = product.open_report(s.folder)
+        self.assertEqual(self.run_agent(s, DemoAnalyst())["status"], "submitted")
+        text = lambda report: {key: [p.rendered for p in section.paragraphs] for key, section in report.report.sections.items()}
+        product.add_remark(window, "AR", "Ask for the ageing.", by="reviewer")
+        again = product.open_report(s.folder)
+        self.assertEqual(text(again), text(s))
+        self.assertEqual([r["text"] for r in again.report.sections["AR"].remarks], ["Ask for the ageing."])
+        self.assertEqual((again.outcome["status"], len(again.conversation)), ("submitted", len(s.conversation)))
+        self.assertTrue(product.catch_up(s))                                 # and the first window has the remark when it next looks
+        self.assertEqual([r["text"] for r in s.report.sections["AR"].remarks], ["Ask for the ageing."])
+        self.assertFalse(product.catch_up(s))
+
+    def test_while_a_run_goes_on_no_other_copy_changes_the_report(self):
+        s = self.session()
+        window, tried = product.open_report(s.folder), []
+
+        def meanwhile(event):
+            if event.get("type") != "tool" or tried or "Cash" not in s.report.sections or not s.report.sections["Cash"].paragraphs:
+                return
+            for change in (lambda: product.add_remark(window, "AR", "Too early."), lambda: product.type_paragraph(window, "AR", "My own words."),
+                           lambda: self.run_agent(window, DemoAnalyst())):
+                with self.assertRaises(product.ProductError) as stopped:
+                    change()
+                tried.append(str(stopped.exception))
+            tried.append(product.export_report(window, str(self.tmp / "meanwhile.pptx"))["deck"])                            # the deck of what is saved so far, and the run is none the worse
+        out = product.run_report(s, provider=self.provider(DemoAnalyst()), on_event=meanwhile)
+        self.assertEqual(out["status"], "submitted")
+        self.assertEqual([("worked on in another window" in t) for t in tried], [True, True, True, False])
+        self.assertTrue(os.path.exists(tried[3]))
+        again = product.open_report(s.folder)
+        self.assertEqual(self.snapshot(again), self.snapshot(s))
+        self.assertEqual(again.report.sections["AR"].remarks, [])
+        product.add_remark(window, "AR", "Now it is.")                       # the run is over
+        self.assertEqual([r["text"] for r in product.open_report(s.folder).report.sections["AR"].remarks], ["Now it is."])
+
+    def test_a_save_over_what_another_copy_saved_is_refused(self):
+        from fdd_utils.report.session import SavedElsewhere
+        s = self.session()
+        window = product.open_report(s.folder)
+        product.add_remark(s, "AR", "Kept.")
+        saved = (Path(s.folder) / "session.json").read_text(encoding="utf-8")
+        with self.assertRaises(SavedElsewhere):
+            window.save()
+        self.assertEqual((Path(s.folder) / "session.json").read_text(encoding="utf-8"), saved)
+
+    def test_a_person_does_not_accept_or_replace_a_text_they_have_not_seen(self):
+        s = self.session()
+        pin = self.tool(s, "pin_evidence", sheet="Capex plan", cells="C5")["ref"]
+        self.assertTrue(self.tool(s, "write_section", section="Cost", paragraphs=[{"text": "The budget has {{%s}} for it." % pin}])["ok"])
+        s.save()
+        window = product.open_report(s.folder)
+        self.assertTrue(self.tool(s, "write_section", section="Cost", paragraphs=[{"text": "It cost {{%s}}." % pin}])["ok"])
+        s.save()
+        with self.assertRaises(product.ProductError) as stopped:
+            product.accept_mark(window, "Cost", window.report.sections["Cost"].paragraphs[0].id, "FIGURE_AS_READ")
+        self.assertIn("changed in another window", str(stopped.exception))
+        self.assertEqual(product.open_report(s.folder).report.sections["Cost"].accepted, [])
+        product.accept_mark(window, "Cost", window.report.sections["Cost"].paragraphs[0].id, "FIGURE_AS_READ")                # it is shown as it reads now, and they read it
+        self.assertEqual([a["text"] for a in product.open_report(s.folder).report.sections["Cost"].accepted], [window.report.sections["Cost"].paragraphs[0].rendered])
+
+    def test_the_lock_holds_between_programs_and_ends_with_the_one_that_has_it(self):
+        import subprocess
+        import sys
+        from fdd_utils.report import session as RS
+        lock = self.tmp / "in_use.lock"
+        code = "import sys, time; from pathlib import Path; from fdd_utils.report.session import _lock; held = _lock(Path(sys.argv[1])); print('held', flush=True); time.sleep(60)"
+        other = subprocess.Popen([sys.executable, "-c", code, str(lock)], stdout=subprocess.PIPE, text=True, cwd=str(Path(__file__).resolve().parents[1]))
+        try:
+            self.assertEqual(other.stdout.readline().strip(), "held")
+            with self.assertRaises(RS.SavedElsewhere):
+                RS._lock(lock)
+        finally:
+            other.kill()                                                     # as a program that crashed: it lets go of nothing itself
+            other.wait()
+            other.stdout.close()
+        RS._unlock(RS._lock(lock))
+
     def test_a_report_is_opened_again_after_the_data_folder_was_moved(self):
         """2026-12-23: the product took another folder, and its data moved there. A saved report names its workbook by the whole path."""
         s = self.session(product.keep_upload("Project Alder (final).xlsx", Path(self.book()).read_bytes()))

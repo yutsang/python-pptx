@@ -243,6 +243,10 @@ The measurement uses the renderer's own font metrics. Only real PowerPoint knows
 
 ## The session on disk
 
+**A report open in two places.** Every page and every command holds the whole report and saves the whole of it. So whoever changes one first takes the lock on its folder
+(`ReportSession.hold`: a run from beginning to end, a person's change for a moment), takes over what was saved since (`catch_up`), and then saves. Somebody else gets a plain sentence
+meanwhile. A save that would go over another copy's is refused (`SavedElsewhere`). An export waits for nobody: while a run goes on it is the deck of what the run had saved.
+
 `fdd_utils/data/sessions/<id>/session.json` holds the source's identity and version, the report (sections, paragraphs, marks, remarks, open items),
 the evidence ledger's state (which refs were shown, computed and pinned), the conversation, the trace, the runs and the budget spent.
 `events.jsonl` beside it has every turn and every tool result in full. A session is saved after every turn.

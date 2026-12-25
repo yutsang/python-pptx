@@ -41,12 +41,30 @@ class ProductError(Exception):
 def _said_plainly() -> Iterator[None]:
     """What stops the reading of a workbook and is for the person to settle (which of its companies the report is on, a file whose hidden rows cannot
     be read) reaches them as that sentence, with no exception's name in front of it."""
+    from .report.session import SavedElsewhere
     from .workbook.scope import EntityError
     from .workbook.visibility import HiddenMarksError, HiddenSheetError
     try:
         yield
-    except (EntityError, HiddenMarksError, HiddenSheetError, FileNotFoundError) as exc:
+    except (EntityError, HiddenMarksError, HiddenSheetError, FileNotFoundError, SavedElsewhere) as exc:
         raise ProductError(str(exc)) from exc
+
+
+@contextmanager
+def _changing(session: ReportSession, section: str = "") -> Iterator[None]:
+    """A person's change of a report: made on the report as it was last saved, wherever that was, and saved before anybody else may change it. `section` is one whose
+    text the change is about: when another window wrote it since, the person has not read what they would be accepting or replacing."""
+    says = lambda: [(p.id, p.rendered) for p in _section(session, section).paragraphs] if section else []
+    with _said_plainly():
+        session.hold()
+        try:
+            read = says()
+            if session.catch_up() and says() != read:
+                raise ProductError(f"{section} was changed in another window or program since it was opened here, and nothing was done. It is shown as it reads now")
+            yield
+            session.save()
+        finally:
+            session.release()
 
 
 # -- configuration and models ---------------------------------------------------------------------------------------------------
@@ -252,11 +270,24 @@ def request_limits(config: Dict[str, Any]) -> Dict[str, int]:
 def run_report(session: ReportSession, *, model: Optional[str] = None, sections: Optional[List[str]] = None, instructions: Optional[str] = None,
                budget: Optional[Budget] = None, on_event: Optional[Callable[[Dict[str, Any]], None]] = None, provider: Any = None) -> Dict[str, Any]:
     """Let the agent write the report, go on with it, or rewrite `sections` (and their summary). Returns how the run ended. The session is
-    saved after every turn, so a stop of any kind leaves a report that can be opened, exported or continued."""
-    from .runtime.loop import run_agent
-    from .tools import build_registry
+    saved after every turn, so a stop of any kind leaves a report that can be opened, exported or continued. No other copy of the report can be
+    changed while it goes on, and a second run on it is refused."""
     if session.read_only:
         raise ProductError("this session is open for reading and export only")
+    with _said_plainly():
+        session.hold()
+    try:
+        with _said_plainly():
+            session.catch_up()
+        return _run(session, model, sections, instructions, budget, on_event, provider)
+    finally:
+        session.release()
+
+
+def _run(session: ReportSession, model: Optional[str], sections: Optional[List[str]], instructions: Optional[str], budget: Optional[Budget],
+         on_event: Optional[Callable[[Dict[str, Any]], None]], provider: Any) -> Dict[str, Any]:
+    from .runtime.loop import run_agent
+    from .tools import build_registry
     config = load_config()
     if instructions is not None:
         session.instructions = str(instructions).strip()
@@ -280,13 +311,24 @@ def run_report(session: ReportSession, *, model: Optional[str] = None, sections:
 
 def export_report(session: ReportSession, output: Optional[str] = None, *, template: Optional[str] = None) -> Dict[str, Any]:
     """The deck of the session as it stands. Calls no model: it checks every paragraph against the workbook as it reads now, renders, measures
-    and writes the deck with its .delivery.json and .lineage.json."""
+    and writes the deck with its .delivery.json and .lineage.json. While a run goes on elsewhere it is the deck of what the run had saved."""
     from .report import render
+    from .report.session import SavedElsewhere
     with _said_plainly():
+        session.catch_up()
         session.follow_workbook()
     result = render.export(session, output, template_path=template)
-    session.save()
+    try:
+        session.save()
+    except SavedElsewhere as exc:                                            # the deck is made; that it was is only not on the report's own list
+        session.log("export_not_listed", deck=result.get("deck"), why=str(exc))
     return result
+
+
+def catch_up(session: ReportSession) -> bool:
+    """Take what another window or program did to this report since it was opened here. True when there was something."""
+    with _said_plainly():
+        return session.catch_up()
 
 
 def cancel(session_or_folder: Any) -> None:
@@ -343,56 +385,55 @@ def _section(session: ReportSession, name: str) -> Any:
 def add_remark(session: ReportSession, section: str, text: str, *, flag: bool = False, by: str = "") -> Dict[str, Any]:
     """A person's remark on a section. It is kept verbatim with the report, shown to the agent as the person's, and no tool can change it;
     `flag` makes the delivery say that a person wants this section looked at."""
-    target = _section(session, section)
     remark = {"text": str(text or "").strip(), "at": time.strftime("%Y-%m-%dT%H:%M:%S"), "by": by, "flag": bool(flag)}
     if not remark["text"]:
         raise ProductError("the remark is empty")
-    target.remarks.append(remark)
-    session.save()
+    with _changing(session):
+        _section(session, section).remarks.append(remark)
     return remark
 
 
 def clear_remarks(session: ReportSession, section: str) -> None:
-    _section(session, section).remarks.clear()
-    session.save()
+    with _changing(session):
+        _section(session, section).remarks.clear()
 
 
 def type_paragraph(session: ReportSession, section: str, text: str, *, by: str = "") -> Dict[str, Any]:
     """The person writes the section themselves: their text replaces the section's body and is kept as typed. Python still reads its figures
     against the section's evidence and marks the ones nothing there holds."""
     from .report import checks as K
-    target = _section(session, section)
-    text = str(text or "").strip()
-    if not text:
-        raise ProductError("the text is empty")
-    kept = [p for p in target.paragraphs if p.role != BODY]
-    paragraph = Paragraph(id=session.report.next_id(target), text=text, rendered=text, role=BODY, by="person", revision=target.revision + 1)
-    paragraph.marks = K.check_person_text(session, target, text)
-    target.paragraphs = [paragraph] + kept
-    target.skipped = ""
-    session.report.touch(target)
-    session.touch()
-    session.log("typed_by_person", section=target.key, by=by, characters=len(text))
-    session.save()
+    with _changing(session, section):
+        target = _section(session, section)
+        text = str(text or "").strip()
+        if not text:
+            raise ProductError("the text is empty")
+        kept = [p for p in target.paragraphs if p.role != BODY]
+        paragraph = Paragraph(id=session.report.next_id(target), text=text, rendered=text, role=BODY, by="person", revision=target.revision + 1)
+        paragraph.marks = K.check_person_text(session, target, text)
+        target.paragraphs = [paragraph] + kept
+        target.skipped = ""
+        session.report.touch(target)
+        session.touch()
+        session.log("typed_by_person", section=target.key, by=by, characters=len(text))
     return {"section": target.key, "paragraph": paragraph.id, "marks": [m for m in paragraph.marks if m["severity"] != "info"]}
 
 
 def accept_mark(session: ReportSession, section: str, paragraph: str, code: str, *, by: str = "", note: str = "") -> Dict[str, Any]:
     """A person read a sentence marked for review and accepts it as it stands. The acceptance holds for that paragraph's text as it prints now:
     a paragraph written again has to be read again. A blocked paragraph cannot be accepted."""
-    target = _section(session, section)
-    para = next((p for p in target.paragraphs if p.id == str(paragraph)), None)
-    if para is None:
-        raise ProductError(f"{target.key} has no paragraph {paragraph}")
-    mark = next((m for m in para.marks if m.get("code") == code), None)
-    if mark is None:
-        raise ProductError(f"{target.key} {paragraph} carries no mark {code}")
-    if mark.get("severity") != "review":
-        raise ProductError(f"{code} is {mark.get('severity')}: only a mark for review can be accepted (a blocked paragraph has to be written again)")
-    entry = {"paragraph": para.id, "code": code, "text": para.rendered, "by": by, "note": str(note or "").strip(), "at": time.strftime("%Y-%m-%dT%H:%M:%S")}
-    target.accepted = [a for a in target.accepted if not (a.get("paragraph") == para.id and a.get("code") == code)] + [entry]
-    session.log("mark_accepted", section=target.key, paragraph=para.id, code=code, by=by)
-    session.save()
+    with _changing(session, section):
+        target = _section(session, section)
+        para = next((p for p in target.paragraphs if p.id == str(paragraph)), None)
+        if para is None:
+            raise ProductError(f"{target.key} has no paragraph {paragraph}")
+        mark = next((m for m in para.marks if m.get("code") == code), None)
+        if mark is None:
+            raise ProductError(f"{target.key} {paragraph} carries no mark {code}")
+        if mark.get("severity") != "review":
+            raise ProductError(f"{code} is {mark.get('severity')}: only a mark for review can be accepted (a blocked paragraph has to be written again)")
+        entry = {"paragraph": para.id, "code": code, "text": para.rendered, "by": by, "note": str(note or "").strip(), "at": time.strftime("%Y-%m-%dT%H:%M:%S")}
+        target.accepted = [a for a in target.accepted if not (a.get("paragraph") == para.id and a.get("code") == code)] + [entry]
+        session.log("mark_accepted", section=target.key, paragraph=para.id, code=code, by=by)
     return entry
 
 

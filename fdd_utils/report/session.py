@@ -7,6 +7,7 @@ A session can be stopped at any point and opened again: the workbook is read aga
 back, and every paragraph is checked against the workbook as it reads now. Opening a session and exporting it calls no model."""
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -25,6 +26,14 @@ from .state import Paragraph, Report, build_sections
 
 SESSION_VERSION = 1
 MAX_LOGGED_RESULT = 20_000
+
+
+class SavedElsewhere(RuntimeError):
+    """The report is open in more than one place, and what this copy was about to do would have undone what another did."""
+
+
+IN_USE = "this report is being worked on in another window or program. Wait until that has ended, or stop it there, and try again"
+MOVED_ON = "this report was changed in another window or program since it was opened here, and nothing was saved over it. Open it again"
 
 
 WORKBOOK_CHANGED = ("the workbook file is not the one this report was written from (it changed on disk): every paragraph is checked "
@@ -62,6 +71,9 @@ class ReportSession:
         self.template_path = ""
         self.created = _now()
         self.workbook_changed = ""                      # why the workbook is not the one the report was written from, when it is not
+        self._saved_as = ""                             # which save of session.json this copy holds
+        self._holding: Any = None                       # the lock on the session's folder (hold), and how many times over it was asked for
+        self._held = 0
         self._prepare_bridges()
         self.report.sections = build_sections(source, include_bridges=self.include_bridges)
 
@@ -106,31 +118,36 @@ class ReportSession:
         options = data.get("options") or {}
         session = cls(source, language=str(options.get("language") or source.language or "Eng"), project=str(options.get("project") or ""),
                       include_bridges=bool(options.get("include_bridges")), session_id=str(data.get("id") or path.name), folder=path)
-        fresh = session.report.sections
-        session.report = Report.from_dict(data.get("report") or {})
-        for key, section in fresh.items():                                    # a section the workbook has now and the saved report had not
-            session.report.sections.setdefault(key, section)
-        session.evidence.restore(data.get("evidence"))
-        session.evidence.recheck()                                           # the workbook has just been read again
-        session.trace = list(data.get("trace") or [])
-        session.conversation = list(data.get("conversation") or [])
-        session.conversation_on = str(data.get("conversation_on") or "")
-        session.budget = dict(data.get("budget") or {})
-        session.outcome = dict(data.get("outcome") or {})
-        session.runs = list(data.get("runs") or [])
-        session.exports = list(data.get("exports") or [])
-        session.instructions = str(data.get("instructions") or "")
-        session.state_version = int(data.get("state_version") or 0)
-        session.model = str(data.get("model") or "")
-        session.template_path = str(data.get("template_path") or "")
-        session.created = str(data.get("created") or session.created)
+        session._take(data)
         session.read_only = bool(read_only)
-        session.put_back()                                                    # a run that died with what it had set aside
-        session.workbook_changed = str(data.get("workbook_changed") or "")       # kept until the agent has been through the whole report again
-        if any(data.get(name) and data[name] != str(getattr(source.binding, name, "") or "") for name in ("workbook_sha256", "financials_sha256")):
-            session.workbook_changed = WORKBOOK_CHANGED
         session.log("session_opened", read_only=read_only, workbook_changed=bool(session.workbook_changed))
         return session
+
+    def _take(self, data: Dict[str, Any]) -> None:
+        """What a session.json holds, on the reading of the workbook this copy has."""
+        fresh = build_sections(self.source, include_bridges=self.include_bridges)
+        self.report = Report.from_dict(data.get("report") or {})
+        for key, section in fresh.items():                                    # a section the workbook has now and the saved report had not
+            self.report.sections.setdefault(key, section)
+        self.evidence.restore(data.get("evidence"))
+        self.evidence.recheck()                                               # the workbook has just been read again
+        self.trace = list(data.get("trace") or [])
+        self.conversation = list(data.get("conversation") or [])
+        self.conversation_on = str(data.get("conversation_on") or "")
+        self.budget = dict(data.get("budget") or {})
+        self.outcome = dict(data.get("outcome") or {})
+        self.runs = list(data.get("runs") or [])
+        self.exports = list(data.get("exports") or [])
+        self.instructions = str(data.get("instructions") or "")
+        self.state_version = int(data.get("state_version") or 0)
+        self.model = str(data.get("model") or "")
+        self.template_path = str(data.get("template_path") or "")
+        self.created = str(data.get("created") or self.created)
+        self.put_back()                                                       # a run that died with what it had set aside
+        self.workbook_changed = str(data.get("workbook_changed") or "")       # kept until the agent has been through the whole report again
+        if any(data.get(name) and data[name] != str(getattr(self.source.binding, name, "") or "") for name in ("workbook_sha256", "financials_sha256")):
+            self.workbook_changed = WORKBOOK_CHANGED
+        self._saved_as = str(data.get("saved_as") or "")
 
     def _prepare_bridges(self) -> None:
         """The QoE and NAV tables of the workbook, when the person asked for the pages: found by Python (formulas that tie to the Financials and a
@@ -301,6 +318,39 @@ class ReportSession:
         self.report.revision += 1
         self.report.layout = {}                                              # measured on another text, and its problems quote the sentences they are about
 
+    # -- one report open in two places ----------------------------------------------------------------------------------------------------
+
+    def hold(self) -> None:
+        """Keep every other copy of this report, in this program or another, from changing it until release(). A run holds it from beginning to end, a person's
+        change for as long as it takes. The lock is the system's, on a file in the session's folder, so it ends with the program that has it however that ends.
+
+        The review of e49c431, D1: two pages with one address, or the page and the command line, each held the whole report and each saved the whole of it. A remark saved
+        from the page that had been open before a run put the report back to before the run."""
+        with _SAVING:
+            if self._held == 0:
+                self.folder.mkdir(parents=True, exist_ok=True)
+                self._holding = _lock(self.folder / "in_use.lock")
+            self._held += 1
+
+    def release(self) -> None:
+        with _SAVING:
+            self._held -= 1
+            if self._held == 0:
+                _unlock(self._holding)
+                self._holding = None
+
+    def catch_up(self) -> bool:
+        """Take what another copy of this report has saved since this one was opened or last saved. True when there was something."""
+        if _save_on_disk(self.folder) in (None, self._saved_as):
+            return False
+        data = json.loads((self.folder / "session.json").read_text(encoding="utf-8"))
+        load, mine = data.get("load") or {}, self.source.load_params
+        moved = {name: dict(load.get(name) or {}) for name in ("mapping_overrides", "layout_overrides") if (load.get(name) or {}) != (mine.get(name) or {})}
+        if moved:                                                             # the other copy reads the workbook another way since
+            self.reload(**moved)
+        self._take(data)
+        return True
+
     # -- saving -------------------------------------------------------------------------------------------------------------------
 
     def to_dict(self) -> Dict[str, Any]:
@@ -328,26 +378,88 @@ class ReportSession:
         second while a run goes on; a virus scanner opens a file just written), and two saves of one session at once sharing the one
         temporary name (reproduced here by tests/test_runtime.py::SavingASession, where macOS says FileNotFoundError for the same race).
         So: one save at a time in a process, a temporary name of its own for each, and a rename that finds the file busy waits and tries
-        again, for about six seconds in all. Which of the two it was on that machine is not known."""
+        again, for about six seconds in all. Which of the two it was on that machine is not known.
+
+        SavedElsewhere when another copy of the report is being worked on, or has been saved since this one was read: nothing is written then."""
         self.folder.mkdir(parents=True, exist_ok=True)
         path = self.folder / "session.json"
         with _SAVING:
-            text = json.dumps(self.to_dict(), ensure_ascii=False, default=str, indent=1)
-            temp = self.folder / f"session.json.{os.getpid()}.{threading.get_ident()}.tmp"
+            before = self._held
+            self.hold()
             try:
-                temp.write_text(text, encoding="utf-8")
-                _replace(temp, path)
-            finally:
+                if not before and _save_on_disk(self.folder) not in (None, self._saved_as):
+                    raise SavedElsewhere(MOVED_ON)
+                saved_as = uuid.uuid4().hex
+                text = json.dumps({"saved_as": saved_as, **self.to_dict()}, ensure_ascii=False, default=str, indent=1)
+                temp = self.folder / f"session.json.{os.getpid()}.{threading.get_ident()}.tmp"
                 try:
-                    temp.unlink()
-                except OSError:                                              # renamed away (the usual case), or still held: nothing to tidy
-                    pass
+                    temp.write_text(text, encoding="utf-8")
+                    _replace(temp, path)
+                finally:
+                    try:
+                        temp.unlink()
+                    except OSError:                                          # renamed away (the usual case), or still held: nothing to tidy
+                        pass
+                self._saved_as = saved_as
+            finally:
+                self.release()
         return path
 
 
 _SAVING = threading.RLock()
 #: how long a rename that finds the file busy waits before each further try (seconds)
 _BUSY_WAITS = (0.05, 0.1, 0.2, 0.4, 0.8, 1.0, 1.0, 1.0, 1.5)
+
+
+def _lock(path: Path) -> Any:
+    """The file, open and locked, or SavedElsewhere when somebody has it. A save takes a moment, so it is asked for a few times over. A folder on a share that
+    knows no locks is used without one: what was saved elsewhere is still not saved over (save)."""
+    for wait in (*_BUSY_WAITS[:4], None):
+        handle = open(path, "a+b")
+        try:
+            if os.name == "nt":
+                import msvcrt
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return handle
+        except OSError as exc:
+            if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                return handle
+            handle.close()
+        if wait is not None:
+            time.sleep(wait)
+    raise SavedElsewhere(IN_USE)
+
+
+def _unlock(handle: Any) -> None:
+    try:
+        if os.name == "nt":                                                  # closing it unlocks it too, but Windows does not say when
+            import msvcrt
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+    except OSError:                                                          # it was never locked: a share that knows no locks
+        pass
+    finally:
+        handle.close()
+
+
+def _save_on_disk(folder: Path) -> Optional[str]:
+    """Which save of the report is on disk, from the first line of session.json; "" for one of a version that did not say, None when there is none."""
+    for wait in (*_BUSY_WAITS, None):
+        try:
+            with open(folder / "session.json", encoding="utf-8") as handle:
+                found = re.match(r'\{\s*"saved_as": "([0-9a-f]*)"', handle.read(100))
+            return found.group(1) if found else ""
+        except FileNotFoundError:
+            return None
+        except PermissionError:                                              # Windows, while the file is being replaced
+            if wait is None:
+                raise
+            time.sleep(wait)
+    return None
 
 
 def _replace(temp: Path, path: Path) -> None:

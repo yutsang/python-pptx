@@ -120,6 +120,28 @@ def _take(run: Any) -> None:
     state["report"], state["deck"], state["run_error"] = run.session, run.deck, run.error
 
 
+def _kept(change: Any, *args: Any, **how: Any) -> bool:
+    """A person's change of the report, made. False when it cannot be now, and the page says why when it is next drawn: an exception in what a button does would stand
+    on the page as a traceback."""
+    try:
+        change(*args, **how)
+        return True
+    except product.ProductError as exc:
+        st.session_state["not_kept"] = str(exc)
+        return False
+
+
+def _elsewhere(session: Any) -> Any:
+    """What became of a report in another window or program: the run on it this server has, which the page then follows, or None, with what was saved taken over."""
+    state = st.session_state
+    going = runner.find(product.page_key(session))
+    if going is not None and going.running:
+        return going
+    if product.catch_up(session):
+        state["deck"] = runner.last_deck(session)
+    return None
+
+
 def _start(**what: Any) -> None:
     state = st.session_state
     state["run"], state["deck"] = runner.start(model=state["model_choice_key"], label=state.get("model_label") or "", **what), None
@@ -591,7 +613,7 @@ def _commentary(session: Any, key: str, section: Any, findings: List[Dict[str, A
                 # a paragraph carries a mark for each figure it is about, and they are accepted together (2026-12-23: a button for each, with one key, took the page down)
                 for code, times in Counter(m["code"] for m in p.marks if m.get("severity") == "review" and not m.get("accepted")).items():
                     st.button(f"Accept as it stands: {code.replace('_', ' ').lower()}, {p.id}" + (f" ({times} figures)" if times > 1 else ""), key=f"accept_{key}_{p.id}_{code}",
-                              on_click=product.accept_mark, args=(session, key, p.id, code), kwargs={"by": "reviewer"},
+                              on_click=_kept, args=(product.accept_mark, session, key, p.id, code), kwargs={"by": "reviewer"},
                               help="You read what is marked and accept it. That holds until the paragraph is written again.")
     _remarks(session, key, section)
 
@@ -609,21 +631,20 @@ def _remarks(session: Any, key: str, section: Any) -> None:
         rewrite, keep, typed = st.columns(3)
         if rewrite.button("Rewrite with the LLM", key=f"rewrite_{key}", **_wide(st.button),
                           help="The LLM writes this section again, and the summary of its statement, with your remarks in front of it. Everything else stays as it is."):
-            if words:
-                product.add_remark(session, key, note, flag=flag, by="reviewer")
-            _start(session=session, sections=[key])
+            if not words or _kept(product.add_remark, session, key, note, flag=flag, by="reviewer"):
+                _start(session=session, sections=[key])
             st.rerun()
         if keep.button("Save as a remark", key=f"keep_{key}", **_wide(st.button)):
             if words:
-                product.add_remark(session, key, note, flag=flag, by="reviewer")
+                _kept(product.add_remark, session, key, note, flag=flag, by="reviewer")
                 st.rerun()
             else:
                 st.warning("The remark is empty.")
         if typed.button("Use as the text", key=f"typed_{key}", **_wide(st.button),
                         help="What is in the box replaces the section's commentary and is kept as typed. Code marks the figures in it that the evidence does not hold."):
             if words:
-                product.type_paragraph(session, key, note, by="reviewer")
-                state["deck"] = None
+                if _kept(product.type_paragraph, session, key, note, by="reviewer"):
+                    state["deck"] = None
                 st.rerun()
             else:
                 st.warning("Type the text in the box first.")
@@ -698,6 +719,8 @@ def _log(session: Any) -> None:
 def _workspace(session: Any, check: Dict[str, Any]) -> None:
     state = st.session_state
     _head(session)
+    if state.get("not_kept"):
+        st.warning(state.pop("not_kept"))
     _ended(session)
     steps = [k for k in STEPS if k != "5" or any(s.kind == BRIDGE for s in session.report.sections.values())]
     st.radio("Step", steps, horizontal=True, key="ws_step", label_visibility="collapsed", format_func=lambda k: STEPS[k])
@@ -733,6 +756,9 @@ def main() -> None:
         if run is not None and not run.running and state.get("taken") is not run:
             _take(run)
         busy = run is not None and run.running
+        if not busy and state.get("report") is not None and (going := _elsewhere(state["report"])) is not None:
+            state["run"] = run = going
+            busy = True
         session = None if busy else state.get("report")
         check: Dict[str, Any] = {"findings": [], "status": ""}
         if session is not None:

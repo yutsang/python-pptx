@@ -198,6 +198,25 @@ class Page(PageCase):
         self.assertEqual([bool(m.get("accepted")) for m in marked(at.session_state["report"])], [True, True])
         self.assertEqual([k for k in self.keys(at) if k.startswith("accept_AR")], [])
 
+    def test_a_page_shows_what_another_window_did_and_says_when_it_cannot_change_the_report(self):
+        session = self.session()
+        self.assertEqual(self.run_agent(session, DemoAnalyst())["status"], "submitted")
+        at = self.choose(self.opened(session), "AR")
+        elsewhere = product.open_report(session.folder)
+        product.add_remark(elsewhere, "AR", "Ask for the ageing of this one.", by="reviewer")
+        self.draw(at)
+        self.assertIn("Ask for the ageing of this one.", self.said(at, "markdown"))
+        elsewhere.hold()                                                     # a run goes on in another program
+        try:
+            at.text_area(key="remark_AR").set_value("One more from here.")
+            self.press(at, "keep_AR")
+            self.assertIn("worked on in another window", self.said(at, "warning"))
+        finally:
+            elsewhere.release()
+        self.press(at, "keep_AR")
+        self.assertEqual(self.said(at, "warning"), "")
+        self.assertEqual([r["text"] for r in product.open_report(session.folder).report.sections["AR"].remarks], ["Ask for the ageing of this one.", "One more from here."])
+
     def test_the_page_shows_what_the_databook_says_of_an_item_beside_what_the_llm_wrote(self):
         session = self.session(self.book(edits={("NAV", "E6"): "Overdue rent the tenant will not pay, per management"}))
         item = next(r["item"] for r in self.tool(session, "get_account_evidence", account="NAV")["page_items"] if r["item"].startswith("Provision"))
