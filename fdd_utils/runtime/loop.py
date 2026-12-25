@@ -19,7 +19,7 @@ from .. import offline
 from . import context as C
 from .brief import BRIEF, task_text
 from .budget import PER_MINUTE, asked_of, pause, reserve, settle
-from .provider import Provider, ProviderError, Stopped
+from .provider import Provider, ProviderError, Stopped, in_short
 
 SUBMITTED, BUDGET, CANCELLED, PROVIDER, OFFLINE, FORMAT, IDLE, NO_PROGRESS, WORKBOOK = ("submitted", "budget", "cancelled", "provider_error", "offline", "format",
                                                                                         "idle", "no_progress", "workbook")
@@ -392,7 +392,7 @@ def run_agent(session: Any, provider: Provider, registry: Any, budget: Any, *, o
     finally:
         session.put_back()
         run.update(ended=_now(), status=status or "error", why=why, turns=turn_no, tool_calls=tool_calls, format_errors=format_errors, protocol=provider.protocol,
-                   provider_events=list(provider.events), **({"cut_replies": cut_replies} if cut_replies else {}), **({"went_on": begun} if begun else {}))
+                   provider_events=in_short(provider.events), **({"cut_replies": cut_replies} if cut_replies else {}), **({"went_on": begun} if begun else {}))
         session.outcome = {"status": status or "error", "why": why or "the run ended on an error; see the log", "at": _now()}
         session.budget = budget.to_dict()
         session.log("run_ended", **{k: run[k] for k in ("status", "why", "turns", "tool_calls", "format_errors", "protocol")}, budget=session.budget)

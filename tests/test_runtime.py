@@ -454,7 +454,7 @@ class AnotherReading(OfflineCase):
                 provider = self.provider(policy)
                 waits = iter([(0.0, [None, 1]), (0.05, None), (0.0, [None, 1])] + [(0.0, [None, 1])] * 9)
                 provider.backend.scripted = kind == "limited"
-                with mock.patch.object(loop, "reserve", lambda *_: next(waits)):
+                with mock.patch.object(loop, "reserve", lambda *_: next(waits)), mock.patch.object(P, "LIMIT_PAUSES", (0.05,)):
                     outcome = product.run_report(s, provider=provider, on_event=lambda e: hide(path, "Group deposits", rows=[4]) if e["type"] == "wait" else None)
                 self.assertEqual(outcome["status"], "submitted")
                 self.assertEqual([e["kind"] for e in self.events(s, "provider_wait")], [kind])
@@ -534,18 +534,61 @@ class ARateLimit(OfflineCase):
         s, events = self.session(), []
         limit = Refused(429, retry_after="0.2", x_ratelimit_remaining_tokens="0", server="gateway")
         budget = Budget()
-        outcome = product.run_report(s, provider=self.refusing(limit, limit, limit), on_event=events.append, budget=budget)
+        with mock.patch.object(P, "LIMIT_PAUSES", (0.1,)):
+            outcome = product.run_report(s, provider=self.refusing(limit, limit, limit), on_event=events.append, budget=budget)
         self.assertEqual(outcome["status"], "submitted")
         self.assertEqual([round(e["seconds"], 1) for e in self.events(s, "provider_wait")], [0.2] * 3)
         self.assertEqual(sum(1 for e in events if e["type"] == "wait"), 3)
         kept = [e for e in s.runs[-1]["provider_events"] if e["event"] == "limited"]
         self.assertEqual(kept[0]["said"], {"retry-after": "0.2", "x-ratelimit-remaining-tokens": "0"})         # which limit it was, for whoever has to find out
-        self.assertGreater(kept[0]["request_tokens"], 1000)
+        self.assertGreater(kept[0]["requests_of"][0], 1000)
         self.assertLess(budget.elapsed(), time.time() - budget._started + 0.01)                                # the wait is not the report's time
         from fdd_utils import review
         said = "\n".join(review.lines(review.facts(s)))
         self.assertIn("rate limit: refused 3 time(s), at most 3 in a row", said)
         self.assertIn("the service said: retry-after=0.2, x-ratelimit-remaining-tokens=0", said)
+
+    def test_a_service_that_asks_for_no_wait_is_not_asked_without_end(self):
+        """The review of e49c431, D3: `Retry-After: 0.01` with each refusal, and one request was sent some 60,000 times in its ten minutes, each refusal kept in the
+        report's file."""
+        limit = Refused(429, retry_after="0.01")
+        waited, why = self.waits(*[limit] * 1000)
+        self.assertEqual([seconds for _kind, seconds in waited], [5, 10, 20, 40] + [60] * 8)
+        self.assertIn("refused the request 13 times over 9 minutes", why)
+        self.assertEqual(self.waits(Refused(429, retry_after="90"))[0], [("limited", 90.0)])                  # longer than ours is the service's to ask
+        s = self.session()
+        with mock.patch.object(P, "LIMIT_PAUSES", (0.01,)), mock.patch.object(P, "LIMIT_PATIENCE", 0.405):
+            self.assertEqual(product.run_report(s, provider=self.refusing(*[limit] * 1000))["status"], "provider_error")
+        kept = s.runs[-1]["provider_events"]
+        self.assertEqual([(e["event"], e["times"], e["in_a_row"]) for e in kept], [("limited", 41, 41)])      # the last one is the one that was not waited for
+        self.assertEqual(len(self.events(s, "provider_wait")), 40)                                            # each of them is in the log
+
+    def test_a_run_that_is_refused_at_every_request_ends(self):
+        """The same review: ten minutes for each request, none of them the run's own, so 200 requests could wait for more than a day."""
+        now = [1000.0]
+        clock = types.SimpleNamespace(monotonic=lambda: now[0], time=lambda: now[0], strftime=time.strftime, sleep=lambda seconds: now.__setitem__(0, now[0] + seconds))
+        turns = []
+
+        def policy(view, tools):
+            turns.append(now[0])
+            if len(turns) % 2:
+                raise Refused(429, retry_after="300")
+            return say("I look at it.", call("read_cells", sheet="Cost", cells=f"B{len(turns)}:C{len(turns) + 1}"))
+        s = self.session()
+        with mock.patch.object(loop, "time", clock), mock.patch.object(budgets, "time", clock):
+            outcome = product.run_report(s, provider=self.provider(policy), budget=Budget(minutes=30))
+        self.assertEqual(outcome["status"], "budget")
+        self.assertEqual(round((now[0] - 1000) / 60), 60)                      # its 30 minutes, and as much again of waiting that was not counted
+        self.assertIn("this run's 30 minutes are used, and 60 minutes went by waiting for room at the model's service", outcome["why"])
+
+    def test_the_review_reads_a_run_that_kept_every_refusal(self):
+        from fdd_utils import review
+        s = self.session()
+        s.runs.append({"model": "m", "provider_events": [{"event": "limited", "attempt": n, "seconds": 5.0 * n, "why": "429", "said": {}, "request_tokens": 1000 * n} for n in (1, 2, 1)]
+                       + [{"event": "protocol", "to": "json", "why": "the provider refused native tool calling"}]})
+        said = "\n".join(review.lines(review.facts(s)))
+        self.assertIn("rate limit: refused 3 time(s), at most 2 in a row, 20 s waited; requests of about 1,000 to 2,000 tokens: 429", said)
+        self.assertIn("provider: protocol: the provider refused native tool calling", said)
 
     def test_the_review_says_how_much_was_asked_of_the_service_in_a_minute(self):
         """2026-12-23: the owner asked why the gateway refuses at all. A limit counts requests or tokens in a minute, and nothing printed either; the log of a
@@ -603,7 +646,7 @@ class ARateLimit(OfflineCase):
         os.environ["FDD_AGENTIC_CONFIG"] = str(config)
         with contextlib.redirect_stdout(io.StringIO()) as said:
             cli.main(["check"])
-        self.assertIn("a report may use 200 model calls, 4,000,000 tokens, 60 minutes; one request up to 60,000 tokens, 800,000 in any minute  "
+        self.assertIn("one run may use 200 model calls, 4,000,000 tokens, 60 minutes; one request up to 60,000 tokens, 800,000 in any minute  "
                       "(config.yml sets budget.tokens, context_tokens)", said.getvalue())
 
     def test_how_long_a_request_is_held_back(self):

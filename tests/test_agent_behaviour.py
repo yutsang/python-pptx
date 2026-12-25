@@ -370,7 +370,7 @@ class B7Recovery(OfflineCase):
         s = self.session()
         self.assertEqual(self.run_agent(s, one_and_then_talk(s), budget=Budget(model_calls=30))["status"], "budget")
         self.assertEqual((s.budget["calls"], s.runs[0]["went_on"]), (30, 4))
-        self.assertIn("are left for this report", "\n".join(str(e.get("text")) for e in s.conversation))      # said in the last conversation too
+        self.assertIn("are left for this run", "\n".join(str(e.get("text")) for e in s.conversation))      # said in the last conversation too
 
     def _repeats_itself(self):
         """What the real model did on 2026-12-23: as long as it sees its refused text it sends it again; when it does not, it works."""

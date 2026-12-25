@@ -79,8 +79,10 @@ with that status when it did not. The calls, tokens and minutes stay those of
 the run. The other endings wait for a person: the budget, the service, the file, Stop.
 
 **A service that does not take the request.** `runtime/provider.py` alone sends a request again; the SDK's own retries are off, so each
-refusal is in the log. A rate limit (429, or a gateway's 5xx that hands one on) is waited for as long as the service asks, else 5, 10, 20,
-40 and then 60 seconds, at most ten minutes for one request, and that time is not taken from the run's minutes. A 429 whose code is an
+refusal is in the log. A rate limit (429, or a gateway's 5xx that hands one on) is waited for 5, 10, 20, 40 and then 60 seconds, or as long
+as the service asks when that is longer, at most ten minutes for one request. That time is not taken from the run's minutes up to as much
+again as they are, so a run of 60 minutes that is refused all the time ends within two hours. The report's file keeps one line for each kind
+of refusal (`provider.py::in_short`). A 429 whose code is an
 unpaid bill, a used budget or a missing purchase, or whose words say that the account or its plan is closed, ends the run at once.
 `insufficient_quota` is the limit of a minute with one provider and the end of the credit with another: a service that has not answered in
 this run yet is given about two minutes for it, one that has is waited for like any limit. Right before each time a request leaves, the
@@ -108,11 +110,11 @@ conversation begins again from the report and the digest, as it does for a run t
 differ from it by what an estimate misses in the newest part. Refs the model was shown stay citable, because that is recorded in the ledger
 and not in the conversation.
 
-**Budget.** `agent.budget`: 200 model calls, 12,000,000 tokens, 60 minutes. A guard against a run that does not end. It is not a plan of the
-work, and nothing is rationed per account.
+**Budget.** `agent.budget`: 200 model calls, 12,000,000 tokens, 60 minutes for one run; a person who presses Continue
+starts another with as much. A guard against a run that does not end. It is not a plan of the work, and nothing is rationed per account.
 
 **Tokens a minute.** `agent.tokens_per_minute`, 800,000 by default: a request that would take the last 60 seconds over it is held back until
-it does not (`runtime/budget.py::pause`), and that time is not the report's. All runs of one process count together per model, so a run
+it does not (`runtime/budget.py::pause`), and that time is waiting as above. All runs of one process count together per model, so a run
 continued at once counts what the one before it asked; two processes do not know of each other. A request takes its room before it is sent,
 so two reports that ask at the same moment do not both find the minute empty, and one that waits goes as soon as a request that is not
 answered gives its room back. The page counts it down. A refusal of the service is still waited for, as above: other people's requests count

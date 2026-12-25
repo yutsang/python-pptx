@@ -393,7 +393,7 @@ class InACleanFolder(unittest.TestCase):
         self.assertEqual(done.returncode, 0, self.said(done))
         self.assertIn("check passed", done.stdout)
         self.assertIn(f"product folder {self.home / 'fdd_utils'}", done.stdout)
-        self.assertIn("a report may use 200 model calls, 12,000,000 tokens, 60 minutes; one request up to 120,000 tokens, 800,000 in any minute  (config.yml sets none of these)", done.stdout)
+        self.assertIn("one run may use 200 model calls, 12,000,000 tokens, 60 minutes; one request up to 120,000 tokens, 800,000 in any minute  (config.yml sets none of these)", done.stdout)
         probe = self.drivers / "probe.py"
         probe.write_text(
             "import json, os, sys\n"

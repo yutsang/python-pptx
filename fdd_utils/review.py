@@ -21,6 +21,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from .runtime.provider import in_short
+
 LOOKUPS = ("read_cells", "search_workbook", "get_account_evidence", "pin_evidence", "propose_mapping", "compute")
 WRITES = ("write_section", "edit_paragraph", "leave_section")
 
@@ -294,18 +296,16 @@ def lines(seen: Dict[str, Any]) -> List[str]:
                    + (f"; went on by itself {run['went_on']} time(s), in a new conversation" if run.get("went_on") else "")
                    + f"; tool calls spoken as: {run.get('protocol')}")
         events = run.get("provider_events") or []
-        limited = [e for e in events if e.get("event") == "limited"]
-        if limited:
-            last = limited[-1]
-            out.append(f"          rate limit: refused {len(limited)} time(s), at most {max(e['attempt'] for e in limited)} in a row, {sum(e['seconds'] for e in limited):.0f} s waited; "
-                       f"requests of about {min(e['request_tokens'] for e in limited):,} to {max(e['request_tokens'] for e in limited):,} tokens: {last.get('why')}")
-            out.append("          the service said: " + (", ".join(f"{k}={v}" for k, v in (last.get("said") or {}).items()) or "nothing more"))
-        for event in events:
-            if event.get("event") != "limited":
-                out.append(f"          provider: {event.get('event')}: {event.get('why') or event.get('to') or ''}")
+        for e in events if all("times" in e for e in events) else in_short(events):       # a run of before 2026-12-25 kept every one of them
+            if e["event"] == "limited":
+                out.append(f"          rate limit: refused {e['times']} time(s), at most {e['in_a_row']} in a row, {e['waited']:.0f} s waited; "
+                           f"requests of about {e['requests_of'][0]:,} to {e['requests_of'][1]:,} tokens: {e.get('why')}")
+                out.append("          the service said: " + (", ".join(f"{k}={v}" for k, v in (e.get("said") or {}).items()) or "nothing more"))
+            else:
+                out.append(f"          provider: {e['event']}{' ' + str(e['times']) + ' times' if e['times'] > 1 else ''}: {e.get('why') or e.get('to') or ''}")
     b = seen["budget"]
     if b:
-        out.append(f"budget    {b.get('calls')} of {b.get('max_calls')} model calls; {int(b.get('prompt_tokens') or 0) + int(b.get('completion_tokens') or 0):,} of "
+        out.append(f"budget    of the last run: {b.get('calls')} of {b.get('max_calls')} model calls; {int(b.get('prompt_tokens') or 0) + int(b.get('completion_tokens') or 0):,} of "
                    f"{int(b.get('max_tokens') or 0):,} tokens; {float(b.get('seconds') or 0) / 60:.1f} of {b.get('max_minutes')} minutes")
     p = seen["provider"]
     out.append(f"provider  answered as: {', '.join(p['models_reported']) or 'not reported'}; {p['requests']} requests ("

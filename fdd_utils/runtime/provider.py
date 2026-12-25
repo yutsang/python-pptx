@@ -336,7 +336,9 @@ _NO_TOOLS = ("tools", "tool_choice", "tool calls", "function call", "functions")
 
 # 2026-12-22, a real databook on the company's gateway: `RateLimitError: Error code: 429`, and the report ended at 0 of 22 sections. A limit is counted
 # over a minute or more, and the run gave it six seconds (2 + 4) before it threw the report away. A small request to the same model went through right after.
-#: the pauses before a request refused for a rate limit is sent again, when the provider does not say how long (seconds; the last one repeats)
+#: the pauses before a request refused for a rate limit is sent again (seconds; the last one repeats). The provider can ask for longer, not for shorter: one that
+#: answered each time with a Retry-After of nearly nothing was asked again tens of thousands of times in the ten minutes below, and each refusal was written into
+#: the report's file (the review of e49c431). Thirteen requests at most, as it is now
 LIMIT_PAUSES = (5, 10, 20, 40, 60)
 #: how long one request is tried again for, all its pauses together (seconds)
 LIMIT_PATIENCE = 600
@@ -400,6 +402,18 @@ def _said(exc: Exception) -> Dict[str, str]:
     except Exception:                                                        # noqa: BLE001 -- no answer to read, or one that was never read off the wire
         words = ""
     return {**said, **({"body": words} if words else {})}
+
+
+def in_short(events: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """What became of the requests that were not answered, one entry for each kind, for the report's file: how many, how long was waited, and what the last one
+    said. Each of them is in the log."""
+    out: List[Dict[str, Any]] = []
+    for kind in dict.fromkeys(e["event"] for e in events):
+        of = [e for e in events if e["event"] == kind]
+        sizes = [e["request_tokens"] for e in of if "request_tokens" in e]
+        out.append({"event": kind, "times": len(of), "in_a_row": max(e.get("attempt") or 1 for e in of), "waited": round(sum(e.get("seconds") or 0 for e in of), 1),
+                    **({"requests_of": [min(sizes), max(sizes)]} if sizes else {}), **{k: of[-1][k] for k in ("to", "why", "said") if k in of[-1]}})
+    return out
 
 
 def _sleep(seconds: float, _event: Dict[str, Any]) -> bool:
@@ -468,7 +482,7 @@ class Provider:
                                             f"Continue goes on from here afterwards ({message[:300]})") from exc
                     refused += 1
                     quota = bool(_QUOTA.search(_words(exc))) and not self.calls
-                    wait = _asked_to_wait(exc) or LIMIT_PAUSES[min(refused, len(LIMIT_PAUSES)) - 1]
+                    wait = max(_asked_to_wait(exc), LIMIT_PAUSES[min(refused, len(LIMIT_PAUSES)) - 1])
                     event = {"event": "limited", "attempt": refused, "seconds": round(wait, 1), "why": message[:200], "said": _said(exc), "request_tokens": self._size(conversation, schemas)}
                     if waited + wait > (min(QUOTA_PATIENCE, LIMIT_PATIENCE) if quota else LIMIT_PATIENCE):
                         self.events.append(dict(event, seconds=0))

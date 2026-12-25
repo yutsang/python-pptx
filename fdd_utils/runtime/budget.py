@@ -1,4 +1,4 @@
-"""What a report may spend: model calls, tokens and time, counted for the report as a whole.
+"""What one run may spend: model calls, tokens and time. A person who presses Continue gives the report another run, with a budget of its own.
 
 The budget is a guard against a run that does not end, and the room a person gave the agent; it is not a plan. Nothing here says how many
 lookups an account deserves: the agent spends the budget where it judges the report needs it. When it runs out the loop stops, the report is
@@ -75,6 +75,7 @@ class Budget:
         self.completion_tokens = int(spent.get("completion_tokens") or 0)
         self.seconds = float(spent.get("seconds") or 0.0)
         self._started = time.time()
+        self.waited = 0.0
         self.warned = False
 
     @classmethod
@@ -90,17 +91,21 @@ class Budget:
         return self.seconds + (time.time() - self._started)
 
     def held_up(self, seconds: float) -> None:
-        """Time a run spent waiting because of the provider's rate limit is not the report's."""
-        self._started += seconds
+        """Time a run spent waiting because of the provider's rate limit is not taken from its minutes, up to as much again as they are: past that it is, so a run
+        that is refused at every request ends too (the review of e49c431: ten minutes for one request, and nothing for all of them together)."""
+        given = max(0.0, min(seconds, self.max_seconds - self.waited))
+        self.waited += seconds
+        self._started += given
 
     def exhausted(self) -> str:
         """Why no further model call is allowed, or ""."""
         if self.calls >= self.max_calls:
-            return f"the report's {self.max_calls} model calls are used"
+            return f"this run's {self.max_calls} model calls are used"
         if self.tokens >= self.max_tokens:
-            return f"the report's {self.max_tokens:,} tokens are used"
+            return f"this run's {self.max_tokens:,} tokens are used"
         if self.elapsed() >= self.max_seconds:
-            return f"the report's {self.max_seconds / 60:.0f} minutes are used"
+            waited = f", and {self.waited / 60:.0f} minutes went by waiting for room at the model's service" if self.waited >= 60 else ""
+            return f"this run's {self.max_seconds / 60:.0f} minutes are used{waited}"
         return ""
 
     def spend(self, usage: Dict[str, Any]) -> None:
@@ -117,9 +122,9 @@ class Budget:
         left_seconds = self.max_seconds - self.elapsed()
         if left_calls <= max(3, self.max_calls * 0.15) or left_tokens <= self.max_tokens * 0.15 or left_seconds <= self.max_seconds * 0.15:
             self.warned = True
-            return (f"about {max(0, left_calls)} model calls, {max(0, left_tokens):,} tokens and {max(0.0, left_seconds) / 60:.0f} minutes are left for this report")
+            return (f"about {max(0, left_calls)} model calls, {max(0, left_tokens):,} tokens and {max(0.0, left_seconds) / 60:.0f} minutes are left for this run")
         return ""
 
     def to_dict(self) -> Dict[str, Any]:
-        return {"calls": self.calls, "prompt_tokens": self.prompt_tokens, "completion_tokens": self.completion_tokens, "seconds": round(self.elapsed(), 1),
+        return {"calls": self.calls, "prompt_tokens": self.prompt_tokens, "completion_tokens": self.completion_tokens, "seconds": round(self.elapsed(), 1), "waited": round(self.waited, 1),
                 "max_calls": self.max_calls, "max_tokens": self.max_tokens, "max_minutes": round(self.max_seconds / 60.0, 1)}

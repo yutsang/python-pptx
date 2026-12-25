@@ -64,13 +64,14 @@ local:
 # --- the agent -----------------------------------------------------------------------------------------------------------------------
 
 agent:
-  # What one report may spend. A guard against a run that does not end, and the room you give the agent; not a plan of the work.
+  # What one run may spend. "Write the report" is a run, and each Continue is another one with as much again. A guard against a run that
+  # does not end, and the room you give the agent; not a plan of the work.
   # When it runs out the run stops, the report is saved as it stands and the delivery says the run did not finish (RUN_INCOMPLETE).
   # The numbers behind a # are the product's own, and used as long as the line is left out: `check` prints the ones in force.
   budget: {}
     # model_calls: 200
-    # tokens: 12000000      # prompt + completion over the whole report. Every call sends the conversation again, so tokens grow faster than calls.
-    # minutes: 60           # the time a run is held back for a limit of the service is not counted
+    # tokens: 12000000      # prompt + completion over the whole run. Every call sends the conversation again, so tokens grow faster than calls.
+    # minutes: 60           # the time a run waits for a limit of the service is not counted, up to as much again
   # How large one request may be, in tokens as the provider counts them. Past it, the oldest tool results leave the model's view
   # (it can ask again) and Python adds the session's state. Set it under the model's context window, with room for its reply.
   # context_tokens: 120000

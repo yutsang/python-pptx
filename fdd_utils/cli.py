@@ -82,7 +82,7 @@ def _print_outcome(session: Any, outcome: Dict[str, Any], exported: Optional[Dic
     _say(f"model          {info['model']}  ({info.get('protocol') or '-'} tool calls)")
     _say(f"run ended      {outcome.get('status')}: {outcome.get('why')}")
     budget = info.get("budget") or {}
-    _say(f"spent          {budget.get('calls', 0)} model calls, {budget.get('prompt_tokens', 0) + budget.get('completion_tokens', 0):,} tokens, {budget.get('seconds', 0):.0f}s; "
+    _say(f"last run       {budget.get('calls', 0)} model calls, {budget.get('prompt_tokens', 0) + budget.get('completion_tokens', 0):,} tokens, {budget.get('seconds', 0):.0f}s; "
          f"{info['tool_calls']} tool calls")
     written = sum(1 for v in info["sections"].values() if v == "written")
     left = sum(1 for v in info["sections"].values() if str(v).startswith("left"))
@@ -167,7 +167,7 @@ def cmd_check(args: argparse.Namespace) -> int:
             _say(f"  the certificate of the service is NOT checked for: {', '.join(unchecked)}  (verify_tls: false in config.yml)")
         own, room, most = config.get("agent") or {}, Budget.from_config(config), product.request_limits(config)
         kept = [f"budget.{name}" for name in own.get("budget") or {}] + [name for name in ("context_tokens", "tokens_per_minute") if own.get(name)]
-        _say(f"  a report may use {room.max_calls} model calls, {room.max_tokens:,} tokens, {room.max_seconds / 60:.0f} minutes; one request up to {most['context_limit']:,} tokens, "
+        _say(f"  one run may use {room.max_calls} model calls, {room.max_tokens:,} tokens, {room.max_seconds / 60:.0f} minutes; one request up to {most['context_limit']:,} tokens, "
              f"{most['per_minute']:,} in any minute  ({'config.yml sets ' + ', '.join(kept) if kept else 'config.yml sets none of these'})")
     except product.ProductError as exc:
         problems += 1

@@ -66,5 +66,5 @@ def task_text(session: Any, budget: Any = None, *, resumed: str = "") -> str:
     if resumed:
         lines.append(resumed)
     if budget is not None:
-        lines.append(f"Budget for the report: {budget.max_calls - budget.calls} model calls, about {max(0, budget.max_tokens - budget.tokens):,} tokens.")
+        lines.append(f"Budget of this run: {budget.max_calls - budget.calls} model calls, about {max(0, budget.max_tokens - budget.tokens):,} tokens.")
     return "\n".join(lines)
