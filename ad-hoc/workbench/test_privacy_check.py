@@ -7,6 +7,7 @@ never the text that matched. The last test runs the check on this repository's o
 """
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -55,7 +56,8 @@ class Rules(unittest.TestCase):
     def test_each_forbidden_path_is_named_by_its_rule(self):
         repo = Repo()
         paths = ["client/book.xlsx", "deck.pptx", "scan.PDF", "photo.jpg", "fdd_utils/config.yml", ".env", ".env.local", "fdd_utils/output/run/x.txt",
-                 "out/deck.pptx.delivery.json", "out/deck.pptx.lineage.json", "fdd_utils/output/usage.jsonl"]
+                 "out/deck.pptx.delivery.json", "out/deck.pptx.lineage.json", "fdd_utils/output/usage.jsonl", "old_product/data/sessions/a/session.json",
+                 "old_product/data/sessions/a/page_key", "old_product/data/sessions/a/events.jsonl", "old_product/config.yml"]
         repo.commit({p: b"x" for p in paths})
         found = {line.split(":")[0]: line for line in P.check_tracked(repo.root)}
         self.assertEqual(sorted(found), sorted(paths))
@@ -108,7 +110,30 @@ class Rules(unittest.TestCase):
             self.assertEqual(P.main(["--root", folder]), 0)
 
 
+class BeforeACommit(unittest.TestCase):
+    def test_a_file_it_must_not_hold_is_stopped_at_the_commit(self):
+        repo = Repo()
+        here = Path("ad-hoc/workbench")
+        (repo.root / here / "hooks").mkdir(parents=True)
+        for name in ("privacy_check.py", "hooks/pre-commit"):
+            shutil.copy(HERE / name, repo.root / here / name)
+        repo.commit({"a.py": "x = 1\n"})
+        git(repo.root, "config", "core.hooksPath", here.as_posix() + "/hooks")
+        repo.commit({"b.py": "x = 2\n"})
+        with self.assertRaises(subprocess.CalledProcessError) as stopped:
+            repo.commit({"old_product/config.yml": "a: 1\n"})
+        self.assertIn(b"old_product/config.yml: a per-machine config", stopped.exception.stdout + stopped.exception.stderr)
+        self.assertEqual(len(P._git(repo.root, "log", "--oneline").splitlines()), 2)
+
+
 class ThisRepository(unittest.TestCase):
+    def test_the_product_before_this_one_is_ignored_wherever_a_machine_still_has_it(self):
+        """The review of e49c431: its folder's own .gitignore went with the folder, and `git add -A` took in the config.yml with the key."""
+        if not (P.ROOT / ".git").exists():
+            self.skipTest("not a git checkout (the company folder is a copy)")
+        for path in ("fdd_agentic_v2/config.yml", "fdd_agentic_v2/data/sessions/a/session.json", "zz_fdd_utils/config.yml", "fdd_utils/config.yml", "fdd_utils/data/sessions/a/session.json"):
+            self.assertEqual(subprocess.run(["git", "check-ignore", "-q", path], cwd=P.ROOT).returncode, 0, path)
+
     def test_the_files_this_repository_tracks_hold_nothing_it_must_not(self):
         if not (P.ROOT / ".git").exists():
             self.skipTest("not a git checkout (the company folder is a copy)")

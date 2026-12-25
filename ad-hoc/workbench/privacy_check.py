@@ -5,8 +5,12 @@
 
 Why: the repo is public. A client workbook, a deck, config.yml or a key that is pushed once stays in the history for whoever cloned it, so what protects
 it has to be more than one machine's hook. This is the part of the check that a public repo can carry and a stranger's clone can run. It cannot carry a
-list of client names (the list would be the leak), so that check stays in the maintainer's local hook; and it runs after a push, so it finds a leak rather
-than stops one: GitHub's own secret scanning and push protection (Settings > Code security) are the layer that stops one.
+list of client names (the list would be the leak), so that check stays in the maintainer's local hook. In CI it runs after a push, so there it finds a leak and
+does not stop one. Before a commit it does, once a clone has been told so (the files looked at are those in the index):
+
+    git config core.hooksPath ad-hoc/workbench/hooks
+
+GitHub's own secret scanning and push protection (Settings > Code security) are the layer behind both.
 
 It prints the rule and the place (path, or path:line for a pattern), never the text that matched. Exit 1 when anything is found.
 """
@@ -25,7 +29,8 @@ ROOT = Path(__file__).resolve().parents[2]
 FORBIDDEN_SUFFIXES = (".xlsx", ".xlsm", ".xls", ".pptx", ".ppt", ".pdf", ".docx", ".doc", ".jpg", ".jpeg", ".png", ".gif", ".heic", ".zip",
                       ".pkl", ".pickle", ".bak", ".db", ".sqlite")
 #: the maintainer's per-machine files and the run's outputs
-FORBIDDEN_NAMES = ("config.yml", "config.json", "usage.jsonl", "activity.jsonl")
+#: (session.json holds a report with its figures, page_key opens it on the page; both were unknown here until the review of e49c431, which found them in a folder no rule ignored)
+FORBIDDEN_NAMES = ("config.yml", "config.json", "usage.jsonl", "activity.jsonl", "events.jsonl", "page_errors.jsonl", "session.json", "page_key")
 FORBIDDEN_SUFFIXES_OF_RUN_FILES = (".delivery.json", ".lineage.json", ".reexport.json")
 FORBIDDEN_FOLDERS = ("fdd_utils/output/", "fdd_utils/data/", "fdd_utils/logs/")
 ALLOWED_PATHS: Tuple[str, ...] = ()               # a path that must be here on purpose: name it exactly, with the reason beside it

@@ -164,6 +164,10 @@ docs/
 fdd_utils/data/
 # The product before 2.0 (2026-12-23), whole, with its config.yml and its runs: kept on the maintainer's machine only. The code alone is at 1586f25.
 zz_fdd_utils.zip
+# The same two as folders, where a machine still has them: each holds a config.yml with its key, and sessions with a client's figures. The rules that kept them
+# out went with the folder's own .gitignore (7828c13), and one `git add -A` would have put a key on a public page.
+/zz_fdd_utils/
+/fdd_agentic_v2/
 
 # Diagnostic output (see fdd_utils/pptx/gen_packing.py's DP packing report)
 dp_packing_report.txt
