@@ -785,6 +785,102 @@ class ARateLimit(OfflineCase):
         self.assertEqual(provider.backend.client.client.max_retries, 0)
 
 
+class WhoAnswers(OfflineCase):
+    """The review of e49c431, S2: no certificate was checked, so whoever stood between this machine and the gateway could read the databook and the key."""
+
+    def block(self, name: str = "dashscope", **keys) -> str:
+        """A config.yml with this one provider; its path."""
+        path = self.tmp / "config.yml"
+        held = {"api_base": "https://localhost:9/v1", "api_key": "none", "api_version": "1", "api_version_completion": "1", "chat_model": "test-model", **keys}
+        path.write_text(f"{name}:\n" + "".join(f"  {k}: {json.dumps(v)}\n" for k, v in held.items()) + "  available_models:\n    - {id: test-model, kind: chat, label: Test, listed: true}\n",
+                        encoding="utf-8")
+        os.environ["FDD_AGENTIC_CONFIG"] = str(path)
+        return str(path)
+
+    def made(self, **keys):
+        self.block(**keys)
+        try:
+            return product.make_provider("dashscope::test-model")
+        except product.ProductError as exc:
+            if "is not installed" in str(exc):
+                self.skipTest(str(exc)[:120])
+            raise
+
+    def test_every_provider_checks_the_certificate_unless_its_block_says_not_to(self):
+        import ssl
+        self.made()                                                          # skips where the SDK is not installed
+        import httpx
+        from fdd_utils.ai import AIClient
+        real, asked = httpx.Client.__init__, []
+
+        def made(client, *args, **how):
+            asked.append(how.get("verify"))
+            real(client, *args, **how)
+        for name in ("openai", "workbench", "local", "deepseek", "dashscope"):
+            for keys, checked in (({}, True), ({"verify_tls": False}, False), ({"verify_tls": "no"}, False), ({"verify_tls": True}, True)):
+                with mock.patch.object(httpx.Client, "__init__", made):
+                    AIClient(model_type=name, config_path=self.block(name, **keys))
+                verify = asked[-1]
+                self.assertEqual(isinstance(verify, ssl.SSLContext) and (verify.verify_mode, verify.check_hostname) == (ssl.CERT_REQUIRED, True), checked, (name, keys))
+        with self.assertRaisesRegex(product.ProductError, "ca_file of config.yml names .*missing.pem"):
+            self.made(ca_file="missing.pem")
+
+    def test_a_service_whose_certificate_nobody_vouches_for_is_sent_nothing_and_the_person_is_told_what_to_do(self):
+        import http.server
+        import shutil
+        import ssl
+        import subprocess
+        openssl = shutil.which("openssl")
+        if not openssl:
+            self.skipTest("no openssl here to make a certificate with")
+        key, cert = self.tmp / "key.pem", self.tmp / "company-root.pem"
+        subprocess.run([openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", str(key), "-out", str(cert), "-days", "2", "-subj", "/CN=localhost",
+                        "-addext", "subjectAltName=DNS:localhost"], check=True, capture_output=True)
+        came = []
+
+        class Gateway(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                came.append(self.headers.get("Authorization"))
+                body = b'{"object": "list", "data": []}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_args):
+                pass
+        with contextlib.redirect_stderr(io.StringIO()):                      # the server says that a handshake was broken off
+            server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Gateway)
+            ours = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ours.load_cert_chain(str(cert), str(key))
+            server.socket = ours.wrap_socket(server.socket, server_side=True)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                address = f"https://localhost:{server.server_address[1]}/v1"
+                provider = self.made(api_base=address)
+                with self.assertRaises(Exception) as failed:
+                    provider.backend.client.client.models.list()
+                self.assertEqual(came, [])                                   # not the key either
+                paused = []
+                stopped = self.provider(mock.Mock(side_effect=failed.exception, spec=[]))
+                stopped.backend.provider = "dashscope"
+                with self.assertRaises(P.ProviderError) as told:
+                    stopped.complete([{"role": "user", "text": "Go on."}], [], lambda seconds, event: paused.append(event) or True)
+                self.assertEqual(paused, [])                                 # it used to be a "Connection error.", tried four times more
+                for words in ("could not be verified", "under dashscope:", "ca_file:", "verify_tls: false"):
+                    self.assertIn(words, str(told.exception))
+                for keys in ({"ca_file": cert.name}, {"ca_file": str(cert)}, {"verify_tls": False}):
+                    self.made(api_base=address, **keys).backend.client.client.models.list()
+                der = self.tmp / "company-root.cer"                          # as Windows exports it
+                der.write_bytes(ssl.PEM_cert_to_DER_cert(cert.read_text(encoding="ascii")))
+                self.made(api_base=address, ca_file=der.name).backend.client.client.models.list()
+                self.assertEqual(len(came), 4)
+            finally:
+                server.shutdown()
+                server.server_close()
+
+
 class ACutReply(OfflineCase):
     def test_the_model_is_told_when_its_reply_stopped_at_the_output_limit(self):
         state = {"turn": 0}

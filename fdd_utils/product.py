@@ -146,7 +146,7 @@ def make_provider(model: str, language: str = "Eng", config: Optional[Dict[str, 
     settings = {**MODEL_SETTINGS, **dict(((config.get("agent") or {}).get("model_settings") or {}))}
     try:
         return provider_for(config, choice["model_type"], choice.get("model_name"), language, settings=settings, config_path=str(paths.config_path()))
-    except ModuleNotFoundError as exc:                                        # the provider's SDK is not installed on this machine (ai/client.py says which)
+    except (ModuleNotFoundError, ValueError) as exc:                          # the provider's SDK is not installed on this machine (ai/client.py says which), or its block holds what cannot be used
         raise ProductError(str(exc)) from exc
 
 

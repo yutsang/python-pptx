@@ -161,6 +161,10 @@ def cmd_check(args: argparse.Namespace) -> int:
             _say(f"  model  {choice['key']:<36} {'ready' if choice['ready'] else 'NOT CONFIGURED'}   {choice['label']}")
         _say(f"  a new report starts on: {product.default_model()}")
         config = product.load_config()
+        from .ai.client import tls_is_off
+        unchecked = [name for name, block in config.items() if isinstance(block, dict) and tls_is_off(block)]
+        if unchecked:
+            _say(f"  the certificate of the service is NOT checked for: {', '.join(unchecked)}  (verify_tls: false in config.yml)")
         own, room, most = config.get("agent") or {}, Budget.from_config(config), product.request_limits(config)
         kept = [f"budget.{name}" for name in own.get("budget") or {}] + [name for name in ("context_tokens", "tokens_per_minute") if own.get(name)]
         _say(f"  a report may use {room.max_calls} model calls, {room.max_tokens:,} tokens, {room.max_seconds / 60:.0f} minutes; one request up to {most['context_limit']:,} tokens, "

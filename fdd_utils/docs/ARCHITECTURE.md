@@ -89,6 +89,9 @@ conversation with it, before anything is sent. A timeout, a dropped connection o
 (`agent.model_settings.retries`), 2, 4, 8 and 16 seconds apart. Anything else ends the run at once. Stop is looked for while it waits.
 `review` prints how often it was refused, how long was waited, how large the requests were and what the answer's headers say of the limit.
 
+**Whose answer it is.** The certificate of the service is checked before anything is sent (`ai/client.py::tls_of`), against what the machine trusts, what httpx brings, and the `ca_file` of the
+provider's block. One that cannot be verified ends the run at its first request, with nothing sent and nothing tried again, and the message names the two keys (`ca_file`, `verify_tls`).
+
 **Protocol.** `auto` asks for native tool calling. If the gateway refuses the `tools` parameter on the report's first request, the provider
 goes on with the JSON action protocol (`{"say": ..., "calls": [{"tool": ..., "args": {...}}]}`) and records that it did. A reply that
 cannot be read is answered with what was wrong. A reply cut at the output limit (`finish_reason: length`) is told so. When such a reply called

@@ -17,6 +17,8 @@ the databook and the project team's own report. In every other run a scripted st
 - whether a run on the gateway stays clear of its limit now. The 429 of 2026-12-22 came when the last minute held 1,162,637 tokens and the next
   request was about 70,000; the provider allows 1,200,000 a minute for that model. The runs of one process hold themselves to 800,000 together and
   wait out a refusal, but other processes and other people count against the same limit, and the gateway may have one of its own;
+- whether every machine that runs reports trusts the gateway's certificate. It is checked since 2026-12-25, and a network that puts a certificate of its own in
+  between needs that one on the machine or named as `ca_file`; a run says so at its first request and costs nothing;
 - whether the gateway accepts `temperature: 0.1` and `max_tokens: 8000` (`agent.model_settings`), and whether a model that returns
   `reasoning_content` needs it sent back, which the adapter does;
 - how well a model decides: what it looks into, when it stops, how it writes. The scripted analysts show what the runtime does with

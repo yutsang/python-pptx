@@ -12,6 +12,10 @@ default:
   model: ""                 # an id from that provider's available_models; empty = the provider's chat_model
 
 # --- providers (the three the page lists) ------------------------------------------------------------------------------------------
+#
+# The certificate of a service is checked before anything is sent to it, against what this machine trusts. Two keys for any of the blocks below:
+#   ca_file: "company-root.pem"   # a certificate to trust besides, beside this file or by its whole path: the company's own, when its network puts one in between
+#   verify_tls: false             # no check at all: whoever is in between could read the databook's figures and the key
 
 # An OpenAI-compatible gateway with bearer auth.
 dashscope:

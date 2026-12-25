@@ -4,6 +4,7 @@ from __future__ import annotations
 from .config import FDDConfig, normalize_language_code
 import json
 import os
+import ssl
 import time
 import math
 import re as _re_client
@@ -26,6 +27,35 @@ def _provider_sdk():
             f"the Python package '{exc.name}' is not installed and a real model needs it: run  python -m pip install -r fdd_utils/requirements.txt  "
             "where fdd_app.py is. The offline analyst runs without it.", name=exc.name) from exc
     return httpx, OpenAI, AzureOpenAI
+
+
+def tls_is_off(details: Dict[str, Any]) -> bool:
+    """Whether a provider block turns the check of the service's certificate off."""
+    return str(details.get("verify_tls", "")).strip().lower() in ("false", "no", "off", "0")
+
+
+def tls_of(details: Dict[str, Any], folder: str = "") -> Any:
+    """What the service's certificate is checked against (httpx's `verify`): the certificates this machine trusts, which on a company's machine hold the company's
+    own, those httpx brings, and the file a provider block names as `ca_file`. `verify_tls: false` in the block turns the check off.
+
+    Until 2026-12-25 nothing was checked, for any provider (the review of e49c431, S2): whoever stood between this machine and the gateway could read the databook's
+    figures and the key, and answer in the model's place."""
+    if tls_is_off(details):
+        return False
+    import httpx
+    context = httpx.create_ssl_context()
+    context.load_default_certs()
+    context.verify_flags &= ~getattr(ssl, "VERIFY_X509_STRICT", 0)           # on by default from Python 3.13: it refuses the certificates of many a company's own authority
+    own = str(details.get("ca_file") or "").strip()
+    if own:
+        path = own if os.path.isabs(own) else os.path.join(folder, own)
+        try:
+            with open(path, "rb") as handle:
+                held = handle.read()
+            context.load_verify_locations(cadata=held.decode("ascii", "ignore") if b"-----BEGIN" in held else held)      # as text, or as Windows exports it
+        except (OSError, ValueError) as exc:                                 # ssl.SSLError is an OSError
+            raise ValueError(f"ca_file of config.yml names {path}, and no certificate could be read from it ({exc})") from exc
+    return context
 
 
 _REJECTED_PARAM_RE = _re_client.compile(r"'param':\s*'([a-zA-Z_][a-zA-Z0-9_]*)'")
@@ -156,12 +186,13 @@ class AIClient:
     def initialize_client(self):
         """Initialize the appropriate AI client based on model type."""
         httpx, OpenAI, AzureOpenAI = _provider_sdk()
+        tls = tls_of(self.config_details, os.path.dirname(os.path.abspath(str(self.config_path))))
         if self.model_type == 'openai':
             client = AzureOpenAI(
                 api_key=self.config_details['api_key'],
                 base_url=self.config_details['api_base'],
                 api_version=self.config_details['api_version_completion'],
-                http_client=httpx.Client(verify=False, timeout=httpx.Timeout(120.0, connect=10.0))
+                http_client=httpx.Client(verify=tls, timeout=httpx.Timeout(120.0, connect=10.0))
             )
             model = self.config_details['chat_model']
 
@@ -186,7 +217,7 @@ class AIClient:
                 base_url=self.config_details['api_base'],
                 api_version=self.config_details['api_version'],
                 default_headers=headers,
-                http_client=httpx.Client(verify=False, timeout=httpx.Timeout(180.0, connect=10.0)),
+                http_client=httpx.Client(verify=tls, timeout=httpx.Timeout(180.0, connect=10.0)),
             )
             model = self.config_details['chat_model']
 
@@ -194,7 +225,7 @@ class AIClient:
             client = OpenAI(
                 base_url=self.config_details['api_base'],
                 api_key=self.config_details['api_key'],
-                http_client=httpx.Client(verify=False, timeout=httpx.Timeout(120.0, connect=10.0))
+                http_client=httpx.Client(verify=tls, timeout=httpx.Timeout(120.0, connect=10.0))
             )
             model = self.config_details['chat_model']
 
@@ -205,7 +236,7 @@ class AIClient:
             client = OpenAI(
                 base_url=self.config_details['api_base'],
                 api_key=self.config_details['api_key'],
-                http_client=httpx.Client(verify=False, timeout=httpx.Timeout(120.0, connect=10.0))
+                http_client=httpx.Client(verify=tls, timeout=httpx.Timeout(120.0, connect=10.0))
             )
             model = self.config_details['chat_model']
         else:

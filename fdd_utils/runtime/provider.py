@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import re
+import ssl
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
@@ -367,6 +368,17 @@ def _limited(exc: Exception) -> bool:
     return status == 429 or ((status is None or status >= 500) and bool(re.search(r"\b429\b|rate.?limit|throttl|too many requests", str(exc), re.I)))
 
 
+def _certificate(exc: Optional[BaseException]) -> str:
+    """Why the service's certificate was not accepted, "" when that is not what went wrong. The SDK says "Connection error." of it; the reason is in what caused it."""
+    seen: List[int] = []
+    while exc is not None and id(exc) not in seen:
+        if isinstance(exc, ssl.SSLCertVerificationError):
+            return str(getattr(exc, "verify_message", "") or exc)
+        seen.append(id(exc))
+        exc = exc.__cause__ or exc.__context__
+    return ""
+
+
 def _asked_to_wait(exc: Exception) -> float:
     """The seconds the provider asks for (Retry-After), 0 when it does not say."""
     headers = getattr(getattr(exc, "response", None), "headers", None) or {}
@@ -439,6 +451,12 @@ class Provider:
             except Exception as exc:                                         # noqa: BLE001
                 message = f"{type(exc).__name__}: {exc}"
                 low = message.lower()
+                untrusted = _certificate(exc)
+                if untrusted:                                                # another try meets the same certificate
+                    block = getattr(self.backend, "provider", "") or "the provider"
+                    raise ProviderError(f"The certificate of the service could not be verified ({untrusted}), so nothing was sent to it. Either the address in config.yml is not the service's, or the "
+                                        "company's network puts a certificate of its own in between that this machine does not trust. Ask IT for the company's root certificate, as a file, and "
+                                        f"name the file in config.yml under {block}:  ca_file: \"<the file>\".  verify_tls: false  there turns the check off, for a network you trust") from exc
                 if self.protocol == NATIVE and self.may_switch and self.calls == 0 and any(w in low for w in _NO_TOOLS):
                     # the gateway refused the tools parameter on the report's first request: the json protocol, into the same runner, and said
                     self.protocol, self.may_switch = JSON, False
