@@ -681,6 +681,34 @@ change. All that a call may say of a paragraph is compared now, and a test holds
 **What taking the rule out costs.** A model that pays no attention to the note sends the same sentence for twelve turns, not three, before the new conversation takes it away.
 No real model has been seen with either.
 
+### The review of e49c431, 2026-12-25
+
+Twelve findings, put right in eleven commits (F2 and F3 are one), each with the reviewer's inputs as its test. Their own scripts were not on this machine, so the cases
+were written again from the text of the review.
+
+| Finding | Was | Now |
+|---|---|---|
+| S1 | the folders of the product before this one, with a key and clients' workbooks in them, were stopped by nothing but a person's care with `git add` | both are ignored, the privacy check knows the files of a session by name, and `ad-hoc/workbench/hooks/pre-commit` runs it (`git config core.hooksPath ad-hoc/workbench/hooks`, once on each clone) |
+| F1 | a date after a company's name made another company's table this report's | the words of a date are taken off a title before a company is looked for in it |
+| F2, F3 | the direction of a difference was read off the order of the dates in the clause, and an acceptance went along when 高 became 低 | where the clause can be read either way the amount is printed alone and the writer is told to say the word. An acceptance is of the printed words |
+| F4 | a name printed with no figure of its own was passed over in silence | the writer is told, and whose the next figure is; the lineage keeps it |
+| F5 | half a sentence of an item was left out of the page as a repetition of the remark, with the mark that stood on it | only the remark word for word is left out. What is close to it is told to the writer |
+| F6 | the mark on a breakdown that does not add up was lifted by any lines that came to the total | the writer works the sum out with `compute`, and the lineage names it |
+| F7 | a pin was held to the text of its cells only | it is made again as it was asked for, and ends when the period, the unit or the names come out otherwise |
+| F8 | a title over no table was left out of the reading with nothing said | a person is shown it, before the run and in the delivery |
+| D1 | two windows on one report saved over each other | one program works on a report at a time, a save over what another wrote is refused, and a page takes over what was saved elsewhere |
+| S2 | no provider's certificate was checked | it is, against the machine's own, those httpx brings and a named file. One that fails ends the run at its first request, with nothing sent |
+| D3 | a `Retry-After` of 0.01 was obeyed some 60,000 times, each refusal kept in the report's file | never less than our own pauses, thirteen requests at most; the waiting of a run counts once it is longer than the run's minutes |
+
+**What an existing report shows for it on its next export.** A comparison backwards in time that was right prints its amount without 低 or 高 until the writer says it (F2). An
+item that says the remark again in near words prints it twice until the agent has rewritten it (F5). A breakdown whose total is a line the first product's rule had found goes
+back to orange (F6). A run continued on it is told all three.
+
+**Tried and taken back.** For F2, a list of words that turn a comparison round, which is what the review asked not to be made longer. For S2, `certifi` by itself: it is
+not in `requirements.txt`, and httpx hands its certificates out.
+
+**Seen and left.** Of two paragraphs written for one item of a QoE or NAV page the last is printed, and nothing says so.
+
 ## Decisions
 
 **One loop, one model, seventeen tools.** `runtime/loop.py` is the only place the model is asked, and `ai/client.py::_send` the only
@@ -743,6 +771,8 @@ Searching the old one for what may no longer be said would need to know what tha
 
 ## Tried and taken back
 
+- **Reading 低 or 高 off the order of the dates.** `d07c22b`, 2026-12-23, for the difference that named no direction. A clause that names the later date first can compare
+  either way, and only reading the sentence tells which. The product prints no direction there since the review of e49c431.
 - **Hide the tables first, then shorten.** The stand-in analyst was given two stages for an overflow: hide breakdown tables, look
   again, then shorten. On a book with no breakdown table the first stage changed nothing and the run used up its trial decks. It now
   shortens its own plain paragraphs, longest first, as far as the measurement asks, and leaves alone what something looked further for.
@@ -806,7 +836,7 @@ Tool schemas (about 3,500 tokens per request) are not in these estimates.
 ## Next
 
 1. The owner runs the same databook again on the company's machine, from the page, and sends back `review`'s text.
-2. The reviewer runs the script of the fourth review again: R01 and R02, and what was changed for them.
+2. The reviewer runs the probes of the review of e49c431 again.
 3. From what the run measures: whether the room, the budget and the tokens a minute of 2026-12-23 are right for a real model.
 4. The deck of 2026-12-23 exported a third time and opened in real PowerPoint: the heading over the empty half, the directions, where the lines break.
 5. The owner's server: `check` there, one report from the page.
