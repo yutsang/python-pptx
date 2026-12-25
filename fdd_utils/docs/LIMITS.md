@@ -175,6 +175,9 @@ sheet map, the search, the label beside a figure, the notes, the supporting tabl
 - **A file saved while a run goes on is read again before the next request.** The run begins a new conversation on it. When it cannot be
   read (half saved, moved, or its tables now carry another name) the run stops and says so. Better is to leave the file alone meanwhile;
   the page works on its own copy of what was uploaded.
+- **A pin made before 2026-12-25 does not know what its row and its column were called.** Every pin is made again from the workbook as it reads now, and is
+  gone when its cells, its period, its unit, what it ties to, or the names of its row and column come out otherwise. For an older one the last two
+  cannot be compared: they were not kept.
 - **A sentence that repeats a text hidden since in the agent's own words, and cites figures that still hold, stays.** Python does not know
   where the words came from. After hiding a remark, read the paragraphs of its account.
 

@@ -967,6 +967,33 @@ class PinsHeld(Case):
                 check = self.tool(s, "check_report")
                 self.assertIn(("SOURCE_CHANGED", "OP"), [(f["code"], f.get("section")) for f in check["findings"]])
 
+    def test_a_pin_ends_when_the_workbook_calls_its_cells_something_else(self):
+        """The review of e49c431: the number stood, and the date over it, the unit of its sheet or the name of its row was another. The pin was still good, the paragraph
+        still backed, and a run that only checked and submitted handed the report over."""
+        before = {("Capex plan", "B4"): "CNY'000", ("Capex plan", "C4"): "31 December 2025"}
+        for why, edit in (("is of the period", {("Capex plan", "C4"): "31 December 2026"}), ("is in CNY million now", {("Capex plan", "B4"): "CNY million"}),
+                          ("its row is called 'Sprinkler lease' now", {("Capex plan", "B5"): "Sprinkler lease"}), ("its column is headed 'Actual, 31 December 2025' now", {("Capex plan", "C4"): "Actual, 31 December 2025"})):
+            for saved_before in (False,) if why.startswith("its ") else (False, True):      # what it was called was not kept before, so nobody can say (LIMITS.md)
+                with self.subTest(why, saved_before=saved_before):
+                    self.path = self.book("databook.xlsx", edits=before)
+                    s = self.session(self.path, include_bridges=False)
+                    pin = self.tool(s, "pin_evidence", sheet="Capex plan", cells="C5", period="2025-12-31")
+                    self.assertTrue(pin["ok"], pin)
+                    kept = s.evidence.pins[pin["ref"]]
+                    if saved_before:                                         # by a version that did not keep how it was asked for, nor what the sheet calls the cells
+                        for name in ("asked", "rows", "headed"):
+                            kept.pop(name)
+                    self.evidence(s, "OP")
+                    self.assertTrue(self.tool(s, "write_section", section="OP", paragraphs=[{"text": "The budget has {{%s}} for it at {{%s|period}}." % (pin["ref"], pin["ref"])}])["ok"])
+                    s.reload()
+                    self.assertNotIn("stale", kept)                          # the same workbook read again: nothing is any different
+                    self.book("databook.xlsx", edits={**before, **edit})
+                    s.reload()
+                    self.assertIn(why, kept.get("stale", ""))
+                    done = self.tool(s, "submit_report", leave_open=True)
+                    self.assertEqual(done["status"], "blocked", done)
+                    self.assertIn(("SOURCE_CHANGED", "OP"), [(f["code"], f.get("section")) for f in self.tool(s, "check_report")["findings"]])
+
 
 if __name__ == "__main__":
     unittest.main()

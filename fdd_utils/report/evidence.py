@@ -487,8 +487,30 @@ class Evidence:
         keys = self._period_keys(title)
         return (keys, title[:80], "the sheet's title") if keys else ([], "", "")
 
-    def pin(self, *, sheet: str, cells: str, what: str = "figure", label: str = "", period: str = "", unit: str = "", measure: str = "money",
-            total: bool = False, ties_to: str = "", home: str = "") -> Dict[str, Any]:
+    def pin(self, **asked: Any) -> Dict[str, Any]:
+        """Cells the agent read, made citable: X#. What was asked for is kept with them, so that they can be made again (recheck_pins)."""
+        out = dict(self._read_pin(**asked), asked=asked)
+        same = next((r for r, p in self.pins.items() if all(p.get(k) == v for k, v in out.items() if k != "asked")), "")
+        ref = same or f"X{len(self.pins) + 1}"
+        out["ref"], out["cite"] = ref, ref
+        self.pins[ref] = out
+        record = self._pin_record(ref)
+        self.show(record)
+        return record
+
+    def _headed(self, frame: Any, row: int, col: int) -> str:
+        """The nearest cell above that is neither empty nor a figure, as the sheet writes it."""
+        from ..financial_common import cell_text, coerce_numeric
+        import datetime as _dt
+        for r in range(row - 1, max(-1, row - 60), -1):
+            raw = frame.iat[r, col]
+            if cell_text(raw) and (isinstance(raw, (_dt.datetime, _dt.date)) or coerce_numeric(raw) is None):
+                return cell_text(raw)[:80]
+        return ""
+
+    def _read_pin(self, *, sheet: str, cells: str, what: str = "figure", label: str = "", period: str = "", unit: str = "", measure: str = "money",
+                  total: bool = False, ties_to: str = "", home: str = "", need_seen: bool = True) -> Dict[str, Any]:
+        """A pin as the workbook reads now, filed nowhere."""
         from ..financial_common import cell_text, coerce_numeric
         from ..sources import explore
         frame = explore._sheet_or_fail(self.source, sheet)
@@ -507,10 +529,12 @@ class Evidence:
         if sheet in explore.financial_sheets(self.source):
             raise ToolError("FINANCIALS_SHEET", f"'{sheet}' is the Financials: its lines are already facts of each account (get_account_evidence), not something to pin")
         where = f"{sheet}!{explore.a1(r0, c0) if (r0, c0) == (r1, c1) else explore.range_text((r0, r1, c0, c1))}"       # one cell reads C5, not C5:C5
-        row_label = str(((explore.visible(self.source).get(sheet) or {}).get("row_labels") or {}).get(str(r0)) or "")
+        row_labels = (explore.visible(self.source).get(sheet) or {}).get("row_labels") or {}
+        row_label = str(row_labels.get(str(r0)) or "")
         out: Dict[str, Any] = {"kind": "pin", "account": "", "sheet": sheet, "cells": explore.range_text((r0, r1, c0, c1)), "where": where,
                                "label": str(label or row_label)[:120], "home": home or "", "valid": True, "invalid_reason": "", "basis": "pinned", "role": "pin",
-                               "line": str(label or row_label)[:120], "flow": False, "pct": None, "dkind": ""}
+                               "line": str(label or row_label)[:120], "flow": False, "pct": None, "dkind": "",
+                               "rows": " / ".join(str(row_labels.get(str(r)) or "")[:80] for r in range(r0, r1 + 1))[:900], "headed": self._headed(frame, r0, c0) if c0 == c1 else ""}
         if what == "text":
             parts = [cell_text(frame.iat[r, c]) for r in range(r0, r1 + 1) for c in range(c0, c1 + 1)]
             text = " | ".join(p for p in parts if p)[:900]
@@ -532,7 +556,7 @@ class Evidence:
                             raise ToolError("NOT_A_FIGURE", f"{sheet}!{explore.a1(r, c)} holds text ({cell_text(raw)[:40]!r}), not a figure")
                         continue
                     values.append(float(value))
-                    labels.append(str(((explore.visible(self.source).get(sheet) or {}).get("row_labels") or {}).get(str(r)) or "")[:40])
+                    labels.append(str(row_labels.get(str(r)) or "")[:40])
             if not values:
                 raise ToolError("EMPTY_RANGE", f"{where} holds no figure")
             if measure not in ("money", "number", "percent", "percent_fraction"):
@@ -581,7 +605,7 @@ class Evidence:
                        region=[r0, r1, c0, c1])
             if ties_to:
                 account, ref = H.split_token(ties_to)
-                target = self.resolve(home, account, ref, raw=ties_to)
+                target = self.resolve(home, account, ref, raw=ties_to, need_seen=need_seen)
                 if target.get("value") is None or target.get("measure") != "money" or measure != "money":
                     raise ToolError("NOT_A_FIGURE", f"{target['cite']} is not an amount these cells can tie to")
                 target_periods = [p for p in (target.get("periods") or []) if p]
@@ -606,13 +630,7 @@ class Evidence:
                 if not out.get("period") and inside.get("period"):
                     out["period"], out["periods"] = inside["period"], [inside["period"]]
         out["read_id"] = self._read_id(out)
-        same = next((r for r, p in self.pins.items() if all(p.get(k) == v for k, v in out.items())), "")
-        ref = same or f"X{len(self.pins) + 1}"
-        out["ref"], out["cite"] = ref, ref
-        self.pins[ref] = out
-        record = self._pin_record(ref)
-        self.show(record)
-        return record
+        return out
 
     def row_reads(self, pin: Dict[str, Any]) -> str:
         """What the workbook itself writes beside a pinned figure, for the person who checks what it is: the first label of its row, or the
@@ -634,7 +652,7 @@ class Evidence:
         """A pin whose total ties to a known figure and whose range holds these cells: they share its unit and its period."""
         for p in self.pins.values():
             region = p.get("region")
-            if p.get("sheet") != sheet or not region or not p.get("tie") or p["tie"].get("status") != "pass" or p["tie"].get("confirms") is False:
+            if p.get("sheet") != sheet or not region or p.get("stale") or not p.get("tie") or p["tie"].get("status") != "pass" or p["tie"].get("confirms") is False:
                 continue
             if region[0] <= r0 and r1 <= region[1] and region[2] <= c0 and c1 <= region[3] and (r0, r1, c0, c1) != tuple(region):
                 return p
@@ -655,41 +673,61 @@ class Evidence:
                                      and len(p.get("confirmed") or []) < 2)
         return record
 
+    def _asked_of(self, pin: Dict[str, Any]) -> Dict[str, Any]:
+        """The call that made a pin. One filed before 2026-12-25 does not say: what it was made as is asked for again."""
+        if pin.get("asked"):
+            return pin["asked"]
+        asked = {"sheet": pin["sheet"], "cells": pin["cells"], "what": "text" if pin.get("measure") == "text" else "figure", "label": pin.get("label") or "", "period": pin.get("period") or "",
+                 "home": pin.get("home") or ""}
+        if asked["what"] == "figure":
+            read_from_sheet = any(str(c).startswith("unit:") for c in pin.get("confirmed") or [])
+            fraction = pin.get("measure") == "percent" and pin.get("pct") == pin.get("cell_value")
+            asked.update(measure="percent_fraction" if fraction else pin.get("measure") or "money", total=bool(int(pin.get("cells_read") or 1) > 1 or ":" in pin["cells"]),
+                         unit="" if read_from_sheet else next((name for name, scale in UNIT_SCALES.items() if scale == pin.get("scale")), ""), ties_to=(pin.get("tie") or {}).get("to") or "")
+        return asked
+
+    def _reads_otherwise(self, was: Dict[str, Any], now: Dict[str, Any]) -> str:
+        """What of a pin made again is not what it was: its cells, or what the workbook wrote around them that made them this figure. "" when all of it holds."""
+        if now["read_id"] != was["read_id"]:
+            return "reads differently now"
+        if (now.get("period") or "") != (was.get("period") or ""):
+            return f"is of {now.get('period') or 'no period Python can read'} now, and was of {was.get('period') or 'none'}"
+        if (now.get("measure"), now.get("scale")) != (was.get("measure"), was.get("scale")):
+            return f"is in {UNIT_NAMES.get(now.get('scale'), now.get('scale'))} now, and was in {UNIT_NAMES.get(was.get('scale'), was.get('scale'))}"
+        for what, name in (("rows", "its row is called"), ("headed", "its column is headed")):
+            if what in was and now.get(what) != was[what]:
+                return f"{name} {now.get(what) or 'nothing'!r} now, and was called {was[what] or 'nothing'!r}"
+        if now.get("tie") and was.get("tie") and was["tie"].get("status") == "pass":
+            if now["tie"]["to_id"] != was["tie"].get("to_id"):
+                return f"tied to {was['tie']['to']}, which holds something else now"
+            if now["tie"]["status"] != "pass":
+                return f"does not tie to {was['tie']['to']} any more"
+        # what vouched for it: the kind of thing, not the words, which are this program's and may be put otherwise in another version
+        kinds = lambda pin: {re.split(r"[ :]", str(c))[0] for c in pin.get("confirmed") or []}
+        gone = kinds(was) - kinds(now)
+        if gone:
+            return f"is no longer confirmed by what confirmed it ({', '.join(sorted(gone))})"
+        if len(now.get("notes") or []) > len(was.get("notes") or []):
+            return str(now["notes"][-1])
+        return ""
+
     def recheck_pins(self) -> List[str]:
-        """Every pinned range read again from the workbook as it is now; the pins that no longer read the same, or that could not be made today: the
-        table retitled for another company, the row hidden. Such a pin stayed good until 2026-12-22, its cells being what they were."""
-        from ..financial_common import cell_text, coerce_numeric
-        from ..sources import explore
+        """Every pin made again from the workbook as it is now, as it was asked for: the pins that would come out otherwise, or that could not be made today (the table
+        retitled for another company, the row hidden, the column of another date). Until 2026-12-22 a pin stayed good while its cells were what they were, and until
+        2026-12-25 while they were and its table was still this company's: a figure whose column had become another year's, whose sheet another unit's and whose row another
+        item's was printed as before (the review of e49c431, F7)."""
         gone: List[str] = []
         for ref, p in self.pins.items():
-            p.pop("stale", None)
             try:
-                frame = explore._sheet_or_fail(self.source, p["sheet"])
-                r0, r1, c0, c1 = explore.parse_a1(p["cells"])
-                r1, c1 = min(r1, frame.shape[0] - 1), min(c1, frame.shape[1] - 1)
-                barred = explore.out_of_scope(self.source, p["sheet"], (r0, r1, c0, c1))
-                if barred:
-                    p["stale"] = f"{p['where']} is no evidence any more: {barred[1]}"
-                    gone.append(ref)
-                    continue
-                if p.get("measure") == "text":
-                    now = dict(p, text=" | ".join(t for t in (cell_text(frame.iat[r, c]) for r in range(r0, r1 + 1) for c in range(c0, c1 + 1)) if t)[:900])
-                else:
-                    values = [float(v) for v in (coerce_numeric(frame.iat[r, c]) for r in range(r0, r1 + 1) for c in range(c0, c1 + 1)) if v is not None]
-                    now = dict(p, cell_value=sum(values) if values else None)
-                if self._read_id(now) != p["read_id"]:
-                    p["stale"] = f"{p['where']} reads differently now"
+                now = self._read_pin(**self._asked_of(p), need_seen=False)
+                why = self._reads_otherwise(p, now)
+            except ToolError as exc:
+                why = f"is no evidence any more: {exc.message}"
             except Exception as exc:                                         # noqa: BLE001
-                p["stale"] = f"{p['where']} can no longer be read ({getattr(exc, 'message', exc)})"
-            if not p.get("stale") and p.get("tie") and p["tie"].get("status") == "pass":
-                account, target_ref = H.split_token(p["tie"]["to"])
-                try:
-                    target = self.resolve("", account, target_ref, need_seen=False)
-                    if target["identity"] != p["tie"].get("to_id"):
-                        p["stale"] = f"the figure it tied to ({p['tie']['to']}) holds something else now"
-                except ToolError as exc:
-                    p["stale"] = f"the figure it tied to ({p['tie']['to']}) is gone ({exc.message})"
-            if p.get("stale"):
+                why = f"can no longer be read ({exc})"
+            p.pop("stale", None)
+            if why:
+                p["stale"] = f"{p['where']} {why}"
                 gone.append(ref)
         return gone
 
