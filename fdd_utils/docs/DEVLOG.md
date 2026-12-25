@@ -675,6 +675,9 @@ Its script was run on the code as it was and showed all three. The two rules the
 | R09 | a rewrite in a finished report went on by itself once at most: every section was dealt with before it began, so it never got one further | what counts is how many of its sections no longer say what they said when the run began. The same text written again does not count. The new conversation is told which are still as they were; the note no longer says of a rewrite that has changed nothing that every section is dealt with |
 | R10 | a part of a long paragraph was 6,000 characters whatever stood on it: with a mark on every ten, an answer of 57,710 | a part is halved until the answer fits, to 200 characters at the least. The marks of one sentence with hundreds of figures all stand where it begins: fifty are shown and the rest counted |
 
+The review of d445f5d, two days later, found the three closed and one thing missing in the second (R11): words moved from the body of a QoE or NAV page to its band were no
+change. All that a call may say of a paragraph is compared now, and a test holds that list to the tool's own.
+
 **What taking the rule out costs.** A model that pays no attention to the note sends the same sentence for twelve turns, not three, before the new conversation takes it away.
 No real model has been seen with either.
 

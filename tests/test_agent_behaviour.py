@@ -460,6 +460,22 @@ class B7Recovery(OfflineCase):
         note = str(s.conversation[-1]["text"])
         self.assertIn("As they were when this rewrite began, 2 of 2 sections: AR, summary:BS", note)      # it said that every section was dealt with
 
+    def test_whatever_a_call_may_say_of_a_paragraph_counts_as_a_change(self):
+        """The review of d445f5d: the same words moved from the body of a bridge page to its band were a change on the page, and none for the run that made it."""
+        from dataclasses import replace
+        from fdd_utils.tools.report import PARAGRAPH
+        s, words = self.session(), {"text": "Management made the adjustments."}
+        section = s.report.sections[self.tool(s, "write_section", section="QoE", paragraphs=[words])["section"]]
+        stood = section.says()
+        self.assertTrue(self.tool(s, "write_section", section="QoE", paragraphs=[words])["ok"])
+        self.assertEqual((section.says(), section.revision), (stood, 2))                                # the same again is none
+        self.assertTrue(self.tool(s, "write_section", section="QoE", paragraphs=[dict(words, role="band")])["ok"])
+        self.assertNotEqual(section.says(), stood)
+        for name in PARAGRAPH["properties"]:
+            with self.subTest(name):
+                other = replace(section, paragraphs=[replace(section.paragraphs[0], **{name: {"status": "inference"} if name == "reason" else "other"})])
+                self.assertNotEqual(other.says(), section.says())
+
     def test_a_run_that_ended_on_its_own_attempts_is_continued_without_them(self):
         """The report the owner continued three times: each run began with the attempts of the one before in view, and ended on the same sentence."""
         from unittest import mock

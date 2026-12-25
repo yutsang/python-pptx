@@ -53,8 +53,9 @@ class Section:
         return bool(self.paragraphs) or bool(self.skipped)
 
     def says(self) -> List[Any]:
-        """What the agent decided for the section, to tell whether a call changed it: a revision counts the same text written again as well."""
-        return [[(p.text, p.reason) for p in self.paragraphs], self.skipped, list(self.open_items), self.table]
+        """What the agent decided for the section, to tell whether a call changed it: a revision counts the same text written again as well. Of a paragraph it is all that
+        a call may say of one (tools/report.py: PARAGRAPH), where it stands on a bridge page included (the review of d445f5d)."""
+        return [[(p.text, p.role, p.item, p.reason) for p in self.paragraphs], self.skipped, list(self.open_items), self.table]
 
     def aside_words(self) -> str:
         """What the agent is told of what was set aside, until it writes in the section again: that there was something, not what it said."""
