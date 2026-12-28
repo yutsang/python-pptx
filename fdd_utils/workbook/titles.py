@@ -45,6 +45,7 @@ def is_a_time(text: str) -> bool:
 _DASH = re.compile(r"\s[-\u2013]\s")
 #: dates a title is written with that ai/figures.period_mentions, which reads sentences, does not read: 2024-09-30, 30/09/2024, 30 Sep 24, FY24, 9M24
 _DATE_IN_FIGURES = re.compile(r"(?<!\d)(?:\d{4}\s?[-/.]\s?\d{1,2}(?:\s?[-/.]\s?\d{1,2})?|\d{1,2}\s?[-/.]\s?\d{1,2}\s?[-/.]\s?(?:\d{4}|\d{2}))(?!\d)"
+                              r"|\bas\s+(?:at|of)\s*[-\u2013]?\s*\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]{3,10}\.?\s+\d{4}\b"        # "as at - 30 Sptember 2022": a day, a word and a year, however the month is spelt
                               r"|\b(?:\d{1,2}[\s-]+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?[\s'\u2019-]+(?:\d{4}|\d{2})\b|\b(?:FY|\d{1,2}M)\s?\d{2}(?:\d{2})?\b", re.I)
 #: the words that lead up to a date and are part of saying when: "as at", "for the year ended", "\u622a\u81f3"
 _UP_TO_A_DATE = re.compile(r"(?:(?<![^\s(\uff08\[])(?:as|at|of|on|for|the|from|to|and|years?|periods?|months?|end(?:ed|ing)?|\d+)|\u622a\u81f3|\u622a\u6b62|[\u4e8e\u81f3\u5230])\s*$", re.I)

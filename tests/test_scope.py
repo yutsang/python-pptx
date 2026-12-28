@@ -812,6 +812,16 @@ class SeveralCompanies(Case):
         self.assertEqual([where for where, text in self.handed(s, words=["SISTERREMARK"]).items() if "SISTERREMARK" in text or "4321" in text], [])
         self.assertTrue(self.tool(s, "pin_evidence", sheet="Group deposits", cells="C4")["ok"])
 
+    def test_a_date_after_the_dash_is_when_however_it_is_written(self):
+        """The hand-over of 671045f, F16 and X1: "as at - 30 Sptember 2022" was offered as the company's name."""
+        from fdd_utils.workbook.titles import read_title
+        for title in ("Balance sheet - as at - 30 Sptember 2022", "Balance sheet - as at 30 Sptember 2022", "Fit-out budget - as at 31 Jan 26", "Balance sheet - as at 31 Dec 24",
+                      "Fit-out budget by floor - as at 31 Jan 26", "Balance sheet - 30 September 2024"):
+            self.assertEqual(read_title(title), ("", ""), title)
+        for name in ("Alder Logistics", "May Logistics Ltd", "Studio 26 Ltd", "As At Holdings", "Unit 12 Harbour 2020"):
+            self.assertEqual(read_title(f"Cash - {name}"), (name, "cash"))
+        self.assertEqual(read_title("Cash - Alder Logistics as at 30 Sptember 2024"), ("Alder Logistics", "cash"))
+
     def test_a_date_after_the_companys_name_does_not_make_her_table_this_reports(self):
         """The review of e49c431: a title with a date in it named nobody, so "Accounts receivable - <sister> as at 30 September 2024", as most databooks write it, was this
         report's own. Her tenants were lines beside the account's, her figure was pinned and printed with no mark, and the delivery did not speak of the rows."""

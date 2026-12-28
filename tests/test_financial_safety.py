@@ -871,6 +871,14 @@ class ChangedWorkbook(OfflineCase):
         s.save()
         return path, s, refs
 
+    def test_a_date_on_no_calendar_is_no_period_of_a_bridge(self):
+        """The hand-over of 671045f, F16: a column of a bridge headed 2023/6/31 was read as a period, and a sentence could state a balance at that date."""
+        from fdd_utils.ai.bridge_contract import period_of
+        for label in ("2023/6/31", "2025-02-29", "2023\u5e746\u670831\u65e5", "31/6/2023", "2024-13-01"):
+            self.assertIsNone(period_of(label), label)
+        for label, iso in (("2024-02-29", "2024-02-29"), ("2023/6/30", "2023-06-30"), ("30/06/2023", "2023-06-30"), ("2023\u5e746\u6708", "2023-06-30"), ("2024-09-30 00:00:00", "2024-09-30")):
+            self.assertEqual(period_of(label), (iso, None), label)
+
     def test_a_paragraph_whose_figure_changed_is_blocked_and_the_deck_is_a_blocked_draft(self):
         path, s, _refs = self.written()
         self.book("book.xlsx", variant=1)                                           # cash moves; investment properties do not

@@ -56,28 +56,29 @@ def _month_end(year: int, month: int) -> str:
     return f"{year:04d}-{month:02d}-{calendar.monthrange(year, month)[1]:02d}"
 
 
+def _day(year: int, month: int, day: int) -> Optional[str]:
+    """The date in ISO form, or None for one that is on no calendar: 2023/6/31 is a slip of the sheet, and which day was meant is not Python's to say."""
+    if 1 <= month <= 12 and 1 <= day <= calendar.monthrange(year, month)[1]:
+        return f"{year:04d}-{month:02d}-{day:02d}"
+    return None
+
+
 def period_of(label: Any, fy_end_month: int = 12) -> Optional[Tuple[str, Optional[float]]]:
     """(the date the column ends, the months it covers or None when the header does not say) for a column header, or None when it is not readable as a period."""
     text = re.sub(r"\s+", " ", str(label or "")).strip()
     if not text:
         return None
-    m = _ISO.match(text)
+    m = _ISO.match(text) or _CN_DATE.match(text) or _YMD.match(text)
     if m:
-        y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
-        if 1 <= mo <= 12 and 1 <= d <= 31:
-            return f"{y:04d}-{mo:02d}-{d:02d}", None
-    m = _CN_DATE.match(text) or _YMD.match(text)
-    if m:
-        y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
-        if 1 <= mo <= 12 and 1 <= d <= 31:
-            return f"{y:04d}-{mo:02d}-{d:02d}", None
+        iso = _day(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        return (iso, None) if iso else None
     m = _DMY.match(text)
     if m:
         # 31/12/2023 or 12/31/2023: the day is the number that cannot be a month; with both under 13 the writer's order is a guess, so the header is not read
         a, b = int(m.group(1)), int(m.group(2))
         day, mo = (a, b) if a > 12 >= b else ((b, a) if b > 12 >= a else (0, 0))
-        if 1 <= mo <= 12 and 1 <= day <= 31:
-            return f"{int(m.group(3)):04d}-{mo:02d}-{day:02d}", None
+        iso = _day(int(m.group(3)), mo, day)
+        return (iso, None) if iso else None
     m = _YM.match(text)
     if m and 1 <= int(m.group(2)) <= 12:
         return _month_end(int(m.group(1)), int(m.group(2))), None
