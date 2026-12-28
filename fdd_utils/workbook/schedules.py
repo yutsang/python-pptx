@@ -22,6 +22,7 @@ import re
 
 import pandas as pd
 
+from ..financial_common import one_line
 from ..keyword_registry import UNIT_THOUSAND_MARKERS
 
 logger = logging.getLogger(__name__)
@@ -1432,7 +1433,7 @@ def extract_presentation_detail_table(
             "header_row": header_row,
             "label_col": unit_col,
             "periods": [_norm(p) for _i, p, _t in period_cols],
-            "period_labels": {_norm(p): t for _i, p, t in period_cols},
+            "period_labels": {_norm(p): one_line(t) for _i, p, t in period_cols},
             "rows": _nest_component_rows(rows, tie_tolerance),
             "total_row": total_row,
             "tie_status": tie_status,
@@ -2104,7 +2105,7 @@ def _synthesize_for_stage(
     # a header cell that already IS a date renders identically either way, and
     # a blank one must fall back to the date rather than to "".
     period_labels = {
-        column["date"]: str(column.get("label") or "").strip()
+        column["date"]: one_line(column.get("label"))
         for column in stage_columns
         if str(column.get("label") or "").strip()
         and str(column.get("label") or "").strip() != column["date"]

@@ -174,6 +174,13 @@ def clean_english_placeholders(text: str) -> str:
 _CELL_WHITESPACE = re.compile(r"[\s 　​]+")
 
 
+def one_line(text: Any) -> str:
+    """A header as one line of a table: a date the sheet breaks over two ("2026年\n6月30日", "30 Sep\n2024") is one text. A cell with a line break in it is two
+    paragraphs in PowerPoint."""
+    text = str(text or "")
+    return _CELL_WHITESPACE.sub("" if re.search(r"[年月日]", text) else " ", text).strip()
+
+
 def normalize_financial_date_label(date_str: Any) -> Any:
     if isinstance(date_str, str) and re.search(r"[年月日]", date_str):
         # A Chinese date broken across a line or spaced out ("2023年\n12月31日", "2023 年 12 月 31 日") is one date. Until

@@ -1178,9 +1178,9 @@ class BreakdownTables(OfflineCase):
     COST = [("North warehouse", 2900, 2950, 2540), ("South warehouse", 2100, 2140, 1830), ("Cold store", 1320, 1345, 1160), ("Head office", 600, 610, 525)]
     OP = [("Shareholder", 30000, 31800, 33150), ("Tenants", 2840, 3010, 3185), ("Contractors", 0, 0, 1450), ("Sundry creditors", 220, 195, 240)]
 
-    def tabled(self, total: str = "Total") -> str:
+    def tabled(self, total: str = "Total", cost_heads=("FY22", "FY23", "9M24")) -> str:
         edits = {}
-        for tab, title, heads, rows, totals in (("Cost", self.TITLES[0], ("FY22", "FY23", "9M24"), self.COST, (6920, 7045, 6055)),
+        for tab, title, heads, rows, totals in (("Cost", self.TITLES[0], cost_heads, self.COST, (6920, 7045, 6055)),
                                                 ("OP", self.TITLES[1], ("2022-12-31", "2023-12-31", "2024-09-30"), self.OP, (33060, 35005, 38025))):
             edits[(tab, "O14")] = title
             for col, text in zip("OPQR", ("CNY'000",) + heads):
@@ -1247,6 +1247,25 @@ class BreakdownTables(OfflineCase):
         # what the agent is told is what the page does: left alone, the renderer's own ranking draws one of the two (the test below)
         self.assertTrue(told["OP"].startswith("4 rows. Left alone, the renderer decides"), told["OP"])
         self.assertIn("table: show asks for it, hide leaves it out", told["OP"])
+
+    def test_a_date_written_over_two_lines_is_one_line_of_the_head(self):
+        """The hand-over of 671045f, F08: "2026\u5e74" over "6\u670830\u65e5" in the sheet's own head became two paragraphs, the second in the template's size. PowerPoint
+        grew the row by 14 points, and the line that names the source, set where the table was planned to end, lay over its total."""
+        from types import SimpleNamespace
+        from pptx import Presentation
+        from fdd_utils.pptx.generation import PowerPointGenerator
+        s = self.session(self.tabled(cost_heads=("31 Dec\n2022", "31 Dec\n2023", "30 Sep\n2024")))
+        self.assertEqual(self.run_agent(s, DemoAnalyst())["status"], "submitted")
+        slides = Presentation(product.export_report(s, str(self.tmp / "heads.pptx"))["deck"]).slides
+        table = next(shape.table for slide in slides for shape in slide.shapes if shape.has_table and shape.table.cell(0, 0).text == self.TITLES[0])
+        heads = [cell.text_frame.paragraphs for cell in table.rows[1].cells]
+        self.assertEqual([[p.text for p in ps] for ps in heads], [["CNY'000"], ["31 Dec 2022"], ["31 Dec 2023"], ["30 Sep 2024"]])
+        self.assertEqual(len({run.font.size for ps in heads for p in ps for run in p.runs}), 1)
+        # a head that its column cannot hold on one line is counted, by the planner and by who draws it
+        generator = SimpleNamespace(_packing_settings=dict, **{n: getattr(PowerPointGenerator, n) for n in dir(PowerPointGenerator) if n.startswith("_TABLE_")})
+        labels = {"2024-09-30": "2024\u5e749\u670830\u65e5"}
+        for width, lines in ((60.0, 1), (40.0, 2)):
+            self.assertEqual(PowerPointGenerator._table_header_lines(generator, {"periods": ["2024-09-30"], "period_labels": labels, "_column_widths_pt": [80.0, width]}, True), lines)
 
     def test_a_table_is_drawn_by_the_renderers_ranking_hidden_by_the_agent_and_drawn_when_asked_for(self):
         s = self.report()

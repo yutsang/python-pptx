@@ -601,7 +601,7 @@ class _MeasurementMixin:
         from .helpers import _build_presentation_table_plan
         is_chinese = bool(table.get("_is_chinese_databook"))
         plan = _build_presentation_table_plan(table, is_chinese, 1)
-        pts = self._TABLE_TITLE_ROW_PT + self._TABLE_HEADER_ROW_PT
+        pts = self._TABLE_TITLE_ROW_PT + self._TABLE_HEADER_ROW_PT * self._table_header_lines(table, is_chinese)
         for entry in plan:
             kind = entry.get("kind")
             if kind == "total":
@@ -739,6 +739,20 @@ class _MeasurementMixin:
             scale = available_pt / sum(widths_pt)
             widths_pt = [w * scale for w in widths_pt]
         return widths_pt
+
+
+    def _table_header_lines(self, table: Dict[str, Any], is_chinese_databook: bool) -> int:
+        """How many lines the period header takes: more than one when a column, squeezed to its slot, cannot hold its date on one. The row was a fixed
+        height, and PowerPoint grew it over the source line under the table (2026-12-28). Read by the height that is reserved and by the row that is drawn."""
+        from fdd_utils.text_metrics import get_measurer
+
+        widths, labels = table.get("_column_widths_pt") or [], table.get("period_labels") or {}
+        packing = self._packing_settings()
+        measurer = get_measurer(_measurer_family(is_chinese_databook, packing), 7.5, is_cjk=is_chinese_databook,
+                                metrics_path=_resolve_font_metrics_path(is_chinese_databook, packing))
+        lines = [measurer.text_width_pt(str(labels.get(period, period))) / max(1.0, width - self._TABLE_CELL_PADDING_PT)
+                 for period, width in zip(table.get("periods") or [], widths[1:])]
+        return max([1] + [int(math.ceil(need - 1e-6)) for need in lines])
 
 
     def _table_label_column_lines(

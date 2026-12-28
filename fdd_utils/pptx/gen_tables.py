@@ -776,7 +776,8 @@ class _TablesMixin:
             # growing the row (see _fill_table_placeholder's data-row loop --
             # same fix, and it is what made a category-header row render
             # taller than every row around it).
-            cell.text = text if text else " "
+            # One paragraph, always: a line break in the text makes two, and only the first was styled.
+            cell.text = " ".join(str(text or "").split()) or " "
             if not cell.text_frame.paragraphs:
                 cell.text_frame.add_paragraph()
             p = cell.text_frame.paragraphs[0]
@@ -839,7 +840,7 @@ class _TablesMixin:
         # names the same two slides and which stays reverted. Slides 4-5,
         # the only ones this function touches, never went blank. Re-applied
         # here alone so the two can be told apart if it ever recurs.
-        table_shape.rows[1].height = Pt(self._TABLE_HEADER_ROW_PT)
+        table_shape.rows[1].height = Pt(self._TABLE_HEADER_ROW_PT * self._table_header_lines(table, is_chinese_databook))
         _set_cell(table_shape.cell(1, 0), unit_label, bold=True,
                   color=WHITE, fill=HEADER_LABEL_BLUE, size_pt=7.5)
         for j, period in enumerate(periods, start=1):
