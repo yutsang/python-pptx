@@ -508,6 +508,25 @@ class Evidence:
                 return cell_text(raw)[:80]
         return ""
 
+    def _line_of_no_account(self, frame: Any, sheet: str, region: Tuple[int, int, int, int]) -> Tuple[Any, ...]:
+        """(the line, {period: its figure in yuan}) when a cell stands on a line of the report's statements that no tab was found for, else (). Such a line is a fact of no account, so
+        until 2026-12-28 nothing could cite it: list_accounts told the writer to pin it here, the pin was refused, and no summary could name an investment property of nine
+        tenths of the assets (the hand-over of 671045f, F07)."""
+        from ..financial_common import cell_text
+        from ..workbook.titles import key_of
+        r0, r1, c0, c1 = region
+        if sheet != getattr(self.source, "financials_sheet", None) or (r0, c0) != (r1, c1):
+            return ()
+        on_row = {key_of(cell_text(x)) for x in frame.iloc[r0]} - {""}
+        for item in getattr(getattr(self.source, "selection", None), "unmatched_financials", None) or []:
+            line = str(item.get("financials_account") or "")
+            read = (self.source.bs_is_results or {}).get("income_statement" if item.get("statement") == "IS" else "balance_sheet")
+            if key_of(line) in on_row and read is not None:
+                rows = read[read.iloc[:, 0].astype(str).str.strip() == line.strip()]
+                if len(rows) == 1:
+                    return line, {str(c)[:10]: float(rows.iloc[0][c]) for c in read.columns[1:]}
+        return ()
+
     def _read_pin(self, *, sheet: str, cells: str, what: str = "figure", label: str = "", period: str = "", unit: str = "", measure: str = "money",
                   total: bool = False, ties_to: str = "", home: str = "", need_seen: bool = True) -> Dict[str, Any]:
         """A pin as the workbook reads now, filed nowhere."""
@@ -526,8 +545,10 @@ class Evidence:
         barred = explore.out_of_scope(self.source, sheet, (r0, r1, c0, c1))
         if barred:
             raise ToolError(barred[0], f"{sheet}!{cells} is not evidence here: {barred[1]}. Pin cells of this company's own that the sheet shows")
-        if sheet in explore.financial_sheets(self.source):
-            raise ToolError("FINANCIALS_SHEET", f"'{sheet}' is the Financials: its lines are already facts of each account (get_account_evidence), not something to pin")
+        statement_line = self._line_of_no_account(frame, sheet, region) if sheet in explore.financial_sheets(self.source) and what != "text" else ()
+        if sheet in explore.financial_sheets(self.source) and not statement_line:
+            raise ToolError("FINANCIALS_SHEET", f"'{sheet}' is the Financials: its lines are already facts of each account (get_account_evidence), not something to pin. "
+                                                "One cell of a line that no tab was found for (list_accounts names them) can be")
         where = f"{sheet}!{explore.a1(r0, c0) if (r0, c0) == (r1, c1) else explore.range_text((r0, r1, c0, c1))}"       # one cell reads C5, not C5:C5
         row_labels = (explore.visible(self.source).get(sheet) or {}).get("row_labels") or {}
         row_label = str(row_labels.get(str(r0)) or "")
@@ -599,6 +620,13 @@ class Evidence:
                 elif len(dated) == 1:
                     use_period = "%04d-%02d-%02d" % dated[0]
                     confirmed.append(f"period: {stated_by}")
+            if statement_line:
+                figures = statement_line[1]
+                if measure != "money" or use_period not in figures or abs(value - figures[use_period]) > _tolerance(figures[use_period], scale):
+                    raise ToolError("FINANCIALS_SHEET", f"{where} is not what the report's statement holds for '{statement_line[0]}' at {use_period or 'a date the column does not say'}: the report follows "
+                                                        f"the adjusted columns ({', '.join(f'{p}: {v / scale:,.2f}' for p, v in figures.items())} in the sheet's unit)")
+                confirmed.append("the line and the column the report's own statement is read from")
+                out["statement_line"] = statement_line[0]
             out.update(measure="percent" if measure in ("percent", "percent_fraction") else measure, value=value, pct=value if measure.startswith("percent") else None,
                        cell_value=cell_value, scale=scale, cells_read=len(values), rows_summed=labels[:30] if len(values) > 1 else [],
                        period=use_period, periods=[use_period] if use_period else [], text="", confirmed=confirmed, notes=notes, tie=None,

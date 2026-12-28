@@ -95,14 +95,17 @@ def search_workbook(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
 # -- evidence ---------------------------------------------------------------------------------------------------------------------
 
 def _lines_with_no_tab(source: Any) -> List[Dict[str, str]]:
-    """The Financials' lines that have a balance and no schedule. One that stands on a row the sheet hides, in this workbook or in the file the Financials
-    come from, is not named: the statement counts it, and the delivery tells the person that the sheet hides it."""
+    """The Financials' lines that have a balance and no schedule, the largest share of its statement first. One that stands on a row the sheet hides, in this workbook
+    or in the file the Financials come from, is not named: the statement counts it, and the delivery tells the person that the sheet hides it."""
     from ..sources import explore
+    from ..workbook.statements import size_of_line, size_said
     from ..workbook.titles import key_of
+    results = getattr(source, "bs_is_results", None)
     lines = [{"statement": str(x.get("statement") or ""), "line": str(x.get("financials_account") or "")} if isinstance(x, dict) else {"line": str(x)}
              for x in getattr(getattr(source, "selection", None), "unmatched_financials", None) or []]
     unseen = explore.hidden_words(explore.statements(source))
-    return [x for x in lines if key_of(x["line"]) not in unseen][:30]
+    sized = [(x, size_of_line(results, x.get("statement", ""), x["line"])) for x in lines if key_of(x["line"]) not in unseen]
+    return [{**x, **({"size": size_said(size)} if size else {})} for x, size in sorted(sized, key=lambda y: -(y[1].get("share") or 0.0))][:30]
 
 
 def list_accounts(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
@@ -110,7 +113,9 @@ def list_accounts(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     selection = getattr(source, "selection", None)
     admitted = set(getattr(selection, "admitted_keys", None) or [])
     from ..report.render import deck_names
+    from ..workbook.statements import size_of_line, size_said
     names = deck_names(session)
+    left = {d.key: size_said(size_of_line(getattr(source, "bs_is_results", None), d.statement, d.line)) for d in getattr(selection, "decisions", None) or [] if not d.admitted}
     rows = []
     for key, contract in (source.contracts or {}).items():
         section = report.sections.get(key)
@@ -124,6 +129,8 @@ def list_accounts(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
             row["in_report"] = "a page of its own" if section is not None else "not asked for"
         elif admitted and key not in admitted:
             row["in_report"] = "no: it has no Financials line it ties to (its figures can still be read and cited, and are marked for review)"
+            if left.get(key):
+                row["its_line_on_the_financials"] = left[key]
         else:
             row["in_report"] = "yes"
         if section is not None:
@@ -142,7 +149,8 @@ def list_accounts(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     if unmatched:
         out["financials_lines_with_no_tab"] = unmatched
         out["about_the_lines_with_no_tab"] = ("they are in the company's Financials and in its totals; what is missing is a tab matched to them. That is what a text may say of them: they are "
-                                              "not outside the report. Their figures can be read on the Financials sheet and pinned, and propose_mapping takes a tab you find for one")
+                                              "not outside the report. Their figures can be read on the Financials sheet and pinned, and propose_mapping takes a tab you find for one. The deck "
+                                              "has no paragraph on any of them: one that is a large part of its statement is missed there unless the summary of the statement says it")
     mixed = {name: f.attrs["periods_of_another_stage"] for name, f in (getattr(source, "bs_is_results", None) or {}).items() if hasattr(f, "attrs") and f.attrs.get("periods_of_another_stage")}
     if mixed:
         out["columns_of_another_stage"] = mixed

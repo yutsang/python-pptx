@@ -78,6 +78,7 @@ class Decision:
     detail: str = ""
     statement: str = ""          # "BS" | "IS" | "" when no row named the account
     statuses: List[str] = field(default_factory=list)
+    line: str = ""               # the Financials line reconciliation set the tab against
 
     @property
     def needs_review(self) -> bool:
@@ -186,6 +187,7 @@ def select_reconciliation_keys(
     # -- rows by account ------------------------------------------------------
     statuses: Dict[str, List[str]] = {}
     statements: Dict[str, str] = {}
+    lines: Dict[str, str] = {}
     admitted_first: List[Decision] = []
     seen: set = set()
     for position, frame in enumerate(frames):
@@ -204,6 +206,7 @@ def select_reconciliation_keys(
                     {"statement": statement, "financials_account": _clean(row.get("Financials_Account"))})
                 continue
             statuses.setdefault(key, []).append(status)
+            lines.setdefault(key, _clean(row.get("Financials_Account")))
             statements.setdefault(key, statement)
             if status in included and key in key_set and key not in seen:
                 seen.add(key)
@@ -268,6 +271,8 @@ def select_reconciliation_keys(
         else:
             result.decisions.append(Decision(
                 key, False, ROUTE_EXCLUDED, REASON_NO_ROW, _REASON_TEXT[REASON_NO_ROW], statement, rows))
+    for decision in result.decisions:
+        decision.line = lines.get(decision.key, "")
     return result
 
 

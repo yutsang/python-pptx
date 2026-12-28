@@ -175,7 +175,7 @@ def decide(session: Any, check: Dict[str, Any], *, demo_template: bool = False, 
     source = session.source
     decision = DeliveryDecision(inputs={"selection": getattr(source, "selection", None) is not None, "report": True,
                                         "bs_is_results": getattr(source, "bs_is_results", None) is not None, "identity": True})
-    _selection_findings(decision, getattr(source, "selection", None))
+    _selection_findings(decision, getattr(source, "selection", None), getattr(source, "bs_is_results", None))
     _statement_findings(decision, getattr(source, "bs_is_results", None), getattr(source, "selection", None))
     written = [s for s in session.report.sections.values() if s.paragraphs]
     if not written:

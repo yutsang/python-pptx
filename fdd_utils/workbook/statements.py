@@ -401,6 +401,33 @@ def _shown_date_columns(df: pd.DataFrame, date_columns: List[Tuple[int, datetime
     return shown, sorted({d.strftime('%Y-%m-%d') for _, d, _ in date_columns} - {d.strftime('%Y-%m-%d') for _, d, _ in shown})
 
 
+_WHOLE = {"BS": ("balance_sheet", "total assets", re.compile(r"total assets|资产总计|资产合计|总资产|資產總計|資產合計|資產總額", re.I)),
+          "IS": ("income_statement", "revenue", re.compile(r"(?:total )?(?:operating )?(?:income|revenue)|turnover|营业总?收入|營業總?收入", re.I))}
+
+
+def size_of_line(results: Optional[Dict[str, Any]], statement: str, line: str) -> Dict[str, Any]:
+    """{"period", "amount" (yuan), "share" (of `of`), "of"} of a line of the statements at the latest period; {} for a line that is not there. How much a line without
+    commentary is: "a balance but no schedule tab" was said alike of a few yuan and of an asset of nine tenths of the total (the hand-over of 671045f, F07)."""
+    key, of, whole = _WHOLE.get(statement, ("", "", None))
+    frame = (results or {}).get(key)
+    if frame is None or getattr(frame, "empty", True) or len(frame.columns) < 2:
+        return {}
+    names, latest = frame.iloc[:, 0].astype(str).str.strip(), frame.columns[-1]
+    rows = frame[names == str(line).strip()]
+    if len(rows) != 1:
+        return {}
+    amount, total = float(rows.iloc[0][latest]), frame[names.map(lambda n: bool(whole.fullmatch(n)))]
+    base = float(total.iloc[0][latest]) if len(total) == 1 else 0.0
+    return {"period": str(latest), "amount": amount, "share": abs(amount / base) if base else None, "of": of}
+
+
+def size_said(size: Dict[str, Any]) -> str:
+    """"361,722 thousand at 2025-07-31, 93.5% of total assets"; '' where the size is not known."""
+    if not size:
+        return ""
+    return f"{size['amount'] / 1000:,.0f} thousand at {size['period']}" + (f", {size['share'] * 100:.1f}% of {size['of']}" if size.get("share") is not None else "")
+
+
 def unbalanced_periods(balance_sheet: Optional[pd.DataFrame]) -> List[Tuple[str, float, float]]:
     """[(period, total assets, total liabilities and equity)] where the two are not the same, to a thousand or a ten-thousandth."""
     if balance_sheet is None or balance_sheet.empty:

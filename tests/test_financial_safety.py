@@ -1242,6 +1242,35 @@ class Scope(OfflineCase):
         # and a sheet that names nobody: nothing on it is told apart
         self.assertEqual(theirs([["AR"], *table, [], ["Ageing"], *table]), [])
 
+    def test_a_line_without_commentary_is_said_with_how_much_it_is(self):
+        """The hand-over of 671045f, F07: "a balance but no schedule tab" was said alike of a few yuan and of an investment property of nine tenths of the assets,
+        and neither the summary nor its writer spoke of it."""
+        s = self.session(self.book(bridges=False, edits={("IP", "B2"): f"Investment properties - {OTHER_ENTITY}", ("AP", "K7"): 2460.0, ("Financials", "E11"): 150000.0}), entity=ENTITY, include_bridges=False)
+        listed = self.tool(s, "list_accounts")
+        first = listed["financials_lines_with_no_tab"][0]
+        self.assertEqual(first, {"statement": "BS", "line": "Investment properties", "size": "156,990 thousand at 2024-09-30, 91.4% of total assets"})
+        self.assertIn("unless the summary of the statement says it", listed["about_the_lines_with_no_tab"])
+        payable = next(r for r in listed["accounts"] if r["account"] == "AP")                     # its tab says another total than its line
+        self.assertEqual(payable["its_line_on_the_financials"], "1,460 thousand at 2024-09-30, 0.9% of total assets")
+        self.assertNotIn("its_line_on_the_financials", next(r for r in listed["accounts"] if r["account"] == "AR"))
+        # and the writer can say it in the summary, from the statement's own cell
+        pin = self.tool(s, "pin_evidence", sheet="Financials", cells="H11")
+        self.assertTrue(pin["ok"], pin)
+        wrote = self.tool(s, "write_section", section="summary:BS", paragraphs=[{"text": "Investment properties of {{%s}} were most of the assets." % pin["ref"]}])
+        self.assertTrue(wrote["ok"], wrote)
+        self.assertEqual([m["code"] for p in s.report.sections["summary:BS"].paragraphs for m in p.marks], [])
+        self.assertIn("CNY157.0 million", s.report.sections["summary:BS"].text())
+        other = self.tool(s, "write_section", section="summary:BS", paragraphs=[{"text": "The warehouses of {{%s}} were most of the assets." % pin["ref"]}])
+        self.assertTrue(other["ok"], other)
+        self.assertEqual([m["code"] for p in s.report.sections["summary:BS"].paragraphs for m in p.marks], ["FROM_ANOTHER_SHEET"])       # called otherwise, a person is told
+        for cells, why in (("E11", "is not what the report's statement holds"), ("H7", "already facts of each account"), ("G11:H11", "already facts of each account")):
+            asked = self.tool(s, "pin_evidence", sheet="Financials", cells=cells)
+            self.refused(asked, "FINANCIALS_SHEET")
+            self.assertIn(why, asked["error"]["message"])
+        said = [f for f in product.export_report(s, str(self.tmp / "size.pptx"))["delivery"]["findings"] if f["code"].startswith("SELECTION_")]
+        self.assertIn("(156,990 thousand at 2024-09-30, 91.4% of total assets)", next(f["message"] for f in said if f["code"] == "SELECTION_UNMATCHED_FINANCIALS"))
+        self.assertIn("1,460 thousand", next(f["message"] for f in said if f["code"] == "SELECTION_BS_DIFF"))
+
     def test_an_account_is_not_read_from_a_tab_that_holds_only_the_sister_companys_table(self):
         """On a real databook of three companies one account of the report on the first was read, and would have been written, from the third
         one's schedule: a tab with no table of the chosen entity gave the first table on it. The account is now left without a tab, which the

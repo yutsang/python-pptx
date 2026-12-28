@@ -492,7 +492,9 @@ def check_paragraph(session: Any, section: Section, text: str, *, reason: Option
             for note in record.get("notes") or []:
                 out.mark("PIN_UNIT_NOTE", "review", f"{record['cite']}: {note}", clause_at(a))
             mapped = sheet_of(source, record.get("home") if section.kind == SUMMARY else section.key)   # a summary's figures come from the accounts' sheets
-            if not told and record.get("measure") != "text" and str(record.get("sheet")) != mapped:
+            # a line of the statement itself, called what the statement calls it, is the item the sentence says it is (evidence._line_of_no_account)
+            is_the_line = bool(record.get("statement_line")) and str(record["statement_line"]).casefold() in clause_at(a).casefold()
+            if not told and not is_the_line and record.get("measure") != "text" and str(record.get("sheet")) != mapped:
                 # 2026-12-22: a cell on a sheet nobody mapped ("Office electricity", -1,260), pinned against the provision it happened to equal, was
                 # written as "the impairment charge recorded in the general ledger" with no mark: the tie had confirmed its unit and its period,
                 # and nothing asks what the cell is. An equal amount of the same period is not the same item. Python reads the amount; what a

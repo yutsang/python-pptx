@@ -209,7 +209,7 @@ def decide_delivery(
         "bs_is_results": bs_is_results is not None,
         "identity": identity_ok is not None,
     })
-    _selection_findings(decision, selection)
+    _selection_findings(decision, selection, bs_is_results)
     _statement_findings(decision, bs_is_results, selection)
     _account_findings(decision, ai_results)
     if scope == "deck":
@@ -258,7 +258,10 @@ def unassessed_decision(reason: str = "the caller did not supply a delivery deci
     return decision
 
 
-def _selection_findings(decision: DeliveryDecision, selection: Any) -> None:
+def _selection_findings(decision: DeliveryDecision, selection: Any, results: Optional[Dict[str, Any]] = None) -> None:
+    """What the selection left out or let through with a condition. A line without commentary is said with its amount and its share of the statement
+    (`results`: the statements as read), the largest first: which of them a person must act on hangs on how much it is."""
+    from .workbook.statements import size_of_line, size_said
     if selection is None:
         return
     for d in getattr(selection, "decisions", []) or []:
@@ -276,10 +279,12 @@ def _selection_findings(decision: DeliveryDecision, selection: Any) -> None:
             continue  # a dormant tab has nothing to say and nothing to be told about
         code = {"bs_diff": "SELECTION_BS_DIFF", "no_reconciliation_row": "SELECTION_NO_ROW",
                 "no_data": "SELECTION_NO_DATA"}.get(d.reason, "SELECTION_EXCLUDED")
-        decision.add(code, "review", f"left out of the deck: {d.detail}", d.key)
-    for item in getattr(selection, "unmatched_financials", []) or []:
+        size = size_said(size_of_line(results, d.statement, getattr(d, "line", "")))
+        decision.add(code, "review", f"left out of the deck: {d.detail}" + (f". Its line on the Financials: {size}" if size else ""), d.key)
+    lines = [(item, size_of_line(results, str(item.get("statement") or ""), str(item.get("financials_account") or ""))) for item in getattr(selection, "unmatched_financials", []) or []]
+    for item, size in sorted(lines, key=lambda x: -(x[1].get("share") or 0.0)):
         decision.add("SELECTION_UNMATCHED_FINANCIALS", "review",
-                     f"{item.get('statement')} line '{item.get('financials_account')}' has a balance but no schedule tab was found; the deck has no commentary for it")
+                     f"{item.get('statement')} line '{item.get('financials_account')}' has a balance ({size_said(size) or 'amount not read'}) but no schedule tab was found; the deck has no commentary for it")
 
 
 def _accounts_in(ai_results: Optional[Dict[str, Any]]) -> List[str]:
