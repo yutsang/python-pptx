@@ -427,6 +427,27 @@ class WhatALineIsToItsAccount(OfflineCase):
         self.assertIn("2024-09-30", lines["Third-party receivables"]["larger_than_the_account"])
         self.assertNotIn("larger_than_the_account", lines["Provision for bad and doubtful debts"])
 
+    def test_a_table_under_the_total_is_none_of_the_accounts_lines(self):
+        """The hand-over of 671045f, F05: under the total and the check of a fixed-asset tab stood a second trial balance, in yuan and with no names. Two of
+        its figures were lines of the account, named after the line above them and a thousand times too large: over a trillion each."""
+        from datetime import date, datetime
+        dates = [date(2022, 12, 31), date(2023, 12, 31), date(2024, 9, 30)]
+        serials = [(d - date(1899, 12, 30)).days for d in dates]
+        under = {f"{c}{r}": v for r, row in ((13, (186000000.0, 186000000.0, 187450000.0)), (14, (-22320000.0, -26970000.0, -30460000.0))) for c, v in zip("IJK", row)}
+        names = {"B13": "Buildings at cost", "B14": "Depreciation of buildings"}
+        whole = [t["value"] for t in self.tool(self.session(self.book()), "get_account_evidence", account="IP")["totals"]]
+        for what, head, named in (("no names, under a row of date numbers", {**dict(zip(("I12", "J12", "K12"), serials)), "B11": "Trial balance"}, {}),
+                                  ("no names and no head", {"B11": "Trial balance"}, {}),
+                                  ("one date number, over figures with names", {"K12": serials[2]}, names),
+                                  ("dates for names", {"B12": "Cost"}, {"B13": datetime(2023, 12, 31), "B14": "2024-09-30"}),
+                                  ("dates again, and a unit of its own", {**dict(zip(("I12", "J12", "K12"), map(lambda d: datetime(d.year, d.month, d.day), dates))), "B12": "CNY"}, names)):
+            evidence = self.tool(self.session(self.book(edits={("IP", at): v for at, v in {**head, **under, **named}.items()})), "get_account_evidence", account="IP")
+            self.assertEqual([x["line"] for x in evidence["lines"]], ["Cost", "Accumulated depreciation"], what)
+            self.assertEqual(([t["value"] for t in evidence["totals"]], {p["detail_adds_up"] for p in evidence["periods"]}), (whole, {"pass"}), what)
+        # a line with a name under the total, in the table's own columns and under no head of its own, is read as it was
+        kept = self.tool(self.session(self.book(edits={("IP", "B8"): "of which: land use right", **{("IP", f"{c}8"): 41000.0 for c in "CDEIJK"}})), "get_account_evidence", account="IP")
+        self.assertIn("of which: land use right", [x["line"] for x in kept["lines"]])
+
     def test_a_name_is_printed_without_the_sheets_asterisk(self):
         row = next(r for r in range(4, 14) if self.cell("OP", f"B{r}") == "Shareholder loan")
         s = self.session(self.book(edits={("OP", f"B{row}"): "*Shareholder loan"}))

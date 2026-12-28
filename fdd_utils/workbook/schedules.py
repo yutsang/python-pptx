@@ -958,6 +958,24 @@ def _note_with_values(description: str, values: Dict[str, Optional[float]]) -> s
     return f"{label} | " + " | ".join(parts) if parts else label
 
 
+def _dates_again(cells: List[Any], dates: List[Any]) -> bool:
+    """Whether a row holds dates where the schedule's figures stand: another table's head. A number is a date only when it is that column's own, since
+    20,000 to 60,000 is as much an amount as a day."""
+    held = [(cell, date) for cell, date in zip(cells, dates) if _cell_text(cell)]
+    own = [_coerce_numeric(cell) is not None and parse_date(cell) == date for cell, date in held]
+    return (len(held) >= 2 or any(own)) and all(is_own or parse_date(cell, allow_bare_number=False) for is_own, (cell, _date) in zip(own, held))
+
+
+def _end_of_the_account(df: pd.DataFrame, desc_col_idx: int, value_cols: List[int], date_row_idx: int, data_start_row: int, data_end_row: int) -> int:
+    """Where the schedule ends when another table with a head of its own stands under the account's total, in the same columns (2026-12-28: a trial balance in
+    yuan was read on as lines of an account in thousands). What is cut off is still on the tab, and is offered with its other tables."""
+    dates = [parse_date(df.iat[date_row_idx, c]) for c in value_cols]
+    total = next((r for r in range(data_start_row, data_end_row) if _row_type(_cell_text(df.iat[r, desc_col_idx])) == "total"), None)
+    if total is None:
+        return data_end_row
+    return next((r for r in range(total + 1, data_end_row) if _dates_again([df.iat[r, c] for c in value_cols], dates)), data_end_row)
+
+
 def _build_working_remark_note(description: str, values: Dict[str, Optional[float]]) -> Optional[str]:
     label = str(description or "").strip()
     if not _looks_like_working_remark(label):
@@ -2264,6 +2282,7 @@ def normalize_financial_schedule(
         stage_row_idx=raw_data_end_row if raw_data_end_row < len(df) else None,
         max_col_idx=main_col_bound,
     )
+    data_end_row = _end_of_the_account(df, desc_col_idx, dated_cols, date_row_idx, data_start_row, data_end_row)
     columns: List[Dict[str, Any]] = []
     for col_idx in range(desc_col_idx + 1, len(df.columns)):
         stage = stage_map.get(col_idx)
@@ -2335,6 +2354,10 @@ def normalize_financial_schedule(
         numeric_values = {column["key"]: _coerce_numeric(df.iloc[row_idx, column["col_idx"]]) for column in columns}
         has_numeric = any(value is not None for value in numeric_values.values())
         if not description and not has_numeric:
+            continue
+        # Under the account's total a figure is a line of it only by a name of its own (2026-12-28). Two figures of another table, one beside no name and one beside a
+        # date, were called what the line above them is, and printed as lines a thousand times the size of the account.
+        if _seen_account_total and (not description or parse_date(description)):
             continue
         if description:
             last_label, last_label_row = description, row_idx
