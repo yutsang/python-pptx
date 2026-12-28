@@ -589,6 +589,44 @@ class FinancialsAuthority(OfflineCase):
         self.assertIn("ACCOUNT_NOT_TIED", self.codes(delivery["delivery"]["findings"], "review"))
 
 
+    def with_a_line(self, label, row, figure, *tabs):
+        """The book with `label` as one more line of the balance sheet, on the row of a heading, and a schedule for each of `tabs` (name, title)."""
+        from openpyxl import load_workbook
+        from fdd_utils.demo.databook import _write_tab
+        path = self.book(f"line{row}{len(tabs)}{label[:9]}.xlsx", edits={("Financials", f"B{row}"): label, **{("Financials", f"{c}{row}"): figure for c in "CDEFGH"}})
+        book = load_workbook(path)
+        for name, title in tabs:
+            _write_tab(book, name, {"title": title, "statement": "BS", "rows": [("Accruals", (figure - 10,) * 3, (0, 0, 0), ""), ("Others", (10,) * 3, (0, 0, 0), "")]})
+        book.save(path)
+        book.close()
+        return self.session(path)
+
+    def test_a_line_of_the_statements_is_the_figure_and_the_name_of_one_account(self):
+        """The hand-over of 671045f, F04: "Other current liabilities" was a name of other payables too. That line, nil and below it on the balance sheet,
+        took the place of an account of 72 million: its figure, its heading in the deck and the name in the summary."""
+        from fdd_utils.report.render import deck_names
+        plain = self.session(self.book())
+        payables = plain.source.financials_by_key["OP"]
+        for row in (14, 18):                                                         # the heading over other payables, and the one under it
+            for figure, tabs in ((0.0, ()), (250.0, ()), (250.0, (("Other CL", "Other current liabilities"),))):
+                s = self.with_a_line("Other current liabilities", row, figure, *tabs)
+                self.assertEqual((s.source.financials_by_key["OP"], deck_names(s)["OP"]["heading"]), (payables, "Other payables"), (row, figure, tabs))
+                self.assertEqual("Other CL" in s.report.sections, bool(tabs))
+                if tabs:
+                    self.assertEqual((set(s.source.financials_by_key["Other CL"].values()), deck_names(s)["Other CL"]["heading"]), ({250000.0}, "Other current liabilities"))
+        for name, title in (("DTA", "Deferred tax assets"), ("LT DTA", "Long-term deferred tax assets")):       # and an account whose own name was given to another found no tab
+            s = self.with_a_line("Deferred tax assets", 10, 250.0, (name, title))
+            self.assertEqual((set(s.source.financials_by_key.get(name, {}).values()), deck_names(s).get(name, {}).get("heading")), ({250000.0}, "Deferred tax assets"), name)
+
+    def test_no_name_is_that_of_two_accounts(self):
+        from fdd_utils.workbook.mapping import iter_account_mappings, load_mappings, normalize_mapping_label
+        whose = {}
+        for key, account in iter_account_mappings(load_mappings()):
+            for name in {normalize_mapping_label(n) for n in [key, *account.get("aliases", [])]}:
+                whose.setdefault(name, []).append(key)
+        self.assertEqual({name: keys for name, keys in whose.items() if len(keys) > 1}, {})
+
+
 class Reasons(Case):
     """A cause is the databook's own words, cited, or the agent's inference, said to be one. A cell with a figure in it explains nothing."""
 

@@ -1,4 +1,6 @@
 # Account definitions: the canonical key of each account, its statement type and category, and the names it goes by in a workbook (aliases).
+# A name is one account's alone (2026-12-28): "Other current liabilities" stood here under other payables too, and that line of a balance sheet took the place
+# of the account's own figure and heading. Two accounts that share their names are one account: the deferred tax assets, and the deferred income, were each here twice.
 # `patterns` are the project team's reference sentences for the account (house style); the agent reads its evidence, not these.
 # `phrasing` (2026-12-09) is the same kind of sentence in the report's own language where `patterns` has none, or says something else (a loss written as a
 # loss): the terms and the restraint to borrow, never a template to fill. `dd_lenses` are the angles a buyer takes on the account, offered to the writer to use
@@ -213,7 +215,7 @@ Tax payable:
 OP:
   type: BS
   category: Current liabilities
-  aliases: ["OP", "Other Payables", "Other payables", "Other Payable", "Other payables", "Other current liabilities", "其他应付款", "其他應付款"]
+  aliases: ["OP", "Other Payables", "Other payables", "Other Payable", "Other payables", "其他应付款", "其他應付款"]
   patterns:
     Pattern 1: |
       the balance as at <DATE> mainly entailed: <AMT> of borrowings from related parties (interest-free, to be settled prior to the proposed transaction); <AMT> of accrued expenses for consulting fees, accounting service fees, and property management fees; <AMT> of interest payables arising from bank loans
@@ -409,18 +411,6 @@ Investment Income:
       mainly represented returns on cash management/wealth management products held during the Period
     Pattern 2: |
       主要系持有的现金管理产品于报告期内确认的投资收益
-LT DTA:
-  type: IS
-  category: Others
-  aliases: ["LT DTA", "Long-term Deferred Tax Assets", "Long-term deferred tax assets", "Long-term Deferred Tax Asset",
-            "Long-term deferred tax asset", "DTA and DTL", "Deferred tax assets", "Deferred tax liabilities", "递延所得税资产", "遞延所得稅資產",
-            "递延所得税资产负债", "遞延所得稅資產負債", "递延所得税", "遞延所得稅"]
-  patterns:
-    Pattern 1: |
-      Start with the deferred-tax-asset trend across periods, then explain the latest balance as mainly arising from [tax losses / impairment provision / fair value / timing difference / other supported temporary difference] only when supported by the data or remarks.
-    Pattern 2: |
-      Describe deferred tax assets using only the details evidenced by the schedule or remarks, and mention offsetting deferred tax liabilities or utilization expectations only when clearly supported.
-
 Notes Receivable:
   type: BS
   category: Current assets
@@ -469,10 +459,14 @@ Deferred Revenue:
   # as well as the layout one.
   category: Non-current liabilities
   aliases: ["Deferred Revenue", "Deferred revenue", "Deferred Income", "Deferred income",
-            "递延收益", "遞延收益"]
+            "递延收益", "遞延收益", "Government grants", "Government grant", "政府补贴"]
   patterns:
     Pattern 1: |
       Start with the trend in deferred revenue across periods, then explain the latest balance as mainly representing [government grants / subsidies / deferred service income / other supported deferred item]. Mention amortization schedule or grant conditions only when evidenced by the data or remarks.
+    Pattern 2: |
+      represented property-related government grants, which were initially recorded as long-term payables and then recognised in other income on a straight-line basis over the useful life period of the Targeted properties
+    Pattern 3: |
+      递延收益为<DATE>收到的政府扶持资金<AMT>，其在相关资产使用期限内（即50年）平均分摊
 
 Goodwill:
   type: BS
@@ -509,7 +503,9 @@ CIP:
 DTA:
   type: BS
   category: Non-current assets
-  aliases: ["DTA", "Deferred Tax Assets", "Deferred tax assets", "Deferred tax asset", "递延所得税资产", "遞延所得稅資產"]
+  aliases: ["DTA", "Deferred Tax Assets", "Deferred tax assets", "Deferred tax asset", "递延所得税资产", "遞延所得稅資產",
+            "LT DTA", "Long-term Deferred Tax Assets", "Long-term deferred tax assets", "Long-term Deferred Tax Asset", "Long-term deferred tax asset",
+            "DTA and DTL", "递延所得税资产负债", "遞延所得稅資產負債", "递延所得税", "遞延所得稅"]
   patterns:
     Pattern 1: |
       the balance as at <DATE> mainly arose from the impact of revenue recognition in the rent-free period, un-utilised tax losses, and liabilities that were accrued but not paid
@@ -530,16 +526,6 @@ DTL:
       mainly generated from the impact of revenue recognition in the rent-free period
     Pattern 2: |
       系按直线法确认租金及物管费收入形成的递延所得税负债
-
-Deferred income:
-  type: BS
-  category: Non-current liabilities
-  aliases: ["Deferred income", "Deferred Income", "Government grants", "Government grant", "递延收益", "政府补贴"]
-  patterns:
-    Pattern 1: |
-      represented property-related government grants, which were initially recorded as long-term payables and then recognised in other income on a straight-line basis over the useful life period of the Targeted properties
-    Pattern 2: |
-      递延收益为<DATE>收到的政府扶持资金<AMT>，其在相关资产使用期限内（即50年）平均分摊
 
 Interest payable:
   type: BS

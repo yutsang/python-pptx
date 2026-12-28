@@ -246,10 +246,10 @@ ENGLISH_ACCOUNT_NAMES = {
     "GA": "General and administrative expenses", "Fin Exp": "Financial expenses", "Selling cost": "Selling and distribution expenses",
     "Other profit": "Other profit", "Cr Loss": "Credit impairment loss", "Other Income": "Other income",
     "Non-operating Income": "Non-operating income", "Non-operating Exp": "Non-operating expenses", "Income tax": "Income tax expenses",
-    "Investment Income": "Investment income", "LT DTA": "Deferred tax assets", "Notes Receivable": "Notes receivable",
+    "Investment Income": "Investment income", "Notes Receivable": "Notes receivable",
     "Notes Payable": "Notes payable", "ROU Assets": "Right-of-use assets", "Lease Liabilities": "Lease liabilities",
     "Deferred Revenue": "Deferred income", "Goodwill": "Goodwill", "R&D Expenses": "Research and development expenses",
-    "CIP": "Construction in progress", "DTA": "Deferred tax assets", "DTL": "Deferred tax liabilities", "Deferred income": "Deferred income",
+    "CIP": "Construction in progress", "DTA": "Deferred tax assets", "DTL": "Deferred tax liabilities",
     "Interest payable": "Interest payable", "Long-term payables": "Long-term payables", "OCI": "Other comprehensive income",
     "Other CL": "Other current liabilities", "Other NCL": "Other non-current liabilities",
 }
