@@ -21,7 +21,7 @@ Extracts Balance Sheet and Income Statement data from Excel workbooks.
 """
 
 from .mapping import find_mapping_key
-from .inspector import _cell_text, _coerce_numeric
+from .inspector import _cell_text, _coerce_numeric, canonical_stage_label
 from .visibility import hidden_of
 
 import pandas as pd
@@ -749,6 +749,9 @@ def extract_financial_table(
 
     date_columns, hidden_periods = _shown_date_columns(df, date_columns)
     date_columns = _dedupe_date_columns(date_columns)
+    # Which of the columns that were taken for the adjusted ones carry another stage in the sheet's own heading. The columns between two adjusted ones are read with
+    # them, and the deck's table is titled "Indicative adjusted" whole (the hand-over of 671045f, F06: one year of four was headed audited).
+    stages = {d.strftime('%Y-%m-%d'): canonical_stage_label(_cell_text(marker_row.iloc[col])) for col, d, _ in date_columns} if marker_row is not None else {}
 
     header_row_idx = best_header_row_idx if best_header_row_idx is not None else 0
     date_row_idx = best_date_row_idx if best_date_row_idx is not None else header_row_idx + 1
@@ -1004,6 +1007,7 @@ def extract_financial_table(
                 print(result_df[all_zero_mask].to_string())
     
     result_df.attrs["periods_hidden"] = hidden_periods
+    result_df.attrs["periods_of_another_stage"] = {period: stage for period, stage in stages.items() if stage not in (None, "Indicative adjusted")}
     return result_df
 
 

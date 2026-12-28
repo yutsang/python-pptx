@@ -155,6 +155,12 @@ def of_the_reading(session: Any) -> List[Tuple[str, str, str, str]]:
         out.append(("DOES_NOT_BALANCE", "review", f"the balance sheet of '{statements}' does not balance at " + ", ".join(
             f"{p} (total assets {a / 1000:,.0f} thousand, liabilities and equity {b / 1000:,.0f} thousand)" for p, a, b in off[:4]) + (f" and {len(off) - 4} more" if len(off) > 4 else "")
             + ", and that is what the deck prints. A period that is no part of the report is left out when its column is hidden on that sheet and the workbook is read again", ""))
+    mixed = [(name, f.attrs["periods_of_another_stage"]) for name, f in (source.bs_is_results or {}).items() if hasattr(f, "attrs") and f.attrs.get("periods_of_another_stage")]
+    if mixed:
+        out.append(("PERIOD_OF_ANOTHER_STAGE", "review", "; ".join(
+            f"in the {name.replace('_', ' ')} of '{statements}' " + ", ".join(f"the column of {period} is headed {stage}" for period, stage in stages.items()) for name, stages in mixed)
+            + ", among columns headed Indicative adjusted. It is read with them, the title of the deck's table names it, and a movement to or from it can hold the adjustments between the two "
+              "stages. If the heading is a slip, put it right on the sheet and read the workbook again", ""))
     if left:
         out.append(("LEFT_OUT_OF_THE_READING", "info", "nothing in the report comes from these cells: " + ". ".join(left[:12]) + (f". And {len(left) - 12} more sheets" if len(left) > 12 else ""), ""))
     for key, contract in (source.contracts or {}).items():

@@ -95,6 +95,17 @@ logger.setLevel(logging.WARNING)
 
 
 
+def _with_its_other_stages(title: str, frame: Any, statement: str, chinese: bool) -> str:
+    """The title of a statement, with the columns the sheet heads with another stage than the title's: "示意性调整后资产负债表（2023年12月31日：审定数）"."""
+    from ..workbook.inspector import stage_name
+    attrs = getattr(frame, "attrs", None) or {}
+    said = [f"{_format_header_period(period, chinese, statement, attrs.get('fiscal_year_end'))}{'：' if chinese else ': '}{stage_name(stage, chinese)}"
+            for period, stage in (attrs.get("periods_of_another_stage") or {}).items()]
+    if not said:
+        return title
+    return title + (f"（{'、'.join(said)}）" if chinese else f" ({', '.join(said)})")
+
+
 class _TablesMixin:
     """Drawing tables onto slides: the statement table, the presentation detail
     tables and their lead-ins, continuation headings and post-table explanations.
@@ -2127,6 +2138,9 @@ class _TablesMixin:
             else:
                 bs_table_name = "Indicative adjusted balance sheet"
                 is_table_name = "Indicative adjusted income statement"
+            # ... unless a column is headed otherwise on the sheet: the title then says which (2026-12-28)
+            bs_table_name, is_table_name = (_with_its_other_stages(name, frame, statement, is_chinese_mode)
+                                            for name, frame, statement in ((bs_table_name, bs_df, "BS"), (is_table_name, is_df, "IS")))
 
             # Detect currency unit from the sheet header. Currency markers live
             # in the first 20 rows (table titles / unit row); reading the full

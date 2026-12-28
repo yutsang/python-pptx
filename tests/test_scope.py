@@ -728,6 +728,21 @@ class PeriodsOfTheStatements(Case):
         s = self.session(hide(book("all.xlsx"), "Financials", cols="F,G,H"), include_bridges=False)
         self.assertEqual(self.of(s)[0], ["2022-12-31", "2023-12-31", "2024-09-30"])
 
+    def test_a_column_the_sheet_heads_with_another_stage_is_named(self):
+        """F06 of the same hand-over: three of four periods were headed indicative adjusted and one audited, and the deck's table called all four adjusted."""
+        for language, title, other in (("Eng", "Indicative adjusted balance sheet", " (2023-12-31: Audited)"),
+                                       ("Chn", "\u793a\u610f\u6027\u8c03\u6574\u540e\u8d44\u4ea7\u8d1f\u503a\u8868", "\uff082023\u5e7412\u670831\u65e5\uff1a\u5ba1\u5b9a\u6570\uff09")):
+            for edits, mixed in (({("Financials", "G4"): "Audited"}, True), ({}, False)):
+                s = self.session(self.book(f"{language}{mixed}.xlsx", bridges=False, edits=edits), include_bridges=False, language=language)
+                periods, tables, said = self.of(s)
+                self.assertEqual(periods, ["2022-12-31", "2023-12-31", "2024-09-30"])
+                self.assertIn(f'"{title}{other if mixed else ""}"', tables)
+                self.assertEqual("PERIOD_OF_ANOTHER_STAGE" in said, mixed)
+                told = self.tool(s, "list_accounts").get("columns_of_another_stage")
+                self.assertEqual(told, {"balance_sheet": {"2023-12-31": "Audited"}} if mixed else None)
+                if mixed:
+                    self.assertRegex(said["PERIOD_OF_ANOTHER_STAGE"], "balance sheet of 'Financials' the column of 2023-12-31 is headed Audited")
+
     def test_a_balance_sheet_that_does_not_balance_is_shown_to_a_person(self):
         self.assertNotIn("DOES_NOT_BALANCE", self.of(self.session(self.book(bridges=False), include_bridges=False))[2])
         for off, said_so in ((0.4, False), (900.0, True)):                                # a rounding, and a period that is off

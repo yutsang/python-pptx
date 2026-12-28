@@ -128,6 +128,12 @@ def canonical_stage_label(value: Any) -> Optional[str]:
     return None
 
 
+def stage_name(canonical: str, chinese: bool) -> str:
+    """A stage by its canonical name, in the language of the report."""
+    variants = next((v for name, v in CANONICAL_STAGE_LABELS if name == canonical), ())
+    return next((v for v in variants if chinese and not v.isascii()), canonical)
+
+
 def contains_unit_marker(value: Any, markers: tuple[str, ...] = _UNIT_PATTERNS) -> bool:
     text = _normalize_spaces(cell_text(value)).lower()
     return any(marker.lower() in text for marker in markers)

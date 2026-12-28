@@ -143,6 +143,11 @@ def list_accounts(session: Any, args: Dict[str, Any]) -> Dict[str, Any]:
         out["financials_lines_with_no_tab"] = unmatched
         out["about_the_lines_with_no_tab"] = ("they are in the company's Financials and in its totals; what is missing is a tab matched to them. That is what a text may say of them: they are "
                                               "not outside the report. Their figures can be read on the Financials sheet and pinned, and propose_mapping takes a tab you find for one")
+    mixed = {name: f.attrs["periods_of_another_stage"] for name, f in (getattr(source, "bs_is_results", None) or {}).items() if hasattr(f, "attrs") and f.attrs.get("periods_of_another_stage")}
+    if mixed:
+        out["columns_of_another_stage"] = mixed
+        out["about_the_columns_of_another_stage"] = ("the Financials sheet heads these periods with this stage and the others Indicative adjusted. A movement to or from one of them can hold the "
+                                                     "adjustments between the stages as well as what happened in the year")
     summaries = [k for k, s in report.sections.items() if s.kind == "summary"]
     if summaries:
         out["summary_sections"] = {k: ("written" if report.sections[k].paragraphs else "not written") for k in summaries}
