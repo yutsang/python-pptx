@@ -263,7 +263,7 @@ def get_total_from_dfs(dfs_df: pd.DataFrame, date_col: str, debug: bool = False)
     auxiliary_check_totals_by_date = attrs.get('auxiliary_check_totals_by_date') or {}
     if isinstance(auxiliary_check_totals_by_date, dict):
         auxiliary_total = auxiliary_check_totals_by_date.get(date_col)
-        if auxiliary_total is not None:
+        if auxiliary_total:                                                  # the nil of a check says that two totals agree, not that the account is nil (2026-12-28)
             main_total = _scan_table_total(date_col)
             if isinstance(main_total, (int, float)) and main_total not in (0, 0.0):
                 if abs(auxiliary_total) > 0 and (main_total > 0) != (auxiliary_total > 0):

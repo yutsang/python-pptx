@@ -635,6 +635,24 @@ class FinancialsAuthority(OfflineCase):
             said = self.tool(s, "write_section", section="Cost", paragraphs=[{"text": "Operating costs were {{%s}} in {{%s|period}}." % (ref, ref)}])
             self.assertNotRegex(said["paragraphs"][0]["prints"], r"negative|-CNY|CNY-|\(CNY")
 
+    def test_a_total_that_is_on_the_tab_is_not_compared_as_nil(self):
+        """The hand-over of 671045f, F13: the largest asset of a book was left out of the report as one that does not reconcile, its tab's total "0". A second
+        total, nil, stood in a working note under the check; elsewhere the nil of a check beside the schedule was taken for the total."""
+        from datetime import datetime
+        stray = {"B12": "Straight-line test", "B13": "Total", "I13": 0.0, "J13": 0.0, "K13": 0.0}
+        beside = {"M12": "Check", "N11": datetime(2024, 9, 30), "N12": 0.0}
+        for cells, off, tab, match in ((stray, 0, 156990000.0, "\u2705 Match"), (beside, 0, 156990000.0, "\u2705 Match"), (stray, 9000, 156990000.0, "\u274c Diff")):
+            edits = {**{("IP", at): v for at, v in cells.items()}, **({("Financials", "H11"): 156990.0 + off} if off else {})}
+            s = self.session(self.book(edits=edits))
+            row = next(r for _i, r in s.source.reconciliation[0].iterrows() if r["Financials_Account"] == "Investment properties")
+            self.assertEqual((row["Tab_Value"], row["Match"], "IP" in s.report.sections), (tab, match, not off))
+        import pandas as pd
+        from fdd_utils.workbook.reconcile import get_total_from_dfs
+        table = pd.DataFrame({"Loans": ["Bank loan", "Total"], "2023-12-31": [500.0, 500.0]})
+        for check, total in ((0.0, 500.0), (480.0, 480.0)):                          # a check that holds a total is still one
+            table.attrs["auxiliary_check_totals_by_date"] = {"2023-12-31": check}
+            self.assertEqual(get_total_from_dfs(table, "2023-12-31"), total)
+
     def with_a_line(self, label, row, figure, *tabs):
         """The book with `label` as one more line of the balance sheet, on the row of a heading, and a schedule for each of `tabs` (name, title)."""
         from openpyxl import load_workbook

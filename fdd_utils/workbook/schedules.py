@@ -2454,6 +2454,10 @@ def normalize_financial_schedule(
     adjacent_detail_rows: List[Dict[str, Any]] = []
     projection_original_values_by_description: Dict[str, float] = {}
     projection_totals_by_date: Dict[str, float] = {}
+    # Of several totals the account's is the one with figures in the most columns, the last of equals, as ai/facts.py::_total_row_index has it. The last of all was taken:
+    # a nil "Total" of a working note under the schedule made an account of hundreds of millions one that does not reconcile (2026-12-28).
+    totals = [row for row in row_entries if row["row_type"] == "total" and row["values"].get(projection_column["key"]) is not None]
+    account_total = max(enumerate(totals), key=lambda at: (sum(1 for v in at[1]["values"].values() if v), at[0]))[1] if totals else None
     non_zero_rows = 0
     for row in row_entries:
         original_value = row["values"].get(projection_column["key"])
@@ -2497,7 +2501,7 @@ def normalize_financial_schedule(
                 has_adjacent_text = True
         if has_adjacent_text:
             adjacent_detail_rows.append(adjacent_row)
-        if row["row_type"] == "total":
+        if row is account_total:
             if original_value is not None:
                 projection_totals_by_date[original_column_label] = float(original_value)
             if annualized_value is not None:
