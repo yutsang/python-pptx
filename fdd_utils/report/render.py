@@ -367,10 +367,9 @@ def _show_marks(deck_path: str, session: Any) -> List[Dict[str, Any]]:
                 for paragraph in frame.paragraphs:
                     for run in paragraph.runs:
                         piece = run.text.strip().rstrip(_END_MARKS)
-                        try:
-                            same = run.font.color is not None and run.font.color.type is not None and str(run.font.color.rgb) == hexed
-                        except Exception:                                    # noqa: BLE001 -- a theme colour has no rgb
-                            same = False
+                        # Read from the XML: `run.font.color` writes an empty fill into a run that inherits its colour, and PowerPoint draws that
+                        # black (2026-12-28, the titles of a deck one of whose summaries had a mark).
+                        same = hexed in run._r.xpath("a:rPr/a:solidFill/a:srgbClr/@val")
                         if same and len(piece) >= 8 and (piece in needle or needle in piece):
                             shown = True
         if not shown:

@@ -1001,6 +1001,19 @@ class Deck(OfflineCase):
         self.assertNotIn("MARK_NOT_SHOWN", {f["code"] for f in out["delivery"]["findings"]})
         self.assertEqual(out["status"], "review_required")
 
+    def test_looking_for_a_mark_changes_the_colour_of_nothing_else(self):
+        """The hand-over of 671045f, F18: to see whether a run was coloured already its colour was asked for, which writes an empty fill into a run
+        that has none, and PowerPoint draws an empty fill black. The titles and the band of a deck with one marked summary lost the template's blue and white."""
+        from pptx import Presentation
+        from pptx.oxml.ns import qn
+        s = self.report()
+        product.type_paragraph(s, "summary:IS", "Rental income is expected to reach CNY31.00 million next year.", by="reviewer")
+        out = product.export_report(s, str(self.tmp / "marks.pptx"))
+        self.assertTrue([c for c in run_colours(out["deck"]) if c["rgb"] == ORANGE and "next year" in c["text"]])      # saved again with the mark in it
+        runs = [run for slide in Presentation(out["deck"]).slides for shape in slide.shapes if shape.has_text_frame for p in shape.text_frame.paragraphs for run in p.runs]
+        self.assertGreater(len(runs), 20)
+        self.assertEqual([run.text for run in runs for fill in run._r.iter(qn("a:solidFill")) if len(fill) == 0], [])
+
     def test_a_mark_a_person_accepted_is_no_longer_coloured_and_stays_on_record(self):
         s = self.report()
         cost = s.report.sections["Cost"]
