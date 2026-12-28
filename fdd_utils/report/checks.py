@@ -604,6 +604,28 @@ def check_paragraph(session: Any, section: Section, text: str, *, reason: Option
                                                f"\"{out.rendered[a:b].strip()[:160]}\" sets it beside {r['cite']} ({r.get('period')}), a figure of the same line at "
                                                "another date. Put a full stop between the two (a comma does not end a sentence), or state the change between the "
                                                "figures the sentence compares (compute, kind movement, gives it a ref)")
+    # Lines named beside their account that come to more than the account. A gross balance beside one of its own tenants, or beside the net total with the provision not named, reads
+    # as what the total is made of (the hand-over of 671045f, F01: 302 of 553 paragraphs of the stand-in). "Of which" makes the same two lines right, and Python does not read
+    # words: it adds, and tells the writer and whoever reads the lineage. No colour, and no refusal. Only of an account whose total the paragraph prints: "receivables of 4.7 million
+    # are listed by tenant" sets its line beside nothing.
+    totals = {(r.get("account"), r.get("period")) for _x, r in figures_in(0, len(out.rendered)) if r.get("role") == "total"}
+    for a, b in spans:
+        beside: Dict[Tuple[str, str], Dict[str, Dict[str, Any]]] = {}
+        for _x, r in figures_in(a, b):
+            if r.get("kind") == "fact" and r.get("role") == "component" and r.get("value") is not None and r.get("period"):
+                beside.setdefault((r["account"], r["period"]), {})[r["cite"]] = r
+        for (account, period), lines in beside.items():
+            if (account, period) not in totals:
+                continue
+            contract = (source.contracts or {}).get(account)
+            total, named = contract.total(period, "authority_adjusted"), sum(float(r["value"]) for r in lines.values())
+            if total is None or abs(named) <= abs(total) + max(2.0, 0.005 * abs(total)):
+                continue
+            against = sorted((f for f in contract.facts if f.get("role") == "component" and f.get("period") == period and float(f.get("value") or 0) * named < 0), key=lambda f: -abs(float(f["value"])))
+            other_way = ", ".join(f"{f['line']} ({account}:{f['ref']}) {float(f['value']):,.0f}" for f in against[:3])
+            out.mark("MORE_THAN_THE_TOTAL", "info", f"this sentence names {len(lines)} line{'s' if len(lines) > 1 else ''} of {account} ({', '.join(lines)}) that come{'' if len(lines) > 1 else 's'} to "
+                                                    f"{named:,.0f} yuan, and the account's total at {period} is {total:,.0f}. " + (f"Going the other way: {other_way}. " if other_way else "")
+                                                    + "If one of them is part of another, or a deduction stands between them and the total, say so", out.rendered[a:b].strip(), "")
     # A figure is called by the name the databook gives it, printed by Python next to it. 2026-12-22: "Provision for bad and doubtful debts of
     # {{F15}}" printed the gross receivables under the provision's name, and "甲 70 万、乙 30 万" swapped passed every round of review, because
     # the name was words and Python does not read words. A name is now a handle ({{F15|name}}); what is checked is where it stands.

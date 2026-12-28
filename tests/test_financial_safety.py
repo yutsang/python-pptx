@@ -413,6 +413,26 @@ class WhatALineIsToItsAccount(OfflineCase):
             self.sum_of(near, *lines)
             self.assertEqual(len(self.written(near, *lines)[1]), said)
 
+    def test_lines_that_come_to_more_than_their_account_are_told_to_the_writer(self):
+        """The hand-over of 671045f, F01: a gross balance and one tenant of it printed as what a net receivable "mainly comprised", five times the receivable, with nothing said. Which
+        words make two such lines right is the writer's to know: the arithmetic is Python's."""
+        s = self.session(self.book(edits={("AR", "I5"): 4860.0, ("AR", "J5"): 4870.0, ("AR", "K5"): 5160.0, ("AR", "B6"): "Provision for bad debts", ("AR", "I6"): -2000.0, ("AR", "J6"): -1500.0,
+                                          ("AR", "K6"): -1700.0}, bridges=False), include_bridges=False)
+        evidence = self.tool(s, "get_account_evidence", account="AR")
+        total, period = A.total_ref(evidence), evidence["totals"][-1]["period"]
+        (gross, less) = ({line["line"]: line["values"][period]["ref"] for line in evidence["lines"]}[name] for name in (next(x["line"] for x in evidence["lines"] if "Provision" not in x["line"]), "Provision for bad debts"))
+        for text, told in (("The balance was {{%s}}. It mainly comprised {{%s|name}} of {{%s}}." % (total, gross, gross), True),
+                           ("The balance was {{%s}}, {{%s|name}} of {{%s}} less {{%s|name}} of {{%s}}." % (total, gross, gross, less, less), False), ("The balance was {{%s}}." % total, False),
+                           ("{{%s|name}} of {{%s}} are listed by tenant." % (gross, gross), False)):          # beside no total
+            answer = self.tool(s, "write_section", section="AR", paragraphs=[{"text": text}])
+            self.assertTrue(answer["ok"], answer)
+            said = [m for m in answer["paragraphs"][0].get("marks") or [] if "MORE_THAN_THE_TOTAL" in m]
+            self.assertEqual(len(said), int(told), text)
+            if told:
+                self.assertRegex(said[0], r"come?s to 5,160,000 yuan, and the account's total at 2024-09-30 is 3,460,000\. Going the other way: Provision for bad debts \(AR:F\d+\) -1,700,000")
+                mark = next(m for m in s.report.sections["AR"].paragraphs[0].marks if m["code"] == "MORE_THAN_THE_TOTAL")
+                self.assertEqual((mark["severity"], mark["colour"]), ("info", ""))                # told, kept in the lineage, not coloured in the deck
+
     def sum_of(self, s, *lines):
         evidence = self.tool(s, "get_account_evidence", account="OP")
         self.assertTrue(self.tool(s, "compute", kind="sum", account="OP", refs=[A.line_at(evidence, name)["ref"] for name in lines])["ok"])
@@ -1030,7 +1050,8 @@ class Completeness(OfflineCase):
         product.accept_mark(s, "OP", cited.id, "FROM_ANOTHER_SHEET", by="reviewer", note="the lease schedule's total is the tenants' deposits")
         delivery = product.export_report(s, str(self.tmp / "final.pptx"), template=template)
         self.assertEqual([(f["code"], f["severity"], f["account"]) for f in delivery["delivery"]["findings"]],
-                         [("ACCEPTED_BY_PERSON", "info", "OP"), ("REASON_INFERRED", "info", "__QoE__"), ("REASON_INFERRED", "info", "__NAV__")])
+                         [("ACCEPTED_BY_PERSON", "info", "OP"), ("MORE_THAN_THE_TOTAL", "info", "Financial expenses"),      # interest above the net figure, by the interest received
+                          ("REASON_INFERRED", "info", "__QoE__"), ("REASON_INFERRED", "info", "__NAV__")])
         self.assertEqual(delivery["status"], "ready")                              # recorded, and nothing left for a person to do
         self.assertEqual(os.path.basename(delivery["deck"]), "final.pptx")
         marked = [c for c in run_colours(delivery["deck"]) if c["rgb"] in (RED, ORANGE, BLUE)]
@@ -1044,7 +1065,7 @@ class Completeness(OfflineCase):
         delivery = product.export_report(s, str(self.tmp / "demo.pptx"))
         self.assertEqual(delivery["status"], "review_required")
         self.assertEqual(self.codes(delivery["delivery"]["findings"]),              # FROM_ANOTHER_SHEET since 2026-12-22: the lease schedule's total
-                         ["BRIDGE_ITEM_WITHOUT_REASON", "FROM_ANOTHER_SHEET", "OFFLINE_DEMO_MODEL", "STAND_IN_TEMPLATE"])
+                         ["BRIDGE_ITEM_WITHOUT_REASON", "FROM_ANOTHER_SHEET", "MORE_THAN_THE_TOTAL", "OFFLINE_DEMO_MODEL", "STAND_IN_TEMPLATE"])
 
     def test_a_page_that_prints_to_be_added_is_never_ready(self):
         s = self.session(self.book(equity_tabs=True))
