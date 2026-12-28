@@ -17,7 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests import analysts as A
-from tests.support import BLUE, ORANGE, RED, ROOT, OfflineCase, Script, call, deck_tables, deck_text, run_colours, say
+from tests.support import BLUE, ORANGE, RED, ROOT, OfflineCase, Script, call, deck_tables, deck_text, rewrite, run_colours, say
 
 from fdd_utils import offline, product
 from fdd_utils.demo.databook import ENTITY, OTHER_ENTITY
@@ -805,6 +805,51 @@ class Deck(OfflineCase):
         self.assertEqual(names, {"Arial"})
 
     # 2026-12-23: the first deck of a real databook with remarks beside its items, looked at in PowerPoint. What the photos showed is what these five hold.
+
+    def test_a_control_without_a_label_holds_a_bridge_to_the_financials_and_a_typed_nought_does_not(self):
+        """The hand-over of 671045f, F15: two databooks keep the control of their bridges in cells over the headers, by formula and with no word beside them. No page was made, and the
+        delivery said that no such table was in the workbook."""
+        from lxml import etree
+        from fdd_utils.workbook.bridges import _class_of
+
+        def book(name, over=False, typed=False, reads=None, label=""):
+            def change(tree):
+                row = next(r for r in tree.iter("{*}row") if r.get("r") == "15")
+                word = next(c for c in row if c.get("r") == "B15")
+                row.remove(word)
+                if label:
+                    row.insert(0, etree.fromstring(f'<c xmlns="{etree.QName(word).namespace}" r="B15" t="inlineStr"><is><t>{label}</t></is></c>'))
+                for cell in row:
+                    if typed:
+                        cell.remove(cell.find("{*}f"))
+                    if reads is not None:
+                        cell.find("{*}v").text = reads
+                    if over:
+                        cell.set("r", cell.get("r").replace("15", "1"))
+                if over:
+                    row.set("r", "1")
+                    row.getparent().insert(0, row)
+            return rewrite(self.book(name), "QoE", change)
+        usual = self.session(self.book("usual.xlsx"))
+        for name, options in (("under.xlsx", {}), ("over.xlsx", {"over": True})):
+            s = self.session(book(name, **options))
+            self.assertIn("QoE", s.source.bridges, name)
+            rows = lambda b: [(r.label, sorted(r.values.items())) for r in b.visible_rows()]     # noqa: E731
+            self.assertEqual(rows(s.source.bridges["QoE"]), rows(usual.source.bridges["QoE"]))
+            self.assertEqual((s.source.bridges["QoE"].periods, s.source.bridges["QoE"].unit), (usual.source.bridges["QoE"].periods, usual.source.bridges["QoE"].unit))
+            self.assertEqual(self.tool(s, "get_account_evidence", account="QoE")["totals"], self.tool(usual, "get_account_evidence", account="QoE")["totals"])
+        for name, options, said in (("typed.xlsx", {"typed": True}, "nothing in its first 12 columns holds the table to the Financials"),
+                                    ("line.xlsx", {"label": "Adjustments in all"}, "nothing in its first 12 columns"),      # a labelled row under the headers is a line of the table
+                                    ("off.xlsx", {"reads": "5"}, "reads 5.0, not 0")):
+            s = self.session(book(name, **options))
+            self.assertNotIn("QoE", s.source.bridges, name)
+            note = next(n for n in s.bridge_notes if n["kind"] == "QoE")
+            self.assertEqual((note["code"], note["severity"]), ("BRIDGE_NOT_CONFIRMED", "review"))
+            self.assertIn("'QoE' reads as the QoE table and no page was made of it", note["message"])
+            self.assertIn(said, note["message"])
+        self.assertEqual([_class_of(kind, label) for kind, label in (("NAV", "NAV at the date"), ("QoE", "QoE table"), ("NAV", "Navy yard"))], ["nav", "quality", None])
+        none = self.session(self.book("none.xlsx", bridges=False))
+        self.assertEqual({(n["code"], n["severity"]) for n in none.bridge_notes}, {("BRIDGE_NOT_FOUND", "info")})
 
     REMARK = "租户所欠租金账龄超过两年，管理层预计无法收回。建议于2024年9月末全额计提坏账准备。（待核实）"
 

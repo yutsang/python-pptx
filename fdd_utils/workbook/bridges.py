@@ -42,14 +42,14 @@ _CLASSES: Dict[str, Dict[str, "re.Pattern[str]"]] = {
     "QoE": {
         "adjusted": re.compile(r"adjusted\s+ebitda|调整后\s*ebitda|ebitda\s*调整后|调整后息税|調整後\s*ebitda", re.I),
         "normalised": re.compile(r"normali[sz]|正常化|标准化", re.I),
-        "quality": re.compile(r"quality\s+of\s+earnings|盈利质量|盈利品质|盈利質量|\\bqoe\\b", re.I),
+        "quality": re.compile(r"quality\s+of\s+earnings|盈利质量|盈利品质|盈利質量|\bqoe\b", re.I),
         "considerations": CONSIDERATIONS,
         "ebitda": re.compile(r"ebitda|息税折旧摊销前|息税折旧|息稅折舊", re.I),
     },
     "NAV": {
         "adjusted": re.compile(r"adjusted\s+(?:nav|net\s+assets?)|调整后净资产|調整後淨資產|示意性调整后净资产", re.I),
         "considerations": CONSIDERATIONS,
-        "nav": re.compile(r"net\s+assets?|\\bnav\\b|净资产|淨資產", re.I),
+        "nav": re.compile(r"net\s+assets?|\bnav\b|净资产|淨資產", re.I),
     },
 }
 _KEY_CLASS = {"QoE": "ebitda", "NAV": "nav"}
@@ -70,6 +70,8 @@ _FORMULA_LOCAL = re.compile(r"^=[^!]*(?<![A-Za-z$])\$?[A-Z]{1,3}\$?\d+(?![\d(])[
 
 
 _OTHER_SHEET_REF = re.compile(r"(?:'(?:[^']|'')+'|[A-Za-z0-9_.一-鿿]+)!\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?")
+#: a cell of another sheet less one of this sheet, or the other way round, and nothing else: what a control cell is, with or without a word beside it
+_CONTROL = re.compile(r"^=\s*(?:{o}\s*-\s*{c}|{c}\s*-\s*{o})\s*$".format(o=r"\+?(?:'(?:[^']|'')+'|[A-Za-z0-9_.\u4e00-\u9fff]+)!\$?[A-Z]{1,3}\$?\d+", c=r"\+?\$?[A-Z]{1,3}\$?\d+"))
 _CELL_RANGE = re.compile(r"\$?([A-Z]{1,3})\$?(\d+)(?::\$?([A-Z]{1,3})\$?(\d+))?")
 
 
@@ -226,6 +228,7 @@ class Located:
     bridges: Dict[str, Bridge] = field(default_factory=dict)
     candidates: List[Candidate] = field(default_factory=list)
     ambiguous: Dict[str, List[str]] = field(default_factory=dict)       # kind -> sheets that all passed
+    unconfirmed: Dict[str, List[Tuple[str, str]]] = field(default_factory=dict)       # kind -> (sheet that reads as the table, why it was not taken)
 
 
 # ---------------------------------------------------------------------------------------------------------------------------
@@ -463,8 +466,20 @@ def read_bridge(path: str, sheet: str, kind: str, marks: LeftOut) -> Optional[Br
         return None
     note_header = next((_text(r[note_idx]) for r in seen if 0 <= note_idx < len(r) and isinstance(r[note_idx], str) and _NOTE_HEADER.match(_text(r[note_idx]))), "")
     styles = _read_styles(path, sheet, MAX_ROWS, MAX_COLS)
+    # A row of control cells nobody labelled: each figure of it is a cell of another sheet less one of this table's. Two databooks keep their control over the headers, beside the
+    # title or beside nothing, and no page was made of either table (the hand-over of 671045f, F15). A typed 0 is no control, and a labelled row under the headers is a line.
+    control: set = set()
+    for i, r in enumerate(rows_v):
+        figures = [c for c in value_idx if c < len(r) and _number(r[c]) is not None]
+        if not figures:
+            continue
+        labelled = label_idx < len(r) and bool(_text(r[label_idx]))
+        by_formula = all(c < len(rows_f[i]) and _CONTROL.match(str(rows_f[i][c])) for c in figures)
+        over_the_table = len(control) == sum(1 for before in rows_v[:i] if any(_number(before[c]) is not None for c in value_idx if c < len(before)))
+        if by_formula and (not labelled or (over_the_table and all(abs(_number(r[c])) <= CHECK_TOLERANCE for c in figures))):
+            control.add(i)
     # the period labels: the nearest text above the first numeric row, per value column
-    first_numeric = next((i for i, r in enumerate(rows_v) if not hidden[i] and any(_number(r[c]) is not None for c in value_idx if c < len(r))), 0)
+    first_numeric = next((i for i, r in enumerate(rows_v) if not hidden[i] and i not in control and any(_number(r[c]) is not None for c in value_idx if c < len(r))), 0)
     periods: Dict[str, str] = {}
     for c in value_idx:
         for i in range(first_numeric - 1, -1, -1):
@@ -486,7 +501,7 @@ def read_bridge(path: str, sheet: str, kind: str, marks: LeftOut) -> Optional[Br
         has_numbers = any(v is not None for v in vals.values())
         if not label and not has_numbers:
             kind_of = "blank"
-        elif _CHECK.search(label) and has_numbers:
+        elif has_numbers and (_CHECK.search(label) or i in control):
             kind_of = "check"
         elif not has_numbers and not words:
             kind_of = "header"
@@ -533,8 +548,19 @@ def read_bridge(path: str, sheet: str, kind: str, marks: LeftOut) -> Optional[Br
 # ---------------------------------------------------------------------------------------------------------------------------
 # 3. the whole thing
 # ---------------------------------------------------------------------------------------------------------------------------
+def _why_not(bridge: Optional[Bridge]) -> str:
+    """What a tab that reads as the table lacks to be taken for it, in words for the person who has the workbook open."""
+    if bridge is None:
+        return f"no column of labels with figures beside it was found in its first {MAX_ROWS} rows and {MAX_COLS} columns"
+    if not bridge.check_rows:
+        return ("nothing in its first {} columns holds the table to the Financials: a row called CHECK, or a cell that is a cell of the Financials less one of the table, by formula"
+                .format(MAX_COLS))
+    off = max((abs(v) for r in bridge.rows if r.row in bridge.check_rows for v in r.values.values() if v is not None), default=0.0)
+    return f"its control (row {', '.join(map(str, bridge.check_rows))}) reads {off:,.1f}, not 0"
+
+
 def locate(path: str, frames: Dict[str, Any], visible: Optional[Sequence[str]] = None, financials_sheet: str = "") -> Located:
-    """Shortlist by labels, read each shortlisted tab, keep the ones whose CHECK row reads 0. With nothing shortlisted (most databooks) this opens nothing
+    """Shortlist by labels, read each shortlisted tab, keep the ones whose CHECK row reads 0, and say of the others what was missing. With nothing shortlisted (most databooks) this opens nothing
     but the frames it is given, the report's own (workbook/scope.py)."""
     if visible is None:
         try:
@@ -549,6 +575,8 @@ def locate(path: str, frames: Dict[str, Any], visible: Optional[Sequence[str]] =
             bridge = read_bridge(path, cand.sheet, kind, marks=left_out(frames[cand.sheet]))
             if bridge is not None and bridge.ok:
                 passed.append(bridge)
+            else:
+                result.unconfirmed.setdefault(kind, []).append((cand.sheet, _why_not(bridge)))
         if len(passed) == 1:
             result.bridges[kind] = passed[0]
         elif len(passed) > 1:

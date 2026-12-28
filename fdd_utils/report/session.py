@@ -170,8 +170,13 @@ class ReportSession:
                     if kind in (located.ambiguous or {}):
                         self.bridge_notes.append({"kind": kind, "code": "BRIDGE_AMBIGUOUS", "severity": "review",
                                                   "message": f"more than one tab reads as the {kind} table; no page was made for it, because choosing one would be a guess"})
+                    elif located.unconfirmed.get(kind):
+                        # 2026-12-28 (the hand-over of 671045f, F15): "no table was found" was said of a workbook with a tab of that name
+                        self.bridge_notes.append({"kind": kind, "code": "BRIDGE_NOT_CONFIRMED", "severity": "review", "message": "; ".join(
+                            f"'{sheet}' reads as the {kind} table and no page was made of it: {why}" for sheet, why in located.unconfirmed[kind][:3])})
                     else:
-                        self.bridge_notes.append({"kind": kind, "code": "BRIDGE_NOT_FOUND", "severity": "info", "message": f"no {kind} table was found in the workbook"})
+                        self.bridge_notes.append({"kind": kind, "code": "BRIDGE_NOT_FOUND", "severity": "info",
+                                                  "message": f"no tab of the workbook reads as a {kind} table. If it has one, its tab is not named for it and its rows are called otherwise"})
                     continue
                 source.contracts[BC.ACCOUNT_OF[kind]] = BC.build_bridge_contract(bridge, kind, binding=binding)
                 drawn = sorted(hidden_rows_the_totals_add(bridge))
