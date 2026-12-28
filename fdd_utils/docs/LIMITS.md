@@ -255,6 +255,8 @@ from (`tests.test_financial_safety.NamedByTheDatabook`). It never reads the word
   the pieces back in order and compares them with the paragraph. Where the cut falls is the first product's packing, left alone.
 - **Names of lines stay in the databook's language.** A Chinese report of an English-labelled databook prints the account headings and
   the statement in Chinese (from `mappings.yml`), and the lines of a schedule as the schedule writes them.
+- **A bridge that stands to the right of column L** is not read. A tab that looks like one is named in the delivery with what it lacks
+  (`BRIDGE_NOT_CONFIRMED`).
 - **A bridge column headed by a date** prints the date as `2024-09-30` on the QoE and NAV pages.
 - **The inspector's `PARTIAL row` warnings** on the QoE and NAV tables are its reading of the tables' spacer column.
 - **One databook per run on the page.** The first product's batch of several files is not here. A roll-up workbook that holds the

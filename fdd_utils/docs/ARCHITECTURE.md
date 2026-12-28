@@ -174,7 +174,8 @@ A paragraph that is written can still carry a mark for a person, coloured in the
 | a paragraph that no longer holds after the workbook changed | red | blocks delivery |
 
 Pinning has its own refusals: `UNIT_UNKNOWN`, `PERIOD_CONFLICT`, `OTHER_ENTITY`, `FINANCIALS_SHEET`, `HIDDEN_SHEET`, `HIDDEN_CELLS`,
-`NOT_A_FIGURE`, `EMPTY_RANGE`. A pin that ties to a ref has its unit and its period confirmed by that tie: an equal amount of the same period, which is not
+`NOT_A_FIGURE`, `EMPTY_RANGE`. Of the Financials sheet one cell can be pinned: the figure of a line no tab was found for, in a column the
+report follows, so that a summary can say it. A pin that ties to a ref has its unit and its period confirmed by that tie: an equal amount of the same period, which is not
 proof that it is the same item. One that ties to nothing can be cited and is printed with `FIGURE_AS_READ`.
 
 What Python cannot check is stated in `LIMITS.md`: that a cited remark really says what the sentence claims, and that the words around a
@@ -214,7 +215,8 @@ person finds it again when the run is over.
 `report/render.py decide()` reads the report and gives `ready`, `review_required` or `blocked`. The agent's `submit_report` does not set the
 status. The findings come from the selection and the Financials tie-out, the reading of the workbook (`LEFT_OUT_HOLDS_ITS_FIGURES` for a
 person to look at, and `ENTITY_NAMED_OTHERWISE` when nobody was asked; `LEFT_OUT_OF_THE_READING`, `STATEMENTS_HIDE_CELLS`, `DOES_NOT_BALANCE`, `HIDDEN_ROWS`,
-`HIDDEN_COLUMNS`, `BRIDGE_HIDDEN_ROWS` to know), the report check (a section not dealt with, an open item, a person's flag, stale evidence,
+`HIDDEN_COLUMNS`, `BRIDGE_HIDDEN_ROWS` to know; `PERIOD_OF_ANOTHER_STAGE`, `TAB_ENDS_EARLIER` and `BRIDGE_NOT_CONFIRMED` for a person to
+look at), the report check (a section not dealt with, an open item, a person's flag, stale evidence,
 marks nobody accepted), the layout (`LAYOUT_OVERFLOW`, `LAYOUT_OVERLAP`, `LAYOUT_TEXT_NOT_FOUND`,
 `LAYOUT_TEXT_NOT_AS_CHECKED`, `LAYOUT_TABLE_NOT_DRAWN`, `LAYOUT_NOT_PREVIEWED`,
 `MARK_NOT_SHOWN`, `BRIDGE_ITEM_WITHOUT_REASON`, `BRIDGE_COMMENTARY_TRIMMED`) and the run itself (`RUN_INCOMPLETE`, `WORKBOOK_CHANGED`,

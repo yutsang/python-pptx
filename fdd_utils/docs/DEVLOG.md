@@ -709,6 +709,39 @@ not in `requirements.txt`, and httpx hands its certificates out.
 
 **Seen and left.** Of two paragraphs written for one item of a QoE or NAV page the last is printed, and nothing says so.
 
+### The report on 39 databooks, 2026-12-28
+
+A reviewer ran the product at d445f5d over 39 databooks and 96 older decks, in real PowerPoint, and wrote down 23 findings. Thirteen commits came between that
+code and the start of this round, so each finding was first tried on the present code with a made-up workbook. What still stood in Python is below, one
+commit each, with the made-up case as its test.
+
+| Finding | Was | Now |
+|---|---|---|
+| F02 | a period on which tab and Financials disagree had a vote on the sign the account is written with, and its total was in the Financials' sign among totals in the tab's: a balance that fell was said to rise | the sign is read off the periods the two agree on, and every total and change of an account is in it |
+| F03 | the statements were read with the columns their sheet hides | a hidden period is out of the report and the delivery names it. A balance sheet that does not balance is shown to a person |
+| F04 | seven names in `mappings.yml` belonged to two accounts each, and a line of nil took the place of one of tens of millions | a name belongs to one account, and a test holds that |
+| F05 | a figure with no name under an account's total was called what the line above it is | under the total a line needs a name, and a row that repeats the dates is another table |
+| F06 | an audited column between two adjusted ones was titled adjusted | the title names the stage of that column, the writer is told, a person is asked to look |
+| F07 | the writer was told to pin the figure of a line no tab was found for, and the pin was always refused | it can be pinned. The delivery and `list_accounts` give such a line's amount and share, the largest first |
+| F08 | a date the sheet breaks over two lines made a table's head higher than planned, and the source line lay over the total | one line from the reading on, counted by the planner and the renderer from one measure |
+| F13 | the last of several totals was held against the Financials, the nil of a working note or of a check too, and the account was left out | the total with figures in the most columns |
+| F14 | the last small line under a parent was printed again beside it | the run of lines that comes to the parent, or leaves the least |
+| F15 | a control without a label over the headers was no control, and the delivery said that the workbook had no such table | a row whose every figure is the Financials less the table, by formula, is the control. A tab that is not taken is named with the reason |
+| F16 | "30 Sptember 2022" was the name of a company, 2023/6/31 a period of a bridge | a date, and unreadable |
+| F17 | a tab that ends a year early gave that year's balance as the latest | the evidence says where it ends and has the later totals of the Financials |
+| F18 | the pass that marks the slides asked every run for its colour, and python-pptx wrote an empty fill into those that inherit one: black titles | the colour is read from what is there |
+| F09, F01 | a sign or a point a figure lost on the slides was not seen; a typed amount passed when any figure had its digits; lines that come to more than their account were said to make it up | the signs are counted; the reviewer is told which figures a typed amount is; the writer is told of the sum (`MORE_THAN_THE_TOTAL`, no colour) |
+
+**Not taken over.** Its experiment on lowering the warnings, which made a deck worse, as it says itself. A rule on what a paragraph must contain (F10), on Chinese names in an
+English report (F11) and on repeated words (F23): each needs the sentence read.
+
+**What an existing report shows for it on its next export.** Five reports made by the code before (stand-in, real databooks) were opened, exported and continued. In three nothing
+was written otherwise. In one the other payables and the summary were red, for the nil that F04 is about. In one a line that was a note under the total was gone from an account:
+the refs behind it had other numbers, so the paragraph that cites them was red. A run continued on the two wrote those sections again and left the others as they were.
+
+**Seen and left.** The title of every page gives up the company's name when one of them has no room for it (`_titles_fit_with_entity`), and nothing says so (F22). A bridge to the
+right of column L is not read.
+
 ## Decisions
 
 **One loop, one model, seventeen tools.** `runtime/loop.py` is the only place the model is asked, and `ai/client.py::_send` the only
@@ -836,7 +869,7 @@ Tool schemas (about 3,500 tokens per request) are not in these estimates.
 ## Next
 
 1. The owner runs the same databook again on the company's machine, from the page, and sends back `review`'s text.
-2. The reviewer runs the probes of the review of e49c431 again.
+2. The reviewer runs the probes of the review of e49c431 again, and the databooks of the report of 2026-12-28 on this code.
 3. From what the run measures: whether the room, the budget and the tokens a minute of 2026-12-23 are right for a real model.
 4. The deck of 2026-12-23 exported a third time and opened in real PowerPoint: the heading over the empty half, the directions, where the lines break.
 5. The owner's server: `check` there, one report from the page.
