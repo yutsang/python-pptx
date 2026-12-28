@@ -116,6 +116,7 @@ def of_the_reading(session: Any) -> List[Tuple[str, str, str, str]]:
     from ..sources import explore
     from ..sources.entities import own_names
     from ..workbook.scope import taken_for_others, titles_over_no_table
+    from ..workbook.statements import unbalanced_periods
     from ..workbook.titles import is_one_of, name_meant
     source = session.source
     out: List[Tuple[str, str, str, str]] = []
@@ -141,12 +142,19 @@ def of_the_reading(session: Any) -> List[Tuple[str, str, str, str]]:
     for sheet, frame, is_the_financials in sheets + ([(statements, explore.statements(source), True)] if other_file else []):
         theirs, hides = explore.left_out_of(frame)
         if is_the_financials and hides:
-            out.append(("STATEMENTS_HIDE_CELLS", "info", f"'{sheet}' hides {hides}: a statement is read whole, so its lines are in the deck's tables and in the totals the accounts "
-                        "are held to. The text of the report does not speak of them", ""))
+            read = [f for f in (source.bs_is_results or {}).values() if hasattr(f, "attrs")]
+            periods = sorted({p for f in read for p in f.attrs.get("periods_hidden") or []})
+            out.append(("STATEMENTS_HIDE_CELLS", "info", f"'{sheet}' hides {hides}" + (f": the figures of {', '.join(periods)} are in columns it hides, and are not in the report" if periods else "")
+                        + ". The lines of a statement are read whole, so a hidden one is in the deck's tables and in the totals the accounts are held to, and the text does not speak of it", ""))
         elif hides:
             theirs = "; ".join(part for part in (theirs, f"{hides} hidden on the sheet") if part)
         if theirs:
             left.append(f"{sheet}: {theirs}")
+    off = [] if (source.bs_is_results or {}).get("statement_source") == "synthesized" else unbalanced_periods((source.bs_is_results or {}).get("balance_sheet"))
+    if off:
+        out.append(("DOES_NOT_BALANCE", "review", f"the balance sheet of '{statements}' does not balance at " + ", ".join(
+            f"{p} (total assets {a / 1000:,.0f} thousand, liabilities and equity {b / 1000:,.0f} thousand)" for p, a, b in off[:4]) + (f" and {len(off) - 4} more" if len(off) > 4 else "")
+            + ", and that is what the deck prints. A period that is no part of the report is left out when its column is hidden on that sheet and the workbook is read again", ""))
     if left:
         out.append(("LEFT_OUT_OF_THE_READING", "info", "nothing in the report comes from these cells: " + ". ".join(left[:12]) + (f". And {len(left) - 12} more sheets" if len(left) > 12 else ""), ""))
     for key, contract in (source.contracts or {}).items():

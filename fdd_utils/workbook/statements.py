@@ -22,6 +22,7 @@ Extracts Balance Sheet and Income Statement data from Excel workbooks.
 
 from .mapping import find_mapping_key
 from .inspector import _cell_text, _coerce_numeric
+from .visibility import hidden_of
 
 import pandas as pd
 import re
@@ -391,6 +392,28 @@ def _dedupe_date_columns(
     return deduped_columns
 
 
+def _shown_date_columns(df: pd.DataFrame, date_columns: List[Tuple[int, datetime, str]]) -> Tuple[List[Tuple[int, datetime, str]], List[str]]:
+    """The periods whose column the sheet shows, and those it hides, which are left out. Which stage a column is of was asked of all of them; a period the preparer hid is none of the
+    report's (2026-12-28: a hidden first year, in yuan on a sheet of thousands, stood in the statement table of four decks). With every one of
+    them hidden there is nothing else to follow, and they are read as they stand."""
+    hidden = hidden_of(df)[1]
+    shown = [column for column in date_columns if df.columns[column[0]] not in hidden] or date_columns
+    return shown, sorted({d.strftime('%Y-%m-%d') for _, d, _ in date_columns} - {d.strftime('%Y-%m-%d') for _, d, _ in shown})
+
+
+def unbalanced_periods(balance_sheet: Optional[pd.DataFrame]) -> List[Tuple[str, float, float]]:
+    """[(period, total assets, total liabilities and equity)] where the two are not the same, to a thousand or a ten-thousandth."""
+    if balance_sheet is None or balance_sheet.empty:
+        return []
+    names = balance_sheet.iloc[:, 0].astype(str).str.strip()
+    assets = balance_sheet[names.str.fullmatch(r"total assets|资产总计|资产合计|总资产|資產總計|資產合計|資產總額", case=False)]
+    others = balance_sheet[names.str.match(r"total liabilities and |(?:负债|負債)(?:及|和|与|與)", case=False)]
+    if len(assets) != 1 or len(others) != 1:
+        return []
+    pairs = [(str(c), float(assets.iloc[0][c]), float(others.iloc[0][c])) for c in balance_sheet.columns[1:]]
+    return [(c, a, b) for c, a, b in pairs if abs(a - b) > max(1000.0, 1e-4 * abs(a))]
+
+
 def _find_relaxed_date_columns(
     df: pd.DataFrame,
     desc_col_idx: int,
@@ -577,8 +600,9 @@ def _extract_income_statement_directly(
     )
     if not date_columns or date_row_idx is None:
         return None
+    date_columns, hidden_periods = _shown_date_columns(working_df, date_columns)
 
-    return _build_financial_result(
+    result = _build_financial_result(
         df=working_df,
         table_name="Income Statement",
         desc_col_idx=desc_col_idx,
@@ -587,6 +611,9 @@ def _extract_income_statement_directly(
         multiply_values=multiply_values,
         debug=debug,
     )
+    if result is not None:
+        result.attrs["periods_hidden"] = hidden_periods
+    return result
 
 
 def get_valid_financial_columns(
@@ -720,6 +747,7 @@ def extract_financial_table(
         marker_row = df.iloc[best_marker_row_idx]
         date_columns = _select_indicative_cluster(date_columns, marker_row)
 
+    date_columns, hidden_periods = _shown_date_columns(df, date_columns)
     date_columns = _dedupe_date_columns(date_columns)
 
     header_row_idx = best_header_row_idx if best_header_row_idx is not None else 0
@@ -975,6 +1003,7 @@ def extract_financial_table(
                 print(f"[DEBUG] These rows:")
                 print(result_df[all_zero_mask].to_string())
     
+    result_df.attrs["periods_hidden"] = hidden_periods
     return result_df
 
 

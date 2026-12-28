@@ -705,6 +705,44 @@ class Rollup(Case):
         self.assertIn("'Financials' hides row 23", found["STATEMENTS_HIDE_CELLS"])
 
 
+class PeriodsOfTheStatements(Case):
+    """The hand-over of 671045f, F03: four decks printed a year their Financials sheet hides, in yuan among thousands, on a balance sheet that did not balance."""
+
+    entity = ENTITY
+
+    def of(self, s: Any) -> Tuple[List[str], str, Dict[str, str]]:
+        """(the periods of the balance sheet, the deck's tables, what the delivery says)"""
+        out = product.export_report(s, str(self.tmp / "deck.pptx"))
+        return [str(c)[:10] for c in s.source.bs_is_results["balance_sheet"].columns[1:]], json.dumps(deck_tables(out["deck"]), ensure_ascii=False), {f["code"]: f["message"] for f in out["delivery"]["findings"]}
+
+    def test_a_period_the_sheet_hides_is_not_in_the_report(self):
+        book = lambda name: self.book(name, bridges=False, edits={("Financials", "F6"): 7777.0, ("Financials", "B23"): "HIDDENLINE of the statements"})
+        for cols, left, printed in (("F", ["2023-12-31", "2024-09-30"], False), ("C,D,E", ["2022-12-31", "2023-12-31", "2024-09-30"], True)):
+            s = self.session(hide(book(f"cols{cols[0]}.xlsx"), "Financials", rows=[23], cols=cols), include_bridges=False)
+            periods, tables, said = self.of(s)
+            self.assertEqual((periods, "7,777" in tables), (left, printed), cols)
+            self.assertIn("HIDDENLINE", tables)                                          # a hidden line is in the totals: it stays in the table, and the delivery says so
+            self.assertIn("row 23", said["STATEMENTS_HIDE_CELLS"])
+            self.assertEqual("2022-12-31" in said["STATEMENTS_HIDE_CELLS"], not printed)
+        # with every adjusted column hidden there is nothing else to follow: it is read as it was, and the delivery says that too
+        s = self.session(hide(book("all.xlsx"), "Financials", cols="F,G,H"), include_bridges=False)
+        self.assertEqual(self.of(s)[0], ["2022-12-31", "2023-12-31", "2024-09-30"])
+
+    def test_a_balance_sheet_that_does_not_balance_is_shown_to_a_person(self):
+        self.assertNotIn("DOES_NOT_BALANCE", self.of(self.session(self.book(bridges=False), include_bridges=False))[2])
+        for off, said_so in ((0.4, False), (900.0, True)):                                # a rounding, and a period that is off
+            from openpyxl import load_workbook
+            path = self.book(f"off{off}.xlsx", bridges=False)
+            book = load_workbook(path)
+            book["Financials"]["F13"].value += off
+            book.save(path)
+            book.close()
+            said = self.of(self.session(path, include_bridges=False))[2]
+            self.assertEqual("DOES_NOT_BALANCE" in said, said_so, off)
+        self.assertRegex(said["DOES_NOT_BALANCE"], "2022-12-31")
+        self.assertNotRegex(said["DOES_NOT_BALANCE"], "2023-12-31|2024-09-30")
+
+
 class SeveralCompanies(Case):
     """The real databook that showed it: three companies on every tab, one table under the other, and a Financials sheet for each."""
 

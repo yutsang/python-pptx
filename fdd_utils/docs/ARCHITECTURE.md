@@ -212,7 +212,7 @@ person finds it again when the run is over.
 
 `report/render.py decide()` reads the report and gives `ready`, `review_required` or `blocked`. The agent's `submit_report` does not set the
 status. The findings come from the selection and the Financials tie-out, the reading of the workbook (`LEFT_OUT_HOLDS_ITS_FIGURES` for a
-person to look at, and `ENTITY_NAMED_OTHERWISE` when nobody was asked; `LEFT_OUT_OF_THE_READING`, `STATEMENTS_HIDE_CELLS`, `HIDDEN_ROWS`,
+person to look at, and `ENTITY_NAMED_OTHERWISE` when nobody was asked; `LEFT_OUT_OF_THE_READING`, `STATEMENTS_HIDE_CELLS`, `DOES_NOT_BALANCE`, `HIDDEN_ROWS`,
 `HIDDEN_COLUMNS`, `BRIDGE_HIDDEN_ROWS` to know), the report check (a section not dealt with, an open item, a person's flag, stale evidence,
 marks nobody accepted), the layout (`LAYOUT_OVERFLOW`, `LAYOUT_OVERLAP`, `LAYOUT_TEXT_NOT_FOUND`,
 `LAYOUT_TEXT_NOT_AS_CHECKED`, `LAYOUT_TABLE_NOT_DRAWN`, `LAYOUT_NOT_PREVIEWED`,

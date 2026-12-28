@@ -124,8 +124,11 @@ sheet map, the search, the label beside a figure, the notes, the supporting tabl
   the Financials has no schedule tab.
 - **What a column is** (its stage, its date) is read from the header rows even when they are hidden. Only that is said of it: "Indicative
   adjusted", 2024-09-30.
-- **The Financials sheet is read whole.** Its hidden lines are in the deck's statement tables and in the totals the accounts are held to,
-  and the delivery says so (`STATEMENTS_HIDE_CELLS`). The agent is not given their names.
+- **The lines of the Financials sheet are read whole.** Its hidden lines are in the deck's statement tables and in the totals the accounts are
+  held to, and the delivery says so (`STATEMENTS_HIDE_CELLS`). The agent is not given their names.
+- **A period whose column the Financials sheet hides is not in the report**, and the delivery names it. A tab that shows that period is still
+  read for it, with nothing to hold it to. With every column of the adjusted figures hidden they are read as they stand.
+- **A balance sheet that does not balance is printed as it is.** The delivery names the period and the two totals (`DOES_NOT_BALANCE`).
 - **On the QoE and NAV pages a hidden row that a total adds is drawn**, because the total printed under it would not add up. It is no item,
   has no reason beside it and is not in the opening lines, and the delivery says so (`BRIDGE_HIDDEN_ROWS`). The page's fixed sentence on
   a tax exposure names no tax when the sheet hides one of the lines it is made of.
