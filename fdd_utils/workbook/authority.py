@@ -46,19 +46,27 @@ _VISIBLE_DIFFERENCE = 500.0
 _MIN_WORKBOOK_AGREEMENT = 0.7
 
 
-def _sign_convention(tab: Dict[str, float], fin: Dict[str, float]) -> float:
+def _agree(tab_value: float, fin_value: float) -> bool:
+    """Reconciliation's own 0.5%, whatever the signs."""
+    return abs(abs(tab_value) - abs(fin_value)) <= max(1.0, 0.005 * max(abs(tab_value), abs(fin_value)))
+
+
+def _sign_convention(tab: Dict[str, float], fin: Dict[str, float], flow: bool = True) -> float:
     """+1 when the tab and Financials carry this account with the same sign.
 
     An expense is positive on its tab and negative on the Financials sheet, so
-    the Financials figure cannot be copied in as it stands. Read off the
-    periods where both sides hold a figure; with none to read (a tab that is
-    empty throughout), the Financials sign is kept.
+    the Financials figure cannot be copied in as it stands. A balance is not
+    written two ways: it takes the sign of the table printed beside it.
+    Read off the periods the two agree on (2026-12-28: a period they disagree
+    on says nothing of how the tab writes the account, and had a vote: tax
+    payable of +0.4 million that became -4.9 went into the change as -0.4).
+    With none of those, off every period where both sides hold a figure; with
+    none to read (a tab that is empty throughout), the Financials sign is kept.
     """
-    votes = 0
-    for period, fin_value in fin.items():
-        tab_value = tab.get(period)
-        if tab_value and fin_value:
-            votes += 1 if (tab_value > 0) == (fin_value > 0) else -1
+    if not flow:
+        return 1.0
+    both = [(tab[p], v) for p, v in fin.items() if tab.get(p) and v]
+    votes = sum(1 if (t > 0) == (v > 0) else -1 for t, v in [pair for pair in both if _agree(*pair)] or both)
     return -1.0 if votes < 0 else 1.0
 
 
@@ -225,9 +233,7 @@ def apply_financials_authority(
         # above: a real 未分配利润 tab sits 0.1-0.2% off Financials in three
         # periods and 22% off in the fourth -- every period visibly different,
         # none of them a wrong pairing -- and was skipped by the stricter test.
-        broken = [p for p, pair in differing.items()
-                  if abs(abs(pair["tab"]) - abs(pair["financials"]))
-                  > max(1.0, 0.005 * max(abs(pair["tab"]), abs(pair["financials"])))]
+        broken = [p for p, pair in differing.items() if not _agree(pair["tab"], pair["financials"])]
         if any(tab.values()) and len(broken) == len(plan["shared"]):
             logger.warning("Financials authority skipped for %s: its tab agrees with Financials in no period", account)
             continue
@@ -242,7 +248,7 @@ def apply_financials_authority(
         if total_idx is None:
             logger.warning("Financials authority skipped for %s: its frame has no total row to set", account)
             continue
-        sign = _sign_convention(tab, plan["fin"])
+        sign = _sign_convention(tab, plan["fin"], flow=plan["kind"] == "IS")
         record: Dict[str, Dict[str, float]] = {}
         for period, pair in differing.items():
             if period not in analysis.columns:

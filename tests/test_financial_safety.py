@@ -589,6 +589,31 @@ class FinancialsAuthority(OfflineCase):
         self.assertIn("ACCOUNT_NOT_TIED", self.codes(delivery["delivery"]["findings"], "review"))
 
 
+    def series(self, account, row, values):
+        """What the writer is shown of `account` when its line of the Financials (at `row`, three periods, CNY'000) says `values`: the totals, and the changes."""
+        s = self.session(self.book(edits={("Financials", f"{c}{row}"): v for c, v in zip("FGH", values)}))
+        evidence = self.tool(s, "get_account_evidence", account=account)
+        changes = {tuple(d["periods"]): d["value"] for d in evidence["derived"] if d["kind"] == "movement" and "cannot_be_stated" not in d}
+        return s, [t["value"] for t in evidence["totals"]], [changes.get(p) for p in zip([t["period"] for t in evidence["totals"]], [t["period"] for t in evidence["totals"]][1:])]
+
+    def test_a_balance_and_its_change_are_of_one_sign(self):
+        """The hand-over of 671045f, F02: the total was shown as the Financials have it and the change was worked out in the sign the periods voted for,
+        those the tab disagrees on with the rest. A balance of 0.4 million that became -4.9 million was said to have changed by -4.5."""
+        ties = 3460.0                                                                # the tab says 2,860, 3,370 and 3,460
+        for values in ((-1000.0, -3000.0, ties), (449.0, -4907.0, ties), (0.0, -500.0, ties), (0.0, 3370.0, ties), (683.0, 366.0, ties)):
+            _s, totals, changes = self.series("AR", 7, values)
+            self.assertEqual((totals, changes), (list(values), [values[1] - values[0], values[2] - values[1]]))
+
+    def test_a_cost_is_written_the_way_its_tab_writes_it_in_every_period(self):
+        costs = [t["value"] for t in self.tool(self.session(self.book()), "get_account_evidence", account="Cost")["totals"]]
+        self.assertTrue(all(v > 0 for v in costs))
+        for first in (costs[0], costs[0] + 1000):                                    # the Financials have costs as negatives; in the second they disagree with the tab on the first year
+            s, totals, changes = self.series("Cost", 33, [-first, -costs[1], -costs[2]])
+            self.assertEqual((totals, changes[0]), ([first, costs[1], costs[2]], costs[1] - first))
+            ref = self.tool(s, "get_account_evidence", account="Cost")["totals"][0]["ref"]
+            said = self.tool(s, "write_section", section="Cost", paragraphs=[{"text": "Operating costs were {{%s}} in {{%s|period}}." % (ref, ref)}])
+            self.assertNotRegex(said["paragraphs"][0]["prints"], r"negative|-CNY|CNY-|\(CNY")
+
     def with_a_line(self, label, row, figure, *tabs):
         """The book with `label` as one more line of the balance sheet, on the row of a heading, and a schedule for each of `tabs` (name, title)."""
         from openpyxl import load_workbook

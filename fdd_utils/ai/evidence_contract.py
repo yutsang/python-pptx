@@ -451,8 +451,11 @@ def build_contract(
     total_idx = _total_row_index(frame, row_types, [p for p in periods if p in frame.columns])
     record = attrs.get(AUTHORITY_KEY) or (frame.attrs or {}).get(AUTHORITY_KEY) or {}
     taken: set = set()
-    # a total taken from the Financials is given the sign the tab writes the account with: an expense is negative on the one and positive on the other
-    sign = _sign_convention({p: _number(frame.at[total_idx, p]) or 0.0 for p in periods if p in frame.columns} if total_idx is not None else {}, fin)
+    # Every total of the account is in one sign, the Financials' figure too: the sign the tab writes it with, since an expense is negative on the one and positive
+    # on the other. A total shown as the Financials have it, beside a change worked out from the tab's sign, was two series (2026-12-28).
+    sign = _sign_convention({p: _number(frame.at[total_idx, p]) or 0.0 for p in periods if p in frame.columns} if total_idx is not None else {}, fin,
+                            flow=str(statement_type).strip().upper() != "BS")
+    fin = {p: sign * v for p, v in fin.items()}
 
     def add(period: str, basis: str, role: str, line: str, value: float, **extra: Any) -> str:
         fid = _fact_id(account, period, basis, line, taken)
@@ -480,7 +483,7 @@ def build_contract(
         if adjusted is not None:
             ids[BASIS_ADJUSTED] = add(p, BASIS_ADJUSTED, ROLE_TOTAL, "", adjusted, overridden=in_record, **loc)
         elif p not in frame.columns:
-            ids[BASIS_ADJUSTED] = add(p, BASIS_ADJUSTED, ROLE_TOTAL, "", sign * fin[p], sheet=fin_sheet, from_financials=True)
+            ids[BASIS_ADJUSTED] = add(p, BASIS_ADJUSTED, ROLE_TOTAL, "", fin[p], sheet=fin_sheet, from_financials=True)
         total_ids[p] = ids
 
     # -- components: the tab's own detail rows (raw_schedule, whatever happened to the total)
@@ -605,7 +608,7 @@ def build_contract(
         contract.permissions[p] = perm.to_dict()
         previous = p
 
-    _leave_out_unseen(contract, set(attrs.get("unseen_rows") or ()), {p: sign * v for p, v in fin.items()}, fin_sheet)
+    _leave_out_unseen(contract, set(attrs.get("unseen_rows") or ()), fin, fin_sheet)
     # a period the Financials do not have (the months folded under a year) is none of the report's
     at = [f"{p} (column {letter})" for p, letter in sorted(unseen_periods.items()) if p in fin or not fin]
     if at:
