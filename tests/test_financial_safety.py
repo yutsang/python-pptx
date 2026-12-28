@@ -915,6 +915,26 @@ class ChangedWorkbook(OfflineCase):
 class PeopleAndPermissions(Case):
     """What a person wrote, remarked or flagged is theirs. The agent has no tool that reaches it."""
 
+    def test_the_reviewer_is_told_which_figures_a_typed_amount_is(self):
+        """The hand-over of 671045f, H02 to H05: a typed amount was right when any figure of the evidence had its digits, so the balance of another date, of
+        another account, and a balance typed below zero went out with nothing beside them. Python does not read the sentence: it says what holds the amount."""
+        def typed(section, text):
+            before = {p.id for p in self.s.report.sections[section].paragraphs}
+            product.type_paragraph(self.s, section, text, by="reviewer")
+            marks = next(p for p in self.s.report.sections[section].paragraphs if p.id not in before or p.rendered == text).marks
+            return [m["code"] for m in marks if m["severity"] == "review"], next(m["message"] for m in marks if m["code"] == "TYPED_BY_PERSON")
+        codes, said = typed("Cash", "Cash was CNY4.49 million as at 31 December 2022.")
+        self.assertEqual(codes, [])
+        self.assertIn("CNY4.49 million is Cash 30 September 2024", said)                             # beside a sentence of another date
+        self.assertEqual(typed("Cash", "Cash was -CNY4.49 million as at 30 September 2024.")[0], ["TYPED_SIGN"])
+        codes, said = typed("summary:BS", "Cash was CNY3.46 million as at 30 September 2024.")
+        self.assertIn("CNY3.46 million is AR 30 September 2024", said)                               # and of another account
+        codes, said = typed("Cash", "Cash was CNY8.88 million as at 30 September 2024.")
+        self.assertEqual((codes, said), (["UNTRACED_FIGURE"], "typed by a person and kept as typed"))
+        # what goes down is written without a minus, and that is right
+        fell = next(d for d in self.s.evidence.contract("OR").derived if (d.get("value") or 0) < 0 and d.get("kind") == "movement")
+        self.assertEqual(typed("OR", f"The balance fell by CNY{-fell['value'] / 1000:,.0f}k.")[0], [])
+
     def test_a_paragraph_typed_by_a_person_is_kept_as_typed_and_its_figures_are_still_read(self):
         typed = product.type_paragraph(self.s, "Cash", "Cash was CNY4.49 million, of which CNY2.00 million sat in an escrow account.", by="reviewer")
         self.assertEqual([m["code"] for m in typed["marks"]], ["UNTRACED_FIGURE"])

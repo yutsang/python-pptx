@@ -1323,6 +1323,21 @@ class BreakdownTables(OfflineCase):
         self.assertEqual(([p["code"] for p in preview["problems"] if p["code"].startswith("LAYOUT_")], drawn), ([], []))
         self.assertEqual(held["Cost"], checked)
 
+    def test_a_sign_or_a_point_a_figure_lost_or_was_given_is_text_not_as_checked(self):
+        """The hand-over of 671045f, F09 and X2: only letters and digits were counted, so "-1.2%" printed "1.2%" and "CNY1.2 million" printed "CNY12 million"
+        were the text as checked."""
+        from fdd_utils.report.render import _left_out
+        for checked, held, quoted in (("net -1.2% in all", "net 1.2% in all", "-1.2%"), ("net \u22121.2%", "net 1.2%", "\u22121.2%"), ("a loss of (1,025)", "a loss of 1,025", "(1,025"),
+                                      ("a margin of 43.1%", "a margin of 43.1", "43.1%"), ("CNY1.2 million", "CNY12 million", "CNY1.2"), ("amount 120", "amount 12", "120"),
+                                      ("60\u4e07\u5143", "60\u5143", ""), ("\u5f85\u6838\u5b9e", "\u5df2\u6838\u5b9e", ""), ("net 1.2%", "net -1.2%", "1.2%"), ("a loss of 1,025", "a loss of (1,025)", "1,025"),
+                                      ("\u51c0\u989d-1.2\u4e07\u5143", "\u51c0\u989d1.2\u4e07\u5143", "-1.2"), ("-CNY1.2 million", "CNY1.2 million", "-CNY1.2")):
+            gone, said = _left_out(checked, held)
+            self.assertGreater(gone, 0, (checked, held))
+            self.assertIn(quoted, said, (checked, held))
+        for checked, held in (("All done.", "All done"), ("\u5df2\u6838\u5b9e\u3002", "\u5df2\u6838\u5b9e"), ("CNY1.2 million", "CNY1.2\nmillion"), ("\u4e00\u3001\u4e8c", "\u4e00\u4e8c"), ("one-off", "oneoff"),
+                              ("(1.8%)", "(1.8%)"), ("(\u22121.8%)", "\uff08-1.8\uff05\uff09"), ("It ended in 2024. 5 leases ran on.", "It ended in 2024.\n5 leases ran on"), ("in 2023-24", "in 202324")):
+            self.assertEqual(_left_out(checked, held), (0, ""), (checked, held))
+
     def test_a_sentence_the_renderer_takes_out_because_its_table_is_not_drawn_is_said(self):
         """The renderer takes "the breakdown is set out below" out of an account whose table it does not draw (the slide then read
         "...CNY3.19 million. ."): right for the page, and the text was no longer the paragraph Python checked, with nothing saying so."""

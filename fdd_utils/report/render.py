@@ -499,8 +499,8 @@ def _measure(session: Any, deck_path: str, drawn: Dict[str, Any]) -> Dict[str, A
                   "commentary, or hide the table (write_section, table: hide)" if tables.get(key) == "drawn"
                   else " Reword or shorten the commentary and preview again")
         problems.append({"code": "LAYOUT_TEXT_NOT_AS_CHECKED", "severity": "review", "section": key, "characters_left_out": gone,
-                         "message": f"{gone} of the {sum(ch.isalnum() for ch in checked)} letters and digits Python checked for {key} are on no slide, "
-                                    f"from \"{first[:110]}\"." + beside})
+                         "message": f"{gone} of the {len(_counted(checked))} letters, digits and signs of figures Python checked for {key} are not on the slides as "
+                                    f"they were checked, from \"{first[:110]}\"." + beside})
     for mark in drawn.get("marks_not_shown") or []:
         problems.append({"code": "MARK_NOT_SHOWN", "severity": "review", "section": mark["section"],
                          "message": f"a sentence marked {mark['code']} is on no slide as it was written, so the deck does not colour it: \"{mark['clause'][:120]}\". "
@@ -582,12 +582,26 @@ def _held_on_slides(result: Dict[str, Any], headings: Dict[str, str], groups: An
     return {key: "\n".join(lines) for key, lines in held.items()}
 
 
+# What is part of a figure though it is no digit: the minus and the bracket before it (a currency may stand between), the bracket and the per cent after it, the
+# point inside it. A dash after a letter or a digit is a hyphen or a range.
+_FIGURE_SIGN = re.compile(r"(?<![0-9A-Za-z])[-\u2212\u2013\uff0d](?=(?:[A-Z]{2,3}|[\u00a5\uffe5$\u20ac\u00a3])?\d)|[(\uff08](?=(?:[A-Z]{2,3}|[\u00a5\uffe5$\u20ac\u00a3])?\d)"
+                          r"|(?<=[\d%\uff05])[)\uff09]|(?<=\d)[%\uff05\u2030]|(?<=\d)\.(?=\d)")
+_ONE_SIGN = str.maketrans("\u2212\u2013\uff0d\uff08\uff09\uff05", "---()%")
+
+
+def _counted(text: str) -> List[Tuple[str, int]]:
+    """(character, where it stands) for the letters and digits of a text and the signs of its figures."""
+    signs = {m.start() for m in _FIGURE_SIGN.finditer(text)}
+    return [(ch.translate(_ONE_SIGN), i) for i, ch in enumerate(text) if ch.isalnum() or i in signs]
+
+
 def _left_out(checked: str, held: str) -> Tuple[int, str]:
-    """(how many letters and digits of `checked` are not in `held`, the first run of them as written). White space and punctuation are not
-    counted: the renderer moves the first where it cuts a paragraph and may drop a full stop that would stand alone on a line. Text the slides
-    hold and the report does not is not looked for here."""
-    a = [(ch, i) for i, ch in enumerate(checked) if not ch.isspace()]
-    sa, sb = "".join(ch for ch, _i in a), "".join(ch for ch in held if not ch.isspace())
+    """(how many letters, digits and signs of figures of `checked` are not in `held`, the first run of them as written). White space and other punctuation
+    are not counted: the renderer moves the first where it cuts a paragraph and may drop a full stop that would stand alone on a line. Text the slides hold and
+    the report does not is not looked for here, but for a sign put to a figure: "1.2%" printed "-1.2%", like "-1.2%" printed "1.2%", is another figure (the
+    hand-over of 671045f, F09: only letters and digits were counted)."""
+    a = _counted(checked)
+    sa, sb = "".join(ch for ch, _i in a), "".join(ch for ch, _i in _counted(held))
     if sa == sb:
         return 0, ""
     head = 0
@@ -598,19 +612,23 @@ def _left_out(checked: str, held: str) -> Tuple[int, str]:
         tail += 1
     mid_a, mid_b = sa[head:len(sa) - tail], sb[head:len(sb) - tail]
     if len(mid_a) <= 6000 and len(mid_b) <= 6000:
-        spans = [(head + i1, head + i2) for tag, i1, i2, _j1, _j2 in difflib.SequenceMatcher(None, mid_a, mid_b, autojunk=False).get_opcodes() if tag != "equal"]
+        changes = [op for op in difflib.SequenceMatcher(None, mid_a, mid_b, autojunk=False).get_opcodes() if op[0] != "equal"]
+        spans = [(head + i1, head + i2) for _tag, i1, i2, _j1, _j2 in changes if i2 > i1]
+        put_in = [(head + i1, mid_b[j1:j2]) for tag, i1, _i2, j1, j2 in changes if tag == "insert" and not any(ch.isalnum() for ch in mid_b[j1:j2])]
     else:                                                                    # too long to line up: everything between the common ends
-        spans = [(head, len(sa) - tail)]
-    spans = [(i, j) for i, j in spans if any(ch.isalnum() for ch in sa[i:j])]
-    if not spans:
+        spans, put_in = [(head, len(sa) - tail)], []
+    if not spans and not put_in:
         return 0, ""
-    start, end = a[spans[0][0]][1], a[spans[0][1] - 1][1] + 1
+    first = min(spans + [(min(i, len(a) - 1), min(i, len(a) - 1) + 1) for i, _signs in put_in])
+    start, end = a[first[0]][1], a[first[1] - 1][1] + 1
     for _step in range(24):                                                  # the run is quoted from where its word or its amount begins
         before = checked[start - 1] if start else " "
         if not (before.isascii() and (before.isalnum() or before in ".,")):
             break
         start -= 1
-    return sum(sum(ch.isalnum() for ch in sa[i:j]) for i, j in spans), checked[start:end].strip(" .,")
+    if not any(ch.isalnum() for ch in sa[first[0]:first[1]]) or put_in:      # a sign alone says nothing: the figure it belongs to is quoted
+        end += len(re.match(r"[0-9A-Za-z.,%\uff05]*", checked[end:]).group(0))
+    return sum(j - i for i, j in spans) + sum(len(signs) for _i, signs in put_in), checked[start:end].strip(" .,")
 
 
 def preview(session: Any, template_path: Optional[str] = None) -> Dict[str, Any]:

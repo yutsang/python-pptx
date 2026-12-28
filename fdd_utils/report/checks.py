@@ -692,7 +692,10 @@ def recheck_paragraph(session: Any, section: Section, paragraph: Paragraph) -> L
 def check_person_text(session: Any, section: Section, text: str) -> List[Dict[str, Any]]:
     """The marks of a paragraph a person typed. It is theirs and is kept as typed; Python still reads its amounts and percentages against the
     evidence of the section (every figure of the account, or of the statement's accounts for a summary) and marks, for the reviewer, each one
-    that nothing there holds. Nothing is refused and nothing is rewritten."""
+    that nothing there holds, and one typed below zero that is held above it only. Nothing is refused and nothing is rewritten.
+
+    An amount the evidence holds may still be the figure of another date, another line or another account than the sentence says (the hand-over of 671045f,
+    H03 to H05): Python does not read the sentence, so it says which figures hold the amount and the reviewer sets them beside it."""
     from ..ai import figures
     source, evidence = session.source, session.evidence
     contracts = source.contracts or {}
@@ -700,22 +703,28 @@ def check_person_text(session: Any, section: Section, text: str) -> List[Dict[st
         keys = [k for k, s in session.report.sections.items() if s.statement == section.statement and k in contracts]
     else:
         keys = [section.key] if section.key in contracts else []
-    values: List[float] = []
-    pcts: List[float] = []
+    values: List[Tuple[float, str]] = []                                     # (the figure, what it is)
+    pcts: List[Tuple[float, str]] = []
     for key in keys:
         contract = evidence.contract(key)
-        values += [abs(float(f["value"])) for f in contract.facts if f.get("value") is not None]
+        for f in contract.facts:
+            if f.get("value") is not None:
+                values.append((float(f["value"]), " ".join(x for x in (key, str(f.get("line") or ""), evidence.label(contract, f.get("period"))) if x)))
         for d in contract.derived:
+            what = " ".join(x for x in (key, str(d.get("line") or ""), str(d.get("kind") or "").replace("_", " "),
+                                        " to ".join(evidence.label(contract, p) for p in d.get("periods") or [])) if x)
             if d.get("value") is not None:
-                values.append(abs(float(d["value"])))
+                values.append((float(d["value"]), what))
             if d.get("pct") is not None:
-                pcts.append(abs(float(d["pct"])) * 100)
+                pcts.append((float(d["pct"]) * 100, what))
     for record in list(evidence.computed.values()) + list(evidence.pins.values()):
+        what = f"{record.get('cite') or record.get('ref')} {record.get('period_label') or ''}".strip()
         if record.get("value") is not None and record.get("measure", "money") == "money":
-            values.append(abs(float(record["value"])))
+            values.append((float(record["value"]), what))
         if record.get("pct") is not None:
-            pcts.append(abs(float(record["pct"])) * 100)
-    marks = [{"code": "TYPED_BY_PERSON", "severity": "info", "message": "typed by a person and kept as typed", "clause": text, "colour": ""}]
+            pcts.append((float(record["pct"]) * 100, what))
+    typed = {"code": "TYPED_BY_PERSON", "severity": "info", "message": "typed by a person and kept as typed", "clause": text, "colour": ""}
+    marks, held = [typed], []
     spans = sentence_spans(text)
 
     def clause_at(position: int) -> str:
@@ -724,14 +733,28 @@ def check_person_text(session: Any, section: Section, text: str) -> List[Dict[st
 
     for amount in figures.text_amounts(text):
         value, tolerance = abs(float(amount["value"])), float(amount.get("tolerance") or 0.5)
-        if not any(abs(v - value) <= max(tolerance, H.printed_precision(v, evidence.chinese)) for v in values):
+        hits = [(v, what) for v, what in values if abs(abs(v) - value) <= max(tolerance, H.printed_precision(abs(v), evidence.chinese))]
+        held.append((amount["written"], hits))
+        if hits and value and amount.get("sign") == "-" and not any(v < 0 for v, _what in hits):
+            marks.append({"code": "TYPED_SIGN", "severity": "review", "colour": ORANGE, "clause": clause_at(amount["start"]),
+                          "message": f"{amount['written']} was typed with a minus by a person, and the evidence holds it above zero ({hits[0][1]})"})
+        if not hits:
             marks.append({"code": "UNTRACED_FIGURE", "severity": "review", "colour": ORANGE, "clause": clause_at(amount["start"]),
                           "message": f"{amount['written']} was typed by a person and no figure of the section's evidence holds that amount"})
     for pct in figures.text_percents(text):
         value, tolerance = abs(float(pct["value"])), max(float(pct.get("tolerance") or 0.05), 0.05)
-        if not any(abs(v - value) <= tolerance for v in pcts):
+        hits = [(v, what) for v, what in pcts if abs(abs(v) - value) <= tolerance]
+        held.append((pct["written"], hits))
+        if not hits:
             marks.append({"code": "UNTRACED_FIGURE", "severity": "review", "colour": ORANGE, "clause": clause_at(pct["start"]),
                           "message": f"{pct['written']} was typed by a person and no figure of the section's evidence holds that percentage"})
+    said = []
+    for written, hits in held:
+        names = list(dict.fromkeys(what for _v, what in hits))
+        if names:
+            said.append(f"{written} is " + " or ".join(names[:3]) + (f" or {len(names) - 3} more" if len(names) > 3 else ""))
+    if said:
+        typed["message"] += ". In the evidence, " + "; ".join(dict.fromkeys(said)) + ". Python does not read which of them the sentence means"
     return marks
 
 
