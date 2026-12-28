@@ -16,6 +16,7 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from fdd_utils.pptx import helpers as H  # noqa: E402
+from fdd_utils.workbook.schedules import _nest_component_rows  # noqa: E402
 
 P = "2025-12-31"
 
@@ -166,6 +167,29 @@ class Totals(unittest.TestCase):
         self.assertEqual(H.statement_totals({"balance_sheet": bs, "income_statement": None}), {"assets": 100.0})
         self.assertEqual(H.statement_totals(None), {})
         self.assertEqual(H.statement_totals({}), {})
+
+
+class Levels(unittest.TestCase):
+    """Which lines of a breakdown stand under which. The hand-over of 671045f, F14: a parent of four children took the first three, 2% being near enough, and the
+    fourth was printed again beside it."""
+
+    def nested(self, *lines):
+        rows = [{"label": name, "values": dict(zip(("2023", "2024", "2025", "6M26"), values))} for name, *values in lines]
+        return [(row["label"], [c["label"] for c in row["children"] or []]) for row in _nest_component_rows(rows, 0.02)]
+
+    def test_the_last_small_child_stays_under_its_parent(self):
+        four = [("Buildings", 7000, 7070, 7140, 3530), ("Land", 2000, 2020, 2040, 1010), ("Lease", 950, 959, 969, 480), ("Other", 50, 51, 51, 30)]
+        after = ("Repairs", 3000, 3100, 3050, 1200)
+        self.assertEqual(self.nested(("Depreciation", 10000, 10100, 10200, 5050), *four, after), [("Depreciation", ["Buildings", "Land", "Lease", "Other"]), ("Repairs", [])])
+        # where nothing comes to the parent to the yuan, the run that leaves the least over
+        self.assertEqual(self.nested(("Depreciation", 10014, 10114, 10310, 5088), *four, after), [("Depreciation", ["Buildings", "Land", "Lease", "Other"]), ("Repairs", [])])
+
+    def test_what_is_beside_a_parent_stays_beside_it(self):
+        three = [("Buildings", 7000, 7070, 7140, 3530), ("Land", 2000, 2020, 2040, 1010), ("Lease", 1000, 1010, 1020, 510)]
+        self.assertEqual(self.nested(("Depreciation", 10000, 10100, 10200, 5050), *three, ("Stamp duty", 40, 41, 42, 20), ("Repairs", 3000, 3100, 3050, 1200)),
+                         [("Depreciation", ["Buildings", "Land", "Lease"]), ("Stamp duty", []), ("Repairs", [])])
+        self.assertEqual(self.nested(("Services", 5000, 5100, 5200, 2600), ("Utilities", 900, 910, 950, 400), ("Repairs", 3000, 3100, 3050, 1200)),
+                         [("Services", []), ("Utilities", []), ("Repairs", [])])
 
 
 if __name__ == "__main__":

@@ -1104,6 +1104,9 @@ _MAX_NEST_WINDOW = 8
 
 
 def _nest_component_rows(rows: List[Dict[str, Any]], tie_tolerance: float) -> List[Dict[str, Any]]:
+    """The children of a row are the run under it that comes to it: the first that does to the yuan, or else, of the runs inside the tolerance, the one that leaves
+    the least over all the periods. The first inside the tolerance was taken (2026-12-28): the last child of a depreciation, half a per cent of it, was left out of
+    its parent and printed again as a line of the same level."""
     nested: List[Dict[str, Any]] = []
     i = 0
     while i < len(rows):
@@ -1112,17 +1115,15 @@ def _nest_component_rows(rows: List[Dict[str, Any]], tie_tolerance: float) -> Li
         children = None
         if parent_values:
             max_window = min(_MAX_NEST_WINDOW, len(rows) - i - 1)
+            least = None
             for window in range(2, max_window + 1):
                 candidates = rows[i + 1 : i + 1 + window]
-                if all(
-                    abs(
-                        sum(c["values"].get(period, 0.0) for c in candidates)
-                        - parent_values[period]
-                    )
-                    <= max(1.0, abs(parent_values[period]) * tie_tolerance)
-                    for period in parent_values
-                ):
-                    children = candidates
+                over = {period: abs(sum(c["values"].get(period, 0.0) for c in candidates) - parent_values[period]) for period in parent_values}
+                if any(over[p] > max(1.0, abs(parent_values[p]) * tie_tolerance) for p in over):
+                    continue
+                if least is None or sum(over.values()) < least:
+                    children, least = candidates, sum(over.values())
+                if max(over.values()) <= 1.0:
                     break
         entry = dict(parent)
         if children:
