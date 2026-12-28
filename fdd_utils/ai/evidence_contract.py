@@ -434,6 +434,10 @@ def build_contract(
     unseen_periods = attrs.get("unseen_periods") or {}
     if set(unseen_periods) & set(fin) - set(periods):
         periods = sorted({*periods, *(set(unseen_periods) & set(fin))})
+    # So is a period after the last the tab has figures for: an account whose tab stops at 2022 read as one of 2022, and its paragraph gave that balance as the latest beside
+    # a statement that goes on to 2024 (the hand-over of 671045f, F17).
+    beyond = sorted(p for p in fin if periods and p > max(periods)) if not frame.empty else []
+    periods = [*periods, *beyond]
     contract.periods = list(periods)
     period_lengths = _period_lengths(periods) if periods else {}
     full = set(_full_periods(periods)) if periods else set()
@@ -615,6 +619,10 @@ def build_contract(
         total = f"the total given for {'each' if len(at) > 1 else 'it'} is the Financials'" if fin else f"nothing gives {'their totals' if len(at) > 1 else 'its total'}"
         contract.issues.append({"code": "HIDDEN_COLUMNS", "severity": "info", "message": f"the sheet hides the column of {', '.join(at[-6:])}"
                                 + (f" and of {len(at) - 6} periods before" if len(at) > 6 else "") + f": the figures there are not read, and {total}"})
+
+    if beyond:
+        contract.issues.append({"code": "TAB_ENDS_EARLIER", "severity": "review" if any(fin[p] for p in beyond) else "info",
+                                "message": f"the tab has no figure after {periods[-len(beyond) - 1]}: the total given for {', '.join(beyond)} is the Financials', and no line of the tab says what it is made of"})
 
     # -- notes: what a cause may rest on --------------------------------------------------
     seen_notes: set = set()

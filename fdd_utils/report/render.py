@@ -166,6 +166,7 @@ def of_the_reading(session: Any) -> List[Tuple[str, str, str, str]]:
     for key, contract in (source.contracts or {}).items():
         if key in session.report.sections:
             out += [(str(issue["code"]), "info", str(issue["message"]), key) for issue in contract.issues or [] if issue.get("code") in ("HIDDEN_ROWS", "HIDDEN_COLUMNS")]
+            out += [(str(issue["code"]), str(issue["severity"]), str(issue["message"]), key) for issue in contract.issues or [] if issue.get("code") == "TAB_ENDS_EARLIER"]
     return out
 
 

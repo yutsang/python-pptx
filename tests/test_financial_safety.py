@@ -1242,6 +1242,21 @@ class Scope(OfflineCase):
         # and a sheet that names nobody: nothing on it is told apart
         self.assertEqual(theirs([["AR"], *table, [], ["Ageing"], *table]), [])
 
+    def test_a_tab_that_stops_before_the_statements_do_is_no_balance_of_its_last_date(self):
+        """The hand-over of 671045f, F17: a tab with figures for the first year only made a paragraph on that year alone, beside a statement that goes on for two more. The
+        later totals are on the Financials; the account's evidence did not hold them and did not say so."""
+        empty = {("OR", f"{col}{row}"): None for col in "JK" for row in (5, 6, 7, 8, 10)}
+        for edits, last, said in (({}, "6,768", False), (empty, "6,768", True)):
+            s = self.session(self.book(f"stops{said}.xlsx", bridges=False, edits=edits), include_bridges=False)
+            evidence = self.tool(s, "get_account_evidence", account="OR")
+            self.assertEqual([(t["period"], t["value"]) for t in evidence["totals"]], [("2022-12-31", 5255.0), ("2023-12-31", 5242.0), ("2024-09-30", 6768.0)])
+            self.assertEqual(any("no figure after 2022-12-31" in issue for issue in evidence.get("issues") or []), said)
+            self.assertEqual({p for line in evidence["lines"] for p in line["values"]}, {"2022-12-31"} if said else {"2022-12-31", "2023-12-31", "2024-09-30"})
+            self.assertEqual(self.run_agent(s, DemoAnalyst())["status"], "submitted")
+            self.assertRegex(s.report.sections["OR"].text(), "CNY6.77 million as at 30 September 2024")
+            found = [(f["account"], f["severity"]) for f in product.export_report(s, str(self.tmp / f"stops{said}.pptx"))["delivery"]["findings"] if f["code"] == "TAB_ENDS_EARLIER"]
+            self.assertEqual(found, [("OR", "review")] if said else [])
+
     def test_a_line_without_commentary_is_said_with_how_much_it_is(self):
         """The hand-over of 671045f, F07: "a balance but no schedule tab" was said alike of a few yuan and of an investment property of nine tenths of the assets,
         and neither the summary nor its writer spoke of it."""
